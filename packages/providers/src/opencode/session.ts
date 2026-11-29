@@ -5,6 +5,7 @@ import type {
   ReasoningEffort,
   RuntimeResponse,
   SessionOptions,
+  ToolKindRule,
   UserInput,
 } from "@agent-rishi/contracts";
 import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
@@ -15,7 +16,7 @@ import type { ResolvedCommand } from "../util/exec";
 import { type ApprovalDeps, handleForm, handlePermission } from "./approvals";
 import { seg } from "./client";
 import { OpenCodeCommands, type OpenCodeRoute, runCommand, withSkill } from "./commands";
-import { mcpName, openCodeConfig, toPromptBody } from "./config";
+import { mcpName, openCodeConfig, sessionPermissions, toPromptBody } from "./config";
 import { type ConnectionProxy, startConnectionProxy } from "./connection-proxy";
 import type { TurnOutcome } from "./errors";
 import { noticeEvent, type SessionNotice, userMessageEvent } from "./items";
@@ -52,6 +53,8 @@ export class OpenCodeSession implements ProviderSession {
   /** The `/` commands and skills OpenCode lists for the worktree, and how input is routed. */
   private readonly commands: OpenCodeCommands;
   private server: OpenCodeServer | undefined;
+  /** The owner's tool kinds (§7), for the OpenCode session's own rules. */
+  private toolKinds: readonly ToolKindRule[];
   /** Adds a connection's key to OpenCode's API requests (`startConnectionProxy`). */
   private proxy: ConnectionProxy | undefined;
   private starting: Promise<OpenCodeServer> | undefined;
@@ -110,7 +113,9 @@ export class OpenCodeSession implements ProviderSession {
         ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
       },
       opts.readOnly ?? false,
+      opts.toolKinds ?? [],
     );
+    this.toolKinds = opts.toolKinds ?? [];
     this.models = new OpenCodeModelChoice(opts.model, opts.effort, config.modelEfforts);
     this.commands = new OpenCodeCommands(opts.cwd, (commands) =>
       this.events.push({ type: "session.updated", commands }),
@@ -130,6 +135,20 @@ export class OpenCodeSession implements ProviderSession {
   /** Model/effort for the next turn on; OpenCode switches the session's model. */
   async configure(change: SessionConfigChange): Promise<void> {
     this.models.queue(change);
+  }
+
+  /**
+   * The owner's tool kinds (§7): Agent Rishi's policy takes them now, and the OpenCode session's
+   * own rules are replaced, so a declared tool asks from its next call. Rejects when OpenCode
+   * didn't take them, and the runner then doesn't count them as applied.
+   */
+  async setToolKinds(rules: readonly ToolKindRule[]): Promise<void> {
+    this.toolKinds = rules;
+    this.policy.setToolKinds(rules);
+    const id = this.mapper.rootSession;
+    const client = this.server?.client;
+    if (!id || !client) return;
+    await client.patch(`/api/session/${seg(id)}`, { permissions: sessionPermissions(rules) });
   }
 
   /** Applies from the next permission request, inside a running turn too (`liveAutonomy`). */
@@ -342,6 +361,7 @@ export class OpenCodeSession implements ProviderSession {
       directory: this.opts.cwd,
       models: this.models,
       systemPrompt: this.opts.systemPrompt,
+      toolKinds: this.toolKinds,
       adopt: (id) => {
         this.mapper.rootSession = id;
       },

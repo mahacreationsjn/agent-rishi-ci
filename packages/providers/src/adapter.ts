@@ -147,7 +147,7 @@ export interface ProviderSession {
    * next tool call: a call to a declared tool asks the owner at every level. Optional: a
    * provider without it doesn't enforce them yet (its coverage is in the docs).
    */
-  setToolKinds?(rules: readonly ToolKindRule[]): void;
+  setToolKinds?(rules: readonly ToolKindRule[]): void | Promise<void>;
   /** Close the session and end `events`. Idempotent. */
   close(): Promise<void>;
   /** Provider session/thread id for resume, once known. */

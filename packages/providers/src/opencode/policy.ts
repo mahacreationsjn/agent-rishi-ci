@@ -1,4 +1,11 @@
-import type { ApprovalAction, AutonomyLevel } from "@agent-rishi/contracts";
+import {
+  type ActionKind,
+  type ApprovalAction,
+  type AutonomyLevel,
+  EVERY_TOOL,
+  kindReason,
+  type ToolKindRule,
+} from "@agent-rishi/contracts";
 import { asksAtEveryLevel, mostSevere, touchesAgentRishi } from "../policy/assessment";
 import { resolveAgainst } from "../policy/paths";
 import { readOnlyCommandDenial } from "../policy/read-only";
@@ -12,13 +19,20 @@ import {
 } from "../policy/risk";
 import { workdirRisk } from "../policy/workdir";
 import { str } from "../util/text";
+import { mcpName, mcpPermission } from "./config";
 import type { OcPermissionRequest } from "./protocol";
 
 /** What Agent Rishi does with one OpenCode permission request. */
 export type PolicyDecision =
   | { kind: "allow" }
   | { kind: "deny"; message: string }
-  | { kind: "ask"; action: ApprovalAction; reason: string };
+  | {
+      kind: "ask";
+      action: ApprovalAction;
+      reason: string;
+      /** A tool the owner declared (§7): only the owner approves it, one call at a time. */
+      actionKind?: ActionKind;
+    };
 
 /** A permission request plus the tool call it gates, when known. */
 export interface PermissionCall {
@@ -51,7 +65,45 @@ export class OpenCodePolicy {
     private readonly ctx: RiskContext,
     /** Read-only sessions (orchestrator, PMs). */
     private readonly readOnly = false,
+    /** The owner's declarations of what MCP tools do (§7). */
+    private toolKinds: readonly ToolKindRule[] = [],
   ) {}
+
+  /** Replace the declared tool kinds; the next permission request uses them. */
+  setToolKinds(rules: readonly ToolKindRule[]): void {
+    this.toolKinds = rules;
+  }
+
+  /**
+   * The kind the owner declared for a permission request, from the permission name OpenCode
+   * itself gives an MCP tool (`<server>_<tool>`, `mcpPermission`): a rule for the tool, else
+   * the longest server whose `*` covers it. The name can't tell `team`'s `mail_x` from
+   * `team_mail`'s `x`, so a server's `*` covers both: it asks more, never less.
+   */
+  kindOf(call: PermissionCall): { kind: ActionKind; server: string; tool: string } | null {
+    const action = call.request.action;
+    let every: ToolKindRule | undefined;
+    for (const rule of this.toolKinds) {
+      if (rule.tool !== EVERY_TOOL && mcpPermission(rule.server, rule.tool) === action) {
+        return { kind: rule.kind, server: rule.server, tool: rule.tool };
+      }
+      const prefix = `${mcpName(rule.server)}_`;
+      if (
+        rule.tool === EVERY_TOOL &&
+        action.startsWith(prefix) &&
+        action.length > prefix.length &&
+        (!every || rule.server.length > every.server.length)
+      ) {
+        every = rule;
+      }
+    }
+    if (!every) return null;
+    return {
+      kind: every.kind,
+      server: every.server,
+      tool: action.slice(mcpName(every.server).length + 1),
+    };
+  }
 
   get level(): AutonomyLevel {
     return this.autonomy;
@@ -72,6 +124,20 @@ export class OpenCodePolicy {
 
   decide(call: PermissionCall): PolicyDecision {
     const { request } = call;
+    // A tool the owner declared (§7) asks the owner at every level, whatever was allowed
+    // before; a read-only session refuses it.
+    const declared = this.kindOf(call);
+    if (declared) {
+      if (this.isReadOnly) {
+        return { kind: "deny", message: "This session is read-only: this tool is not allowed." };
+      }
+      return {
+        kind: "ask",
+        action: "tool",
+        reason: kindReason(declared.kind, declared.server, declared.tool),
+        actionKind: declared.kind,
+      };
+    }
     // A remembered approval never overrides read-only.
     if (!this.isReadOnly && this.sessionAllow.has(this.key(call))) return ALLOW;
     switch (request.action) {
@@ -97,6 +163,8 @@ export class OpenCodePolicy {
 
   /** Remember an `allow_session` decision: commands (in their directory) and paths match exactly. */
   allowForSession(call: PermissionCall): void {
+    // A declared tool is approved one call at a time (§7).
+    if (this.kindOf(call)) return;
     this.sessionAllow.add(this.key(call));
   }
 

@@ -1,6 +1,6 @@
 import path from "node:path";
 import type { ItemOf, RuntimeResponse, UserQuestion } from "@agent-rishi/contracts";
-import type { ApprovalBroker } from "../approvals";
+import { type ApprovalBroker, ownersOnly } from "../approvals";
 import { shorten, toJson } from "../util/text";
 import { type OpenCodeClient, seg } from "./client";
 import type { OpenCodeEventMapper } from "./mapper";
@@ -48,7 +48,15 @@ export async function handlePermission(
     return reply(deps, req, { decision: "reject", message: decision.message });
   const ctx = deps.mapper.ctxFor(req.sessionID);
   if (!ctx) return reply(deps, req, { decision: "reject", message: "No turn is running." });
-  const response = await deps.broker.request(ctx, approvalItem(call, decision, deps.cwd));
+  // A declared tool (§7) takes only the owner's one-time approval, even if declared while the
+  // card is open; any other answer is refused and the card stays open.
+  const item = approvalItem(call, decision, deps.cwd);
+  const response = await deps.broker.request(ctx, item, undefined, {
+    problem: (r) => {
+      const declared = deps.policy.kindOf(call);
+      return declared ? ownersOnly({ ...item, actionKind: declared.kind }, r) : undefined;
+    },
+  });
   if (response.kind === "approval" && response.decision !== "deny") {
     if (response.decision === "allow_session") deps.policy.allowForSession(call);
     return reply(deps, req, { decision: "once" });
@@ -89,7 +97,11 @@ export function approvalItem(
     ...(call.toolName ? { toolName: call.toolName } : {}),
     ...(call.toolInput ? { toolInput: toJson(call.toolInput) } : {}),
     ...(request.source?.id ? { toolCallItemId: request.source.id } : {}),
-    options: ["allow_once", "allow_session", "deny"] as ItemOf<"approval_request">["options"],
+    // A declared tool (§7) is the owner's alone, one call at a time.
+    options: (decision.actionKind
+      ? ["allow_once", "deny"]
+      : ["allow_once", "allow_session", "deny"]) as ItemOf<"approval_request">["options"],
+    ...(decision.actionKind ? { actionKind: decision.actionKind } : {}),
   };
   switch (request.action) {
     case "shell": {

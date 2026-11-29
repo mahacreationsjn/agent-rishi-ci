@@ -241,7 +241,7 @@ async function runCommand(core: RunnerCore, command: RunnerCommand): Promise<Any
       await host.configure(command);
       return {};
     case "runner.toolKinds":
-      host.setToolKinds(command.rules);
+      await host.setToolKinds(command.rules);
       return {};
     case "session.stop":
       await stopSession(core, command.sessionId);

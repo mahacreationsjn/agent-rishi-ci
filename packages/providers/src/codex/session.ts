@@ -142,6 +142,8 @@ export class CodexSession implements ProviderSession {
         inUse ? this.config.modelEfforts?.(inUse) : undefined,
       );
       const clientUserMessageId = this.mapper.clientMessageId(input);
+      // Closed while it started (a stop, or the owner's tool kinds declared, §7): no turn.
+      this.assertOpen();
       const params: TurnStartParams = {
         threadId: this.threadId(),
         input: toCodexInput(input),
@@ -153,7 +155,10 @@ export class CodexSession implements ProviderSession {
         ...this.policyOverride(),
       };
       const res = await startTurn(rpc, params, async () => {
+        // Reopened only for a session still open, and checked again before the retry (§7).
+        this.assertOpen();
         await this.openThread(rpc);
+        this.assertOpen();
         return this.threadId();
       });
       this.mapper.beginTurn(res.turn.id);
@@ -181,6 +186,7 @@ export class CodexSession implements ProviderSession {
       const rpc = await this.ensureServer();
       await this.unpark(rpc);
       const before = this.rootTurns.count;
+      this.assertOpen();
       await rpc.request("thread/compact/start", { threadId: this.threadId() });
       const timeoutMs = this.config.turnStartTimeoutMs ?? 10_000;
       if (!(await this.rootTurns.startedSince(before, timeoutMs))) {
@@ -286,6 +292,10 @@ export class CodexSession implements ProviderSession {
 
   // ---------------------------------------------------------------- internals
 
+  private assertOpen(): void {
+    if (this.closed) throw new ProviderSessionError("closed", "Session is closed");
+  }
+
   /** Session options with the current autonomy (a restarted app-server resumes with it). */
   private currentOptions(): SessionOptions {
     return { ...this.opts, autonomy: this.autonomy };
@@ -367,10 +377,16 @@ export class CodexSession implements ProviderSession {
       { env: this.opts.env, cwd: this.opts.cwd },
     );
     started = rpc;
+    // Closed while app-server started: it is shut down, and never gets a thread or a turn.
+    if (this.closed) {
+      await rpc.close();
+      throw new ProviderSessionError("closed", "Session is closed");
+    }
     this.rpc = rpc;
     // The thread may still be archived through a short-lived app-server after a crash.
     await this.parked?.archived;
     await this.openThread(rpc, { report: true });
+    this.assertOpen();
     if (this.config.onModels) {
       rpc.request<{ data: Model[] }>("model/list", {}).then(
         (r) => this.config.onModels?.(r.data),

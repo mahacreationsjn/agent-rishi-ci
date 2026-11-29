@@ -29,6 +29,13 @@ export class CodexUtilityModel implements UtilityModel {
       finish = resolve;
       fail = reject;
     });
+    // Awaited only once the turn started; a failure before that is thrown on its own.
+    done.catch(() => undefined);
+    const aborted = () => (signal.reason instanceof Error ? signal.reason : new Error("Aborted"));
+    if (signal.aborted) {
+      dispose();
+      throw aborted();
+    }
     let threadId: string | undefined;
     let last = "";
     const onNotification = (n: ServerNotification) => {
@@ -44,19 +51,36 @@ export class CodexUtilityModel implements UtilityModel {
           fail(new Error(n.params.turn.error?.message ?? `Utility turn ${n.params.turn.status}`));
       }
     };
-    const { rpc } = await startAppServer(
-      exe,
-      {
-        onNotification,
-        onRequest: async () => ({ decision: "decline" }),
-        onExit: (code) => fail(new Error(`codex app-server exited (code ${code ?? "unknown"})`)),
-      },
-      { cwd: tmpdir() },
-    );
-    const onAbort = () =>
-      fail(signal.reason instanceof Error ? signal.reason : new Error("Aborted"));
-    signal.addEventListener("abort", onAbort, { once: true });
+    let started: Awaited<ReturnType<typeof startAppServer>>;
     try {
+      started = await startAppServer(
+        exe,
+        {
+          onNotification,
+          onRequest: async () => ({ decision: "decline" }),
+          onExit: (code) => fail(new Error(`codex app-server exited (code ${code ?? "unknown"})`)),
+        },
+        // A stalled handshake ends with the job: app-server is closed on abort.
+        { cwd: tmpdir(), signal },
+      );
+    } catch (error) {
+      dispose();
+      throw signal.aborted ? aborted() : error;
+    }
+    const { rpc } = started;
+    // Aborted (a timeout, or the owner's tool kinds declared, §7): app-server is closed at once,
+    // so no turn starts after it, and nothing more is sent.
+    const onAbort = () => {
+      fail(aborted());
+      void rpc.close();
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    if (signal.aborted) onAbort();
+    const live = () => {
+      if (signal.aborted) throw aborted();
+    };
+    try {
+      live();
       const model = explicitModel(request.model ?? CODEX_UTILITY_MODEL);
       const thread = await rpc.request<ThreadStartResponse>("thread/start", {
         cwd: tmpdir(),
@@ -68,6 +92,7 @@ export class CodexUtilityModel implements UtilityModel {
         ...(request.system ? { baseInstructions: request.system } : {}),
       });
       threadId = thread.thread.id;
+      live();
       await rpc.request("turn/start", {
         threadId,
         input: [{ type: "text", text: request.prompt, text_elements: [] }],

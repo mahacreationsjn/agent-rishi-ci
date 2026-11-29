@@ -158,10 +158,21 @@ export class SessionHost {
    * The owner's tool kinds (`runner.toolKinds`, §7): every session takes them now, from its
    * next tool call; a provider that doesn't enforce them yet takes no change.
    */
-  setToolKinds(rules: readonly ToolKindRule[]): void {
+  async setToolKinds(rules: readonly ToolKindRule[]): Promise<void> {
+    // The same rules again (a reconnect, a repeated push) change nothing.
+    if (toolKindsDigest(rules) === this.toolKinds.digest) return;
     this.toolKinds = { rules: [...rules], digest: toolKindsDigest(rules) };
+    const applied: Promise<unknown>[] = [];
     for (const [id, hosted] of this.sessions) {
-      hosted.session.setToolKinds?.(this.toolKinds.rules);
+      // A provider whose own rules must change too (OpenCode's permissions) is waited for.
+      // One that can't take them is closed: it would run without them.
+      const stop = this.policyStop ?? ((sid: string) => this.stop(sid));
+      applied.push(
+        Promise.resolve()
+          .then(() => hosted.session.setToolKinds?.(this.toolKinds.rules))
+          .catch(() => stop(id))
+          .catch(() => undefined),
+      );
       // A session on a provider that can't enforce them is closed, whatever it is doing: a
       // turn it is starting or running could call a declared tool. Its next message is refused.
       if (rules.length > 0 && !this.enforcing(hosted.providerId) && hosted.state !== "closing") {
@@ -174,6 +185,7 @@ export class SessionHost {
         if (!this.enforcing(providerId)) job.abort(new Error("Tool kinds were declared"));
       }
     }
+    await Promise.all(applied);
   }
 
   /**

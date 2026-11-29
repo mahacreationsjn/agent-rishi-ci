@@ -1,8 +1,8 @@
-import type { ReasoningEffort } from "@agent-rishi/contracts";
+import type { ReasoningEffort, ToolKindRule } from "@agent-rishi/contracts";
 import type { SessionConfigChange } from "../adapter";
 import { explicitModel } from "../util/model";
 import { type OpenCodeClient, OpenCodeHttpError, seg } from "./client";
-import { modelId, modelRef, openCodeVariant, SESSION_PERMISSIONS } from "./config";
+import { modelId, modelRef, openCodeVariant, sessionPermissions } from "./config";
 import type { OcModel, OcModelRef, OcSession } from "./protocol";
 
 /**
@@ -84,6 +84,8 @@ export interface OpenSessionOptions {
   systemPrompt: string | undefined;
   /** Gets the session's id as soon as it is known, before it is archived and instructed. */
   adopt: (id: string) => void;
+  /** The owner's tool kinds (§7), as permission rules that ask. */
+  toolKinds?: readonly ToolKindRule[];
 }
 
 export interface OpenedSession {
@@ -105,7 +107,9 @@ export async function openOrResume(opts: OpenSessionOptions): Promise<OpenedSess
   if (resumeId) {
     try {
       session = (await client.get<{ data: OcSession }>(`/api/session/${seg(resumeId)}`)).data;
-      await client.patch(`/api/session/${seg(resumeId)}`, { permissions: SESSION_PERMISSIONS });
+      await client.patch(`/api/session/${seg(resumeId)}`, {
+        permissions: sessionPermissions(opts.toolKinds),
+      });
       if (ref) await client.post(`/api/session/${seg(resumeId)}/model`, { model: ref });
     } catch (error) {
       if (!(error instanceof OpenCodeHttpError) || error.status !== 404) throw error;
@@ -116,7 +120,7 @@ export async function openOrResume(opts: OpenSessionOptions): Promise<OpenedSess
   session ??= (
     await client.post<{ data: OcSession }>("/api/session", {
       location: { directory: opts.directory },
-      permissions: SESSION_PERMISSIONS,
+      permissions: sessionPermissions(opts.toolKinds),
       ...(ref ? { model: ref } : {}),
     })
   ).data;
