@@ -9,6 +9,7 @@ import type {
   ToolKindRule,
   UserInput,
 } from "@agent-rishi/contracts";
+import { kindReason } from "@agent-rishi/contracts";
 import type {
   CanUseTool,
   PermissionResult,
@@ -186,6 +187,19 @@ export class ClaudeSession implements ProviderSession {
    */
   setToolKinds(rules: readonly ToolKindRule[]): void {
     this.policy.setToolKinds(rules);
+    // A card already open for a tool declared now says so, and offers only what is taken.
+    this.broker.revise((item) => {
+      if (item.kind !== "approval_request" || item.actionKind || !item.toolName) return undefined;
+      const declared = this.policy.kindOf(item.toolName);
+      if (!declared) return undefined;
+      return {
+        ...item,
+        action: "tool",
+        actionKind: declared.kind,
+        reason: kindReason(declared.kind, declared.server, declared.tool),
+        options: ["allow_once", "deny"],
+      };
+    });
   }
 
   async setPlanMode(on: boolean): Promise<void> {

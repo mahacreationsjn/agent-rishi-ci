@@ -203,6 +203,8 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     factory: httpFactoryApi(http),
 
     updateSettings: (patch) => call("PATCH", "/settings", patch, (v) => Settings.parse(v)),
+    changeToolKinds: (change) =>
+      call("POST", "/settings/tool-kinds", change, (v) => Settings.parse(v)),
     secrets: httpSecretsApi(http),
     vault: httpVaultApi(http),
     connections: httpConnectionsApi(http),

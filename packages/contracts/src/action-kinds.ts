@@ -64,6 +64,52 @@ export const ToolKindRules = z
   );
 
 /**
+ * One change to the owner's declarations, applied by the server to the list as it is stored
+ * (`POST /api/settings/tool-kinds`), so two editors never save over each other and entries
+ * the loose reading leaves out are kept.
+ */
+export const ToolKindChange = z.union([
+  z.strictObject({ add: ToolKindRule }),
+  z.strictObject({
+    remove: z.strictObject({ server: z.string().min(1), tool: z.string().min(1) }),
+  }),
+]);
+export type ToolKindChange = z.infer<typeof ToolKindChange>;
+
+/**
+ * The stored list with one change made (`ToolKindChange`): an addition appended, a removal of
+ * every stored entry for that server and tool. Other entries, malformed ones included, are kept
+ * as they are. Throws on an addition already declared, or past the limit.
+ */
+export function changeToolKinds(stored: readonly unknown[], change: ToolKindChange): unknown[] {
+  if ("remove" in change) {
+    const { server, tool } = change.remove;
+    return stored.filter((entry) => {
+      const parsed = ToolKindRule.safeParse(entry);
+      return !(parsed.success && parsed.data.server === server && parsed.data.tool === tool);
+    });
+  }
+  const rules = toolKindRules(stored);
+  const { server, tool } = change.add;
+  if (rules.some((r) => r.server === server && r.tool === tool)) {
+    throw new ToolKindChangeError("tool_kind_exists", `${server}: ${tool} already has a kind`);
+  }
+  if (rules.length >= 500) {
+    throw new ToolKindChangeError("invalid_tool_kinds", "At most 500 declarations");
+  }
+  return [...stored, change.add];
+}
+
+export class ToolKindChangeError extends Error {
+  constructor(
+    readonly code: "tool_kind_exists" | "invalid_tool_kinds",
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/**
  * The rules as stored (`settings.policy.toolKinds`): the entries that parse, in order, the
  * first for each server and tool. A bad entry is left out on its own, so it can't reset the
  * settings; a settings change is checked strictly (`ToolKindRules`) before it is saved.
@@ -150,5 +196,7 @@ export function toolKindsDigest(rules: readonly ToolKindRule[]): string {
 
 /** Why an approval of this kind is the owner's alone, as an approval card says it. */
 export function kindReason(kind: ActionKind, server: string, tool: string): string {
-  return `${server}: ${tool} is a ${ACTION_KIND_LABELS[kind]} action. Only you can approve it, one call at a time.`;
+  const label = ACTION_KIND_LABELS[kind];
+  const article = /^[aeiou]/.test(label) ? "an" : "a";
+  return `${server}: ${tool} is ${article} ${label} action. Only you can approve it, one call at a time.`;
 }

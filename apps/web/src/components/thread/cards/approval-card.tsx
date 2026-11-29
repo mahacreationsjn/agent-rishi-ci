@@ -1,4 +1,4 @@
-import type { ApprovalDecision, ItemOf } from "@agent-rishi/contracts";
+import { ACTION_KIND_LABELS, type ApprovalDecision, type ItemOf } from "@agent-rishi/contracts";
 import { useMutation } from "@tanstack/react-query";
 import { Check, ShieldAlert, ShieldCheck, ShieldX } from "lucide-react";
 import { toast } from "sonner";
@@ -89,12 +89,28 @@ function ActionApprovalCard({
         <span className="text-2xs font-semibold tracking-wider text-status-waiting uppercase">
           Approval needed
         </span>
-        <span className="ml-auto rounded-full border border-status-waiting/25 px-2 py-px text-3xs text-status-waiting/90">
-          {actionLabel[item.action]}
-        </span>
+        {item.actionKind ? (
+          // A tool the owner declared (§7): what it does, in place of the action.
+          <span
+            className="ml-auto rounded-full border border-status-failed/30 px-2 py-px text-3xs font-medium text-status-failed"
+            data-testid="action-kind"
+          >
+            {ACTION_KIND_LABELS[item.actionKind]}
+          </span>
+        ) : (
+          <span className="ml-auto rounded-full border border-status-waiting/25 px-2 py-px text-3xs text-status-waiting/90">
+            {actionLabel[item.action]}
+          </span>
+        )}
       </div>
       <div className="space-y-2.5 px-3.5 py-3 wrap-break-word">
         <p className="text-[14px] font-medium">{item.title}</p>
+        {item.actionKind && compact && (
+          // The reason says so in full; a compact card (the Inbox) leaves it out.
+          <p className="text-[13px] font-medium text-status-failed">
+            Only you can approve this, one call at a time.
+          </p>
+        )}
         {item.reason && !compact && (
           <p className="text-[13px] leading-relaxed text-muted-foreground">{item.reason}</p>
         )}

@@ -86,6 +86,19 @@ export class ApprovalBroker {
     pending.resolve(response);
   }
 
+  /**
+   * Revise open requests: each one `change` returns a new item for is replaced and shown again
+   * (`item.updated`), its answer still awaited as before.
+   */
+  revise(change: (item: Request) => Request | undefined): void {
+    for (const pending of this.pending.values()) {
+      const next = change(pending.item);
+      if (!next) continue;
+      pending.item = next;
+      this.emit({ type: "item.updated", ...pending.ctx, item: next });
+    }
+  }
+
   has(requestId: string): boolean {
     return this.pending.has(requestId);
   }

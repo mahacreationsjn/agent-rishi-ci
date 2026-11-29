@@ -486,7 +486,7 @@ F9 lands in parts:
 - **Known limits:**
   - Only Claude Code enforces the rules so far (F9b stops the others while any are declared).
   - A turn already running on a runner that couldn't be reached when the rules changed follows them once the runner reconnects, or from its next turn.
-  - Declaring a kind needs a settings change through the API or the settings file until F9d.
+  - Declaring a kind needs a settings change through the API or the settings file until F9e.
   - Integrations (§11) declaring their own kinds come with F13.
 
 **Built (F9b: the providers that can't enforce them).**
@@ -515,6 +515,15 @@ F9 lands in parts:
 - **OpenCode's rules, ready but not relied on:** `ProviderCapabilities.toolKinds` stays off, so OpenCode runs nothing while any are declared.
   - Built and checked live on OpenCode 2.4 (a scripted chat server and a test MCP server, at Full): the session's own rules get an `ask` for each declared tool, named as OpenCode names MCP tools (`<server>_<tool>`, `<server>_*` for every tool), and `execute` denied, which turns Code Mode off so each MCP call is a permission request of its own. Agent Rishi's policy recognises the tool from that name and takes only the owner's one-time approval. A declared tool asked, a refusal kept it from running, and the owner's approval ran it, for a server Agent Rishi adds and one in the project's own config, declared before the session started or while it was open.
   - Not relied on yet, because OpenCode can still let a call through without asking: an "Always allow" the user saved in OpenCode itself (a project-scoped allow rule), a plugin that turns an ask into an allow, and a child (subagent) session that keeps the rules it was created with.
+
+**Built (F9e: declaring kinds in Settings, and the kind on approvals).**
+
+- **Settings › Autonomy › Actions only you approve:** the declared tools, each with its kind, and a row to declare one: an MCP server (the servers the agent CLIs have are offered, any name can be typed), a tool or `*` for every tool, and what it does.
+  - It says which providers ask first and which run nothing while any are declared, from what each provider reports (`ProviderCapabilities.toolKinds`).
+  - Each declaration or removal is one change the server makes to the list as it is stored (`POST /api/settings/tool-kinds`, `ToolKindChange`): two editors never save over each other, and entries the loose reading leaves out (a malformed one, past 500) are kept. Declaring one already declared is refused (`tool_kind_exists`).
+  - A declaration is checked as the server checks it (both names, at most 200 characters, once each, never Agent Rishi's own server) before it can be added. A refused change shows the saved list again and keeps the draft to correct. Nothing can be edited before the saved declarations have loaded.
+- **Approval cards** (in the session and in the Inbox, which shows the same card): a declared tool's card shows its kind in place of the action, offers only Approve and Deny, and says only the owner can approve it, one call at a time (the Inbox's compact card says so in a line of its own).
+  - A Claude Code card already open when its tool is declared is shown again that way (`item.updated`).
 
 ## 8. Usage and budgets
 

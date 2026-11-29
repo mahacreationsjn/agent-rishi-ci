@@ -1,7 +1,9 @@
 import {
+  changeToolKinds,
   type MessageSender,
   Settings,
   type SettingsPatch,
+  type ToolKindChange,
   utf8ByteLength,
 } from "@agent-rishi/contracts";
 import { providerAvailability } from "@/components/composer/model-picker/logic";
@@ -442,6 +444,11 @@ export function createMockClient(opts: MockClientOptions = {}): AgentRishiClient
     ...mockProjectApi(world),
     automations: mockAutomationsApi(world),
     factory: mockFactoryApi(world),
+
+    async changeToolKinds(change: ToolKindChange) {
+      const toolKinds = changeToolKinds(world.snapshot.settings.policy.toolKinds, change);
+      return this.updateSettings({ policy: { toolKinds } } as SettingsPatch);
+    },
 
     async updateSettings(patch: SettingsPatch) {
       const settings = Settings.parse(deepMerge(world.snapshot.settings, patch));

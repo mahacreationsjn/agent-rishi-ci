@@ -1,6 +1,7 @@
 import {
   type ActivitySummary,
   AGENT_RISHI_VERSION,
+  changeToolKinds,
   type HealthResponse,
   type InboxItem,
   type Session,
@@ -8,6 +9,8 @@ import {
   type SettingsPatch,
   type Snapshot,
   summarizeActivity,
+  ToolKindChange,
+  ToolKindChangeError,
   ToolKindRules,
 } from "@agent-rishi/contracts";
 import { eq, inArray } from "drizzle-orm";
@@ -144,6 +147,33 @@ export function createApi(ctx: ApiContext) {
         if (patch.providers) void s.orchestration.roles.applyProviderSettings(before);
         // New tool kinds reach the sessions running now from their next tool call.
         if ((patch as { policy?: unknown }).policy !== undefined) void s.toolKinds.changed();
+        return c.json(settings);
+      })
+      // One change to the owner's tool kinds (§7), made to the list as it is stored.
+      .post("/settings/tool-kinds", async (c) => {
+        const parsed = ToolKindChange.safeParse(await c.req.json().catch(() => undefined));
+        if (!parsed.success) {
+          const issue = parsed.error.issues[0];
+          throw new ServiceError(
+            400,
+            "invalid_tool_kinds",
+            `The change isn't valid: ${issue?.message ?? "invalid"}`,
+          );
+        }
+        let next: unknown[];
+        try {
+          next = changeToolKinds(s.settings.get().policy.toolKinds, parsed.data);
+        } catch (error) {
+          if (!(error instanceof ToolKindChangeError)) throw error;
+          throw new ServiceError(
+            error.code === "tool_kind_exists" ? 409 : 400,
+            error.code,
+            error.message,
+          );
+        }
+        const settings = s.settings.update({ policy: { toolKinds: next } } as SettingsPatch);
+        s.store.append([{ type: "settings.updated", sessionId: null, payload: { settings } }]);
+        void s.toolKinds.changed();
         return c.json(settings);
       })
       .post("/shutdown", async (c) => {

@@ -85,6 +85,34 @@ describe("settings: the owner's tool kinds", () => {
   });
 });
 
+describe("one change at a time", () => {
+  it("adds and removes on the stored list, so two editors never save over each other", async () => {
+    await h.api("PATCH", "/settings", { policy: { toolKinds: [] } });
+    const second: ToolKindRule = { server: "stripe", tool: "*", kind: "money" };
+    // Two editors that both loaded the empty list.
+    const [a, b] = await Promise.all([
+      h.api("POST", "/settings/tool-kinds", { add: MAIL }),
+      h.api("POST", "/settings/tool-kinds", { add: second }),
+    ]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    const saved = (await h.api("GET", "/settings")).body as { policy: { toolKinds: unknown[] } };
+    expect(saved.policy.toolKinds).toHaveLength(2);
+    expect(saved.policy.toolKinds).toEqual(expect.arrayContaining([MAIL, second]));
+
+    const again = await h.api("POST", "/settings/tool-kinds", { add: MAIL });
+    expect([again.status, (again.body as { error?: { code: string } }).error?.code]).toEqual([
+      409,
+      "tool_kind_exists",
+    ]);
+    const bad = await h.api("POST", "/settings/tool-kinds", { add: { ...MAIL, kind: "spam" } });
+    expect(bad.status).toBe(400);
+    await h.api("POST", "/settings/tool-kinds", { remove: { server: "mail", tool: "send_email" } });
+    const after = (await h.api("GET", "/settings")).body as { policy: { toolKinds: unknown[] } };
+    expect(after.policy.toolKinds).toEqual([second]);
+    await h.api("PATCH", "/settings", { policy: { toolKinds: [] } });
+  });
+});
+
 describe("a declared tool (§7)", () => {
   it("asks the owner even at Full, takes only a one-time approval from the owner, then runs", async () => {
     await h.api("PATCH", "/settings", { policy: { toolKinds: [MAIL] } });

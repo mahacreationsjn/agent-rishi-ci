@@ -37,6 +37,7 @@ import { NetworkSettings } from "@/components/settings/sections-network";
 import { VaultSettings } from "@/components/settings/sections-vault";
 import { VoiceSettings } from "@/components/settings/sections-voice";
 import { SettingsSection } from "@/components/settings/settings-ui";
+import { ToolKindSettings } from "@/components/settings/tool-kind-settings";
 import { UpdateCheck } from "@/components/settings/update-check";
 import { Logo } from "@/components/shell/logo";
 import { ShortcutList } from "@/components/shell/shortcuts";
@@ -82,7 +83,17 @@ function About() {
 const SECTIONS: { id: string; label: string; icon: LucideIcon; render: () => ReactNode }[] = [
   { id: "general", label: "General", icon: Settings2, render: () => <GeneralSettings /> },
   { id: "providers", label: "Providers", icon: Bot, render: () => <ProviderSettings /> },
-  { id: "autonomy", label: "Autonomy", icon: ShieldCheck, render: () => <AutonomySettings /> },
+  {
+    id: "autonomy",
+    label: "Autonomy",
+    icon: ShieldCheck,
+    render: () => (
+      <>
+        <AutonomySettings />
+        <ToolKindSettings />
+      </>
+    ),
+  },
   { id: "vault", label: "Vault", icon: Vault, render: () => <VaultSettings /> },
   {
     id: "connections",
