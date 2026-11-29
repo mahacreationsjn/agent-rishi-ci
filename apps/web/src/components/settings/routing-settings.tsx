@@ -11,7 +11,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useClient } from "@/lib/api";
 import { AGENT_USE, signInAllowed, UTILITY_USE, useModelPolicy } from "@/lib/model-policy";
-import { snapshotKey, useSnapshotData } from "@/lib/queries";
+import { snapshotKey, useSnapshot, useSnapshotData } from "@/lib/queries";
 import { choiceKey, describeChoice, moved, routeOptions } from "@/lib/routing";
 import { SettingRow, SettingsSection, useSettings } from "./settings-ui";
 
@@ -90,7 +90,10 @@ function RouteListRow({ role, label, help }: { role: RoutedRole; label: string; 
     onSuccess: (saved) => setList(saved.routing[role]),
   });
   const save = (next: RouteChoice[]) => saving.mutate(next);
-  const busy = saving.isPending;
+  // Nothing is edited before the saved lists have loaded: an edit made on the empty defaults
+  // shown meanwhile would save over the real list.
+  const loaded = useSnapshot().isSuccess;
+  const busy = saving.isPending || !loaded;
   return (
     <SettingRow label={label} help={help} stacked>
       <div className="w-full space-y-1" data-testid={`route-list-${role}`}>
