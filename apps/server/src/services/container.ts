@@ -29,6 +29,7 @@ import { ImageService } from "./images/image-service";
 import { InboxService } from "./inbox-service";
 import { RunFailedSettler } from "./inbox-settle";
 import { ModelService } from "./models/model-service";
+import { RoutingService, type Runnable } from "./models/routing";
 import { GithubServicePort } from "./orchestration/github-port";
 import {
   type OrchestrationOptions,
@@ -243,6 +244,24 @@ export function createServices(opts: ServicesOptions): AppServices {
       // The model profile's `utility` rules (`docs/foundation.md` §5); `models` is made below.
       refusal: (provider, model) =>
         models.refusal({ provider, model: model ?? null }, "utility", { unnamedDefault: true }),
+      // The utility model's routing list (§6); `routing` is made below.
+      routes: () => {
+        const all = routing.candidates("utility");
+        if (all.length === 0) return null;
+        return {
+          candidates: all.flatMap((c) =>
+            "target" in c
+              ? [
+                  {
+                    provider: c.target.provider,
+                    ...(c.target.model ? { model: c.target.model } : {}),
+                  },
+                ]
+              : [],
+          ),
+          skipped: all.flatMap((c) => ("reason" in c ? [`${c.label}: ${c.detail}`] : [])),
+        };
+      },
     });
   const projects = new ProjectService({
     db: opts.db,
@@ -290,6 +309,17 @@ export function createServices(opts: ServicesOptions): AppServices {
     onSettingsChanged: (settings) =>
       opts.store.append([{ type: "settings.updated", sessionId: null, payload: { settings } }]),
   });
+  // Routing (§6): whether a CLI can take new work is the factory's provider availability, made
+  // below; until then (and before providers are detected) every loaded CLI counts as ready.
+  let runnable: ((provider: string) => Runnable) | undefined;
+  const routing = new RoutingService({
+    settings: () => opts.settings.get(),
+    providers: () => opts.runner.providers(),
+    connected: () => opts.runner.isConnected(),
+    connections: () => connections.list(),
+    refusal: (target, capability, o) => models.refusal(target, capability, o),
+    runnable: (provider) => runnable?.(provider) ?? { runnable: true, reason: null, until: null },
+  });
   const launcher = new SessionLauncher({
     connections,
     models,
@@ -318,6 +348,7 @@ export function createServices(opts: ServicesOptions): AppServices {
   });
   sessions = new SessionService({
     models,
+    routing,
     repo: sessionRepo,
     projects,
     runner: opts.runner,
@@ -493,6 +524,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     options: opts.factory,
     log: opts.log,
   });
+  runnable = (provider) => factory.providerReady(provider);
   const unwatchedApprovals = new UnwatchedApprovals({
     store: opts.store,
     repo: sessionRepo,

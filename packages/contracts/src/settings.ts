@@ -128,6 +128,22 @@ export const Settings = z.object({
       autoSwitchOnLimit: z.boolean().default(true),
     })
     .prefault({}),
+  /**
+   * Routing (`docs/foundation.md` §6): each role's ordered choices (`RouteChoice`), tried in
+   * order when a new session is left to settings, and the utility model's. Empty: as before
+   * routing, the role's provider setting, then Auto. Never refused when the file loads (each
+   * entry is checked where it is used, and one that doesn't parse is left out), so a bad entry
+   * can't reset the settings; a settings change is checked strictly before it is saved.
+   */
+  routing: z
+    .object({
+      orchestrator: z.array(z.unknown()).default([]).catch([]),
+      pm: z.array(z.unknown()).default([]).catch([]),
+      agent: z.array(z.unknown()).default([]).catch([]),
+      utility: z.array(z.unknown()).default([]).catch([]),
+    })
+    .prefault({})
+    .catch({ orchestrator: [], pm: [], agent: [], utility: [] }),
   /** Small, cheap model for side jobs (§7.4). */
   utilityModel: z
     .object({

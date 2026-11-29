@@ -30,9 +30,10 @@ import type { McpTokenStore } from "../../mcp/tokens";
 import type { SettingsStore } from "../../settings-store";
 import type { ArtifactService } from "../artifacts";
 import type { ConnectionService } from "../connections/connection-service";
-import { badRequest, conflict, ServiceError } from "../errors";
+import { badRequest, conflict, errorMessage, ServiceError } from "../errors";
 import type { InboxService } from "../inbox-service";
 import type { ModelService } from "../models/model-service";
+import type { Routed, RoutingService } from "../models/routing";
 import { projectDefaultProvider } from "../projects/project-config";
 import type { ProjectService } from "../projects/project-service";
 import type { ProjectRedetector } from "../projects/redetector";
@@ -93,6 +94,11 @@ export interface SessionServiceDeps extends RunnerDeps {
    * agent sessions, at its start and before each new piece of model work. Absent: allow all.
    */
   models?: Pick<ModelService, "assertAllowed">;
+  /**
+   * Routing (`docs/foundation.md` §6): a start left to settings takes its role's first usable
+   * choice. Absent, or an empty list: the role's provider setting, then Auto, as before.
+   */
+  routing?: Pick<RoutingService, "route" | "ready">;
 }
 
 /** What the session service needs from the checks loop (`ChecksLoop`). */
@@ -308,7 +314,8 @@ export class SessionService {
     }
 
     const queued = queuedBehind.length > 0;
-    const session = this.buildSession(req, project, { purpose, workKey, scope, queued });
+    const routed = this.routeStart(req, project);
+    const session = this.buildSession(req, project, { purpose, workKey, scope, queued }, routed);
     this.assertModelAllowed(session);
     const meta: StoredStartMeta = {
       workspaceMode: workspace.mode,
@@ -319,6 +326,7 @@ export class SessionService {
       pending: queued
         ? { input: req.input && this.externalize(session, req.input), workspace }
         : null,
+      ...(routed ? { routing: routed.route } : {}),
       // What a role session is compared with when its role's provider setting changes.
       ...(req.role !== "agent" && {
         roleProvider: this.deps.settings.get().providers[req.role].provider,
@@ -940,21 +948,82 @@ export class SessionService {
     return null;
   }
 
+  /**
+   * The role's routing (§6) for a start left to settings: no provider (or Auto), connection or
+   * model named, and no usable project default. Each choice is also held to what the start
+   * itself would refuse (a container project, Read-only, plan mode), so it is passed over with
+   * the reason rather than refusing the start. Null: nothing to route (an empty list, or a
+   * start that names its own choice).
+   */
+  private routeStart(
+    req: StartSessionRequest,
+    project: ReturnType<ProjectService["get"]> | null,
+  ): Routed | null {
+    if (!this.deps.routing) return null;
+    if (req.provider && req.provider !== "auto") return null;
+    if (req.connectionId || req.model !== undefined) return null;
+    // The project's default comes first, but only when it can take the work now: one at its
+    // usage limit (or signed out) is passed over to the list, as the PM's tools do.
+    const projectDefault = project ? projectDefaultProvider(project) : null;
+    if (
+      projectDefault &&
+      this.configuredProvider(req.role, projectDefault) === projectDefault &&
+      this.deps.routing.ready(projectDefault)
+    ) {
+      return null;
+    }
+    const settings = this.deps.settings.get();
+    const autonomy = req.autonomy ?? project?.autonomy ?? settings.autonomy.default;
+    return this.deps.routing.route(req.role, (t) => {
+      try {
+        this.deps.sandboxes?.assertStartable(req.role, project, this.provider(t.provider));
+        this.assertReadOnlySupported(req.role, t.provider, autonomy);
+        if (req.planMode) this.assertPlanModeSupported(req.role, t.provider);
+        // A connection runs only on a runner that can open one (the launcher refuses it there).
+        if (
+          t.connectionId &&
+          this.deps.runner.isConnected() &&
+          this.deps.runner.apiConnections?.() !== true
+        ) {
+          return "The runner is too old to run a session on an API-key connection";
+        }
+        return null;
+      } catch (error) {
+        return errorMessage(error);
+      }
+    });
+  }
+
   private buildSession(
     req: StartSessionRequest,
     project: ReturnType<ProjectService["get"]> | null,
     work: { purpose: string; workKey: string; scope: Session["scope"]; queued: boolean },
+    routed: Routed | null = null,
   ): Session {
     const settings = this.deps.settings.get();
     const now = new Date().toISOString();
-    const connection = this.connectionStart(req);
+    // A routed start runs on the choice exactly: its model as it is (null: the CLI's own
+    // default, never the role's), and the CLI's own effort.
+    const target = routed?.target ?? null;
+    const connection = target
+      ? target.connectionId
+        ? {
+            connectionId: target.connectionId,
+            provider: target.provider,
+            model: target.model ?? "",
+          }
+        : null
+      : this.connectionStart(req);
     const provider =
+      target?.provider ??
       connection?.provider ??
       this.resolveProvider(req, project ? projectDefaultProvider(project) : null);
     // A connection's session takes the model chosen from that connection, not the role's.
-    const defaults = connection
-      ? { model: connection.model, effort: null }
-      : roleModelDefaults(settings.providers[req.role], provider, this.provider(provider));
+    const defaults = target
+      ? { model: target.model, effort: null }
+      : connection
+        ? { model: connection.model, effort: null }
+        : roleModelDefaults(settings.providers[req.role], provider, this.provider(provider));
     const autonomy = req.autonomy ?? project?.autonomy ?? settings.autonomy.default;
     // A `docker` project's sessions run in containers, which no provider credentials reach yet.
     this.deps.sandboxes?.assertStartable(req.role, project, this.provider(provider));
@@ -974,8 +1043,9 @@ export class SessionService {
       title: req.title ?? null,
       provider,
       ...(connection ? { connectionId: connection.connectionId } : {}),
-      model: req.model ?? defaults.model,
-      effort: req.effort ?? defaults.effort,
+      model: target ? target.model : (req.model ?? defaults.model),
+      // A routed start takes the CLI's own effort: one asked for may mean nothing on the CLI chosen.
+      effort: target ? null : (req.effort ?? defaults.effort),
       autonomy,
       planMode: req.planMode ?? false,
       // Frozen now, from the project's own folder (§9 Project checks).

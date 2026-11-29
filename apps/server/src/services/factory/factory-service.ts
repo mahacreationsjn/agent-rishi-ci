@@ -738,6 +738,15 @@ export class FactoryService {
   }
 
   /**
+   * `providerRunnable` without the factory's own back-off after its sessions failed: whether a
+   * provider is installed, signed in, new enough and not at its usage limit, for routing any
+   * session (`docs/foundation.md` §6).
+   */
+  providerReady(provider: string): ProviderRunnable {
+    return this.ctx.sessions.runnable(provider, { ignoreFailures: true });
+  }
+
+  /**
    * The providers the runner offers, each with whether new work can start on it now and, if not,
    * why and the fix: what a PM or the orchestrator needs to pick a provider without trying each.
    */

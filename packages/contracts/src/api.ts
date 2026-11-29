@@ -19,6 +19,7 @@ import { ProjectExecutionBackend } from "./execution";
 import { UserInput } from "./input";
 import { FollowupsItem } from "./items";
 import { BrokenExecutable, ProjectModels, ProviderInfo, RuntimeResponse } from "./provider";
+import { SessionRoute } from "./routing";
 import { ConflictDecision, StartedBy, StartWorkResult, WorkKey } from "./work";
 import { SetupStep } from "./workbench";
 import { ClientSubscribe, ClientToServerMessage, ServerToClientMessage } from "./ws";
@@ -340,6 +341,8 @@ export const SessionStartMeta = z.object({
   queuedBehind: z.array(Id),
   /** Worktree setup commands (`.agent-rishi/project.json`) and their output, in order. */
   setup: z.array(SetupStep).optional(),
+  /** How the session was routed (`docs/foundation.md` §6), when its start was left to settings. */
+  routing: SessionRoute.optional(),
 });
 export type SessionStartMeta = z.infer<typeof SessionStartMeta>;
 
