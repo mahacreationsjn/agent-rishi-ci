@@ -1,22 +1,31 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
+  chmodSync,
   closeSync,
   constants,
   fstatSync,
+  linkSync,
   lstatSync,
   openSync,
   readdirSync,
   readSync,
+  renameSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import {
   BUILT_IN_PROFILE,
   type ModelProfile,
   ModelProfile as ModelProfileSchema,
+  type ProfileFile,
   type ProfileInfo,
   ProfileName,
+  type SaveProfileRequest,
 } from "@agent-rishi/contracts";
-import { parse as parseYaml } from "yaml";
+import { Document, parseDocument, parse as parseYaml } from "yaml";
+import { badRequest, conflict, notFound } from "../errors";
 
 /**
  * Model profiles (`docs/foundation.md` §5): YAML files in `<home>/profiles`, read and checked
@@ -131,6 +140,172 @@ export class ProfileStore {
     }
     return cached;
   }
+
+  /** Whether `<name>.yaml` is in the folder (valid or not). */
+  has(name: string): boolean {
+    return (
+      ProfileName.safeParse(name).success && statOrNull(join(this.dir, `${name}.yaml`)) !== null
+    );
+  }
+
+  /** One profile file for editing (F7c): its profile if it is valid, else why not, and its text. */
+  file(name: string): ProfileFile {
+    assertProfileName(name);
+    const text = readProfileText(this.dir, name);
+    if (typeof text !== "string") {
+      throw text.error.includes("isn't in the profiles folder")
+        ? notFound(text.error, "profile_not_found")
+        : badRequest(text.error, "profile_unreadable");
+    }
+    const read = this.read(name);
+    return {
+      name,
+      profile: "profile" in read ? read.profile : null,
+      error: "error" in read ? read.error : null,
+      text,
+      digest: digestOf(text),
+    };
+  }
+
+  /**
+   * Save a profile to `<name>.yaml` (F7c): a new file (`create`), refused if one has the name, or
+   * the file as it was read (`digest`), refused if it changed since, so no other edit is lost.
+   * An existing file keeps its comments outside the rules. Written to a new file and renamed into
+   * place, so a reader never sees half of it.
+   */
+  save(name: string, req: SaveProfileRequest): ProfileFile {
+    assertProfileName(name);
+    assertRealFolder(this.dir);
+    const target = join(this.dir, `${name}.yaml`);
+    const exists = statOrNull(target);
+    if (exists?.isSymbolicLink()) {
+      throw badRequest(`${name}.yaml is a link; only plain files are written`, "profile_link");
+    }
+    let before: string | null = null;
+    const unchanged = () => {
+      const text = readProfileText(this.dir, name);
+      if (typeof text !== "string") throw badRequest(text.error, "profile_unreadable");
+      if (!req.digest || req.digest !== digestOf(text)) {
+        throw conflict(
+          `${name}.yaml changed since it was opened. Open it again to see the change.`,
+          "profile_changed",
+        );
+      }
+      return text;
+    };
+    if (req.create) {
+      if (exists) throw conflict(`A profile named ${name} already exists`, "profile_exists");
+    } else {
+      if (!exists) throw notFound(`${name}.yaml isn't in the profiles folder`, "profile_not_found");
+      before = unchanged();
+      // What the editor couldn't read, it doesn't replace: such a file is fixed by hand.
+      const read = parseProfile(before, `${name}.yaml`);
+      if ("error" in read) {
+        throw conflict(
+          `${read.error}. Fix it by hand; it isn't changed here.`,
+          "profile_unreadable",
+        );
+      }
+    }
+    const text = profileYaml(ModelProfileSchema.parse(req.profile), before);
+    if (Buffer.byteLength(text) > MAX_PROFILE_BYTES) {
+      throw badRequest("The profile would be larger than 256 KB", "profile_too_large");
+    }
+    const temp = join(this.dir, `.${name}.${randomBytes(6).toString("hex")}.tmp`);
+    // A changed file keeps who may read it; a new one is readable as profiles are, not secret.
+    const mode = exists ? exists.mode & 0o777 : 0o644;
+    try {
+      writeFileSync(temp, text, { flag: "wx", mode });
+      chmodSync(temp, mode);
+      if (req.create) {
+        // A link to the new name fails if a file got the name meanwhile: never replaced.
+        linkSync(temp, target);
+        rmSync(temp, { force: true });
+      } else {
+        // As close to the swap as can be: a hand edit since the read isn't overwritten.
+        unchanged();
+        renameSync(temp, target);
+      }
+    } catch (error) {
+      rmSync(temp, { force: true });
+      if ((error as { code?: string }).code === "EEXIST") {
+        throw conflict(`A profile named ${name} already exists`, "profile_exists");
+      }
+      throw error;
+    }
+    return this.file(name);
+  }
+
+  /** Delete `<name>.yaml` (F7c). A link is removed itself, never what it points to. */
+  remove(name: string): void {
+    assertProfileName(name);
+    assertRealFolder(this.dir);
+    const target = join(this.dir, `${name}.yaml`);
+    if (!statOrNull(target))
+      throw notFound(`${name}.yaml isn't in the profiles folder`, "profile_not_found");
+    unlinkSync(target);
+  }
+}
+
+const digestOf = (text: string) => createHash("sha256").update(text).digest("hex");
+
+function assertProfileName(name: string): void {
+  if (!ProfileName.safeParse(name).success) {
+    throw badRequest(
+      `"${name}" isn't a profile file name: use lowercase letters, digits, "-" and "_"`,
+      "profile_name",
+    );
+  }
+}
+
+function assertRealFolder(dir: string): void {
+  const folder = statOrNull(dir);
+  if (!folder || folder.isSymbolicLink() || !folder.isDirectory()) {
+    throw badRequest(
+      "The profiles folder is missing, a link or not a folder; only a real folder is written",
+      "profile_folder",
+    );
+  }
+}
+
+function statOrNull(path: string) {
+  try {
+    return lstatSync(path);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A profile as YAML. Given the file's old text, its document is changed in place, so comments
+ * outside the rules (a heading, notes beside `name`) stay; otherwise a new file with a heading.
+ */
+export function profileYaml(profile: ModelProfile, before: string | null): string {
+  const old = before === null ? null : parseDocument(before, { uniqueKeys: true });
+  const doc = old && old.errors.length === 0 ? old : new Document({});
+  if (!old || old.errors.length > 0) {
+    doc.commentBefore =
+      " An Agent Rishi model profile (docs/foundation.md §5).\n" +
+      ' allow: the models each capability may use ("*": every capability).\n' +
+      " tags: capabilities given to models, besides probing and your own.";
+  }
+  /** Set a top-level value, keeping the comments that were on the value it replaces. */
+  const put = (key: string, value: unknown) => {
+    const old = doc.get(key, true) as { comment?: string | null; commentBefore?: string | null };
+    const node = doc.createNode(value) as typeof old;
+    if (old && typeof old === "object") {
+      if (old.comment) node.comment = old.comment;
+      if (old.commentBefore) node.commentBefore = old.commentBefore;
+    }
+    doc.set(key, node);
+  };
+  put("version", 1);
+  put("name", profile.name);
+  if (profile.description) put("description", profile.description);
+  else doc.delete("description");
+  put("allow", profile.allow);
+  put("tags", profile.tags);
+  return String(doc);
 }
 
 /**

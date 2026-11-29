@@ -12,6 +12,7 @@ import { toast } from "sonner";
 import { useClient } from "@/lib/api";
 import { snapshotKey, useSnapshotData } from "@/lib/queries";
 import { cn } from "@/lib/utils";
+import { ProfileFiles } from "./profile-editor";
 import { SettingRow, SettingsSection } from "./settings-ui";
 
 export const modelsKey = ["models"] as const;
@@ -61,6 +62,7 @@ export function ModelSettings() {
       >
         <ProfileChooser data={profiles.data} />
       </SettingsSection>
+      <ProfileFiles data={profiles.data} />
       <SettingsSection
         title="Models"
         description="Every model of your CLI sign-ins and connections. A CLI's own models, and connection models that passed the tool-call check, can run agents; the profile and your own choices here add the rest."

@@ -25,6 +25,7 @@ import {
   ModelCatalog,
   ModelPolicyResponse,
   ModelProfilesResponse,
+  ProfileFile,
   SecretsStatus,
   SkillSwitchDiff,
   SkillSwitchResponse,
@@ -253,6 +254,12 @@ export function httpModelsApi(http: Fetcher): ModelsApi {
   return {
     catalog: () => http.get("/models/catalog", catalog),
     policy: () => http.get("/models/policy", (v) => ModelPolicyResponse.parse(v)),
+    profileFile: (name) => http.get(`/models/profiles/${enc(name)}`, (v) => ProfileFile.parse(v)),
+    saveProfile: (name, req) =>
+      http.call("PUT", `/models/profiles/${enc(name)}`, req, (v) => ProfileFile.parse(v)),
+    async removeProfile(name) {
+      await http.call("DELETE", `/models/profiles/${enc(name)}`);
+    },
     profiles: () => http.get("/models/profiles", (v) => ModelProfilesResponse.parse(v)),
     setCapability: (req) => http.call("PUT", "/models/capabilities", req, catalog),
   };

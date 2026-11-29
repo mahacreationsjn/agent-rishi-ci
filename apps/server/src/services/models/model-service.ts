@@ -6,8 +6,10 @@ import {
   type ModelPolicyResponse,
   type ModelProfilesResponse,
   namedDefault,
+  type ProfileFile,
   type ProviderInfo,
   profileAllows,
+  type SaveProfileRequest,
   type SetModelCapabilityRequest,
   type Settings,
   type SettingsPatch,
@@ -93,6 +95,31 @@ export class ModelService {
     return buildCatalog(this.input());
   }
 
+  /** One profile file, for the editor in Settings › Models (F7c). */
+  profileFile(name: string): ProfileFile {
+    return this.store.file(name);
+  }
+
+  /** Save a profile file (F7c); see `ProfileStore.save`. */
+  saveProfile(name: string, req: SaveProfileRequest): ProfileFile {
+    return this.store.save(name, req);
+  }
+
+  /**
+   * Delete a profile file (F7c). Not the one in use: choosing another first keeps the choice
+   * from pointing at a file that is gone, which would allow nothing.
+   */
+  removeProfile(name: string): void {
+    if (this.deps.settings.get().models.profile === name) {
+      throw new ServiceError(
+        409,
+        "profile_in_use",
+        `${name} is the profile in use. Choose another one first, then delete it.`,
+      );
+    }
+    this.store.remove(name);
+  }
+
   /** What the pickers need to follow the profile (`GET /api/models/policy`). */
   policy(): ModelPolicyResponse {
     const { info, profile } = this.activeProfile();
@@ -165,6 +192,21 @@ export class ModelService {
    * provider is `auto` is judged when its session starts.
    */
   assertSettingsPatch(current: Settings, patch: SettingsPatch): void {
+    // A newly chosen profile must be a file in the folder (one deleted from another tab, say);
+    // the built-in one, or keeping the name already chosen, is always accepted, so a profile
+    // that went missing can still be moved away from.
+    const chosen = patch.models?.profile;
+    if (
+      typeof chosen === "string" &&
+      chosen !== current.models.profile &&
+      !this.store.has(chosen)
+    ) {
+      throw new ServiceError(
+        404,
+        "profile_not_found",
+        `There is no profile file named ${chosen}. Pick one from the list again.`,
+      );
+    }
     const parsed = SettingsSchema.safeParse(deepMerge(current, patch));
     if (!parsed.success) return; // The update itself refuses it, with the reason.
     const next = parsed.data;
