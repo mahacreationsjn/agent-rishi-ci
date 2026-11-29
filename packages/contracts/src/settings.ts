@@ -91,6 +91,12 @@ const CustomModelList = z
   });
 
 /**
+ * What `models.profile` reads as when the stored value isn't a string: a name no profile file
+ * can have, so the profile fails closed (`docs/foundation.md` §5).
+ */
+export const INVALID_PROFILE = "(not a profile name)";
+
+/**
  * User settings persisted in `<home>/settings.json` (non-secret; API keys live in the OS
  * keychain). Every field has a default, so `Settings.parse({})` yields a complete object and
  * older files keep working as fields are added.
@@ -165,6 +171,20 @@ export const Settings = z.object({
        * default model, or none when the provider has no effort levels.
        */
       custom: z.record(ProviderId, CustomModelList).default({}),
+      /**
+       * The model profile in use (`docs/foundation.md` §5): a file's name in `<home>/profiles`
+       * (`<name>.yaml`), or null for the built-in one, which allows everything. Never refused
+       * here: a value that isn't a string becomes `INVALID_PROFILE`, and any name is checked
+       * where it is used, so a wrong one fails closed instead of resetting the settings file to
+       * the allow-everything defaults.
+       */
+      profile: z.string().nullable().default(null).catch(INVALID_PROFILE),
+      /**
+       * The owner's own changes to models' capabilities (Settings › Models), on top of probing
+       * and the profile. Never refused here either: each entry is checked where they are used
+       * (`ModelCapabilityChange`), and one that doesn't parse is left out.
+       */
+      capabilities: z.array(z.unknown()).default([]).catch([]),
     })
     .prefault({}),
   /** Follow-up prompt chips (§7.5). */

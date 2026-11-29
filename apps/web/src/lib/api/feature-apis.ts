@@ -49,6 +49,8 @@ import type {
   McpServerWriteResponse,
   MergePrRequest,
   MergePrResponse,
+  ModelCatalog,
+  ModelProfilesResponse,
   Notice,
   Overview,
   ProjectStatus,
@@ -57,6 +59,7 @@ import type {
   SecretsStatus,
   Session,
   SessionGithubResponse,
+  SetModelCapabilityRequest,
   SkillSwitchDiff,
   SkillSwitchRequest,
   SkillSwitchResponse,
@@ -216,6 +219,16 @@ export interface ConnectionsApi {
   check(id: string): Promise<Connection>;
   /** The tool-call check of one of its models (§4.2), which costs a few tokens. */
   checkModel(id: string, model: string): Promise<Connection>;
+}
+
+/** `/api/models` (`docs/foundation.md` §5): capabilities and model profiles. */
+export interface ModelsApi {
+  /** Every known model, with its capabilities and what the active profile allows it for. */
+  catalog(): Promise<ModelCatalog>;
+  /** The profile files, the built-in profile and the one in use. */
+  profiles(): Promise<ModelProfilesResponse>;
+  /** Turn one capability of one model on or off; answers the catalog. */
+  setCapability(req: SetModelCapabilityRequest): Promise<ModelCatalog>;
 }
 
 /** `/api/vault` (`docs/foundation.md` §3). Values go in, never out. */

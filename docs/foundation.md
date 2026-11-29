@@ -245,6 +245,74 @@ Each model is tagged with what it can do: `code-agent`, `reasoning`, `chat`, `in
 
 A **model profile** is a file that names the models allowed for each capability. Each install uses one profile. Solo's default profile allows everything its connections offer. In Enterprise the company writes a profile per department and can **lock** it; the lock is an Enterprise feature, the profile format is Foundation. Model pickers, role templates and routing only offer what the profile allows.
 
+The owner decided (F7):
+- A model's capabilities come from three places together: probing, the profile's patterns, and the owner's own changes in Settings.
+- Profiles are YAML files with a Settings page.
+- A model the profile doesn't allow is left out of pickers and refused by the server.
+
+F7 lands in three parts:
+- **F7a:** profiles, capabilities and the Settings page.
+- **F7b:** enforcement at every place a model is chosen.
+- **F7c:** a rule editor in Settings.
+
+**Built (F7a: profiles and capabilities).**
+
+- **Contracts** (`packages/contracts/src/model-profiles.ts`):
+  - `Capability`.
+  - `ModelSource`: a model is named by its source and its id. The source is `sign-in:<cli>` for a CLI's own login, or `connection:<connectionId>`.
+  - `ModelProfile`, `ModelCatalog`, `ModelCapabilityChange`.
+- **Profile files:** `<home>/profiles/<name>.yaml`. The folder is made with the data folder.
+  ```yaml
+  version: 1
+  name: Team
+  description: Only what the team agreed on.
+  allow:                  # a capability, or "*" for all, and the models it may use
+    code-agent:
+      - source: sign-in:claude
+        models: ["*"]
+      - source: sarvam-ai
+        models: ["sarvam-*"]
+  tags:                   # capabilities given to models, besides probing and your own
+    indic:
+      - source: sarvam-ai
+        models: ["sarvam-*"]
+  ```
+  - **Sources:**
+    - `*`: any source.
+    - `sign-in`: any CLI's own login; `sign-in:<cli>`: one CLI's.
+    - An API provider such as `anthropic` or `sarvam-ai`: any connection to it.
+    - `connection:<name>`: one connection, by name, since a file is shared between installs. A name two connections share matches neither, and Settings warns.
+  - **Models** are patterns: `*` is any run of characters, `?` any one character, and everything else is literal. Case is ignored.
+  - A capability with no rule allows nothing.
+- **Which profile is used:** `settings.models.profile`, a file's name, or none for the built-in profile. The built-in one allows every model for every capability and tags nothing. That is Solo's default, and it keeps today's behaviour.
+- **Reading a profile safely** (`services/models/profile.ts`):
+  - A file is read on every use, by its content, so an edit counts at once.
+  - Only plain files directly in a real `profiles` folder are read, by a strict name. A linked folder or file isn't followed; the file is opened without following a link where the system can.
+  - The file is checked through the opened handle and read from it up to 256 KB, so a file swapped or grown after a check isn't read in its place.
+  - YAML aliases are capped, and repeated keys are refused.
+  - Model patterns are matched without regular expressions, by a two-pointer wildcard match whose work stays within pattern length × id length.
+- **Failing closed:** a chosen file that is missing, broken or invalid allows nothing, and every place says which file and why. The settings fields are never refused when the file loads, so a bad value can't make Agent Rishi reset the settings to allow-everything defaults:
+  - a `profile` that isn't a string reads as a name no file can have;
+  - a malformed capability change is left out on its own.
+- **Capabilities** (`services/models/catalog.ts`), in this order:
+  1. Probing: `code-agent` for a CLI's own models (its list, and ids added by hand in the picker), and for a connection model that passed the tool-call check.
+  2. The profile's `tags`.
+  3. The owner's own changes (`settings.models.capabilities`). One they add joins; one they take away goes, whatever gave it.
+
+  Each capability keeps where it came from. The catalog also gives what the profile allows each model for.
+- **API:**
+  - `GET /api/models/catalog`.
+  - `GET /api/models/profiles`: the files, each with its error, the built-in one, and the one in use.
+  - `PUT /api/models/capabilities`: turn one capability of one model on or off. The server works out the owner's change from what probing and the profile give now, in one step. Two toggles, even from two tabs, both count. A toggle back to what the profile gives leaves no change behind, so a later profile isn't held back by it.
+- **Settings › Models:**
+  - Choose the profile, see its description, and see its error with how to recover (choose the built-in one).
+  - Every model, by source, with its capabilities as toggles. Each toggle shows where its capability came from, or that you took it away, and whether the profile allows the model.
+- **Not yet (F7b):** nothing is refused yet. Pickers, session starts, model changes, role defaults and the utility model all follow the profile in F7b.
+
+  A review of the plan found every place that chooses a model. These are the sessions and their fork, handoff and review, queued delivery and compaction, role sessions, the factory, automations, the PM's tools, the utility model, and the defaults each CLI picks for itself. F7b covers them.
+
+  Image, speech and transcription models have their own pickers. They join through the media engines (§12).
+
 ## 6. Routing
 
 Each role has an ordered list of (connection, model) choices drawn from the profile. When one is unavailable (not verified, at a usage limit, over budget) the next is used, never a provider's default by accident, and the session says why it moved. The utility model's fixed order (Claude, then Codex, then OpenCode) becomes a routing list like any other.

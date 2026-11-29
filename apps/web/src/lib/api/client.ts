@@ -73,6 +73,7 @@ import type {
   ConnectionsApi,
   GithubApi,
   ImagesApi,
+  ModelsApi,
   OrchestrationApi,
   SecretsApi,
   VaultApi,
@@ -270,6 +271,8 @@ export interface AgentRishiClient {
   readonly vault: VaultApi;
   /** API-key and OpenAI-compatible connections (`docs/foundation.md` §4). */
   readonly connections: ConnectionsApi;
+  /** Capabilities and model profiles (`docs/foundation.md` §5). */
+  readonly models: ModelsApi;
   /** Network access (§15.1): on/off, the password, signed-in devices. */
   readonly network: NetworkApi;
   /** Sign-in for remote devices (§15.1). */

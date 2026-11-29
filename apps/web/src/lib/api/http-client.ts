@@ -55,6 +55,7 @@ import {
   httpBrowserApi,
   httpConnectionsApi,
   httpImagesApi,
+  httpModelsApi,
   httpSecretsApi,
   httpVaultApi,
   httpVoiceApi,
@@ -205,6 +206,7 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     secrets: httpSecretsApi(http),
     vault: httpVaultApi(http),
     connections: httpConnectionsApi(http),
+    models: httpModelsApi(http),
     network: httpNetworkApi(http),
     auth: httpAuthApi(origin),
 
