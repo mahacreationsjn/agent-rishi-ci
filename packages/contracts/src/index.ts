@@ -45,6 +45,7 @@ export * from "./images-api";
 export * from "./input";
 export * from "./items";
 export * from "./mcp-status";
+export * from "./model-policy";
 export * from "./model-profiles";
 export * from "./network";
 export * from "./orchestration";

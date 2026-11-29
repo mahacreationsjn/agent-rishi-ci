@@ -32,6 +32,7 @@ import type { ArtifactService } from "../artifacts";
 import type { ConnectionService } from "../connections/connection-service";
 import { badRequest, conflict, ServiceError } from "../errors";
 import type { InboxService } from "../inbox-service";
+import type { ModelService } from "../models/model-service";
 import { projectDefaultProvider } from "../projects/project-config";
 import type { ProjectService } from "../projects/project-service";
 import type { ProjectRedetector } from "../projects/redetector";
@@ -57,7 +58,7 @@ import { isTransientRunnerError, isTurnRunningError, OutboxHolds } from "./outbo
 import { planModeUnsupported, readOnlyUnsupported } from "./permissions";
 import { autoOrder } from "./provider-order";
 import type { Answerer, QuestionBroker } from "./questions";
-import { applyPendingConfig, updateSession } from "./reconfigure";
+import { applyPendingConfig, hostedModel, updateSession } from "./reconfigure";
 import type { SessionRepo, StoredStartMeta } from "./repo";
 import { planReview } from "./review";
 import { startWorkspace } from "./start-workspace";
@@ -87,6 +88,11 @@ export interface SessionServiceDeps extends RunnerDeps {
   /** API-key connections a start may name (`StartSessionRequest.connectionId`). */
   connections?: Pick<ConnectionService, "get"> &
     Partial<Pick<ConnectionService, "ensureToolCheck">>;
+  /**
+   * The model profile (`docs/foundation.md` §5): a session's model must be one it allows for
+   * agent sessions, at its start and before each new piece of model work. Absent: allow all.
+   */
+  models?: Pick<ModelService, "assertAllowed">;
 }
 
 /** What the session service needs from the checks loop (`ChecksLoop`). */
@@ -168,7 +174,10 @@ export class SessionService {
       }
     }
     const before = req.model !== undefined ? this.deps.repo.get(id) : null;
-    if (before && req.model !== undefined) this.assertConnectionModel(before, req.model);
+    if (before && req.model !== undefined) {
+      this.assertConnectionModel(before, req.model);
+      this.assertModelAllowed({ ...before, model: req.model });
+    }
     return updateSession(this.deps.repo, this.runnerOf(id), id, req).then((session) => {
       if (before && session.connectionId && session.model && session.model !== before.model) {
         this.checkModelToolUse(session);
@@ -188,6 +197,19 @@ export class SessionService {
       id: session.id,
       role: session.role,
       projectId: session.projectId,
+    });
+  }
+
+  /**
+   * Refuse (`model_not_allowed`) a session whose model the profile doesn't allow for agent
+   * sessions (`docs/foundation.md` §5): checked on what the session will run on, after its
+   * defaults and connection are resolved.
+   */
+  private assertModelAllowed(session: Pick<Session, "provider" | "model" | "connectionId">): void {
+    this.deps.models?.assertAllowed({
+      provider: session.provider,
+      model: session.model,
+      connectionId: session.connectionId,
     });
   }
 
@@ -287,6 +309,7 @@ export class SessionService {
 
     const queued = queuedBehind.length > 0;
     const session = this.buildSession(req, project, { purpose, workKey, scope, queued });
+    this.assertModelAllowed(session);
     const meta: StoredStartMeta = {
       workspaceMode: workspace.mode,
       workspaceFallback: null,
@@ -318,6 +341,7 @@ export class SessionService {
     const { repo, projects } = this.deps;
     await this.sourceProjectChecked(id);
     const plan = await planFork({ repo, projects, runner: this.runnerOf(id) }, id, req);
+    this.assertModelAllowed(plan.session);
     repo.create(plan.session, plan.meta);
     this.launchInBackground(plan.session.id, undefined, plan.start.workspace, plan.start.fork);
     return { sessionId: plan.session.id };
@@ -333,6 +357,7 @@ export class SessionService {
     const { repo, projects, utility } = this.deps;
     await this.sourceProjectChecked(id);
     const plan = await planHandoff({ repo, projects, runner: this.runnerOf(id), utility }, id, req);
+    this.assertModelAllowed(plan.session);
     repo.create(plan.session, plan.meta);
     this.launchInBackground(plan.session.id, undefined, plan.start.workspace, plan.start.fork);
     return { sessionId: plan.session.id };
@@ -348,6 +373,7 @@ export class SessionService {
     const { repo, projects } = this.deps;
     await this.sourceProjectChecked(id);
     const plan = await planReview({ repo, projects, runner: this.runnerOf(id) }, id, req);
+    this.assertModelAllowed(plan.session);
     repo.create(plan.session, plan.meta);
     this.launchInBackground(plan.session.id, undefined, plan.start.workspace, plan.start.fork);
     return { sessionId: plan.session.id };
@@ -436,6 +462,7 @@ export class SessionService {
       throw conflict("This provider cannot steer a running turn", "unsupported");
     }
     if (compactionRunning(this.deps.repo, session)) throw compactingRefusal();
+    this.assertModelAllowed({ ...session, model: hostedModel(this.deps.repo, session) });
     const input = { ...this.forRunner(session, raw), deliveryId: original?.id };
     const place = original?.createdAt ?? this.deps.outbox.reserve();
     try {
@@ -476,6 +503,7 @@ export class SessionService {
       checking: this.checkRuns?.isRunning(id) ?? false,
     });
     if (refusal) throw refusal;
+    this.assertModelAllowed({ ...session, model: hostedModel(this.deps.repo, session) });
     this.delivering.add(id);
     try {
       await startCompaction(
@@ -726,8 +754,15 @@ export class SessionService {
 
   /** Hand a turn's input to the runner, resuming the session when it no longer hosts it. */
   private async deliver(session: Session, input: UserInput): Promise<void> {
+    // The profile may have changed since the session started: no new turn on a model it refuses.
+    this.assertModelAllowed(this.deps.repo.get(session.id));
     const runner = this.runnerOf(session.id);
-    await applyPendingConfig(this.deps.repo, runner, session);
+    const notApplied = await applyPendingConfig(this.deps.repo, runner, session);
+    if (notApplied) {
+      // The turn would run on the model the runner still has: it must be allowed too.
+      const current = this.deps.repo.get(session.id);
+      this.assertModelAllowed({ ...current, model: hostedModel(this.deps.repo, current) });
+    }
     const previous = session.status;
     // Messaging an archived agent session brings it back; an archived role session never gets
     // here (`send` refuses it) and would stay archived.

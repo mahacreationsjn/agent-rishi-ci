@@ -1,4 +1,5 @@
 import {
+  BUILT_IN_PROFILE,
   CAPABILITIES,
   type Capability,
   type CapabilityOrigin,
@@ -79,6 +80,7 @@ export function mockModels(): ModelsApi {
   });
   return {
     catalog: () => delay(catalog()),
+    policy: () => delay({ profile: BUILT_IN_PROFILE, info: BUILT_IN, connections: [] }),
     profiles: () =>
       delay({
         active: null,

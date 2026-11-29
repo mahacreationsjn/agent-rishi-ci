@@ -12,6 +12,7 @@ export function modelRoutes(s: AppServices) {
   return new Hono()
     .get("/catalog", (c) => c.json(s.models.catalog()))
     .get("/profiles", (c) => c.json(s.models.profiles()))
+    .get("/policy", (c) => c.json(s.models.policy()))
     .put("/capabilities", jsonBody(SetModelCapabilityRequest), (c) =>
       c.json(s.models.setCapability(c.req.valid("json"))),
     );

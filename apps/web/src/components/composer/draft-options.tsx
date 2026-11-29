@@ -1,5 +1,6 @@
 import type { Connection, ProjectCheck, ProviderInfo } from "@agent-rishi/contracts";
 import { supportsReadOnly } from "@/components/thread/autonomy";
+import { connectionAllowed, NOT_ALLOWED_NOTE, useModelPolicy } from "@/lib/model-policy";
 import { toolCheckSuffix } from "@/lib/model-tool-check";
 import { type DraftChoice, pickModel, type ResolvedDraft } from "@/lib/new-session";
 import { ChecksToggle } from "./checks-toggle";
@@ -42,6 +43,9 @@ export function DraftOptions({
   onChange: (next: DraftChoice) => void;
 }) {
   const { provider } = resolved;
+  // Only connections and models the model profile allows for agent sessions (§5); the one
+  // picked stays, marked, so a choice never vanishes from view. (A hook: before any return.)
+  const policy = useModelPolicy();
   const workspace = resolved.workspace === "repo_root" && <WorkspacePicker path={projectPath} />;
   if (!provider) {
     return (
@@ -51,7 +55,12 @@ export function DraftOptions({
       </>
     );
   }
-  const verified = (connections ?? []).filter((c) => c.level === "verified" && c.models.length);
+  const allowed = (c: Connection, model: string) => connectionAllowed(policy, c.id, model);
+  const verified = (connections ?? []).filter(
+    (c) =>
+      c.level === "verified" &&
+      (c.models.some((m) => allowed(c, m.id)) || c.id === resolved.connection?.id),
+  );
   const active = resolved.connection
     ? verified.find((c) => c.id === resolved.connection?.id)
     : undefined;
@@ -70,10 +79,9 @@ export function DraftOptions({
           value={active?.id ?? waiting?.id ?? ""}
           onChange={(e) => {
             const picked = verified.find((c) => c.id === e.target.value);
-            // The first model that passed the tool-call check, else the first listed.
-            const model = (
-              picked?.models.find((m) => m.toolCheck?.result === "passed") ?? picked?.models[0]
-            )?.id;
+            // The first allowed model that passed the tool-call check, else the first allowed.
+            const usable = picked?.models.filter((m) => allowed(picked, m.id)) ?? [];
+            const model = (usable.find((m) => m.toolCheck?.result === "passed") ?? usable[0])?.id;
             onChange({ ...choice, connection: picked && model ? { id: picked.id, model } : null });
           }}
         >
@@ -104,12 +112,16 @@ export function DraftOptions({
             onChange({ ...choice, connection: { id: active.id, model: e.target.value } })
           }
         >
-          {active.models.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.id}
-              {toolCheckSuffix(m.toolCheck)}
-            </option>
-          ))}
+          {active.models
+            .filter((m) => allowed(active, m.id) || m.id === resolved.connection?.model)
+            .map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.id}
+                {allowed(active, m.id)
+                  ? toolCheckSuffix(m.toolCheck)
+                  : ` (${NOT_ALLOWED_NOTE.toLowerCase()})`}
+              </option>
+            ))}
         </select>
       ) : null}
       {active && resolved.connection && (

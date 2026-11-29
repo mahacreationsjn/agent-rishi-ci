@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { AGENT_USE, allowedProviders, type PickerUse, useModelPolicy } from "@/lib/model-policy";
 import { useSetupStatus } from "@/lib/queries";
 import { matchesCombo, shortcut } from "@/lib/shortcuts";
 import { isCustom, withCustomModels } from "./custom";
@@ -73,6 +74,11 @@ export interface ModelPickerProps {
   /** Open with the model picker shortcut (one picker per screen should set this). */
   shortcut?: boolean;
   align?: "start" | "end";
+  /**
+   * What the models are for, under the model profile (`docs/foundation.md` §5): agent sessions
+   * unless said otherwise (the utility model's picker says `UTILITY_USE`).
+   */
+  use?: PickerUse;
 }
 
 const valueKey = (v: ModelChoice | null) => (v ? `${v.provider}|${v.model}|${v.effort}` : "");
@@ -96,6 +102,7 @@ export function ModelPicker({
   footer,
   shortcut: listen,
   align = "start",
+  use = AGENT_USE,
 }: ModelPickerProps) {
   const navigate = useNavigate();
   const checks = useSetupStatus({ staleTime: 60_000 }).data?.checks;
@@ -121,7 +128,19 @@ export function ModelPicker({
   // The project's own lists where they differ (#643); the user's custom ids join them (§13).
   const { providers: listed, warnings } = useProjectProviders(projectId, given);
   const { custom } = useCustomModels();
-  const providers = withCustomModels(listed, custom);
+  // Only what the model profile allows for this use (agent sessions unless said otherwise), but
+  // the chosen model stays, marked (§5). The choice is resolved on the full list first, so a
+  // default the profile refuses still shows as itself, not as the first allowed model.
+  const policy = useModelPolicy();
+  const all = withCustomModels(listed, custom);
+  const chosen = shown
+    ? resolveModel(
+        all.find((p) => p.id === shown.provider),
+        shown.model ?? null,
+      ).model
+    : undefined;
+  const keep = shown ? { provider: shown.provider, model: chosen?.id ?? shown.model } : null;
+  const providers = allowedProviders(all, policy, keep, use);
   const tabs = providerTabs(providers, checks, lockedProvider, {
     favorites: true,
     ...(handoff ? { handoff: { blocked: handoff.blocked, lasting: handoff.lasting } } : {}),

@@ -240,6 +240,9 @@ export function createServices(opts: ServicesOptions): AppServices {
     new ProviderUtilityService({
       settings: () => opts.settings.get(),
       oneShot: runnerOneShot(opts.runner),
+      // The model profile's `utility` rules (`docs/foundation.md` §5); `models` is made below.
+      refusal: (provider, model) =>
+        models.refusal({ provider, model: model ?? null }, "utility", { unnamedDefault: true }),
     });
   const projects = new ProjectService({
     db: opts.db,
@@ -289,6 +292,7 @@ export function createServices(opts: ServicesOptions): AppServices {
   });
   const launcher = new SessionLauncher({
     connections,
+    models,
     repo: sessionRepo,
     projects,
     runner: opts.runner,
@@ -313,6 +317,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     log: opts.log,
   });
   sessions = new SessionService({
+    models,
     repo: sessionRepo,
     projects,
     runner: opts.runner,
@@ -445,6 +450,13 @@ export function createServices(opts: ServicesOptions): AppServices {
     // The factory is created below; a role's fallback and the digest ask it when needed.
     readyProviders: async () =>
       (await factory.providerChoices()).flatMap((c) => (c.runnable ? [c.id] : [])),
+    // The model the role's new session would get there: its own setting on that provider,
+    // else the provider's default, as a role session is made.
+    modelAllowed: (provider, role) => {
+      const own = opts.settings.get().providers[role];
+      const model = own.provider === provider ? own.model : null;
+      return models.refusal({ provider, model }, "code-agent") === null;
+    },
     factoryLoop: (projectId) => factory.loopSummary(projectId),
     options: opts.orchestration,
     log: opts.log,

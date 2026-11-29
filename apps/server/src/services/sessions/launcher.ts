@@ -18,6 +18,7 @@ import type { ConnectionService } from "../connections/connection-service";
 import { errorMessage, ServiceError } from "../errors";
 import type { GitBroker } from "../git-broker";
 import type { InboxService } from "../inbox-service";
+import type { ModelService } from "../models/model-service";
 import type { ProjectService } from "../projects/project-service";
 import {
   clonesWorkspaces,
@@ -33,6 +34,7 @@ import { slugWords } from "./conflicts";
 import type { ForkStart } from "./fork";
 import { withHandoffBrief } from "./handoff";
 import { ownBranch } from "./own-branch";
+import { clearHostedModel } from "./reconfigure";
 import type { SessionRepo } from "./repo";
 import { withSetupNote } from "./setup-failure";
 import { seenSetups, settleSetup } from "./setup-gate";
@@ -74,6 +76,11 @@ export interface LauncherDeps extends RunnerDeps {
    */
   connections?: Pick<ConnectionService, "sessionConnection"> &
     Partial<Pick<ConnectionService, "ensureToolCheck">>;
+  /**
+   * The model profile (`docs/foundation.md` §5), checked again at every start and resume: one
+   * changed since the session was made refuses it from then on. Absent: allow all.
+   */
+  models?: Pick<ModelService, "assertAllowed">;
 }
 
 /**
@@ -136,6 +143,16 @@ export class SessionLauncher {
     const session = this.deps.repo.find(sessionId)?.session;
     const ensure = this.deps.connections?.ensureToolCheck?.bind(this.deps.connections);
     if (!session?.connectionId || !session.model || !ensure) return;
+    // No call to a model the profile refuses, not even a check (§5); the start fails on it.
+    try {
+      this.deps.models?.assertAllowed({
+        provider: session.provider,
+        model: session.model,
+        connectionId: session.connectionId,
+      });
+    } catch {
+      return;
+    }
     void ensure(session.connectionId, session.model, {
       id: session.id,
       role: session.role,
@@ -327,7 +344,21 @@ export class SessionLauncher {
    * (its events came first), did open it: it counts as opened, with the resume token its events
    * carry, rather than failing a session that is working.
    */
-  private async open(runner: RunnerPort, session: Session, input: UserInput | undefined) {
+  private async open(runner: RunnerPort, given: Session, input: UserInput | undefined) {
+    // On the model as it is now (a change may have landed while the workspace was prepared),
+    // and the same one is what the runner is asked to open.
+    const stored = this.deps.repo.find(given.id)?.session ?? given;
+    const session: Session = {
+      ...given,
+      model: stored.model,
+      effort: stored.effort,
+      connectionId: stored.connectionId,
+    };
+    this.deps.models?.assertAllowed({
+      provider: session.provider,
+      model: session.model,
+      connectionId: session.connectionId,
+    });
     const token = runner.mcpProxyUrl()
       ? this.deps.tokens.mint({
           role: session.role,
@@ -350,6 +381,8 @@ export class SessionLauncher {
       );
       if (token) this.deps.tokens.revokeSession(session.id, token);
       setUnanswered(this.deps.repo, session.id, null);
+      // Opened on the session's model: no older one is still running.
+      clearHostedModel(this.deps.repo, session.id);
       return result;
     } catch (error) {
       const code = runnerErrorCode(error);

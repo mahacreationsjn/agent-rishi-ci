@@ -34,6 +34,13 @@ export interface RoleLimitSwitchDeps {
    * when it fails, every loaded provider counts as ready.
    */
   ready?: () => Promise<string[]>;
+  /**
+   * Whether the model profile allows the model a role would get on a provider (its own
+   * setting there, else the provider's default) for agent work
+   * (`docs/foundation.md` §5): only such a provider can take a role over, so a switch never
+   * retires a role for one its new session would be refused on. Absent: every provider.
+   */
+  modelAllowed?: (providerId: string, role: Session["role"]) => boolean;
   /** The user's IANA timezone, for the reset time in the notice. */
   timezone: () => string;
   now?: () => number;
@@ -120,7 +127,9 @@ export class RoleLimitSwitch {
         project && projectDefaultProvider(project),
         settings.agent.provider,
       ],
-      providers: this.deps.runner.providers(),
+      providers: this.deps.runner
+        .providers()
+        .filter((p) => this.deps.modelAllowed?.(p.id, session.role) ?? true),
       ready: await this.readyProviders(),
       limited: fallback.limited,
       now,

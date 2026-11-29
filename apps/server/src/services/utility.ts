@@ -145,6 +145,13 @@ export class ProviderUtilityService implements UtilityService {
       oneShot: OneShotPort;
       /** Utility failures: always visible (the server log), since they change what users get. */
       warn?: (message: string) => void;
+      /**
+       * Why the model profile doesn't allow a candidate for the utility model, or null when it
+       * does (`docs/foundation.md` §5). `model` undefined is the CLI's own utility default,
+       * which it doesn't name, so it is allowed only when the profile allows every model of
+       * that CLI. Absent: allow all.
+       */
+      refusal?: (providerId: string, model: string | undefined) => string | null;
     },
   ) {}
 
@@ -244,8 +251,13 @@ export class ProviderUtilityService implements UtilityService {
     }
     this.reportedNoProvider = false;
     for (const providerId of order) {
+      const model = providerId === chosen ? (utilityModel.model ?? undefined) : undefined;
+      const refused = this.deps.refusal?.(providerId, model);
+      if (refused) {
+        this.warn(`utility: ${job} skips ${providerId}: ${refused}`);
+        continue;
+      }
       try {
-        const model = providerId === chosen ? (utilityModel.model ?? undefined) : undefined;
         const text = await this.deps.oneShot.oneShot(providerId, {
           prompt,
           system,
