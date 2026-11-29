@@ -131,7 +131,7 @@ A **harness** runs an agent (Claude Code, Codex, OpenCode, Cursor, Gemini CLI, A
 | OpenAI | Codex with an API key | The provider's models endpoint |
 | Gemini | Gemini CLI with an API key | The provider's models endpoint |
 | xAI | OpenCode, OpenAI-compatible | The provider's models endpoint |
-| Sarvam AI | OpenCode, OpenAI-compatible, only for models that pass the tool-use check | The provider's models endpoint |
+| Sarvam AI | OpenCode, OpenAI-compatible; its models' tool use is checked like any other's | The provider's models endpoint |
 | Local models (Ollama, LM Studio, vLLM) | OpenCode, OpenAI-compatible | The server's models endpoint |
 
 More are added the same way.
@@ -139,7 +139,7 @@ More are added the same way.
 ### 4.2 Rules
 
 - **Model names are never hard-coded.** Each connection lists its models live; providers rename and retire models often.
-- **Capabilities are probed, not assumed.** A model counts as able to run agents only after a small tool-call check passes; others are offered for chat-like work only.
+- **Capabilities are probed, not assumed.** A model counts as able to run agents only after a small tool-call check passes. One that didn't pass can still be picked for a session, with a warning (the owner's decision, F6c); profiles and routing (§5, §6) use the check to prefer the ones that passed.
 - A connection's key reaches only the session that uses it. Agent Rishi never overwrites a CLI's own login: a key-based Codex session, for example, runs with its own private Codex home.
 - Subscription connections keep working as they do today.
 
@@ -181,7 +181,7 @@ Only **verified** shows as ready. Gemini CLI gets its model list before a sessio
   - model IDs that repeat the key are dropped;
   - transport errors are reported in fixed words, never in their own text.
 
-  A check whose address or key changed while it ran is dropped. A passing list makes the connection `verified`, with the time. A refused key leaves it `credential_found`, a removed grant or key leaves it `configured`, and each says why; an error never contains the key. A server without a models endpoint keeps model IDs the owner adds by hand, and is verified later by a test call (F6c).
+  A check whose address or key changed while it ran is dropped. A passing list makes the connection `verified`, with the time. A refused key leaves it `credential_found`, a removed grant or key leaves it `configured`, and each says why; an error never contains the key. A server without a models endpoint keeps model IDs the owner adds by hand, and is verified by one of them passing the tool-call check (F6c).
 - **API:** `/api/connections` (list, create, update, delete, `check`).
 - **Settings › Connections:** add a connection with a key from the Vault (or none for a local server), see its level, models and last check, add model IDs by hand, check it again, or remove it.
 **Built (F6b, part 2: sessions on a connection).**
@@ -208,7 +208,32 @@ Only **verified** shows as ready. Gemini CLI gets its model list before a sessio
   - Trying each CLI live with real keys. So far, each CLI's handling is checked against its documented settings and covered by tests.
   - Removing a session's private Gemini home when the session is archived.
   - The server's own Vault redaction still checks each streamed chunk on its own (`hideFragments`). It needs the same holding back once Vault values reach agents other than through a connection.
-  - F6c: the tool-call check that marks which models can run agents.
+
+**Built (F6c: the tool-call check).**
+
+- **What it is** (`services/connections/tool-check.ts`): one short request that offers the model one tool, `add_numbers`, and asks it to add 17 and 25 with it. It costs a few tokens. One round only, in the API the session's CLI uses with that connection:
+  - Anthropic (Claude Code): `POST /messages`.
+  - OpenAI (Codex, which uses the Responses API): `POST /responses`.
+  - Gemini (Gemini CLI): `POST /models/<id>:generateContent`.
+  - xAI, Sarvam AI and compatible servers (OpenCode): `POST /chat/completions`, streamed as OpenCode streams it, with a bearer key as its proxy sends it. An answer that isn't streamed is read too.
+- **Results**, kept with each model (`ConnectionModel.toolCheck`):
+  - `passed`: a call to the tool with the right numbers.
+  - `failed`: an answer without the call, another tool, other numbers, or the API refusing a request with a tool (HTTP 400, 404, 422).
+  - `error`: the check couldn't tell. This covers no answer, a refused key, a limit (429), a server error, a redirect, an answer that stopped early (its token limit, or a stream with no end, even mid-call), or one that isn't the expected shape.
+- **When it runs:**
+  - by itself, beside a session's first start (a fork's too) when its model has no check yet or the last one couldn't tell. It never holds up or fails the start;
+  - when a session changes to such a model;
+  - from **Check** beside each model in Settings › Connections, at any time.
+
+  A resume doesn't check. Two asks for the same model at once send one request.
+- **A model that didn't pass** can still be picked, with a warning (the owner's decision). New session's model list and the session's own picker label each model "not checked yet" or "didn't pass the tool-call check", and show a warning beside a picked model that didn't pass. "Run on" starts on the first model that passed. While a session's model has no check, or one that couldn't tell, its picker looks again every 10 seconds for three minutes after it opens or the model changes.
+- **The key**, as for the models list (`provider-http.ts`, shared by both):
+  - It is read under the connection's own grant and no other: a broader grant made for something else doesn't count (`VaultUse.grantId`). The read is audited, with the session when a start ran it.
+  - It is sent only in that request's header: no redirects, answers read up to 4 MB.
+  - Every outcome is in fixed words with at most the host and an HTTP status. That includes a failure while the answer is read. Nothing a server says is kept.
+- **What a result belongs to:** the connection as last edited, its address, its own grant, the Vault item and that item's last change. A result is dropped if any of these changed while it ran: an edit, a removed grant, choosing the same key again, or a new value under the same item. Every result is cleared when the address or key changes. A new value entered under the same Vault item keeps the results already made, as it keeps a list's verification: a check is about the model, and **Check** runs it again.
+- **Verifying a server without a models list:** a hand-entered model that passes makes the connection `verified` (`verifiedBy: tool-check`). It stays verified while one of its models has a check the server answered: one that passed, or one that failed later, since such a model is still allowed. Listing it again keeps that, judged only by the models it keeps once the list is emptied. It drops back once no such model is left, for example when the model is removed by hand, or its check now can't reach the server.
+- **API:** `POST /api/connections/:id/models/check` with `{ model }` (the id is in the body, since ids may contain `/`).
 
 ## 5. Capabilities and model profiles
 

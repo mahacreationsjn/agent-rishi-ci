@@ -193,6 +193,8 @@ export function httpConnectionsApi(http: Fetcher): ConnectionsApi {
       await http.call("DELETE", `/connections/${enc(id)}`);
     },
     check: (id) => http.call("POST", `/connections/${enc(id)}/check`, undefined, one),
+    checkModel: (id, model) =>
+      http.call("POST", `/connections/${enc(id)}/models/check`, { model }, one),
   };
 }
 

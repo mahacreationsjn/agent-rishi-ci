@@ -214,6 +214,8 @@ export interface ConnectionsApi {
   remove(id: string): Promise<void>;
   /** List its models again; a passing list makes it verified. */
   check(id: string): Promise<Connection>;
+  /** The tool-call check of one of its models (§4.2), which costs a few tokens. */
+  checkModel(id: string, model: string): Promise<Connection>;
 }
 
 /** `/api/vault` (`docs/foundation.md` §3). Values go in, never out. */

@@ -25,4 +25,15 @@ export const connections = sqliteTable("connections", {
   models: text("models").notNull().default("[]"),
   /** Model ids the owner entered by hand, `string[]` as JSON; kept apart from any list. */
   manualModels: text("manual_models").notNull().default("[]"),
+  /**
+   * Each model's last tool-call check (`docs/foundation.md` §4.2), `{ [modelId]: ModelToolCheck }`
+   * as JSON. Cleared when the address or key changes.
+   */
+  modelChecks: text("model_checks").notNull().default("{}"),
+  /**
+   * What made it `verified`: `list` (its models request) or `tool-check` (a model passed the
+   * tool-call check, for a server without a models endpoint). Null below `verified`, and for
+   * rows verified before this column, which were verified by their list.
+   */
+  verifiedBy: text("verified_by"),
 });

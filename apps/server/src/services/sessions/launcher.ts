@@ -68,8 +68,12 @@ export interface LauncherDeps extends RunnerDeps {
   sandboxes?: Pick<SandboxService, "wants" | "place" | "release">;
   /** The token saver settings (`Settings.tokenSaver`, #602); absent means off. */
   tokenSaver?: () => TokenSaverSettings;
-  /** Reads a connection session's key for each start (`SessionOptions.apiConnection`). */
-  connections?: Pick<ConnectionService, "sessionConnection">;
+  /**
+   * Reads a connection session's key for each start (`SessionOptions.apiConnection`), and runs
+   * the tool-call check on its model at its first start when that model has none yet.
+   */
+  connections?: Pick<ConnectionService, "sessionConnection"> &
+    Partial<Pick<ConnectionService, "ensureToolCheck">>;
 }
 
 /**
@@ -113,6 +117,7 @@ export class SessionLauncher {
    * runner didn't answer is recorded as such (`unanswered-start.ts`): the session may still open.
    */
   async launch(sessionId: string, opts: LaunchOptions): Promise<void> {
+    this.checkToolUse(sessionId);
     try {
       await this.start(sessionId, opts);
     } catch (error) {
@@ -120,6 +125,22 @@ export class SessionLauncher {
       if (code) setUnanswered(this.deps.repo, sessionId, { code, at: new Date().toISOString() });
       this.fail(sessionId, "start", error);
     }
+  }
+
+  /**
+   * A connection session's first start: the tool-call check of its model (§4.2), when the model
+   * has none yet. It runs beside the start and never holds it up or fails it: a model that
+   * doesn't pass still runs, and its picker warns (the owner's choice).
+   */
+  private checkToolUse(sessionId: string): void {
+    const session = this.deps.repo.find(sessionId)?.session;
+    const ensure = this.deps.connections?.ensureToolCheck?.bind(this.deps.connections);
+    if (!session?.connectionId || !session.model || !ensure) return;
+    void ensure(session.connectionId, session.model, {
+      id: session.id,
+      role: session.role,
+      projectId: session.projectId,
+    });
   }
 
   /**

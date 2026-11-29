@@ -5,6 +5,12 @@ import { useRef } from "react";
 import { toast } from "sonner";
 import { AUTONOMY, supportsReadOnly } from "@/components/thread/autonomy";
 import { useClient } from "@/lib/api";
+import {
+  TOOL_CHECK_POLL_FOR_MS,
+  TOOL_CHECK_POLL_MS,
+  toolCheckPending,
+  toolCheckSuffix,
+} from "@/lib/model-tool-check";
 import { snapshotKey, useSnapshotData } from "@/lib/queries";
 import { NOT_A_REPO_ACTION_REASON, useHandoffBlocked } from "@/lib/session-actions";
 import { useUiStore } from "@/stores/ui";
@@ -13,6 +19,7 @@ import { PickerFooterAction } from "./model-picker/footer";
 import { roleSwitchHint } from "./model-picker/logic";
 import { ModelPicker } from "./model-picker/model-picker";
 import { AutonomyPicker, PlanToggle } from "./pickers";
+import { ToolCheckWarning } from "./tool-check-warning";
 
 function changeSummary(patch: UpdateSessionRequest): string {
   if (patch.planMode !== undefined) return patch.planMode ? "Plan mode on" : "Plan mode off";
@@ -68,6 +75,10 @@ export function SessionOptions({ session, running }: { session: Session; running
       queryClient.setQueryData<Snapshot>(snapshotKey, (s) =>
         s ? { ...s, sessions: s.sessions.map((x) => (x.id === updated.id ? updated : x)) } : s,
       );
+      // Another model on a connection: its tool-call check may start now.
+      if (patch.model !== undefined && updated.connectionId) {
+        void queryClient.invalidateQueries({ queryKey: ["connections"] });
+      }
       toast.success(changeSummary(patch), {
         id: `session-options-${session.id}`,
         description: appliesFrom(patch, running, liveAutonomy),
@@ -82,16 +93,30 @@ export function SessionOptions({ session, running }: { session: Session; running
   };
 
   // A session on an API-key connection changes only to another model that connection lists.
+  // When the picker opened or last changed model: it looks for that model's check a while.
+  const pollFrom = useRef({ model: session.model, at: Date.now() });
+  if (pollFrom.current.model !== session.model) {
+    pollFrom.current = { model: session.model, at: Date.now() };
+  }
   const connections = useQuery({
     queryKey: ["connections"],
     queryFn: () => client.connections.list(),
     enabled: Boolean(session.connectionId),
+    // The model's tool-call check runs in the background at its first start (or a model
+    // change): look again for a while, until its result is in.
+    refetchInterval: (q) => {
+      const c = q.state.data?.find((x) => x.id === session.connectionId);
+      const m = c?.models.find((x) => x.id === session.model);
+      const recent = Date.now() - pollFrom.current.at < TOOL_CHECK_POLL_FOR_MS;
+      return recent && toolCheckPending(m) ? TOOL_CHECK_POLL_MS : false;
+    },
   }).data;
   const connection = connections?.find((c) => c.id === session.connectionId);
   const connectionModels = connection?.models.map((m) => m.id) ?? [];
   if (session.model && !connectionModels.includes(session.model)) {
     connectionModels.unshift(session.model);
   }
+  const checkOf = (id: string) => connection?.models.find((m) => m.id === id)?.toolCheck ?? null;
 
   return (
     <>
@@ -109,10 +134,15 @@ export function SessionOptions({ session, running }: { session: Session; running
           {connectionModels.map((id) => (
             <option key={id} value={id}>
               {id}
+              {connection ? toolCheckSuffix(checkOf(id)) : ""}
             </option>
           ))}
         </select>
-      ) : (
+      ) : null}
+      {session.connectionId && (
+        <ToolCheckWarning model={connection?.models.find((m) => m.id === session.model)} />
+      )}
+      {session.connectionId ? null : (
         <ModelPicker
           providers={providers}
           projectId={session.projectId}

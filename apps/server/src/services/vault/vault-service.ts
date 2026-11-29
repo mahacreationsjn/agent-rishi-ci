@@ -39,6 +39,11 @@ export interface VaultUse {
   projectId: string | null;
   destination: string | null;
   sessionId?: string | null;
+  /**
+   * Only this grant may allow the use; another that would (a broader one, say) doesn't count.
+   * For a caller that holds a grant of its own, such as a connection's.
+   */
+  grantId?: string;
 }
 
 export interface VaultServiceDeps {
@@ -370,7 +375,7 @@ export class VaultService {
       .from(vaultGrants)
       .where(eq(vaultGrants.itemId, itemId))
       .all()
-      .find((g) => allows(g, use, at));
+      .find((g) => (use.grantId === undefined || g.id === use.grantId) && allows(g, use, at));
     const detail = describeUse(use);
     const sessionId = use.sessionId ?? null;
     if (!grant) {

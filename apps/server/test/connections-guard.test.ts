@@ -51,7 +51,9 @@ describe("a connection's key", () => {
       body: { data: [{ id: KEY }, { id: "ok", display_name: `name ${KEY}` }], has_more: false },
     }));
     const { made, db } = await keyed(fetch);
-    expect(made.models).toEqual([{ id: "ok", name: "name [redacted]", manual: false }]);
+    expect(made.models).toEqual([
+      { id: "ok", name: "name [redacted]", manual: false, toolCheck: null },
+    ]);
     expect(JSON.stringify(db.select().from(connections).all())).not.toContain(KEY);
   });
 
@@ -194,7 +196,7 @@ describe("connection checks", () => {
     const { service } = await setup(fetch);
     const made = await service.create(compatible("https://llm.example.test/v1"));
     expect(Connection.parse(made).models).toEqual([
-      { id: "fine", name: "n".repeat(200), manual: false },
+      { id: "fine", name: "n".repeat(200), manual: false, toolCheck: null },
     ]);
   });
 

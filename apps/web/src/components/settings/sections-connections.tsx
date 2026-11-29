@@ -1,4 +1,4 @@
-import type { ApiProvider, Connection } from "@agent-rishi/contracts";
+import type { ApiProvider, Connection, ConnectionModel } from "@agent-rishi/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ChevronDown, ChevronRight, RefreshCw, Trash2 } from "lucide-react";
@@ -17,6 +17,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useClient } from "@/lib/api";
+import { toolCheckState } from "@/lib/model-tool-check";
 import { cn } from "@/lib/utils";
 import { SettingRow, SettingsSection } from "./settings-ui";
 
@@ -143,13 +144,17 @@ function ConnectionRow({ c }: { c: Connection }) {
             </div>
           )}
           {c.baseUrl && <div className="font-mono text-2xs">{c.baseUrl}</div>}
-          <div className="flex flex-wrap gap-1.5" data-testid="connection-models">
-            {c.models.map((m) => (
-              <span key={m.id} className="rounded bg-accent px-1.5 py-0.5 font-mono text-2xs">
-                {m.id}
-              </span>
-            ))}
-          </div>
+          {c.models.length > 0 && (
+            <div className="space-y-1" data-testid="connection-models">
+              <div className="text-2xs text-muted-foreground">
+                The tool-call check sends each model one short request with a tool, which costs a
+                few tokens. It runs by itself the first time a session starts on a model.
+              </div>
+              {c.models.map((m) => (
+                <ModelRow key={m.id} c={c} model={m} />
+              ))}
+            </div>
+          )}
           <div className="flex items-center gap-2">
             <Input
               aria-label="Models added by hand"
@@ -197,6 +202,57 @@ function ConnectionRow({ c }: { c: Connection }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+    </div>
+  );
+}
+
+const TONES = {
+  done: "text-status-done",
+  warn: "text-status-waiting",
+  muted: "text-muted-foreground",
+} as const;
+
+/** One model: its id, its tool-call check, and a button that runs the check (§4.2). */
+function ModelRow({ c, model }: { c: Connection; model: ConnectionModel }) {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  const run = useMutation({
+    mutationFn: () => client.connections.checkModel(c.id, model.id),
+    onSuccess: (next) => {
+      queryClient.setQueryData<Connection[]>(connectionsKey, (all) =>
+        all?.map((x) => (x.id === next.id ? next : x)),
+      );
+      void queryClient.invalidateQueries({ queryKey: connectionsKey });
+      const check = next.models.find((m) => m.id === model.id)?.toolCheck;
+      if (check?.result === "passed") toast.success(`${model.id} passed the tool-call check`);
+      else if (check) toast.warning(toolCheckState(check).text, { description: check.message });
+    },
+    onError: (e) => toast.error("Check failed", { description: e.message }),
+  });
+  const state = toolCheckState(model.toolCheck);
+  return (
+    <div className="flex items-center gap-2" data-testid="connection-model">
+      <span className="min-w-0 truncate rounded bg-accent px-1.5 py-0.5 font-mono text-2xs">
+        {model.id}
+      </span>
+      <span
+        className={cn("min-w-0 flex-1 truncate text-2xs", TONES[state.tone])}
+        title={model.toolCheck?.message}
+        data-testid="model-tool-check"
+      >
+        {run.isPending ? "Checking…" : state.text}
+      </span>
+      <Button
+        size="sm"
+        variant="ghost"
+        className="h-6 px-2 text-2xs"
+        disabled={run.isPending}
+        aria-label={`Run the tool-call check on ${model.id}`}
+        title="Sends one short request with a tool; costs a few tokens"
+        onClick={() => run.mutate()}
+      >
+        Check
+      </Button>
     </div>
   );
 }

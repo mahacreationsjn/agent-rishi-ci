@@ -183,7 +183,7 @@ describe("connections", () => {
       kind: "api-key",
       level: "verified",
       lastCheck: { ok: true, message: "Listed 1 model" },
-      models: [{ id: "claude-x", name: "Claude X", manual: false }],
+      models: [{ id: "claude-x", name: "Claude X", manual: false, toolCheck: null }],
     });
     expect(made.verifiedAt).not.toBeNull();
     expect(vault.listGrants(key.id)).toMatchObject([
@@ -294,7 +294,9 @@ describe("connections", () => {
     expect(made.level).toBe("credential_found");
     expect(made.lastCheck?.message).toMatch(/Add its model IDs by hand/);
     const withModels = await service.update(made.id, { manualModels: ["sarvam-m", "sarvam-m"] });
-    expect(withModels.models).toEqual([{ id: "sarvam-m", name: null, manual: true }]);
+    expect(withModels.models).toEqual([
+      { id: "sarvam-m", name: null, manual: true, toolCheck: null },
+    ]);
     expect((await service.check(made.id)).models).toEqual(withModels.models);
   });
 

@@ -180,7 +180,7 @@ function connectionChoice(
   if (!picked) return null;
   if (!defaults.connections) return "The connections are still loading";
   const conn = defaults.connections.find((c) => c.id === picked.id);
-  if (!conn || conn.level !== "verified") {
+  if (conn?.level !== "verified") {
     return "The connection picked for this session isn't verified any more: pick it again, or CLI sign-in";
   }
   const harness = connectionHarness(conn.provider);

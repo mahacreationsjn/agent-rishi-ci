@@ -83,8 +83,49 @@ describe("Settings › Connections", () => {
     expect(within(row).getByTestId("connection-check").textContent).toMatch(/by hand/);
     await user.type(within(row).getByLabelText("Models added by hand"), "model-a, model-b");
     await user.click(within(row).getByRole("button", { name: "Save models" }));
+    await waitFor(() => expect(within(row).getAllByTestId("connection-model")).toHaveLength(2));
+    const states = () =>
+      within(row)
+        .getAllByTestId("model-tool-check")
+        .map((s) => s.textContent);
+    expect(states()).toEqual(["Not checked", "Not checked"]);
+  });
+
+  it("runs the tool-call check on a model, which verifies a server without a model list", async () => {
+    const user = userEvent.setup();
+    const client = createMockClient();
+    const c = await client.connections.create({
+      name: "Host",
+      provider: "openai-compatible",
+      baseUrl: "http://127.0.0.1:8000/no-models",
+    });
+    await client.connections.update(c.id, { manualModels: ["model-a", "model-small"] });
+    renderWithClient(<ConnectionSettings />, client, { withRouter: true });
+    const row = await screen.findByTestId("connection");
+    expect(within(row).getByTestId("connection-level").textContent).toBe("Not verified");
+    await user.click(within(row).getByRole("button", { name: /Host/ }));
+
+    await user.click(
+      within(row).getByRole("button", { name: "Run the tool-call check on model-small" }),
+    );
     await waitFor(() =>
-      expect(within(row).getByTestId("connection-models").textContent).toBe("model-amodel-b"),
+      expect(within(row).getAllByTestId("model-tool-check")[1]?.textContent).toBe(
+        "Didn't pass the tool-call check",
+      ),
+    );
+    // A model that didn't pass verifies nothing.
+    expect(within(row).getByTestId("connection-level").textContent).toBe("Not verified");
+
+    await user.click(
+      within(row).getByRole("button", { name: "Run the tool-call check on model-a" }),
+    );
+    await waitFor(() =>
+      expect(within(row).getByTestId("connection-level").textContent).toBe("Verified"),
+    );
+    await waitFor(() =>
+      expect(within(row).getAllByTestId("model-tool-check")[0]?.textContent).toBe(
+        "Passed the tool-call check",
+      ),
     );
   });
 });
