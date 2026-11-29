@@ -175,7 +175,12 @@ describe("Settings › Providers › Routing", () => {
     const arrived = new Promise<void>((resolve) => {
       arrive = resolve;
     });
-    Object.assign(client, { getSnapshot: async () => (await arrived, load()) });
+    Object.assign(client, {
+      getSnapshot: async () => {
+        await arrived;
+        return load();
+      },
+    });
     renderWithClient(<RoutingSettings />, client, { withRouter: true });
     const agents = await screen.findByTestId("route-list-agent");
     const add = within(agents).getByLabelText("Add to the Agent sessions routing");

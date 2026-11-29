@@ -38,6 +38,20 @@ export interface Routed {
   route: SessionRoute;
 }
 
+/**
+ * Whether two routing choices are the same: source and model as listed. Compared as chosen,
+ * not as a session runs, since a session's model may become the full id its CLI reports.
+ */
+export function sameChoice(
+  a: Pick<RouteChoice, "source" | "model">,
+  b: Pick<RouteChoice, "source" | "model">,
+): boolean {
+  return a.source === b.source && a.model === b.model;
+}
+
+/** How a start left to settings would be routed now: the choice, or why none can be used. */
+export type RouteCheck = { routed: Routed } | { refused: string };
+
 /** Whether a CLI can take new work now, as provider availability says (`factory/availability`). */
 export interface Runnable {
   runnable: boolean;
@@ -59,6 +73,11 @@ export interface RoutingDeps {
   ) => string | null;
   /** Whether a CLI can take new work now; absent, or before it is known, every loaded one can. */
   runnable?: (provider: string) => Runnable;
+  /**
+   * A usage limit a source's sessions met, while it holds (`UsageLimits`, F8b): by source, so
+   * a connection and its CLI's own sign-in, or two connections, are judged apart.
+   */
+  limited?: (source: string) => { until: string | null } | null;
 }
 
 /** The capability a role's sessions need (§5). */
@@ -69,12 +88,14 @@ export class RoutingService {
   constructor(private readonly deps: RoutingDeps) {}
 
   /**
-   * Whether a CLI can take new work now (installed, signed in, not at its usage limit). Before
+   * Whether a CLI can take new work now (installed, signed in, not at its usage limit, its own
+   * or one its sign-in's sessions met). Before
    * the runner is there it isn't known, and counts as yes: the launch decides.
    */
   ready(provider: string): boolean {
     if (!this.deps.connected()) return true;
     if (!this.deps.providers().some((p) => p.id === provider)) return false;
+    if (this.deps.limited?.(`sign-in:${provider}`)) return false;
     return this.deps.runnable?.(provider).runnable ?? true;
   }
 
@@ -146,6 +167,11 @@ export class RoutingService {
           );
         }
         target = { provider, model: choice.model, connectionId: null };
+      }
+      // A limit its own sessions met: this sign-in or this connection, not its CLI as a whole.
+      const limit = this.deps.limited?.(choice.source);
+      if (limit) {
+        return skip("usage_limit", `${this.label(choice)} is at its usage limit`, limit.until);
       }
       const refused = this.deps.refusal(target, capability, {
         unnamedDefault: role === "utility",

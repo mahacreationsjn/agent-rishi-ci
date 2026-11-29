@@ -15,8 +15,10 @@ import { vi } from "vitest";
 import { type Db, openDatabase } from "../../src/db/client";
 import { EventStore } from "../../src/events/store";
 import { InboxService } from "../../src/services/inbox-service";
+import { RoutingService } from "../../src/services/models/routing";
+import { UsageLimits } from "../../src/services/models/usage-limits";
 import { PmAsks } from "../../src/services/orchestration/asks";
-import { RoleLimitSwitch } from "../../src/services/orchestration/role-limit-switch";
+import { RoleLimitSwitch, roleRouting } from "../../src/services/orchestration/role-limit-switch";
 import { RoleSessions } from "../../src/services/orchestration/role-sessions";
 import type { ProjectService } from "../../src/services/projects/project-service";
 import { Outbox } from "../../src/services/sessions/outbox";
@@ -71,6 +73,8 @@ export interface RoleEnv {
   connected(value: boolean): void;
   /** The project's own default provider (its "Default agent"). */
   projectDefault(provider: string | null): void;
+  /** Usage limits by source, as sessions met them (F8b). */
+  usage: UsageLimits;
   logged: string[];
 }
 
@@ -126,7 +130,18 @@ export function withRoles(run: (env: RoleEnv) => Promise<void>) {
         }),
       };
       const settingsStore = { get: () => settings };
+      const usage = new UsageLimits({ session: (id) => repo.find(id)?.session });
+      // Routing (§6) as the container wires it, over the loaded providers and no connections.
+      const routing = new RoutingService({
+        settings: () => settings,
+        providers: () => loaded,
+        connected: () => connected,
+        connections: () => [],
+        refusal: () => null,
+        limited: (source) => usage.limited(source),
+      });
       const sessions = new SessionService({
+        routing,
         repo,
         projects,
         runner,
@@ -146,7 +161,9 @@ export function withRoles(run: (env: RoleEnv) => Promise<void>) {
         onLateReply: () => {},
       });
       const moved: Pick<RoleLimitSwitch, "moved"> = { moved: (...args) => limits.moved(...args) };
+      const { route, routeReset } = roleRouting({ repo, sessions });
       const roles = new RoleSessions({
+        routeReset,
         db: database.db,
         repo,
         sessions,
@@ -161,6 +178,7 @@ export function withRoles(run: (env: RoleEnv) => Promise<void>) {
         log: (message) => logged.push(message),
       });
       const limits = new RoleLimitSwitch({
+        route,
         store,
         repo,
         roles,
@@ -177,6 +195,7 @@ export function withRoles(run: (env: RoleEnv) => Promise<void>) {
         return { input };
       });
       const off = store.subscribe((events) => {
+        usage.onEvents(events);
         asks.onEvents(events);
         limits.onEvents(events);
       });
@@ -252,6 +271,7 @@ export function withRoles(run: (env: RoleEnv) => Promise<void>) {
           project.defaultProvider = provider;
         },
         logged,
+        usage,
       });
       off();
     } finally {

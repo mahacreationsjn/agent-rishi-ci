@@ -75,6 +75,13 @@ export function chooseAgent(
   wanted: AgentWanted,
   what: string,
 ): AgentChoice | AgentWait {
+  // Auto with a routing list (§6): the session service takes its first usable choice, which
+  // passes over the ones at a usage limit; with none usable, the work waits (F8b).
+  if (wanted.provider === "auto") {
+    const route = ctx.sessions.agentRoute?.(project);
+    if (route === null) return { provider: "auto", model: null };
+    if (route !== undefined) return { waiting: `Waiting: no ${what} routing choice — ${route}` };
+  }
   const available = ctx.sessions.providers();
   const blocked = ctx.sessions.unavailable();
   if (blocked.length === 0) {

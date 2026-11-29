@@ -30,6 +30,7 @@ import { InboxService } from "./inbox-service";
 import { RunFailedSettler } from "./inbox-settle";
 import { ModelService } from "./models/model-service";
 import { RoutingService, type Runnable } from "./models/routing";
+import { UsageLimits } from "./models/usage-limits";
 import { GithubServicePort } from "./orchestration/github-port";
 import {
   type OrchestrationOptions,
@@ -312,7 +313,11 @@ export function createServices(opts: ServicesOptions): AppServices {
   // Routing (§6): whether a CLI can take new work is the factory's provider availability, made
   // below; until then (and before providers are detected) every loaded CLI counts as ready.
   let runnable: ((provider: string) => Runnable) | undefined;
+  // Usage limits as sessions meet them, by sign-in or connection (§6, F8b).
+  const usageLimits = new UsageLimits({ session: (id) => sessionRepo.find(id)?.session });
+  opts.store.subscribe((events) => usageLimits.onEvents(events));
   const routing = new RoutingService({
+    limited: (source) => usageLimits.limited(source),
     settings: () => opts.settings.get(),
     providers: () => opts.runner.providers(),
     connected: () => opts.runner.isConnected(),

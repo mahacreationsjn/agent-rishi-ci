@@ -92,6 +92,12 @@ export class RoleSessions {
       runner: Pick<RunnerPort, "isConnected" | "providers">;
       /** A role's retired session was replaced by a new one (which took over its queue). */
       onMoved?: (from: Session, to: Session, why: ReplaceReason) => void;
+      /**
+       * Whether a role session started by its routing list (§6) should go back up the list: a
+       * choice it passed over at a usage limit can be used again, so a new start would take
+       * another choice than the one it runs on (F8b).
+       */
+      routeReset?: (session: Session) => boolean;
       now?: () => number;
       log?: (message: string) => void;
     },
@@ -178,6 +184,9 @@ export class RoleSessions {
   private retirement(session: Session): Replacement | null {
     if (isActiveSession(session) || this.deps.sessions.isDelivering(session.id)) return null;
     if (this.moveTarget(session) !== null) return MOVED;
+    // Started by its routing list, past a choice at its usage limit that has reset: back up the
+    // list, as settings say (§6).
+    if (this.deps.runner.isConnected() && this.deps.routeReset?.(session)) return { why: "reset" };
     const fallback = this.deps.repo.find(session.id)?.startMeta?.fallback;
     if (!fallback || !this.deps.runner.isConnected()) return null;
     if (!limitReset(fallback, this.deps.now?.() ?? Date.now())) return null;
@@ -333,6 +342,29 @@ export class RoleSessions {
    * turn's message again there, ahead of what waited in the queue. Undefined (nothing changed)
    * when the session is no longer the role's, is changing, or runs a turn again.
    */
+  /**
+   * A role with a routing list (§6) whose session hit its usage limit starts again as its list
+   * says, which now passes the limited choice over (`UsageLimits`); the failed turn's message
+   * goes first. Its way back is `routeReset`, on the role's next use. The same single change
+   * as `fallBack`: a new session that can't start leaves the old one as it was.
+   */
+  async reroute(
+    session: Session,
+    first?: Pick<QueuedMessage, "input" | "from">,
+  ): Promise<Session | undefined> {
+    const role = session.role as OrchestrationRole;
+    const key = keyOf(role, session.projectId);
+    const current = this.find(role, session.projectId);
+    if (this.changing.has(key) || current?.id !== session.id) return undefined;
+    if (isActiveSession(current) || this.deps.sessions.isDelivering(current.id)) return undefined;
+    return this.exclusive(key, () =>
+      this.replace(current, role, session.projectId, true, {
+        why: "limit",
+        ...(first ? { first } : {}),
+      }),
+    );
+  }
+
   async fallBack(session: Session, plan: FallbackPlan): Promise<Session | undefined> {
     const role = session.role as OrchestrationRole;
     const key = keyOf(role, session.projectId);

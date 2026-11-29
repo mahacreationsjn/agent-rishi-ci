@@ -407,11 +407,29 @@ F8 lands in two parts:
   - A saved choice that is gone, no longer listed or refused is marked.
   - Each change is shown at once. The list waits while it is saved, and a change the server refuses is undone.
   - A settings change that isn't a valid list for each role it names (or that sets `routing` to anything but such lists) is refused, and every list stays as it was.
-- **Known limits (F8b):**
+
+**Built (F8b: usage limits along the list).**
+
+- **Usage limits per source** (`services/models/usage-limits.ts`):
+  - A turn that fails at its usage limit, in any session, marks where it ran: a CLI's own sign-in, or one connection.
+  - The mark holds until the reset the provider gave plus a minute, or for an hour when it gave none.
+  - Routing passes a marked source over as `usage_limit`, with its reset time. Two connections on one CLI, or a connection and that CLI's own sign-in, are judged apart.
+  - A later report without a reset time never cuts a known reset short.
+  - A CLI whose own sign-in is marked isn't ready, so a project default on it is passed over to the list.
+  - The marks are kept in memory. After a restart a limit is met again; a CLI's own usage windows still count through provider availability.
+- **The orchestrator and PMs at a usage limit:**
+  - A role with a routing list moves down it: its next start passes the limited choice over, and the failed turn's message goes first to the new session. The switch is told in both chats and in the inbox, naming each choice (`Switched from Claude Code sign-in to Sarvam (sarvam-105b): …`).
+  - With no other usable choice, nothing moves and the failed turn says why each choice was passed over.
+  - A role whose start passed a choice over at its usage limit goes back to it on its next use, once it is the list's first usable choice again. A list edited meanwhile waits for the role's next start.
+  - Choices are compared as listed (source and model), never by the model a session reports once it runs.
+  - A role with no list switches by provider (§8.1), as before.
+  - A switch compares where a session runs in full (CLI, connection, model), so a move to another connection or model on the same CLI is told too.
+- **The factory's agents:** a build, integration, revert or scout left to Auto, with an agent routing list and no usable project default, starts on Auto so routing chooses. When no choice can be used, the work waits with the reasons, instead of starting on a provider the list doesn't name. A provider set in the factory's settings is used as before.
+- **Known limits:**
   - A start that waits in the queue keeps the choice made when it was asked for.
-  - A role's switch at a usage limit still follows the provider setting and Auto.
-  - The factory picks its own agents.
-  - Usage limits are known per CLI, not per connection.
+  - An agent session that hits a usage limit mid-session waits for the reset (the owner's decision).
+  - As with the provider switch (§8.1), a limit met while a message is still being delivered doesn't switch the role.
+  - The factory's own back-off after a failed start isn't part of routing's readiness.
   - Budgets (F10) aren't checked yet.
 
 ## 7. Policy: kinds of actions that always need a person

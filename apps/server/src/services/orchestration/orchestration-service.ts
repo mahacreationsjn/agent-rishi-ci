@@ -55,7 +55,7 @@ import {
   UnavailableGithubPort,
 } from "./ports";
 import { Reminders } from "./reminders";
-import { RoleLimitSwitch } from "./role-limit-switch";
+import { RoleLimitSwitch, roleRouting } from "./role-limit-switch";
 import { type OrchestrationRole, RoleSessions } from "./role-sessions";
 import { type WakeResult, WakeScheduler, type WakeSchedulerOptions } from "./wake-scheduler";
 
@@ -123,8 +123,10 @@ export class OrchestrationService {
   private unsubscribe: (() => void) | undefined;
 
   constructor(private readonly deps: OrchestrationDeps) {
+    const { route, routeReset } = roleRouting(deps);
     this.roles = new RoleSessions({
       ...deps,
+      routeReset,
       // An `ask_pm` whose question moved with the queue gets its answer from the new session.
       onMoved: (from, to, why) => {
         this.asks.retarget(from.id, to.id);
@@ -134,6 +136,7 @@ export class OrchestrationService {
     this.limits = new RoleLimitSwitch({
       ...deps,
       roles: this.roles,
+      route,
       ready: deps.readyProviders,
       modelAllowed: deps.modelAllowed,
       timezone: () => this.timezone(),

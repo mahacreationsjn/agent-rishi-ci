@@ -4,6 +4,7 @@ import {
   type FactoryItem,
   isActiveSession,
   type ModelInfo,
+  type Project,
   type Session,
   StartSessionRequest,
   type StartSessionRequestInit,
@@ -112,6 +113,17 @@ export class FactorySessions {
    */
   providers(): string[] {
     return this.registered().filter((id) => !this.deps.availability.unavailable(id));
+  }
+
+  /**
+   * Whether a new agent of the project would be routed (§6, `settings.routing.agent`) and can
+   * be: undefined when it wouldn't be (an empty list, or the project's own default provider);
+   * null when a choice can take it; else why none can, the note to wait with (F8b).
+   */
+  agentRoute(project: Pick<Project, "id">): string | null | undefined {
+    const check = this.deps.sessions.routeCheck("agent", project.id);
+    if (!check) return undefined;
+    return "refused" in check ? check.refused : null;
   }
 
   /** Registered providers that can't take new work, and why. */
