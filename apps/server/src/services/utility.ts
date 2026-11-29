@@ -152,6 +152,16 @@ export class ProviderUtilityService implements UtilityService {
        * that CLI. Absent: allow all.
        */
       refusal?: (providerId: string, model: string | undefined) => string | null;
+      /**
+       * The utility model's routing list (`docs/foundation.md` §6), as the candidates to try in
+       * order, each with its model (undefined: the CLI's own utility default); the choices it
+       * passes over are logged once. Null or absent: an empty list, so the configured
+       * provider, then Claude, Codex and OpenCode, as before.
+       */
+      routes?: () => {
+        candidates: Array<{ provider: string; model?: string }>;
+        skipped: string[];
+      } | null;
     },
   ) {}
 
@@ -237,10 +247,20 @@ export class ProviderUtilityService implements UtilityService {
     const { utilityModel } = this.deps.settings();
     const available = this.deps.oneShot.available();
     const chosen = utilityModel.provider === "auto" ? null : utilityModel.provider;
-    const order = [chosen, ...PREFERENCE].filter(
-      (id, i, all): id is string => !!id && available.includes(id) && all.indexOf(id) === i,
-    );
-    if (order.length === 0) {
+    const routes = this.deps.routes?.() ?? null;
+    if (routes) for (const why of routes.skipped) this.warn(`utility: ${job} skips ${why}`);
+    // The routing list in its order, else the configured provider, then the preference.
+    const attempts: Array<{ provider: string; model?: string }> = routes
+      ? routes.candidates.filter((c) => available.includes(c.provider))
+      : [chosen, ...PREFERENCE]
+          .filter(
+            (id, i, all): id is string => !!id && available.includes(id) && all.indexOf(id) === i,
+          )
+          .map((provider) => ({
+            provider,
+            model: provider === chosen ? (utilityModel.model ?? undefined) : undefined,
+          }));
+    if (attempts.length === 0) {
       if (!this.reportedNoProvider) {
         this.warn(
           `utility: no provider can run the utility model (runner lists: ${available.join(", ") || "none"})`,
@@ -250,8 +270,7 @@ export class ProviderUtilityService implements UtilityService {
       return null;
     }
     this.reportedNoProvider = false;
-    for (const providerId of order) {
-      const model = providerId === chosen ? (utilityModel.model ?? undefined) : undefined;
+    for (const { provider: providerId, model } of attempts) {
       const refused = this.deps.refusal?.(providerId, model);
       if (refused) {
         this.warn(`utility: ${job} skips ${providerId}: ${refused}`);

@@ -362,6 +362,58 @@ F7 lands in three parts:
 
 Each role has an ordered list of (connection, model) choices drawn from the profile. When one is unavailable (not verified, at a usage limit, over budget) the next is used, never a provider's default by accident, and the session says why it moved. The utility model's fixed order (Claude, then Codex, then OpenCode) becomes a routing list like any other.
 
+The owner decided (F8):
+- The lists are set in Settings, one per role.
+- An agent session that hits a usage limit mid-session waits for the reset, as before; routing applies when a session starts, and when a role switches on a limit.
+- An empty list keeps today's behaviour: the role's provider setting, then Auto.
+
+F8 lands in two parts:
+- **F8a:** starts and the utility model.
+- **F8b:** the orchestrator's and PMs' switch at a usage limit along their list, with exact choices remembered and usage limits kept per connection; and the factory's own agent choice.
+
+**Built (F8a: routing a start).**
+
+- **Contracts** (`packages/contracts/src/routing.ts`):
+  - `RouteChoice`: a source (`sign-in:<cli>` or `connection:<id>`) and a model. A null model is the CLI's own default, only for a sign-in.
+  - `RouteList`: at most 20 choices, each once.
+  - `RouteSkip`, `SessionRoute`, `routeNotice`.
+- **Settings:** `settings.routing.{orchestrator, pm, agent, utility}`.
+  - Read loosely when the file loads: an entry that doesn't parse is left out on its own, and a bad value never resets the settings.
+  - A change is checked strictly before it is saved (`invalid_routing`), so a bad edit can't quietly shorten a list.
+- **Which choice** (`services/models/routing.ts`): the list is tried in order. A choice is passed over, with the reason kept, when:
+  - its CLI isn't loaded, or its connection is gone;
+  - its CLI isn't ready (installed, signed in, new enough), or is at its usage limit. Readiness comes from the provider availability the factory keeps, without the factory's own back-off; until the runner is there, the launch decides;
+  - its connection isn't verified, or doesn't list the model;
+  - for an agent role, its model didn't pass the tool-call check. One not checked yet is used, and checked at its start (F6c);
+  - the model profile doesn't allow it (§5);
+  - the start itself would refuse it: a container project, Read-only, plan mode, or a connection on a runner too old to open one.
+
+  If none can be used, the start is refused with each choice and its reason (`409 no_route`).
+- **A start left to settings** names no provider (or Auto), connection or model, and its project has no usable default provider. Such a start takes the routed choice exactly:
+  - its model as it is (a null model stays the CLI's own default and never becomes the role's model);
+  - the CLI's own effort.
+
+  Precedence: what the start names, then the project's default (only when it can take the work now; one at its usage limit or signed out is passed over to the list), then the routing list, then the role's provider setting or Auto. An effort asked for with a start left to settings isn't used, since it may mean nothing on the CLI chosen.
+- **Who goes through it:**
+  - **Role sessions:** the orchestrator and PMs are started this way.
+  - **New session form:** a draft with nothing picked (and no project default) shows **Routed**, previews the list's first choice that looks usable (a connection as itself), and sends no provider or model, so the server decides. Plan stays as chosen, so the server passes over a choice that can't plan. Picking a model makes it the draft's own choice.
+  - **PM's `start_session`:** names no provider then either, unless the project's default is ready.
+- **Says why it moved:** what was chosen and what was passed over are kept with the session's start (`SessionStartMeta.routing`). The session view shows "Started on Codex sign-in (gpt-x): Claude Code sign-in is at its usage limit until 14:00" until closed.
+- **A role's provider setting** that a routing list stands in front of no longer moves a running orchestrator or PM when it changes.
+- **The utility model:** a non-empty list replaces the configured provider and the fixed order. Its choices are tried in order, each with its model, the next after a failure or an empty answer. A connection choice is passed over, since a utility job runs on a CLI's own sign-in, and what is passed over is logged.
+- **Settings › Providers › Routing:** a list per role.
+  - Add a CLI's default or any model from the catalog, move it up or down, or remove it.
+  - Models the profile doesn't allow can't be added; a CLI's own default is judged on the model it names, as the server judges it.
+  - A saved choice that is gone, no longer listed or refused is marked.
+  - Each change is shown at once. The list waits while it is saved, and a change the server refuses is undone.
+  - A settings change that isn't a valid list for each role it names (or that sets `routing` to anything but such lists) is refused, and every list stays as it was.
+- **Known limits (F8b):**
+  - A start that waits in the queue keeps the choice made when it was asked for.
+  - A role's switch at a usage limit still follows the provider setting and Auto.
+  - The factory picks its own agents.
+  - Usage limits are known per CLI, not per connection.
+  - Budgets (F10) aren't checked yet.
+
 ## 7. Policy: kinds of actions that always need a person
 
 Approvals today classify commands, file access and fetches. The Foundation adds action kinds that, at every autonomy level, need the owner's approval (§11.2 levels still apply to everything else):

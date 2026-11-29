@@ -1,4 +1,4 @@
-import type { Project } from "@agent-rishi/contracts";
+import { type Project, routeList } from "@agent-rishi/contracts";
 import type { AppServices } from "../../../services/container";
 import { untilText } from "../../../services/factory/availability";
 import type { ProviderChoice } from "../../../services/factory/sessions";
@@ -78,7 +78,13 @@ export async function fallbackProvider(
   if (choices.length === 0) return undefined;
   const byId = new Map(choices.map((c) => [c.id, c]));
   const projectDefault = projectDefaultProvider(project);
-  const roleDefault = services.settings.get().providers.agent.provider;
+  const settings = services.settings.get();
+  // With a routing list for agents (§6), the session service routes the start: a ready project
+  // default still comes first, as it does there.
+  if (routeList(settings.routing.agent).length > 0) {
+    return projectDefault && byId.get(projectDefault)?.runnable ? projectDefault : undefined;
+  }
+  const roleDefault = settings.providers.agent.provider;
   const candidates = [
     projectDefault,
     ...(roleDefault === "auto" ? autoOrder(choices.map((c) => c.id)) : [roleDefault]),

@@ -1,4 +1,4 @@
-import type { AutonomyLevel } from "@agent-rishi/contracts";
+import { type AutonomyLevel, routeList } from "@agent-rishi/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { FolderX, MessageSquareDashed } from "lucide-react";
 import { useEffect, useMemo } from "react";
@@ -14,6 +14,9 @@ import { resolveDraftChoice } from "@/lib/new-session";
 import { useProject, useProjectChecks, useSnapshot, useSnapshotData } from "@/lib/queries";
 import { newSessionDraftKey, useComposerStore } from "@/stores/composer";
 import { getNewSessionDraft, useNewSessionStore } from "@/stores/new-session";
+
+/** No routing list: what a settings file from before routing reads as. */
+const EMPTY_ROUTING: unknown[] = [];
 
 /**
  * New session (§13): a draft that looks and works like a session, with the session composer
@@ -32,6 +35,9 @@ export function NewSessionPage({ projectId }: { projectId: string }) {
   );
   // Settings → Providers → Agent sessions: provider, model and effort.
   const agent = useSnapshotData((s) => s.settings.providers.agent, null);
+  // Settings → Providers → routing for agents (`docs/foundation.md` §6).
+  const routingStored = useSnapshotData((s) => s.settings.routing.agent, EMPTY_ROUTING);
+  const routing = useMemo(() => routeList(routingStored), [routingStored]);
   const draft = useNewSessionStore((s) => getNewSessionDraft(s, projectId));
   const { setChoice, setWorkKey } = useNewSessionStore.getState();
   const client = useClient();
@@ -48,8 +54,9 @@ export function NewSessionPage({ projectId }: { projectId: string }) {
         agent,
         defaultAutonomy,
         connections,
+        routing,
       }),
-    [draft.choice, providers, project, agent, defaultAutonomy, connections],
+    [draft.choice, providers, project, agent, defaultAutonomy, connections, routing],
   );
   const start = useStartDraft(projectId, resolved, draft.workKey);
   const checks = useProjectChecks(projectId);

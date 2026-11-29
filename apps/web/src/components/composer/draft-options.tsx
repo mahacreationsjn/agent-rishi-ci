@@ -137,6 +137,15 @@ export function DraftOptions({
           onChange={(next) => onChange(pickModel(choice, next))}
         />
       )}
+      {resolved.routed && (
+        <span
+          className="px-1 text-2xs text-muted-foreground"
+          title="Nothing picked: the session takes the first usable model of the agents' routing list (Settings › Providers). Pick a model to choose one yourself."
+          data-testid="draft-routed"
+        >
+          Routed
+        </span>
+      )}
       <AutonomyPicker
         value={resolved.autonomy}
         heading="Permissions for the new session"

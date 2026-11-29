@@ -9,6 +9,8 @@ import {
   type ProfileFile,
   type ProviderInfo,
   profileAllows,
+  RoutedRole,
+  RouteList,
   type SaveProfileRequest,
   type SetModelCapabilityRequest,
   type Settings,
@@ -192,6 +194,36 @@ export class ModelService {
    * provider is `auto` is judged when its session starts.
    */
   assertSettingsPatch(current: Settings, patch: SettingsPatch): void {
+    // A routing list (§6) is read loosely from the file, so a change is held to the schema here:
+    // an entry that doesn't parse would otherwise be dropped, and the list quietly shortened.
+    const routing = (patch as { routing?: unknown }).routing;
+    if (routing !== undefined) {
+      const roles = new Set<string>(RoutedRole.options);
+      const shape =
+        routing !== null && typeof routing === "object" && !Array.isArray(routing)
+          ? Object.keys(routing).find((k) => !roles.has(k))
+          : "";
+      if (shape !== undefined) {
+        throw new ServiceError(
+          400,
+          "invalid_routing",
+          "Routing is set per role: orchestrator, pm, agent or utility, each a list",
+        );
+      }
+    }
+    for (const role of RoutedRole.options) {
+      const list = (patch as { routing?: Partial<Record<string, unknown>> }).routing?.[role];
+      if (list === undefined) continue;
+      const parsed = RouteList.safeParse(list);
+      if (!parsed.success) {
+        const issue = parsed.error.issues[0];
+        throw new ServiceError(
+          400,
+          "invalid_routing",
+          `The ${role === "pm" ? "PM" : role}'s routing list isn't valid: ${issue?.message ?? "invalid"}`,
+        );
+      }
+    }
     // A newly chosen profile must be a file in the folder (one deleted from another tab, say);
     // the built-in one, or keeping the name already chosen, is always accepted, so a profile
     // that went missing can still be moved away from.

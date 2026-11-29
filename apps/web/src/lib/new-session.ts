@@ -6,6 +6,7 @@ import {
   DEFAULT_CHECK_ROUNDS,
   type ProviderInfo,
   type ReasoningEffort,
+  type RouteChoice,
   type StartSessionRequestInit,
   type StartWorkResult,
   type UserInputInit,
@@ -79,6 +80,12 @@ export interface DraftDefaults {
   defaultAutonomy: AutonomyLevel;
   /** The API-key connections a draft may run on; only verified ones are used. */
   connections?: Connection[];
+  /**
+   * Settings → Providers → routing for agent sessions (`docs/foundation.md` §6). Not empty: a
+   * draft whose provider and model aren't picked is routed by the server, so the start leaves
+   * them out and the pickers preview the list's first choice that looks usable here.
+   */
+  routing?: RouteChoice[];
 }
 
 /** The draft's choice with its defaults filled in: what the pickers show and the start sends. */
@@ -106,6 +113,12 @@ export interface ResolvedDraft {
    * on a CLI's own sign-in instead. The other fields then show the sign-in choice.
    */
   connectionUnavailable: string | null;
+  /**
+   * Left to the routing list (§6): nothing was picked, the project has no default and the list
+   * isn't empty. The start names no provider or model; the server takes the list's first usable
+   * choice, which the other fields only preview.
+   */
+  routed: boolean;
 }
 
 /** Why a project whose folder isn't a git repository gets no worktree (as the server says). */
@@ -129,6 +142,8 @@ export function resolveDraftChoice(choice: DraftChoice, defaults: DraftDefaults)
   const { providers, project } = defaults;
   const known = (id: string | null | undefined) =>
     id && providers.some((p) => p.id === id) ? id : null;
+  const routedPreview = viaConnection === null ? routedDraft(choice, defaults) : null;
+  if (routedPreview) return routedPreview;
   const providerId =
     known(choice.provider) ??
     known(project?.defaultProvider) ??
@@ -163,6 +178,63 @@ export function resolveDraftChoice(choice: DraftChoice, defaults: DraftDefaults)
     workspace: project?.isGitRepo === false ? "repo_root" : "worktree",
     connection: null,
     connectionUnavailable: viaConnection,
+    routed: false,
+  };
+}
+
+/**
+ * A draft left to the agents' routing list (§6): nothing picked, no usable project default and a
+ * list that isn't empty. Previews the list's first choice that looks usable here (its CLI loaded,
+ * a connection verified and listing the model); the server decides, and may pass it over.
+ */
+function routedDraft(choice: DraftChoice, defaults: DraftDefaults): ResolvedDraft | null {
+  const { providers, project } = defaults;
+  if (!defaults.routing?.length || choice.provider || choice.connection) return null;
+  if (project?.defaultProvider && providers.some((p) => p.id === project.defaultProvider)) {
+    return null;
+  }
+  let preview: {
+    provider: ProviderInfo;
+    model: string | null;
+    connection: { id: string; model: string } | null;
+  } | null = null;
+  for (const c of defaults.routing) {
+    if (c.source.startsWith("connection:")) {
+      const conn = defaults.connections?.find((x) => `connection:${x.id}` === c.source);
+      const provider = conn && providers.find((p) => p.id === connectionHarness(conn.provider));
+      if (
+        conn?.level === "verified" &&
+        provider &&
+        c.model &&
+        conn.models.some((m) => m.id === c.model)
+      ) {
+        preview = { provider, model: c.model, connection: { id: conn.id, model: c.model } };
+        break;
+      }
+      continue;
+    }
+    const provider = providers.find((p) => `sign-in:${p.id}` === c.source);
+    if (provider) {
+      preview = { provider, model: c.model, connection: null };
+      break;
+    }
+  }
+  const provider = preview?.provider ?? providers[0];
+  const autonomy = choice.autonomy ?? project?.autonomy ?? defaults.defaultAutonomy;
+  return {
+    provider,
+    model: preview?.model ?? null,
+    effort: null,
+    autonomy,
+    // Plan stays as chosen: the server passes over a choice that can't plan.
+    planMode: choice.planMode,
+    untilChecksPass: (choice.untilChecksPass ?? false) && autonomy !== "read_only",
+    checkRounds: choice.checkRounds ?? DEFAULT_CHECK_ROUNDS,
+    workspace: project?.isGitRepo === false ? "repo_root" : "worktree",
+    // Shown as the connection it previews; the start still names none (`routed`).
+    connection: preview?.connection ?? null,
+    connectionUnavailable: null,
+    routed: true,
   };
 }
 
@@ -200,6 +272,7 @@ function connectionChoice(
     workspace: defaults.project?.isGitRepo === false ? "repo_root" : "worktree",
     connection: { id: conn.id, model },
     connectionUnavailable: null,
+    routed: false,
   };
 }
 
@@ -235,13 +308,16 @@ export function buildStartRequest(
       ? { untilChecksPass: true, checkRounds: resolved.checkRounds }
       : {}),
     // A connection names its CLI itself; the model is one the connection lists.
-    ...(resolved.connection
-      ? { connectionId: resolved.connection.id, model: resolved.connection.model }
-      : {
-          ...(resolved.provider ? { provider: resolved.provider.id } : {}),
-          ...(resolved.model ? { model: resolved.model } : {}),
-          ...(resolved.effort ? { effort: resolved.effort } : {}),
-        }),
+    // Routed (§6): the server takes the list's first usable choice, so none is named here.
+    ...(resolved.routed
+      ? {}
+      : resolved.connection
+        ? { connectionId: resolved.connection.id, model: resolved.connection.model }
+        : {
+            ...(resolved.provider ? { provider: resolved.provider.id } : {}),
+            ...(resolved.model ? { model: resolved.model } : {}),
+            ...(resolved.effort ? { effort: resolved.effort } : {}),
+          }),
     ...(key ? { workKey: key } : {}),
     // A git project leaves it to the server (a new worktree); a folder that isn't one says so.
     ...(resolved.workspace === "repo_root" ? { workspace: { mode: "repo_root" as const } } : {}),

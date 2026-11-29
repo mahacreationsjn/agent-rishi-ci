@@ -2,6 +2,7 @@ import {
   isActiveSession,
   type QueuedMessage,
   type RoleSessionsRef,
+  routeList,
   type Session,
   type Settings,
   StartSessionRequest,
@@ -131,8 +132,15 @@ export class RoleSessions {
    */
   private moveTarget(session: Session): string | null {
     const under = this.deps.repo.find(session.id)?.startMeta?.roleProvider;
-    const setting = this.deps.settings.get().providers[session.role].provider;
+    const settings = this.deps.settings.get();
+    const setting = settings.providers[session.role].provider;
     if (under === undefined || under === setting) return null;
+    // A role with a routing list (§6) is started by the list: its provider setting, which the
+    // list stands in front of, moves nothing. Settled as seen.
+    if (routeList(settings.routing[session.role]).length > 0) {
+      this.recordSetting(session.id, setting);
+      return null;
+    }
     const { runner } = this.deps;
     if (!runner.isConnected()) return null;
     if (setting !== "auto" && !runner.providers().some((p) => p.id === setting)) return null;

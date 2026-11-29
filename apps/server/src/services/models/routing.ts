@@ -1,0 +1,191 @@
+import {
+  type Capability,
+  type Connection,
+  connectionHarness,
+  type ProviderInfo,
+  type RouteChoice,
+  type RoutedRole,
+  type RouteSkip,
+  type RouteSkipReason,
+  routeList,
+  type SessionRoute,
+  type Settings,
+} from "@agent-rishi/contracts";
+import { ServiceError } from "../errors";
+import type { ModelTarget } from "./model-service";
+
+/**
+ * Routing (`docs/foundation.md` §6): a role's ordered choices (`settings.routing.<role>`), and the
+ * first one that can be used now. A choice is passed over, with the reason kept, when:
+ * - its CLI isn't loaded, or its connection is gone;
+ * - its CLI isn't ready (installed, signed in, new enough) or is at its usage limit;
+ * - its connection isn't verified, or doesn't list the model;
+ * - for an agent role, the model didn't pass the tool-call check;
+ * - the model profile doesn't allow it (§5);
+ * - it can't run what is being started (`eligible`).
+ * An empty list routes nothing: the caller does what it did before routing.
+ */
+
+/** Where a routed session runs: a CLI and model (null: its default), on a connection or not. */
+export interface RouteTarget {
+  provider: string;
+  model: string | null;
+  connectionId: string | null;
+}
+
+export interface Routed {
+  target: RouteTarget;
+  route: SessionRoute;
+}
+
+/** Whether a CLI can take new work now, as provider availability says (`factory/availability`). */
+export interface Runnable {
+  runnable: boolean;
+  reason: string | null;
+  until: string | null;
+}
+
+export interface RoutingDeps {
+  settings: () => Settings;
+  providers: () => readonly ProviderInfo[];
+  /** Whether the runner is connected: until it is, a CLI it hasn't listed isn't "gone". */
+  connected: () => boolean;
+  connections: () => readonly Connection[];
+  /** Why the model profile refuses a target, or null (`ModelService.refusal`). */
+  refusal: (
+    target: ModelTarget,
+    capability: Capability,
+    opts?: { unnamedDefault?: boolean },
+  ) => string | null;
+  /** Whether a CLI can take new work now; absent, or before it is known, every loaded one can. */
+  runnable?: (provider: string) => Runnable;
+}
+
+/** The capability a role's sessions need (§5). */
+export const roleCapability = (role: RoutedRole): Capability =>
+  role === "utility" ? "utility" : "code-agent";
+
+export class RoutingService {
+  constructor(private readonly deps: RoutingDeps) {}
+
+  /**
+   * Whether a CLI can take new work now (installed, signed in, not at its usage limit). Before
+   * the runner is there it isn't known, and counts as yes: the launch decides.
+   */
+  ready(provider: string): boolean {
+    if (!this.deps.connected()) return true;
+    if (!this.deps.providers().some((p) => p.id === provider)) return false;
+    return this.deps.runnable?.(provider).runnable ?? true;
+  }
+
+  /** The role's list as stored, the entries that parse. */
+  list(role: RoutedRole): RouteChoice[] {
+    return routeList(this.deps.settings().routing[role]);
+  }
+
+  /** How people name a choice's source. */
+  label(choice: Pick<RouteChoice, "source" | "model">): string {
+    if (choice.source.startsWith("connection:")) {
+      const id = choice.source.slice("connection:".length);
+      return this.deps.connections().find((c) => c.id === id)?.name ?? "a connection that is gone";
+    }
+    const id = choice.source.slice("sign-in:".length);
+    const name = this.deps.providers().find((p) => p.id === id)?.displayName ?? id;
+    return `${name} sign-in`;
+  }
+
+  /**
+   * Every choice of the role's list in order, each as a target or why it is passed over. What
+   * `route` and the utility model's attempts both read.
+   */
+  candidates(
+    role: RoutedRole,
+    eligible?: (target: RouteTarget) => string | null,
+  ): Array<{ choice: RouteChoice; target: RouteTarget } | RouteSkip> {
+    const capability = roleCapability(role);
+    const providers = this.deps.providers();
+    const connected = this.deps.connected();
+    const loaded = (id: string) => !connected || providers.some((p) => p.id === id);
+    return this.list(role).map((choice) => {
+      const skip = (reason: RouteSkipReason, detail: string, until: string | null = null) => ({
+        choice,
+        label: this.label(choice),
+        reason,
+        detail,
+        until,
+      });
+      let target: RouteTarget;
+      if (choice.source.startsWith("connection:")) {
+        const id = choice.source.slice("connection:".length);
+        const c = this.deps.connections().find((x) => x.id === id);
+        if (!c) return skip("gone", "The connection is gone");
+        if (role === "utility") {
+          return skip("unsupported", "The utility model runs only on a CLI's own sign-in for now");
+        }
+        if (c.level !== "verified") return skip("not_verified", `${c.name} isn't verified`);
+        const model = c.models.find((m) => m.id === choice.model);
+        if (!model) return skip("not_listed", `${c.name} doesn't list it`);
+        if (model.toolCheck?.result === "failed") {
+          return skip("tool_check_failed", "it didn't pass the tool-call check");
+        }
+        const provider = connectionHarness(c.provider);
+        if (!loaded(provider))
+          return skip("gone", `${c.name} runs in ${provider}, which isn't loaded`);
+        target = { provider, model: choice.model, connectionId: c.id };
+      } else {
+        const provider = choice.source.slice("sign-in:".length);
+        if (!loaded(provider)) return skip("gone", `${provider} isn't loaded on this computer`);
+        // Readiness is known only once the runner is there; until then the launch decides.
+        const state = connected ? this.deps.runnable?.(provider) : undefined;
+        if (state && !state.runnable) {
+          const limited = /usage limit/i.test(state.reason ?? "");
+          return skip(
+            limited ? "usage_limit" : "not_ready",
+            `${this.label(choice)} is ${state.reason ?? "not ready"}`,
+            state.until,
+          );
+        }
+        target = { provider, model: choice.model, connectionId: null };
+      }
+      const refused = this.deps.refusal(target, capability, {
+        unnamedDefault: role === "utility",
+      });
+      if (refused) return skip("not_allowed", refused);
+      const unfit = eligible?.(target);
+      if (unfit) return skip("unsupported", unfit);
+      return { choice, target };
+    });
+  }
+
+  /**
+   * The first usable choice of the role's list, with the ones passed over; null when the list
+   * is empty. Throws `no_route` when none can be used, naming each with its reason.
+   */
+  route(role: RoutedRole, eligible?: (target: RouteTarget) => string | null): Routed | null {
+    const all = this.candidates(role, eligible);
+    if (all.length === 0) return null;
+    const skipped: RouteSkip[] = [];
+    for (const c of all) {
+      if ("reason" in c) {
+        skipped.push(c);
+        continue;
+      }
+      return {
+        target: c.target,
+        route: {
+          role,
+          chosen: { source: c.choice.source, model: c.choice.model, label: this.label(c.choice) },
+          skipped,
+        },
+      };
+    }
+    const why = skipped.map(
+      (s) => `${s.label}${s.choice.model ? ` (${s.choice.model})` : ""}: ${s.detail}`,
+    );
+    throw new ServiceError(
+      409,
+      "no_route",
+      `None of the ${role === "pm" ? "PM" : role}'s routing choices can be used now. ${why.join("; ")}. Change the list in Settings › Providers.`,
+    );
+  }
+}
