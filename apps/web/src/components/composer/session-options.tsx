@@ -1,5 +1,5 @@
 import type { Session, Snapshot, UpdateSessionRequest } from "@agent-rishi/contracts";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useRef } from "react";
 import { toast } from "sonner";
@@ -81,47 +81,78 @@ export function SessionOptions({ session, running }: { session: Session; running
     queue.current = queue.current.then(() => update.mutateAsync(patch)).catch(() => {});
   };
 
+  // A session on an API-key connection changes only to another model that connection lists.
+  const connections = useQuery({
+    queryKey: ["connections"],
+    queryFn: () => client.connections.list(),
+    enabled: Boolean(session.connectionId),
+  }).data;
+  const connection = connections?.find((c) => c.id === session.connectionId);
+  const connectionModels = connection?.models.map((m) => m.id) ?? [];
+  if (session.model && !connectionModels.includes(session.model)) {
+    connectionModels.unshift(session.model);
+  }
+
   return (
     <>
-      <ModelPicker
-        providers={providers}
-        projectId={session.projectId}
-        lockedProvider={session.provider}
-        handoff={
-          session.role === "agent"
-            ? {
-                blocked: handoffBlocked,
-                // A folder that isn't a repository won't become one when a turn ends.
-                lasting: handoffBlocked === NOT_A_REPO_ACTION_REASON,
-                onHandoff: (provider) => setHandoff({ sessionId: session.id, provider }),
-              }
-            : undefined
-        }
-        // The orchestrator and PMs can't be handed off: their provider is the role's setting.
-        switchHint={session.role === "agent" ? undefined : roleSwitchHint(session.role)}
-        footer={
-          session.role === "agent" || providers.length < 2
-            ? undefined
-            : (close) => (
-                <PickerFooterAction
-                  note={`${session.role === "orchestrator" ? "The orchestrator" : "Project managers"} can run on another provider.`}
-                  action="Change provider"
-                  onClick={() => {
-                    close();
-                    void navigate({ to: "/settings/$section", params: { section: "providers" } });
-                  }}
-                />
-              )
-        }
-        value={{ provider: session.provider, model: session.model, effort: session.effort }}
-        shortcut
-        onChange={(next) => {
-          const patch: UpdateSessionRequest = {};
-          if (next.model !== session.model) patch.model = next.model;
-          if (next.effort !== session.effort) patch.effort = next.effort;
-          if (patch.model !== undefined || patch.effort !== undefined) save(patch);
-        }}
-      />
+      {session.connectionId ? (
+        <select
+          aria-label="Connection model"
+          title={connection ? `Runs on ${connection.name}` : "Runs on an API-key connection"}
+          className="h-7 max-w-56 rounded-md border border-border bg-background px-1.5 font-mono text-xs"
+          value={session.model ?? ""}
+          disabled={!connection}
+          onChange={(e) => {
+            if (e.target.value !== session.model) save({ model: e.target.value });
+          }}
+        >
+          {connectionModels.map((id) => (
+            <option key={id} value={id}>
+              {id}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <ModelPicker
+          providers={providers}
+          projectId={session.projectId}
+          lockedProvider={session.provider}
+          handoff={
+            session.role === "agent"
+              ? {
+                  blocked: handoffBlocked,
+                  // A folder that isn't a repository won't become one when a turn ends.
+                  lasting: handoffBlocked === NOT_A_REPO_ACTION_REASON,
+                  onHandoff: (provider) => setHandoff({ sessionId: session.id, provider }),
+                }
+              : undefined
+          }
+          // The orchestrator and PMs can't be handed off: their provider is the role's setting.
+          switchHint={session.role === "agent" ? undefined : roleSwitchHint(session.role)}
+          footer={
+            session.role === "agent" || providers.length < 2
+              ? undefined
+              : (close) => (
+                  <PickerFooterAction
+                    note={`${session.role === "orchestrator" ? "The orchestrator" : "Project managers"} can run on another provider.`}
+                    action="Change provider"
+                    onClick={() => {
+                      close();
+                      void navigate({ to: "/settings/$section", params: { section: "providers" } });
+                    }}
+                  />
+                )
+          }
+          value={{ provider: session.provider, model: session.model, effort: session.effort }}
+          shortcut
+          onChange={(next) => {
+            const patch: UpdateSessionRequest = {};
+            if (next.model !== session.model) patch.model = next.model;
+            if (next.effort !== session.effort) patch.effort = next.effort;
+            if (patch.model !== undefined || patch.effort !== undefined) save(patch);
+          }}
+        />
+      )}
       {session.role === "agent" && (
         <AutonomyPicker
           value={session.autonomy}

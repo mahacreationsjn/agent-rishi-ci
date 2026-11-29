@@ -162,6 +162,7 @@ export function reviewPlan(
   req: ReviewSessionRequest,
 ): ReviewPlan {
   const same = target.id === source.provider;
+  const inherits = same && !source.connectionId;
   const now = new Date().toISOString();
   const session: Session = {
     id: randomUUID(),
@@ -175,8 +176,11 @@ export function reviewPlan(
     progress: null,
     title: req.title ?? reviewTitle(source),
     provider: target.id,
-    model: req.model ?? (same ? source.model : null),
-    effort: req.effort ?? (same ? source.effort : null),
+    // A new conversation on the picked CLI's own sign-in, never a source connection's key:
+    // the dialog offers CLIs by their sign-in. A connection's model means nothing there.
+    connectionId: null,
+    model: req.model ?? (inherits ? source.model : null),
+    effort: req.effort ?? (inherits ? source.effort : null),
     // A reviewer reads and runs checks; it never edits, commits or pushes (§11.2).
     autonomy: "read_only",
     planMode: false,

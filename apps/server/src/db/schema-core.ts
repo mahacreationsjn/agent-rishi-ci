@@ -105,6 +105,8 @@ export const sessions = sqliteTable(
     progress: json<WorkProgress>("progress"),
     title: text("title"),
     provider: text("provider").notNull(),
+    /** The API-key connection it runs on (`Session.connectionId`); null: the CLI's own sign-in. */
+    connectionId: text("connection_id"),
     model: text("model"),
     effort: text("effort"),
     autonomy: text("autonomy").notNull(),

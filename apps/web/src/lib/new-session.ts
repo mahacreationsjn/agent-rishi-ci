@@ -1,6 +1,8 @@
 import {
   type AutonomyLevel,
   type ConflictRecord,
+  type Connection,
+  connectionHarness,
   DEFAULT_CHECK_ROUNDS,
   type ProviderInfo,
   type ReasoningEffort,
@@ -35,6 +37,11 @@ export interface DraftChoice {
   untilChecksPass?: boolean;
   /** Automatic rounds for `untilChecksPass`; absent: the default. */
   checkRounds?: number;
+  /**
+   * Run on an API-key connection (`docs/foundation.md` §4) with one of its models, instead of a
+   * CLI's own sign-in. Absent or null: the sign-in, as picked above.
+   */
+  connection?: { id: string; model: string } | null;
 }
 
 export const emptyChoice: DraftChoice = {
@@ -70,6 +77,8 @@ export interface DraftDefaults {
   agent: DefaultAgent | null;
   /** Settings → Autonomy default. */
   defaultAutonomy: AutonomyLevel;
+  /** The API-key connections a draft may run on; only verified ones are used. */
+  connections?: Connection[];
 }
 
 /** The draft's choice with its defaults filled in: what the pickers show and the start sends. */
@@ -89,6 +98,14 @@ export interface ResolvedDraft {
    * isn't a git repository (no worktree can be made there).
    */
   workspace: "worktree" | "repo_root";
+  /** The connection the session runs on, when one was picked and is still verified. */
+  connection: { id: string; model: string } | null;
+  /**
+   * Why the connection picked for the draft can't be used now; null when none was picked or it
+   * can. Nothing starts while it is set (`buildStartRequest`): the session would otherwise run
+   * on a CLI's own sign-in instead. The other fields then show the sign-in choice.
+   */
+  connectionUnavailable: string | null;
 }
 
 /** Why a project whose folder isn't a git repository gets no worktree (as the server says). */
@@ -107,6 +124,8 @@ export const NOT_A_REPO_REASON = "Not a git repository: sessions run in the proj
  * - workspace: a new worktree, or the project folder when it isn't a git repository.
  */
 export function resolveDraftChoice(choice: DraftChoice, defaults: DraftDefaults): ResolvedDraft {
+  const viaConnection = connectionChoice(choice, defaults);
+  if (viaConnection && typeof viaConnection !== "string") return viaConnection;
   const { providers, project } = defaults;
   const known = (id: string | null | undefined) =>
     id && providers.some((p) => p.id === id) ? id : null;
@@ -142,6 +161,45 @@ export function resolveDraftChoice(choice: DraftChoice, defaults: DraftDefaults)
     untilChecksPass: (choice.untilChecksPass ?? false) && autonomy !== "read_only",
     checkRounds: choice.checkRounds ?? DEFAULT_CHECK_ROUNDS,
     workspace: project?.isGitRepo === false ? "repo_root" : "worktree",
+    connection: null,
+    connectionUnavailable: viaConnection,
+  };
+}
+
+/**
+ * The draft resolved for a picked connection: its CLI, the model chosen from it (else its first)
+ * and no effort. Null when none is picked. When the picked one can't be used now (the list is
+ * still loading or failed, or the connection is gone, unverified, modelless, or its CLI isn't
+ * loaded), why: the draft never falls back to a CLI's own sign-in on its own.
+ */
+function connectionChoice(
+  choice: DraftChoice,
+  defaults: DraftDefaults,
+): ResolvedDraft | string | null {
+  const picked = choice.connection;
+  if (!picked) return null;
+  if (!defaults.connections) return "The connections are still loading";
+  const conn = defaults.connections.find((c) => c.id === picked.id);
+  if (!conn || conn.level !== "verified") {
+    return "The connection picked for this session isn't verified any more: pick it again, or CLI sign-in";
+  }
+  const harness = connectionHarness(conn.provider);
+  const provider = defaults.providers.find((p) => p.id === harness);
+  if (!provider) return `${conn.name} runs in ${harness}, which isn't loaded on this computer`;
+  const model = conn.models.some((m) => m.id === picked.model) ? picked.model : conn.models[0]?.id;
+  if (!model) return `${conn.name} lists no models yet`;
+  const autonomy = choice.autonomy ?? defaults.project?.autonomy ?? defaults.defaultAutonomy;
+  return {
+    provider,
+    model,
+    effort: null,
+    autonomy,
+    planMode: choice.planMode && provider.capabilities.planMode,
+    untilChecksPass: (choice.untilChecksPass ?? false) && autonomy !== "read_only",
+    checkRounds: choice.checkRounds ?? DEFAULT_CHECK_ROUNDS,
+    workspace: defaults.project?.isGitRepo === false ? "repo_root" : "worktree",
+    connection: { id: conn.id, model },
+    connectionUnavailable: null,
   };
 }
 
@@ -154,7 +212,8 @@ export function pickModel(
   choice: DraftChoice,
   next: { provider: string; model: string | null; effort: ReasoningEffort | null },
 ): DraftChoice {
-  return { ...choice, ...next };
+  // Picking a sign-in model leaves any connection.
+  return { ...choice, ...next, connection: null };
 }
 
 /** `POST /api/sessions` for the draft's first message. */
@@ -164,6 +223,7 @@ export function buildStartRequest(
   resolved: ResolvedDraft,
   workKey: string,
 ): StartSessionRequestInit {
+  if (resolved.connectionUnavailable) throw new Error(resolved.connectionUnavailable);
   const key = workKey.trim();
   return {
     projectId,
@@ -174,9 +234,14 @@ export function buildStartRequest(
     ...(resolved.untilChecksPass
       ? { untilChecksPass: true, checkRounds: resolved.checkRounds }
       : {}),
-    ...(resolved.provider ? { provider: resolved.provider.id } : {}),
-    ...(resolved.model ? { model: resolved.model } : {}),
-    ...(resolved.effort ? { effort: resolved.effort } : {}),
+    // A connection names its CLI itself; the model is one the connection lists.
+    ...(resolved.connection
+      ? { connectionId: resolved.connection.id, model: resolved.connection.model }
+      : {
+          ...(resolved.provider ? { provider: resolved.provider.id } : {}),
+          ...(resolved.model ? { model: resolved.model } : {}),
+          ...(resolved.effort ? { effort: resolved.effort } : {}),
+        }),
     ...(key ? { workKey: key } : {}),
     // A git project leaves it to the server (a new worktree); a folder that isn't one says so.
     ...(resolved.workspace === "repo_root" ? { workspace: { mode: "repo_root" as const } } : {}),

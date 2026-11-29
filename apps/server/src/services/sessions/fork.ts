@@ -216,6 +216,8 @@ export function forkPlan(
     progress: null,
     title: req.title ?? forkTitle(source),
     provider: source.provider,
+    // The same conversation on the same account: a connection session's fork runs on it too.
+    connectionId: source.connectionId ?? null,
     model: source.model,
     effort: source.effort,
     autonomy: source.autonomy,

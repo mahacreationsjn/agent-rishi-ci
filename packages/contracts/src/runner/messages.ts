@@ -35,6 +35,12 @@ export const RunnerCapabilities = z.object({
   browser: z.boolean(),
   git: z.boolean(),
   mcpProxy: z.boolean(),
+  /**
+   * Opens sessions on an API-key connection (`SessionOptions.apiConnection`). An older runner
+   * would drop the connection and open the CLI on its own sign-in, so the server sends one only
+   * to a runner that says it can.
+   */
+  apiConnections: z.boolean().optional(),
 });
 export type RunnerCapabilities = z.infer<typeof RunnerCapabilities>;
 

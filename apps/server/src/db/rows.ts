@@ -78,6 +78,7 @@ export function rowToProject(r: ProjectRow): Project {
 export function sessionToRow(s: Session): Omit<SessionRow, "usage" | "startMeta"> {
   return {
     ...s,
+    connectionId: s.connectionId ?? null,
     planMode: s.planMode ?? false,
     checks: s.checks ?? null,
     result: s.result ?? null,

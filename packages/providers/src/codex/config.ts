@@ -5,6 +5,7 @@ import type {
   SessionOptions,
   UserInput,
 } from "@agent-rishi/contracts";
+import { codexConnectionOverrides } from "../connection-launch";
 import { osTempRoots } from "../policy/paths";
 import type { JsonValue } from "./protocol/serde_json/JsonValue";
 import type {
@@ -119,6 +120,8 @@ export function codexConfigOverrides(
   const roots = codexWritableRoots(opts, tempRoots);
   if (roots.length) config["sandbox_workspace_write.writable_roots"] = roots;
   for (const server of opts.mcpServers) Object.assign(config, mcpOverride(server));
+  // A session on an OpenAI API-key connection: its own model provider, no OpenAI sign-in.
+  Object.assign(config, codexConnectionOverrides(opts));
   return config;
 }
 

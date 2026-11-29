@@ -37,6 +37,26 @@ export function connectionKind(provider: ApiProvider): ConnectionKind {
 }
 
 /**
+ * The agent CLI (provider id) a connection's sessions run in (§4.1): Claude Code for
+ * Anthropic, Codex for OpenAI, Gemini CLI for Gemini, and OpenCode for the OpenAI-compatible
+ * ones (xAI, Sarvam AI, local and other servers).
+ */
+export function connectionHarness(
+  provider: ApiProvider,
+): "claude" | "codex" | "gemini" | "opencode" {
+  switch (provider) {
+    case "anthropic":
+      return "claude";
+    case "openai":
+      return "codex";
+    case "gemini":
+      return "gemini";
+    default:
+      return "opencode";
+  }
+}
+
+/**
  * An http(s) base URL: no query or fragment (not even an empty `?` or `#`), and no user name or
  * password in it, since a key belongs in the Vault, not in a URL that is stored and shown.
  */

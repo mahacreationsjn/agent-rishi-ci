@@ -83,6 +83,7 @@ export class ServerConnection implements McpLinkChannel {
             browser: true,
             git: true,
             mcpProxy: true,
+            apiConnections: true,
           },
           providers: this.core.registry.info(),
           sessions: this.core.host.list(),

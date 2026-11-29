@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { AutonomyLevel, Id, ProviderId, ReasoningEffort, Role, Timestamp } from "./common";
 import { ConnectionLevel } from "./connection-level";
+import { ApiProvider } from "./connections";
 import { ApprovalDecider, ApprovalDecision } from "./items";
 
 /**
@@ -257,6 +258,19 @@ export const INVALID_COPY_SUFFIX = ".invalid-";
 export const AGENT_RISHI_MCP_CONFIG_DIR = "runner/mcp";
 
 /** Options for `ProviderAdapter.openSession`. */
+/** What an adapter needs to run a session on a connection (`SessionOptions.apiConnection`). */
+export const SessionApiConnection = z.strictObject({
+  connectionId: z.string().min(1),
+  provider: ApiProvider,
+  /** The API's base URL, resolved (the provider's usual one when the connection sets none). */
+  baseUrl: z.string().min(1),
+  /** The key, or null for a compatible server without one. */
+  key: z.string().min(1).nullable(),
+  /** The model ids the connection lists: the ones a session on it may run or switch to. */
+  models: z.array(z.string().min(1)).max(1000).optional(),
+});
+export type SessionApiConnection = z.infer<typeof SessionApiConnection>;
+
 export const SessionOptions = z.object({
   /** Agent Rishi session id. */
   sessionId: Id,
@@ -319,6 +333,13 @@ export const SessionOptions = z.object({
    * deleting, and anything else in the home still ask at every level (§11.2).
    */
   artifactsDir: z.string().min(1).optional(),
+  /**
+   * The API-key or OpenAI-compatible connection the session runs on instead of the CLI's own
+   * sign-in (`docs/foundation.md` §4). The server reads the key from the Vault for this start
+   * only; nothing stores, logs or journals these options. The adapter gives the key to this
+   * session's process alone and never touches the CLI's own login.
+   */
+  apiConnection: SessionApiConnection.optional(),
 });
 export type SessionOptions = z.infer<typeof SessionOptions>;
 export type SessionOptionsInit = z.input<typeof SessionOptions>;

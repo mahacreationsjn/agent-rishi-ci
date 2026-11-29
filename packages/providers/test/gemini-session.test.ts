@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { AgentEvent, ItemOf, RuntimeResponse, SessionOptions } from "@agent-rishi/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ProviderSession } from "../src/adapter";
+import { withConnection } from "../src/connection-launch";
 import { GeminiAdapter } from "../src/gemini/adapter";
 import { validateEventStream } from "../src/replay/validate";
 
@@ -190,6 +191,36 @@ describe("Gemini CLI session over ACP", () => {
       modelId: "gemini-2.5-flash",
     });
     expect(next).toContainEqual({ type: "session.updated", model: "gemini-2.5-flash" });
+  });
+
+  it("runs on a connection's key, given in `authenticate`, never in its environment", async () => {
+    const key = "AIza-conn-test-0123456789abcdef";
+    const opts = withConnection(
+      "gemini",
+      options([chunk("On the key."), { stopReason: "end_turn" }], {
+        agentRishiHome: dir,
+        // The user's own key in the runner's environment is not the connection's.
+        env: { GEMINI_API_KEY: "users-own-key", GOOGLE_GEMINI_BASE_URL: "https://gw.example.test" },
+        apiConnection: {
+          connectionId: "con_1",
+          provider: "gemini",
+          baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+          key,
+        },
+      }),
+    );
+    const adapter = new GeminiAdapter({ executable: fakeGemini });
+    const session = await adapter.openSession(opts);
+    sessions.push(session);
+    const events = await new Reader(session).turn("Hi");
+    expect(logged("authenticate").map((m) => m.params)).toEqual([
+      { methodId: "gemini-api-key", _meta: { "api-key": key } },
+    ]);
+    // What its shell commands would inherit: no key, no other address.
+    const env = logged("auth-env")[0]?.params;
+    expect(env).toMatchObject({ GEMINI_API_KEY: "", GOOGLE_GEMINI_BASE_URL: "" });
+    expect(String(env?.GEMINI_CLI_HOME).startsWith(dir)).toBe(true);
+    expect(JSON.stringify(events)).not.toContain(key);
   });
 
   it("trusts Agent Rishi's own MCP tools by Gemini CLI's own fields, even read-only, and asks about others", async () => {

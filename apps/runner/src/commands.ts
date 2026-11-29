@@ -64,8 +64,18 @@ export interface RunnerCore {
 
 type AnyResult = RunnerCommandResult<RunnerCommand["name"]>;
 
-/** Execute one server command (§4.3). Throws `CommandError` for expected failures. */
+/**
+ * Execute one server command (§4.3). Throws `CommandError` for expected failures. A session's
+ * command fails with its connection key hidden in the error (`SessionHost.guarded`).
+ */
 export async function executeCommand(core: RunnerCore, command: RunnerCommand): Promise<AnyResult> {
+  if ("sessionId" in command && typeof command.sessionId === "string") {
+    return core.host.guarded(command.sessionId, () => runCommand(core, command));
+  }
+  return runCommand(core, command);
+}
+
+async function runCommand(core: RunnerCore, command: RunnerCommand): Promise<AnyResult> {
   const { host, journal, registry, terminals } = core;
   switch (command.name) {
     case "runner.status":
