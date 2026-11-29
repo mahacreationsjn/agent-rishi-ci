@@ -1,4 +1,12 @@
-import type { ApprovalAction, AutonomyLevel, SessionOptions } from "@agent-rishi/contracts";
+import {
+  type ActionKind,
+  type ApprovalAction,
+  type AutonomyLevel,
+  kindReason,
+  type SessionOptions,
+  type ToolKindRule,
+  toolKindOf,
+} from "@agent-rishi/contracts";
 import { asksAtEveryLevel, mostSevere, touchesAgentRishi } from "../policy/assessment";
 import { readOnlyCommandDenial } from "../policy/read-only";
 import {
@@ -17,7 +25,13 @@ import { type AcpToolState, commandOf, mcpOf, pathsOf, workdirOf } from "./items
 export type AcpPolicyDecision =
   | { kind: "allow" }
   | { kind: "deny"; message: string }
-  | { kind: "ask"; action: ApprovalAction; reason: string };
+  | {
+      kind: "ask";
+      action: ApprovalAction;
+      reason: string;
+      /** A tool the owner declared (§7): only the owner approves it, one call at a time. */
+      actionKind?: ActionKind;
+    };
 
 const ALLOW: AcpPolicyDecision = { kind: "allow" };
 
@@ -35,6 +49,7 @@ export function policyFor(opts: SessionOptions): AcpPolicy {
     opts.readOnly ?? false,
     trustedServers(opts),
     opts.mcpServers.map((s) => s.name),
+    opts.toolKinds ?? [],
   );
 }
 
@@ -72,7 +87,25 @@ export class AcpPolicy {
     private readonly trustedServers: readonly string[] = [],
     /** Names of every MCP server the session has, to recognise MCP tool calls. */
     private readonly mcpServers: readonly string[] = [],
+    /** The owner's declarations of what MCP tools do (§7). */
+    private toolKinds: readonly ToolKindRule[] = [],
   ) {}
+
+  /** Replace the declared tool kinds; the next ask uses them. */
+  setToolKinds(rules: readonly ToolKindRule[]): void {
+    this.toolKinds = rules;
+  }
+
+  /**
+   * The kind the owner declared for a call, from the server and tool the agent itself reports
+   * (`AcpToolState.mcp`, its vendor fields): never from a name or title the model wrote.
+   */
+  kindOf(call: AcpToolState): { kind: ActionKind; server: string; tool: string } | null {
+    if (typeof call.kind === "string" && call.kind !== "" && call.kind !== "other") return null;
+    const mcp = call.mcp;
+    const kind = mcp ? toolKindOf(this.toolKinds, mcp.server, mcp.tool) : null;
+    return mcp && kind ? { kind, ...mcp } : null;
+  }
 
   get level(): AutonomyLevel {
     return this.autonomy;
@@ -92,6 +125,20 @@ export class AcpPolicy {
     // as one, whatever the agent titled it.
     const mcp = mcpOf(call, this.mcpServers);
     if (mcp && this.trustedServers.includes(mcp.server)) return ALLOW;
+    // A tool the owner declared (§7) asks the owner at every level, whatever was allowed
+    // before; a read-only session refuses it, as any MCP tool.
+    const declared = this.kindOf(call);
+    if (declared) {
+      if (this.isReadOnly) {
+        return { kind: "deny", message: `${this.readOnlyPrefix()}: this tool is not allowed.` };
+      }
+      return {
+        kind: "ask",
+        action: "tool",
+        reason: kindReason(declared.kind, declared.server, declared.tool),
+        actionKind: declared.kind,
+      };
+    }
     if (!this.isReadOnly && !this.planning && this.sessionAllow.has(this.key(call))) return ALLOW;
     const kind = typeof call.kind === "string" ? call.kind : "other";
     if (kind === "execute") return this.shell(call);
@@ -126,6 +173,8 @@ export class AcpPolicy {
 
   /** Remember an `allow_session` decision: commands (in their folder) and paths match exactly. */
   allowForSession(call: AcpToolState): void {
+    // A declared tool is approved one call at a time (§7).
+    if (this.kindOf(call)) return;
     this.sessionAllow.add(this.key(call));
   }
 

@@ -6,6 +6,7 @@ import {
 } from "@agent-rishi/providers";
 import { describe, expect, it } from "vitest";
 import { executeCommand, type RunnerCore } from "../src/commands";
+import { SessionHost } from "../src/session-host";
 
 /** A Fake provider whose copies fail with `failure` when it is set. */
 class FailingFork extends FakeProvider {
@@ -17,7 +18,8 @@ class FailingFork extends FakeProvider {
 }
 
 function fork(provider: FailingFork, upTo?: string) {
-  const core = { registry: new ProviderRegistry([provider]) } as unknown as RunnerCore;
+  const registry = new ProviderRegistry([provider]);
+  const core = { registry, host: new SessionHost(registry, () => {}) } as unknown as RunnerCore;
   return executeCommand(core, {
     name: "provider.fork",
     providerId: "fake",

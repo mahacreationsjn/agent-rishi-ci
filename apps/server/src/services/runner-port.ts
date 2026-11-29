@@ -138,6 +138,8 @@ export function toServiceError(error: unknown): ServiceError {
     code === "compacting" ||
     code === "dialog_open" ||
     code === "no_dialog" ||
+    // A provider that can't enforce the owner's tool kinds while any are declared (§7).
+    code === "tool_kinds_unenforced" ||
     // A git request for a session that runs in place in a folder without git (#409).
     code === "not_a_repo"
   ) {

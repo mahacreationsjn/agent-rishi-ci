@@ -28,6 +28,7 @@ export const CLAUDE_PROVIDER_ID = "claude";
 
 const capabilities: ProviderCapabilities = {
   resume: true,
+  toolKinds: true,
   steer: true,
   interrupt: true,
   approvals: true,

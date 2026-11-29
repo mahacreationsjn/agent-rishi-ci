@@ -15,6 +15,7 @@ import type { LaunchFork } from "./launcher";
 import { inheritedStarter } from "./origin";
 import type { SessionRepo, StoredStartMeta } from "./repo";
 import { requireGitRepo } from "./start-workspace";
+import type { ToolKindsSync } from "./tool-kinds-sync";
 
 const BUSY = new Set(["running", "waiting"]);
 const NOT_STARTED = new Set(["created", "queued", "starting"]);
@@ -99,7 +100,13 @@ export function forkTitle(source: Session): string {
  * ended, so later turns don't affect it. The latest turn forks as above. Throws `ServiceError`s.
  */
 export async function planFork(
-  deps: { repo: SessionRepo; projects: ProjectService; runner: RunnerPort },
+  deps: {
+    repo: SessionRepo;
+    projects: ProjectService;
+    runner: RunnerPort;
+    /** Runs the fork under the owner's tool kinds (§7). */
+    toolKinds?: Pick<ToolKindsSync, "run">;
+  },
   sourceId: string,
   req: ForkSessionRequest,
 ): Promise<ForkPlan> {
@@ -122,20 +129,24 @@ export async function planFork(
         checkpoints.map((c) => c.index),
       )
     : (checkpoints.at(-1)?.index ?? null);
-  const { resumeToken } = await runner
-    .request(
+  const fork = (toolKindsDigest: string | undefined) =>
+    runner.request(
       {
         name: "provider.fork",
         providerId: source.provider,
         resumeToken: source.resumeToken as string,
         cwd: project.path,
         ...(earlier ? { upTo: earlier.upTo } : {}),
+        ...(toolKindsDigest ? { toolKindsDigest } : {}),
       },
       FORK_TIMEOUT_MS,
-    )
-    .catch((error: unknown) => {
-      throw forkPointMissing(error) ?? toServiceError(error);
-    });
+    );
+  const { resumeToken } = await (deps.toolKinds
+    ? deps.toolKinds.run(runner, fork)
+    : fork(undefined)
+  ).catch((error: unknown) => {
+    throw forkPointMissing(error) ?? toServiceError(error);
+  });
   if (!earlier) {
     const late = sourceMoved(repo, source, turns, provider);
     if (late) throw late;

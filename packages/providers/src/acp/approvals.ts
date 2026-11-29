@@ -1,5 +1,5 @@
 import type { ItemOf } from "@agent-rishi/contracts";
-import type { ApprovalBroker } from "../approvals";
+import { type ApprovalBroker, ownersOnly } from "../approvals";
 import { shorten, toJson } from "../util/text";
 import { type AcpToolState, commandOf, mcpOf, pathsOf, workdirOf } from "./items";
 import type { AcpEventMapper } from "./mapper";
@@ -35,7 +35,8 @@ export async function answerPermission(
   const call = deps.mapper.tool(req.toolCall ?? { toolCallId: "" });
   const ctx = deps.mapper.ctx();
   if (!ctx) return CANCELLED;
-  const own = deps.own?.(call);
+  // A tool the owner declared (§7) is never answered by the agent's own handler.
+  const own = deps.policy.kindOf(call) ? undefined : deps.own?.(call);
   if (own) return own;
   const decision = deps.policy.decide(call);
   const item = approvalItem(call, decision, deps, deps.mapper.toolItemId(call.toolCallId));
@@ -62,7 +63,14 @@ export async function answerPermission(
     });
     return select(req.options, "reject");
   }
-  const response = await deps.broker.request(ctx, item);
+  // Declared while it waits (§7): only the owner's one-time approval is taken, and the card
+  // stays open for it.
+  const response = await deps.broker.request(ctx, item, undefined, {
+    problem: (r) => {
+      const declared = deps.policy.kindOf(call);
+      return declared ? ownersOnly({ ...item, actionKind: declared.kind }, r) : undefined;
+    },
+  });
   if (response.kind === "approval" && response.decision !== "deny") {
     if (response.decision === "allow_session") deps.policy.allowForSession(call);
     return select(req.options, "allow");
@@ -118,7 +126,10 @@ export function approvalItem(
     toolName: call.name || String(call.kind ?? "tool"),
     ...(call.rawInput !== undefined ? { toolInput: toJson(call.rawInput) } : {}),
     ...(call.toolCallId && toolItemId ? { toolCallItemId: toolItemId } : {}),
-    options: ["allow_once", "allow_session", "deny"] as ItemOf<"approval_request">["options"],
+    options: (decision.kind === "ask" && decision.actionKind
+      ? ["allow_once", "deny"]
+      : ["allow_once", "allow_session", "deny"]) as ItemOf<"approval_request">["options"],
+    ...(decision.kind === "ask" && decision.actionKind ? { actionKind: decision.actionKind } : {}),
   };
   const title = call.title?.trim();
   switch (call.kind) {

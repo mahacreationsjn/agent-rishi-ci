@@ -68,6 +68,12 @@ export const ProviderCapabilities = z.object({
    */
   compact: z.boolean().optional(),
   /**
+   * Enforces the owner's tool kinds (`docs/foundation.md` §7): every call to a declared MCP
+   * tool reaches Agent Rishi's approval before it runs, at every level. False or absent: while
+   * any are declared, its sessions don't start or begin a turn (the runner refuses them).
+   */
+  toolKinds: z.boolean().optional(),
+  /**
    * The provider reports each MCP server's live state while the session runs (connected,
    * starting, failed, needs sign-in, disabled) as `session.updated.mcpServers`. False or absent:
    * only the configured servers are known (What's loaded lists them from config, §12.4).

@@ -28,6 +28,7 @@ export interface FakeProviderOptions {
 
 const capabilities: ProviderCapabilities = {
   resume: true,
+  toolKinds: true,
   steer: true,
   interrupt: true,
   approvals: true,

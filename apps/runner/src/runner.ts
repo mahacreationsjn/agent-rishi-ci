@@ -27,7 +27,7 @@ import { serve, upgradeWebSocket } from "@hono/node-server";
 import { Hono } from "hono";
 import { WebSocketServer } from "ws";
 import { BrowserManager, createBrowserCommandHandlers } from "./browser";
-import type { RunnerCore } from "./commands";
+import { type RunnerCore, stopSession } from "./commands";
 import { connectionHandlers, type ServerConnection } from "./connection";
 import { DeltaBatcher, type DeltaBatcherOptions } from "./delta-batcher";
 import { Journal } from "./journal";
@@ -221,6 +221,8 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     for (const conn of connections) conn.close("replaced by another runner");
   };
 
+  // Sessions closed for the owner's tool kinds (§7) are stopped as `session.stop` stops them.
+  host.policyStop = (sessionId) => stopSession(core, sessionId);
   const core: RunnerCore = {
     home: opts.home,
     backend: opts.backend ?? "local",

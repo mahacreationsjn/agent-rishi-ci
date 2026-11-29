@@ -4,6 +4,7 @@ import { type RunnerPort, runnerErrorCode, toServiceError } from "../runner-port
 import type { SessionLauncher } from "./launcher";
 import { isTurnRunningError } from "./outbox-holds";
 import type { SessionRepo } from "./repo";
+import type { ToolKindsSync } from "./tool-kinds-sync";
 
 /**
  * "Compact now" (`POST /api/sessions/:id/compact`): the provider summarizes the conversation to
@@ -93,6 +94,8 @@ export interface CompactContext {
   launcher: Pick<SessionLauncher, "resume">;
   /** The runner hosting the session now (a resume may move it). */
   runnerOf: (sessionId: string) => RunnerPort;
+  /** Runs the compaction under the owner's tool kinds (§7). */
+  toolKinds?: Pick<ToolKindsSync, "run">;
 }
 
 /**
@@ -102,8 +105,16 @@ export interface CompactContext {
  */
 export async function startCompaction(ctx: CompactContext, session: Session): Promise<void> {
   const previous = session.status;
-  const request = () =>
-    ctx.runnerOf(session.id).request({ name: "session.compact", sessionId: session.id });
+  const request = () => {
+    const runner = ctx.runnerOf(session.id);
+    const compact = (toolKindsDigest: string | undefined) =>
+      runner.request({
+        name: "session.compact",
+        sessionId: session.id,
+        ...(toolKindsDigest ? { toolKindsDigest } : {}),
+      });
+    return ctx.toolKinds ? ctx.toolKinds.run(runner, compact) : compact(undefined);
+  };
   ctx.repo.update(session.id, (s) => ({ ...s, status: "running", endedAt: null }));
   try {
     try {

@@ -16,7 +16,7 @@ import type {
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
-import { ApprovalBroker } from "../approvals";
+import { ApprovalBroker, ownersOnly } from "../approvals";
 import { AsyncQueue } from "../async-queue";
 import type { ResolvedCommand } from "../util/exec";
 import { interruptWithDeadline } from "../util/interrupt";
@@ -479,7 +479,14 @@ export class ClaudeSession implements ProviderSession {
       ...(str(input, "command") ? { command: str(input, "command"), cwd: this.opts.cwd } : {}),
       ...(str(input, "file_path") ? { paths: [str(input, "file_path") as string] } : {}),
     };
-    const response = await this.broker.request(ctx, item, options.signal);
+    // Declared while it waits (§7): only the owner's one-time approval is taken, and the card
+    // stays open for it.
+    const response = await this.broker.request(ctx, item, options.signal, {
+      problem: (r) => {
+        const declared = this.policy.kindOf(toolName);
+        return declared ? ownersOnly({ ...item, actionKind: declared.kind }, r) : undefined;
+      },
+    });
     return this.toPermissionResult(toolName, input, response);
   };
 

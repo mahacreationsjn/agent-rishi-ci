@@ -452,10 +452,11 @@ The owner decided (F9):
 - Shell commands keep today's rules, with no new command kinds.
 - Agent Rishi's own tools (pull requests, issues, comments in the project's repository) are part of the work and have no kind.
 - Only the owner approves a declared action: never the policy at any level, a project manager, or an earlier "allow for this session".
+- While any are declared, a provider that can't make a declared tool ask first runs no sessions.
 
 F9 lands in parts:
 - **F9a:** the rules, owner-only approvals, the rules on every session, and Claude Code.
-- **F9b:** the ACP agents (Gemini, Antigravity; Cursor where it can be covered).
+- **F9b:** the providers that can't enforce them run nothing while any are declared; the ACP agents' approvals know declared tools.
 - **F9c:** OpenCode and Codex.
 - **F9d:** declaring kinds in Settings, and the kind shown on approval cards and in the Inbox.
 
@@ -482,10 +483,30 @@ F9 lands in parts:
   - **Fake:** a third-party tool (`mail: send_email`, `[mail]` in a message) for tests.
   - Other providers take the rules but don't enforce them yet (F9b, F9c).
 - **Known limits:**
-  - Only Claude Code enforces the rules so far.
+  - Only Claude Code enforces the rules so far (F9b stops the others while any are declared).
   - A turn already running on a runner that couldn't be reached when the rules changed follows them once the runner reconnects, or from its next turn.
   - Declaring a kind needs a settings change through the API or the settings file until F9d.
   - Integrations (§11) declaring their own kinds come with F13.
+
+**Built (F9b: the providers that can't enforce them).**
+
+- **Which providers enforce them:** `ProviderCapabilities.toolKinds`. Claude Code and Fake do. The others don't yet:
+  - Codex and OpenCode: F9c.
+  - Gemini CLI: it can run an MCP tool without asking when its server is trusted in a trusted folder or the tool is on its own allow-list, and it ignores Agent Rishi's admin policy when the machine has system policies, so its asks can't be relied on.
+  - Antigravity and Cursor: their permission requests don't say which MCP server and tool they are about, and Cursor's allow-list skips Agent Rishi.
+- **The others run nothing while any are declared** (the owner's decision). The runner refuses, with what to do (`tool_kinds_unenforced`):
+  - to start a session on such a provider, or send it its first message when the rules were declared while it opened (the session is closed);
+  - to begin a turn, steer, or compact on one, checked again right before the provider gets it;
+  - to fork one's conversation, or run a utility job on one (it could reach the user's MCP servers).
+  - When the rules are declared, every session on such a provider is stopped as a stop from the app stops it (its checks, browser and leftover processes too), whatever it is doing, and its utility jobs are aborted. Its next message is refused. A session that was opening is closed before it is hosted, leaving nothing behind.
+  - Utility jobs, forks and compactions carry the rules' fingerprint too, so a runner that missed a change takes none of them until it has the rules.
+  - Routing passes such a provider over ("It can't make the MCP tools you declared kinds for ask you first").
+- **ACP agents' approvals** (`AcpPolicy`), ready for when one can be relied on:
+  - A declared tool is recognised only from the server and tool the agent itself reports (its vendor fields, `AcpToolState.mcp`), never from a name or title the model wrote, and never for a command, an edit or another builtin kind.
+  - It asks the owner at every level, before any earlier session allowance, and is refused in a read-only session as any MCP tool is. The agent's own handler for a request never answers it.
+- **An approval asked before its tool was declared** (Claude Code, ACP): once the tool is declared, only the owner's one-time approval is taken; any other answer is refused and the card stays open.
+- **Known limits:**
+  - Codex's own startup isn't interruptible yet: a session it is restarting, or a utility job it is starting, when the rules are declared may still begin that one turn. F9c, which makes Codex enforce the rules, closes this.
 
 ## 8. Usage and budgets
 

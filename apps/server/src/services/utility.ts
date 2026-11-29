@@ -94,15 +94,27 @@ export interface OneShotPort {
   available(): string[];
 }
 
-export function runnerOneShot(runner: RunnerPort): OneShotPort {
+/** Runs work under the owner's tool kinds (`ToolKindsSync.run`, §7). */
+export type WithToolKinds = <T>(
+  runner: RunnerPort,
+  send: (digest: string | undefined) => Promise<T>,
+) => Promise<T>;
+
+export function runnerOneShot(runner: RunnerPort, withToolKinds?: WithToolKinds): OneShotPort {
   return {
-    oneShot: async (providerId, req) =>
-      (
-        await runner.request(
-          { name: "provider.oneShot", providerId, ...req },
+    oneShot: async (providerId, req) => {
+      const send = (toolKindsDigest: string | undefined) =>
+        runner.request(
+          {
+            name: "provider.oneShot",
+            providerId,
+            ...req,
+            ...(toolKindsDigest ? { toolKindsDigest } : {}),
+          },
           (req.timeoutMs ?? 60_000) + 5_000,
-        )
-      ).text,
+        );
+      return (withToolKinds ? await withToolKinds(runner, send) : await send(undefined)).text;
+    },
     available: () => runner.providers().map((p) => p.id),
   };
 }

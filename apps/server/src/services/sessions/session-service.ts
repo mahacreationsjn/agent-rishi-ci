@@ -101,7 +101,7 @@ export interface SessionServiceDeps extends RunnerDeps {
    */
   routing?: Pick<RoutingService, "route" | "ready">;
   /** The owner's tool kinds (`docs/foundation.md` §7): each turn carries them. */
-  toolKinds?: Pick<ToolKindsSync, "run">;
+  toolKinds?: Pick<ToolKindsSync, "run" | "rules">;
 }
 
 /** What the session service needs from the checks loop (`ChecksLoop`). */
@@ -351,7 +351,11 @@ export class SessionService {
   async fork(id: string, req: ForkSessionRequest): Promise<ForkSessionResponse> {
     const { repo, projects } = this.deps;
     await this.sourceProjectChecked(id);
-    const plan = await planFork({ repo, projects, runner: this.runnerOf(id) }, id, req);
+    const plan = await planFork(
+      { repo, projects, runner: this.runnerOf(id), toolKinds: this.deps.toolKinds },
+      id,
+      req,
+    );
     this.assertModelAllowed(plan.session);
     repo.create(plan.session, plan.meta);
     this.launchInBackground(plan.session.id, undefined, plan.start.workspace, plan.start.fork);
@@ -527,7 +531,12 @@ export class SessionService {
     this.delivering.add(id);
     try {
       await startCompaction(
-        { repo: this.deps.repo, launcher: this.deps.launcher, runnerOf: (s) => this.runnerOf(s) },
+        {
+          repo: this.deps.repo,
+          launcher: this.deps.launcher,
+          runnerOf: (s) => this.runnerOf(s),
+          toolKinds: this.deps.toolKinds,
+        },
         session,
       );
     } finally {
@@ -1024,6 +1033,11 @@ export class SessionService {
     const settings = this.deps.settings.get();
     const autonomy = req.autonomy ?? project?.autonomy ?? settings.autonomy.default;
     return this.deps.routing.route(req.role, (t) => {
+      // A provider that can't enforce the owner's tool kinds runs nothing while any are declared.
+      const info = this.provider(t.provider);
+      if ((this.deps.toolKinds?.rules().length ?? 0) > 0 && info && !info.capabilities.toolKinds) {
+        return "It can't make the MCP tools you declared kinds for ask you first";
+      }
       try {
         this.deps.sandboxes?.assertStartable(req.role, project, this.provider(t.provider));
         this.assertReadOnlySupported(req.role, t.provider, autonomy);
