@@ -1,6 +1,12 @@
 import type { ApiProvider } from "@agent-rishi/contracts";
 import { describe, expect, it } from "vitest";
-import { CHECK_TOOL, checkToolUse } from "../src/services/connections/tool-check";
+import {
+  CHECK_TOOL,
+  COMPATIBLE_TOOL_CHECK_TIMEOUT_MS,
+  checkToolUse,
+  TOOL_CHECK_TIMEOUT_MS,
+  toolCheckTimeout,
+} from "../src/services/connections/tool-check";
 
 /** The tool-call check (`docs/foundation.md` §4.2): one request per provider's own API. */
 
@@ -354,5 +360,16 @@ describe("the check's key", () => {
     });
     expect(revoked.result).toBe("error");
     expect(api.seen).toHaveLength(0);
+  });
+});
+
+describe("how long the check waits", () => {
+  it("gives a compatible server, often a local model that must load first, three minutes", () => {
+    expect(toolCheckTimeout("openai-compatible")).toBe(COMPATIBLE_TOOL_CHECK_TIMEOUT_MS);
+    expect(COMPATIBLE_TOOL_CHECK_TIMEOUT_MS).toBe(180_000);
+    for (const provider of ["anthropic", "openai", "gemini", "xai", "sarvam-ai"] as const) {
+      expect(toolCheckTimeout(provider)).toBe(TOOL_CHECK_TIMEOUT_MS);
+    }
+    expect(TOOL_CHECK_TIMEOUT_MS).toBe(60_000);
   });
 });

@@ -205,7 +205,10 @@ Only **verified** shows as ready. Gemini CLI gets its model list before a sessio
 - **New session:** a draft whose connection can't be used yet starts nothing and says why, so it never falls back to a CLI's sign-in. This covers a list still loading, a connection that is no longer verified, and a CLI that isn't loaded.
 - **Known limits:** the CLI process itself holds the key (except OpenCode, whose proxy holds it in the runner), and anything running as the same user can read a process's memory. OpenCode's stdio MCP servers see the proxy's address in its inline config, so they could send requests through it, though they never see the key. Gemini's settings are checked when the session opens; one the agent writes later applies to its next open, which is checked again. Separating the agent's commands from the CLI's process fully needs a sandboxed runner, which is later work.
 - **Still to come:**
-  - Trying each CLI live with real keys. So far, each CLI's handling is checked against its documented settings and covered by tests.
+  - Trying Claude Code and Codex live with real keys; their handling is checked against their documented settings and covered by tests. The others were tried live on 2026-11-29, with free keys and a local model:
+    - Gemini CLI on a Gemini key. The key reached it over ACP only (its `GEMINI_API_KEY` was empty), and a session read a file with its tool and answered.
+    - OpenCode on Sarvam AI through the connection proxy, with the bearer key, and with no key in its environment. A session read a file with its tool and answered.
+    - OpenCode on a local Ollama server without a key. The session ran, but a 1.5B model answered without reading the file, though it had passed the tool-call check. The check shows a model can call a tool, not that it will use one well.
   - Removing a session's private Gemini home when the session is archived.
   - The server's own Vault redaction still checks each streamed chunk on its own (`hideFragments`). It needs the same holding back once Vault values reach agents other than through a connection.
 
@@ -220,6 +223,7 @@ Only **verified** shows as ready. Gemini CLI gets its model list before a sessio
   - `passed`: a call to the tool with the right numbers.
   - `failed`: an answer without the call, another tool, other numbers, or the API refusing a request with a tool (HTTP 400, 404, 422).
   - `error`: the check couldn't tell. This covers no answer, a refused key, a limit (429), a server error, a redirect, an answer that stopped early (its token limit, or a stream with no end, even mid-call), or one that isn't the expected shape.
+- **How long it waits:** 60 seconds for a provider's own API, three minutes for an OpenAI-compatible server. A local model on a CPU may first have to load into memory, which took over a minute in the live test.
 - **When it runs:**
   - by itself, beside a session's first start (a fork's too) when its model has no check yet or the last one couldn't tell. It never holds up or fails the start;
   - when a session changes to such a model;

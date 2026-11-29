@@ -46,6 +46,21 @@ const GEMINI_PARAMETERS = {
 } as const;
 const MAX_OUTPUT_TOKENS = 2048;
 
+/** How long a provider's own API gets to answer the check. */
+export const TOOL_CHECK_TIMEOUT_MS = 60_000;
+/**
+ * How long an OpenAI-compatible server gets: a local model on a CPU may first have to load into
+ * memory, which took over a minute in a live test (Ollama, a 1.5B model).
+ */
+export const COMPATIBLE_TOOL_CHECK_TIMEOUT_MS = 180_000;
+
+/** The time the check waits for `provider`. */
+export function toolCheckTimeout(provider: ApiProvider): number {
+  return provider === "openai-compatible"
+    ? COMPATIBLE_TOOL_CHECK_TIMEOUT_MS
+    : TOOL_CHECK_TIMEOUT_MS;
+}
+
 export interface ToolCheckOptions {
   provider: ApiProvider;
   /** The connection's resolved base URL (`baseUrlFor`). */
@@ -53,6 +68,7 @@ export interface ToolCheckOptions {
   key: string | null;
   model: string;
   fetch?: typeof fetch;
+  /** Defaults to `toolCheckTimeout(provider)`. */
   timeoutMs?: number;
   /** Called before the request; it isn't sent if this returns false (the grant was removed). */
   stillAllowed?: () => boolean;
@@ -91,7 +107,7 @@ export async function checkToolUse(opts: ToolCheckOptions): Promise<ToolCheckOut
       method: "POST",
       key: opts.key,
       fetch: opts.fetch,
-      timeoutMs: opts.timeoutMs ?? 60_000,
+      timeoutMs: opts.timeoutMs ?? toolCheckTimeout(opts.provider),
       stillAllowed: opts.stillAllowed,
     });
   } catch (error) {
