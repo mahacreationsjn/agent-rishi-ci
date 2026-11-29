@@ -1,0 +1,178 @@
+import { z } from "zod";
+import { ApiProvider } from "./connections";
+
+/**
+ * Capabilities and model profiles (`docs/foundation.md` §5).
+ *
+ * A model is named by its **source** and its id. The source is a CLI's own sign-in
+ * (`sign-in:<providerId>`) or an API-key connection (`connection:<connectionId>`). Its
+ * capabilities come from three places: probing (`code-agent` for a CLI's own models, and for a
+ * connection model that passed the tool-call check), the active profile's `tags`, and the
+ * owner's own changes. The profile's `allow` rules say which models may be used for each
+ * capability. No model name is written into Agent Rishi (§4.2): profiles name them by pattern.
+ */
+
+/** What a model can do (§5). */
+export const Capability = z.enum([
+  "code-agent",
+  "reasoning",
+  "chat",
+  "indic",
+  "speech",
+  "image",
+  "video",
+  "utility",
+]);
+export type Capability = z.infer<typeof Capability>;
+export const CAPABILITIES: readonly Capability[] = Capability.options;
+
+/** Where a capability came from. */
+export const CapabilityOrigin = z.enum(["probe", "profile", "owner"]);
+export type CapabilityOrigin = z.infer<typeof CapabilityOrigin>;
+
+/** A model's source: `sign-in:<providerId>` or `connection:<connectionId>`. */
+export const ModelSource = z
+  .string()
+  .regex(/^(?:sign-in:[a-z][a-z0-9-]{0,63}|connection:con_[0-9a-f]{32})$/);
+export type ModelSource = z.infer<typeof ModelSource>;
+
+export const signInSource = (providerId: string): ModelSource => `sign-in:${providerId}`;
+export const connectionSource = (connectionId: string): ModelSource => `connection:${connectionId}`;
+
+/**
+ * Which sources a profile rule covers: `*` (any), `sign-in` (any CLI's own sign-in),
+ * `sign-in:<providerId>`, an API provider such as `anthropic` or `sarvam-ai` (any connection
+ * to it), or `connection:<name>` (one connection, by its name, since a profile is shared
+ * between installs; a name two connections share matches neither).
+ */
+export const ProfileSourcePattern = z
+  .string()
+  .trim()
+  .min(1)
+  .max(120)
+  .refine(
+    (v) =>
+      v === "*" ||
+      v === "sign-in" ||
+      /^sign-in:[a-z][a-z0-9-]{0,63}$/.test(v) ||
+      /^connection:.{1,100}$/.test(v) ||
+      ApiProvider.safeParse(v).success,
+    'A source is "*", "sign-in", "sign-in:<cli>", a provider such as "anthropic", or "connection:<name>"',
+  );
+
+/** A model id, or a pattern where `*` is any run of characters and `?` any one character. */
+export const ProfileModelPattern = z.string().trim().min(1).max(200);
+
+/** Models from some sources. */
+export const ProfileRule = z.strictObject({
+  source: ProfileSourcePattern,
+  models: z.array(ProfileModelPattern).min(1).max(200),
+});
+export type ProfileRule = z.infer<typeof ProfileRule>;
+
+const Rules = z.array(ProfileRule).max(200);
+
+/**
+ * A model profile (§5), as written in `<home>/profiles/<name>.yaml`.
+ * - `allow`: the models that may be used for each capability (`"*"`: every capability). A
+ *   capability with no rule allows nothing.
+ * - `tags`: capabilities given to models, besides probing and the owner's own changes.
+ */
+export const ModelProfile = z.strictObject({
+  version: z.literal(1),
+  name: z.string().trim().min(1).max(100),
+  description: z.string().trim().max(1000).optional(),
+  allow: z.partialRecord(z.union([z.literal("*"), Capability]), Rules).default({}),
+  tags: z.partialRecord(Capability, Rules).default({}),
+});
+export type ModelProfile = z.infer<typeof ModelProfile>;
+
+/** The built-in profile, used when none is chosen: every model, for every capability, no tags. */
+export const BUILT_IN_PROFILE: ModelProfile = {
+  version: 1,
+  name: "Built-in: everything",
+  description: "Allows every model of every CLI sign-in and connection, for every capability.",
+  allow: { "*": [{ source: "*", models: ["*"] }] },
+  tags: {},
+};
+
+/** A profile file's name: its file is `<home>/profiles/<name>.yaml`. */
+export const ProfileName = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/);
+export type ProfileName = z.infer<typeof ProfileName>;
+
+/** One profile, as Settings lists it. */
+export const ProfileInfo = z.strictObject({
+  /** The file's name; null for the built-in profile. */
+  name: ProfileName.nullable(),
+  /** Its `name` inside the file, or the file's name when it can't be read. */
+  label: z.string(),
+  description: z.string().nullable(),
+  /** Why it can't be used, in words; null when it is fine. */
+  error: z.string().nullable(),
+});
+export type ProfileInfo = z.infer<typeof ProfileInfo>;
+
+/** `GET /api/models/profiles`. */
+export const ModelProfilesResponse = z.strictObject({
+  /** `settings.models.profile`: the chosen file's name, or null for the built-in profile. */
+  active: z.string().nullable(),
+  /** The chosen profile; when it has an error, nothing is allowed until it is fixed. */
+  activeProfile: ProfileInfo,
+  builtIn: ProfileInfo,
+  /** The files in `dir`. */
+  profiles: z.array(ProfileInfo),
+  /** Where profile files live. */
+  dir: z.string(),
+});
+export type ModelProfilesResponse = z.infer<typeof ModelProfilesResponse>;
+
+/**
+ * The owner's own change to one model's capabilities (Settings › Models), on top of probing and
+ * the profile: capabilities added, and ones taken away.
+ */
+export const ModelCapabilityChange = z.strictObject({
+  source: ModelSource,
+  model: z.string().min(1).max(200),
+  add: z.array(Capability).max(CAPABILITIES.length),
+  remove: z.array(Capability).max(CAPABILITIES.length),
+});
+export type ModelCapabilityChange = z.infer<typeof ModelCapabilityChange>;
+
+/**
+ * `PUT /api/models/capabilities`: turn one capability of one model on or off. The server works
+ * out the owner's change from what probing and the profile give now, so a toggle never pins
+ * what they give, and two toggles never undo each other.
+ */
+export const SetModelCapabilityRequest = z.strictObject({
+  source: ModelSource,
+  model: z.string().min(1).max(200),
+  capability: Capability,
+  enabled: z.boolean(),
+});
+export type SetModelCapabilityRequest = z.infer<typeof SetModelCapabilityRequest>;
+
+/** One model in the catalog, with what it can do and what the profile allows it for. */
+export const CatalogModel = z.strictObject({
+  source: ModelSource,
+  /** The sign-in's CLI or the connection's name. */
+  sourceLabel: z.string(),
+  model: z.string(),
+  name: z.string().nullable(),
+  capabilities: z.array(Capability),
+  /** Where each of its capabilities came from. */
+  origins: z.partialRecord(Capability, z.array(CapabilityOrigin)),
+  /** Capabilities the owner took away from it. */
+  removed: z.array(Capability),
+  /** Capabilities the active profile allows it for. */
+  allowed: z.array(Capability),
+});
+export type CatalogModel = z.infer<typeof CatalogModel>;
+
+/** `GET /api/models/catalog`: every known model, under the active profile. */
+export const ModelCatalog = z.strictObject({
+  profile: ProfileInfo,
+  models: z.array(CatalogModel),
+  /** Things worth knowing, such as a connection name two connections share. */
+  warnings: z.array(z.string()),
+});
+export type ModelCatalog = z.infer<typeof ModelCatalog>;

@@ -13,6 +13,7 @@ import { mockConnections } from "./connections";
 import { configContents, configFiles, mcpServers } from "./fixtures/config";
 import { mockHooksApi } from "./hooks";
 import { mockLocalStt } from "./local-stt";
+import { mockModels } from "./models";
 import { mockSkillsApi } from "./skills";
 import { mockVault } from "./vault";
 import type { MockWorld } from "./world";
@@ -319,7 +320,7 @@ function mockSecrets(): SecretsApi {
 
 type FeatureApis = Pick<
   AgentRishiClient,
-  "browser" | "agentConfig" | "images" | "voice" | "secrets" | "vault" | "connections"
+  "browser" | "agentConfig" | "images" | "voice" | "secrets" | "vault" | "connections" | "models"
 >;
 
 /** Browser, agent configuration, images, voice, secrets and the Vault for the mock client. */
@@ -332,5 +333,6 @@ export function mockFeatureApis(world: MockWorld): FeatureApis {
     secrets: mockSecrets(),
     vault: mockVault(),
     connections: mockConnections(),
+    models: mockModels(),
   };
 }

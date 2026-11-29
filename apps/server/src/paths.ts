@@ -40,6 +40,8 @@ export function homePaths(home: string) {
     deps: join(home, "deps"),
     /** Models downloaded on demand, e.g. local Whisper for dictation (§11.3). */
     models: join(home, "models"),
+    /** Model profiles (`docs/foundation.md` §5): `<name>.yaml` files. */
+    profiles: join(home, "profiles"),
   };
 }
 export type HomePaths = ReturnType<typeof homePaths>;
@@ -47,7 +49,8 @@ export type HomePaths = ReturnType<typeof homePaths>;
 /** Create the data directory layout if missing. */
 export function ensureHome(home: string): HomePaths {
   const paths = homePaths(home);
-  for (const dir of [paths.home, paths.runnerDir, paths.worktrees, paths.artifacts, paths.logs]) {
+  const { home: root, runnerDir, worktrees, artifacts, logs, profiles } = paths;
+  for (const dir of [root, runnerDir, worktrees, artifacts, logs, profiles]) {
     mkdirSync(dir, { recursive: true });
   }
   return paths;

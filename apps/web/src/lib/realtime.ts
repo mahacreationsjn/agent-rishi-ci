@@ -78,6 +78,10 @@ export function startRealtime(client: AgentRishiClient, queryClient: QueryClient
       invalidateWorkbench(queryClient, env);
       invalidateAutomations(queryClient, env);
       invalidateFactory(queryClient, env);
+      // The model catalog follows the profile and capability settings (`docs/foundation.md` §5).
+      if (env.type === "settings.updated") {
+        void queryClient.invalidateQueries({ queryKey: ["models"] });
+      }
     }
     if (env.seq > conn().seq) conn().setSeq(env.seq);
     for (const l of listeners) l(env);

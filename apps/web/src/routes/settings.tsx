@@ -4,6 +4,7 @@ import {
   AppWindow,
   Bell,
   Bot,
+  Boxes,
   Cpu,
   GitPullRequest,
   ImageIcon,
@@ -31,6 +32,7 @@ import { DesktopSettings } from "@/components/settings/sections-desktop";
 import { GithubSettings } from "@/components/settings/sections-github";
 import { ImageSettings } from "@/components/settings/sections-images";
 import { NotificationSettings } from "@/components/settings/sections-media";
+import { ModelSettings } from "@/components/settings/sections-models";
 import { NetworkSettings } from "@/components/settings/sections-network";
 import { VaultSettings } from "@/components/settings/sections-vault";
 import { VoiceSettings } from "@/components/settings/sections-voice";
@@ -88,6 +90,7 @@ const SECTIONS: { id: string; label: string; icon: LucideIcon; render: () => Rea
     icon: Plug,
     render: () => <ConnectionSettings />,
   },
+  { id: "models", label: "Models", icon: Boxes, render: () => <ModelSettings /> },
   { id: "github", label: "GitHub", icon: GitPullRequest, render: () => <GithubSettings /> },
   { id: "voice", label: "Voice", icon: Mic, render: () => <VoiceSettings /> },
   { id: "images", label: "Image generation", icon: ImageIcon, render: () => <ImageSettings /> },

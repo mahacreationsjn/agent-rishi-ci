@@ -22,6 +22,8 @@ import {
   McpServerListResponse,
   McpServerTestResult,
   McpServerWriteResponse,
+  ModelCatalog,
+  ModelProfilesResponse,
   SecretsStatus,
   SkillSwitchDiff,
   SkillSwitchResponse,
@@ -39,6 +41,7 @@ import type {
   BrowserApi,
   ConnectionsApi,
   ImagesApi,
+  ModelsApi,
   SecretsApi,
   VaultApi,
   VoiceApi,
@@ -240,5 +243,15 @@ export function httpSecretsApi(http: Fetcher): SecretsApi {
     async remove(key) {
       await http.call("DELETE", `/secrets/${enc(key)}`);
     },
+  };
+}
+
+/** `/api/models`. */
+export function httpModelsApi(http: Fetcher): ModelsApi {
+  const catalog = (v: unknown) => ModelCatalog.parse(v);
+  return {
+    catalog: () => http.get("/models/catalog", catalog),
+    profiles: () => http.get("/models/profiles", (v) => ModelProfilesResponse.parse(v)),
+    setCapability: (req) => http.call("PUT", "/models/capabilities", req, catalog),
   };
 }

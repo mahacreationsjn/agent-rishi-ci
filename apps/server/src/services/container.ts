@@ -28,6 +28,7 @@ import { projectTrustedAuthors } from "./github/review-trust";
 import { ImageService } from "./images/image-service";
 import { InboxService } from "./inbox-service";
 import { RunFailedSettler } from "./inbox-settle";
+import { ModelService } from "./models/model-service";
 import { GithubServicePort } from "./orchestration/github-port";
 import {
   type OrchestrationOptions,
@@ -161,6 +162,8 @@ export interface AppServices {
   vault: VaultService;
   /** API-key and OpenAI-compatible connections (`docs/foundation.md` §4). */
   connections: ConnectionService;
+  /** Capabilities and model profiles (`docs/foundation.md` §5). */
+  models: ModelService;
   utility: UtilityService;
   projects: ProjectService;
   /** Re-detects projects' git checkout and GitHub remote (§9): on demand, on start, after turns. */
@@ -275,6 +278,14 @@ export function createServices(opts: ServicesOptions): AppServices {
     owner,
     fetch: opts.connections?.fetch,
     log: opts.log,
+  });
+  const models = new ModelService({
+    profilesDir: opts.paths.profiles,
+    settings: opts.settings,
+    providers: () => opts.runner.providers(),
+    connections: () => connections.list(),
+    onSettingsChanged: (settings) =>
+      opts.store.append([{ type: "settings.updated", sessionId: null, payload: { settings } }]),
   });
   const launcher = new SessionLauncher({
     connections,
@@ -490,6 +501,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     secrets: opts.secrets,
     vault,
     connections,
+    models,
     utility,
     projects,
     redetector,

@@ -3,9 +3,10 @@ import { CustomModel, defaultSettings, ModelRef, Settings, speechExcerpt } from 
 
 describe("Settings.models", () => {
   it("defaults to no favourites or hidden models, so older settings files still parse", () => {
-    expect(defaultSettings().models).toEqual({ favorites: [], hidden: {}, custom: {} });
+    const none = { favorites: [], hidden: {}, custom: {}, profile: null, capabilities: [] };
+    expect(defaultSettings().models).toEqual(none);
     const older = { providers: { agent: { provider: "codex", model: "default" } } };
-    expect(Settings.parse(older).models).toEqual({ favorites: [], hidden: {}, custom: {} });
+    expect(Settings.parse(older).models).toEqual(none);
     // Saved with favourites only, before hidden models existed.
     const withFavorites = { models: { favorites: [{ provider: "claude", model: "opus" }] } };
     expect(Settings.parse(withFavorites).models.hidden).toEqual({});
