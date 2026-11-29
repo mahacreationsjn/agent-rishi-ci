@@ -169,28 +169,38 @@ describe("Settings › Providers › Routing", () => {
     const agents = await screen.findByTestId("route-list-agent");
     const add = within(agents).getByLabelText("Add to the Agent sessions routing");
     await waitFor(() => expect(within(add).getAllByRole("option").length).toBeGreaterThan(2));
-    await user.selectOptions(add, "Codex sign-in · demo-codex");
-    await user.click(within(agents).getByRole("button", { name: "Add" }));
-    await user.selectOptions(add, "Claude Code sign-in · demo-opus");
-    await user.click(within(agents).getByRole("button", { name: "Add" }));
+    const rows = () => within(agents).queryAllByTestId("route-choice").length;
+    // Each step waits for the one before: the list's buttons wait while it saves, and Add is
+    // enabled once a choice is picked (a click before that does nothing).
+    const addChoice = async (label: string) => {
+      const before = rows();
+      await user.selectOptions(add, label);
+      const button = within(agents).getByRole("button", { name: "Add" }) as HTMLButtonElement;
+      await waitFor(() => expect(button.disabled).toBe(false));
+      await user.click(button);
+      await waitFor(() => expect(rows()).toBe(before + 1));
+    };
+    const enabled = async (name: RegExp) => {
+      const button = within(agents).getByRole("button", { name }) as HTMLButtonElement;
+      await waitFor(() => expect(button.disabled).toBe(false));
+      return button;
+    };
+    await addChoice("Codex sign-in · demo-codex");
+    await addChoice("Claude Code sign-in · demo-opus");
     await waitFor(async () =>
       expect((await client.getSnapshot()).settings.routing.agent).toEqual([
         { source: "sign-in:codex", model: "demo-codex" },
         { source: "sign-in:claude", model: "demo-opus" },
       ]),
     );
-    await user.click(
-      within(agents).getByRole("button", { name: /Move Claude Code sign-in · demo-opus up/ }),
-    );
+    await user.click(await enabled(/Move Claude Code sign-in · demo-opus up/));
     await waitFor(async () =>
       expect((await client.getSnapshot()).settings.routing.agent[0]).toEqual({
         source: "sign-in:claude",
         model: "demo-opus",
       }),
     );
-    await user.click(
-      within(agents).getByRole("button", { name: /Remove Codex sign-in · demo-codex/ }),
-    );
+    await user.click(await enabled(/Remove Codex sign-in · demo-codex/));
     await waitFor(async () =>
       expect((await client.getSnapshot()).settings.routing.agent).toHaveLength(1),
     );
