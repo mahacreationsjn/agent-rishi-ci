@@ -63,6 +63,7 @@ import { applyPendingConfig, hostedModel, updateSession } from "./reconfigure";
 import type { SessionRepo, StoredStartMeta } from "./repo";
 import { planReview } from "./review";
 import { startWorkspace } from "./start-workspace";
+import type { ToolKindsSync } from "./tool-kinds-sync";
 
 export interface SessionServiceDeps extends RunnerDeps {
   repo: SessionRepo;
@@ -99,6 +100,8 @@ export interface SessionServiceDeps extends RunnerDeps {
    * choice. Absent, or an empty list: the role's provider setting, then Auto, as before.
    */
   routing?: Pick<RoutingService, "route" | "ready">;
+  /** The owner's tool kinds (`docs/foundation.md` §7): each turn carries them. */
+  toolKinds?: Pick<ToolKindsSync, "run">;
 }
 
 /** What the session service needs from the checks loop (`ChecksLoop`). */
@@ -474,7 +477,16 @@ export class SessionService {
     const input = { ...this.forRunner(session, raw), deliveryId: original?.id };
     const place = original?.createdAt ?? this.deps.outbox.reserve();
     try {
-      await this.runnerOf(id).request({ name: "session.steer", sessionId: id, input });
+      const runner = this.runnerOf(id);
+      const steer = (toolKindsDigest: string | undefined) =>
+        runner.request({
+          name: "session.steer",
+          sessionId: id,
+          input,
+          ...(toolKindsDigest ? { toolKindsDigest } : {}),
+        });
+      if (this.deps.toolKinds) await this.deps.toolKinds.run(runner, steer);
+      else await steer(undefined);
       return { status: "steered" };
     } catch (error) {
       if (runnerErrorCode(error) !== "steer_thread_lost") throw toServiceError(error);
@@ -788,7 +800,15 @@ export class SessionService {
         return;
       }
       try {
-        await runner.request({ name: "session.send", sessionId: session.id, input });
+        const send = (toolKindsDigest: string | undefined) =>
+          runner.request({
+            name: "session.send",
+            sessionId: session.id,
+            input,
+            ...(toolKindsDigest ? { toolKindsDigest } : {}),
+          });
+        if (this.deps.toolKinds) await this.deps.toolKinds.run(runner, send);
+        else await send(undefined);
       } catch (error) {
         // The runner no longer hosts it (restart, stopped): resume through the provider.
         if (runnerErrorCode(error) !== "unknown_session") throw error;

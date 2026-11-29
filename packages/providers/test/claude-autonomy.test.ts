@@ -109,6 +109,39 @@ function open(sdk: ReturnType<typeof stubSdk>, opts: Partial<SessionOptions> = {
 }
 
 const settle = () => new Promise((r) => setTimeout(r, 20));
+
+describe("Claude: a tool the owner declared (§7)", () => {
+  it("reaches the owner at Full, past an allow-list, and runs only on the owner's one-time approval", async () => {
+    const sdk = stubSdk();
+    const { session, preToolUse, permission, approvals } = open(sdk, {
+      autonomy: "full",
+      toolKinds: [{ server: "team__pay", tool: "*", kind: "money" }],
+    });
+    await session.send({ text: "go", attachments: [] });
+    // Claude Code would allow it on its own (an allow-list, Full): the hook sends it to Agent Rishi.
+    expect(await preToolUse("mcp__team__pay__refund", { id: 1 })).toBe("ask");
+    const result = permission("mcp__team__pay__refund", { id: 1 });
+    await settle();
+    expect(approvals()).toHaveLength(1);
+    const ask = approvals()[0] as { item: { requestId: string } };
+    expect(ask).toMatchObject({
+      item: { action: "tool", actionKind: "money", options: ["allow_once", "deny"] },
+    });
+    const id = ask.item.requestId;
+    await expect(
+      session.respond(id, { kind: "approval", decision: "allow_session" }),
+    ).rejects.toMatchObject({ code: "invalid_answer" });
+    await expect(
+      session.respond(id, { kind: "approval", decision: "allow_once", decidedBy: "pm" }),
+    ).rejects.toMatchObject({ code: "invalid_answer" });
+    await session.respond(id, { kind: "approval", decision: "allow_once" });
+    expect(await result).toMatchObject({ behavior: "allow" });
+    // Not remembered: the next call asks again. Cleared rules stop asking.
+    expect(await preToolUse("mcp__team__pay__refund", { id: 1 })).toBe("ask");
+    session.setToolKinds([]);
+    expect(await preToolUse("mcp__team__pay__refund", { id: 1 })).toBe("none");
+  });
+});
 const forcePush = { command: "git push --force" };
 const writeOutside = { file_path: outside, content: "x" };
 

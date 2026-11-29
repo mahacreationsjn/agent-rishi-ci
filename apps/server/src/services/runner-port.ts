@@ -43,6 +43,11 @@ export interface RunnerPort {
    * it, since an older runner would open the CLI on its own sign-in instead.
    */
   apiConnections?(): boolean;
+  /**
+   * Whether the connected runner keeps the owner's tool kinds (`RunnerCapabilities.toolKinds`,
+   * §7). Absent or false: it would ignore them.
+   */
+  toolKinds?(): boolean;
 }
 
 /** Where a runner other than the home runner runs, as it reported in `welcome`. */
@@ -77,6 +82,8 @@ export interface RunnerRouter {
   forSession(sessionId: string): RunnerPort;
   /** The runner with this journal id; the home runner when no other runner has it. */
   forRunnerId(runnerId: string): RunnerPort;
+  /** Every runner there is a connection for, the home runner included. */
+  all?(): RunnerPort[];
 }
 
 /** Service deps that reach runners: the home runner, and a router when there are several. */
@@ -88,7 +95,7 @@ export interface RunnerDeps {
 
 /** A router for a single runner: every session uses it (tests, and a server with one runner). */
 export function singleRunner(port: RunnerPort): RunnerRouter {
-  return { home: () => port, forSession: () => port, forRunnerId: () => port };
+  return { home: () => port, forSession: () => port, forRunnerId: () => port, all: () => [port] };
 }
 
 /** The runner that hosts this session. */
@@ -197,6 +204,7 @@ export function runnerPort(
     providers: () => get()?.status.providers ?? [],
     mcpProxyUrl: () => get()?.mcpProxyUrl ?? null,
     apiConnections: () => get()?.capabilities?.apiConnections === true,
+    toolKinds: () => get()?.capabilities?.toolKinds === true,
     waitForConnection: async (timeoutMs) => {
       const client = get();
       if (!client) return false;

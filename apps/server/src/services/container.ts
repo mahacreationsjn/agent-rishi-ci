@@ -55,6 +55,7 @@ import { QueueService } from "./sessions/queue";
 import { SessionRecovery } from "./sessions/recovery";
 import { SessionRepo } from "./sessions/repo";
 import { SessionService } from "./sessions/session-service";
+import { ToolKindsSync } from "./sessions/tool-kinds-sync";
 import { UnwatchedApprovals, type UnwatchedApprovalsDeps } from "./sessions/unwatched-approvals";
 import { WorktreeCleanup, type WorktreeCleanupDeps } from "./sessions/worktree-cleanup";
 import { ClaudeSdkService } from "./setup/claude-sdk";
@@ -157,6 +158,8 @@ export interface AppServices {
   runner: RunnerPort;
   /** Which runner serves each session. */
   runners: RunnerRouter;
+  /** The owner's tool kinds (`docs/foundation.md` §7) on every session's runner. */
+  toolKinds: ToolKindsSync;
   /** Execution backends and the sandboxes of projects whose sessions run in containers. */
   sandboxes: SandboxService;
   secrets: SecretStore;
@@ -325,7 +328,13 @@ export function createServices(opts: ServicesOptions): AppServices {
     refusal: (target, capability, o) => models.refusal(target, capability, o),
     runnable: (provider) => runnable?.(provider) ?? { runnable: true, reason: null, until: null },
   });
+  const toolKinds = new ToolKindsSync({
+    settings: () => opts.settings.get(),
+    runners: () => runners.all?.() ?? [opts.runner],
+    log: opts.log,
+  });
   const launcher = new SessionLauncher({
+    toolKinds,
     connections,
     models,
     repo: sessionRepo,
@@ -352,6 +361,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     log: opts.log,
   });
   sessions = new SessionService({
+    toolKinds,
     models,
     routing,
     repo: sessionRepo,
@@ -546,6 +556,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     paths: opts.paths,
     runner: opts.runner,
     runners,
+    toolKinds,
     sandboxes,
     secrets: opts.secrets,
     vault,

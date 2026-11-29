@@ -203,6 +203,13 @@ export class RunnerHub implements RunnerRouter {
     return this.homePort;
   }
 
+  all(): RunnerPort[] {
+    return [
+      this.homePort,
+      ...[...this.entries.values()].filter((e) => !e.spec.home).map((e) => e.port),
+    ];
+  }
+
   forSession(sessionId: string): RunnerPort {
     const row = this.opts.db
       .select({ runnerId: sessions.runnerId })

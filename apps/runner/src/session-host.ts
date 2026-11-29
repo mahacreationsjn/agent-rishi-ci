@@ -8,6 +8,8 @@ import {
   type RunnerSessionInfo,
   redactDeep,
   sortValues,
+  type ToolKindRule,
+  toolKindsDigest,
 } from "@agent-rishi/contracts";
 import {
   connectionModel,
@@ -63,6 +65,11 @@ export interface SessionHostOptions {
  */
 export class SessionHost {
   private readonly sessions = new Map<string, Hosted>();
+  /** The owner's tool kinds (§7), as the server last sent them. */
+  private toolKinds: { rules: ToolKindRule[]; digest: string } = {
+    rules: [],
+    digest: toolKindsDigest([]),
+  };
   /** Sessions a `start` is opening, until they are hosted. */
   private readonly opening = new Set<string>();
   /** Another runner took this home over: its worktrees get no more checkpoints from here. */
@@ -140,6 +147,22 @@ export class SessionHost {
     }
   }
 
+  /**
+   * The owner's tool kinds (`runner.toolKinds`, §7): every session takes them now, from its
+   * next tool call; a provider that doesn't enforce them yet takes no change.
+   */
+  setToolKinds(rules: readonly ToolKindRule[]): void {
+    this.toolKinds = { rules: [...rules], digest: toolKindsDigest(rules) };
+    for (const hosted of this.sessions.values())
+      hosted.session.setToolKinds?.(this.toolKinds.rules);
+  }
+
+  /** Refuse work sent with other tool kinds than this runner has: the server sends them first. */
+  private assertToolKinds(digest: string | undefined): void {
+    if (digest === undefined || digest === this.toolKinds.digest) return;
+    throw new CommandError("tool_kinds_stale", "This runner doesn't have the current tool kinds");
+  }
+
   private async open(
     cmd: RunnerCommandOf<"session.start">,
     values: string[],
@@ -147,6 +170,7 @@ export class SessionHost {
     if (this.sessions.has(cmd.sessionId) || this.opening.has(cmd.sessionId)) {
       throw new CommandError("session_exists", `Session ${cmd.sessionId} is already running`);
     }
+    this.assertToolKinds(cmd.toolKindsDigest);
     const adapter = this.registry.get(cmd.providerId);
     if (!adapter) {
       const available = this.registry.list().map((a) => a.id);
@@ -164,12 +188,16 @@ export class SessionHost {
       this.secrets.set(cmd.sessionId, { values, deltas: new DeltaRedactor(values) });
     }
     let hosted: Hosted;
+    // Opened with the runner's own tool kinds; ones that arrive while it opens follow below.
+    const kinds = this.toolKinds;
     try {
       this.emit({ kind: "session.process", sessionId: cmd.sessionId, state: "starting" });
       let opened: ProviderSession;
       try {
         opened = await adapter.openSession(
-          agentSessionOptions(withConnection(cmd.providerId, cmd.options)),
+          agentSessionOptions(
+            withConnection(cmd.providerId, { ...cmd.options, toolKinds: kinds.rules }),
+          ),
         );
       } catch (error) {
         const raw = error instanceof Error ? error.message : String(error);
@@ -202,6 +230,7 @@ export class SessionHost {
           : {}),
       };
       this.sessions.set(cmd.sessionId, hosted);
+      if (this.toolKinds !== kinds) opened.setToolKinds?.(this.toolKinds.rules);
     } finally {
       this.opening.delete(cmd.sessionId);
     }
@@ -220,6 +249,7 @@ export class SessionHost {
 
   async send(cmd: RunnerCommandOf<"session.send">): Promise<void> {
     const hosted = this.get(cmd.sessionId);
+    this.assertToolKinds(cmd.toolKindsDigest);
     await hosted.checkpointChain;
     // A message's turn is work, never a compaction.
     const compactPending = hosted.compactPending;
@@ -249,6 +279,7 @@ export class SessionHost {
     const hosted = this.get(cmd.sessionId);
     const { session } = hosted;
     if (!session.steer) throw new CommandError("unsupported", "This provider cannot steer turns");
+    this.assertToolKinds(cmd.toolKindsDigest);
     // A compaction has no conversation turn to fold a message into (Codex refuses outright).
     if (hosted.compactPending || hosted.compactTurnId) {
       throw new CommandError("compacting", COMPACTING);

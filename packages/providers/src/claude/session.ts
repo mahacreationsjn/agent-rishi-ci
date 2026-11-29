@@ -6,6 +6,7 @@ import type {
   ItemOf,
   RuntimeResponse,
   SessionOptions,
+  ToolKindRule,
   UserInput,
 } from "@agent-rishi/contracts";
 import type {
@@ -135,6 +136,7 @@ export class ClaudeSession implements ProviderSession {
       },
       opts.readOnly,
     );
+    this.policy.setToolKinds(opts.toolKinds ?? []);
     this.planMode = opts.planMode;
     this.policy.setPlanning(opts.planMode);
     this.mcpConfig = new ClaudeMcpConfig(opts);
@@ -182,6 +184,10 @@ export class ClaudeSession implements ProviderSession {
    * Agent Rishi's policy follows at once. Rejects when the CLI refuses the mode; the change is never
    * skipped as already done, so sending it again (Agent Rishi keeps it pending) retries the CLI.
    */
+  setToolKinds(rules: readonly ToolKindRule[]): void {
+    this.policy.setToolKinds(rules);
+  }
+
   async setPlanMode(on: boolean): Promise<void> {
     this.planMode = on;
     this.policy.setPlanning(on);
@@ -468,7 +474,8 @@ export class ClaudeSession implements ProviderSession {
       toolName,
       toolInput: toJson(input),
       toolCallItemId: options.toolUseID,
-      options: ["allow_once", "allow_session", "deny"],
+      options: gate.kind ? ["allow_once", "deny"] : ["allow_once", "allow_session", "deny"],
+      ...(gate.kind ? { actionKind: gate.kind } : {}),
       ...(str(input, "command") ? { command: str(input, "command"), cwd: this.opts.cwd } : {}),
       ...(str(input, "file_path") ? { paths: [str(input, "file_path") as string] } : {}),
     };

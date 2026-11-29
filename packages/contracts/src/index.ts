@@ -2,6 +2,7 @@
  * @agent-rishi/contracts: the shared, zod-typed language of Agent Rishi.
  * Everything that crosses a process or network boundary is defined here first.
  */
+export * from "./action-kinds";
 export * from "./agent-config";
 export * from "./agent-config-hooks";
 export * from "./agent-config-loaded";

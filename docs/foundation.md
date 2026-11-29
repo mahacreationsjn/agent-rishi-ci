@@ -447,6 +447,46 @@ Approvals today classify commands, file access and fetches. The Foundation adds 
 
 Tools declare the kind of what they do; integrations (§11) must declare it to be enabled.
 
+The owner decided (F9):
+- Only tools the owner declares have a kind; nothing is guessed from a tool's name.
+- Shell commands keep today's rules, with no new command kinds.
+- Agent Rishi's own tools (pull requests, issues, comments in the project's repository) are part of the work and have no kind.
+- Only the owner approves a declared action: never the policy at any level, a project manager, or an earlier "allow for this session".
+
+F9 lands in parts:
+- **F9a:** the rules, owner-only approvals, the rules on every session, and Claude Code.
+- **F9b:** the ACP agents (Gemini, Antigravity; Cursor where it can be covered).
+- **F9c:** OpenCode and Codex.
+- **F9d:** declaring kinds in Settings, and the kind shown on approval cards and in the Inbox.
+
+**Built (F9a: the rules and owner-only approvals).**
+
+- **Contracts** (`packages/contracts/src/action-kinds.ts`):
+  - `ActionKind`: the six kinds above.
+  - `ToolKindRule`: an MCP server as the agent CLI names it, one of its tools or `*` (every tool of it), and a kind. Names match exactly, case included. A rule for a tool wins over its server's `*`. Agent Rishi's own server (`agent-rishi`) can't be given one.
+  - `ApprovalRequestItem.actionKind`: the kind of the call an approval is about.
+- **Settings:** `settings.policy.toolKinds`, at most 500 rules, each server and tool once.
+  - Read loosely when the file loads: a rule that doesn't parse is left out on its own.
+  - A change is checked strictly before it is saved (`invalid_tool_kinds`), so a bad edit can't quietly drop a declared tool.
+- **Owner-only approvals:** a call to a declared tool asks at every level, Full included, before anything a session allowed earlier.
+  - Its approval offers Allow once and Deny only, and says why ("… is a money action. Only you can approve it, one call at a time.").
+  - The runner refuses an approval of it that isn't the owner's, or is for the session (`invalid_answer`); the request stays open. Anyone may deny it.
+  - A project manager can't approve it (it can't approve any approval). An unattended session's ask is denied as other asks are.
+- **The rules on every runner:**
+  - Each runner keeps one set (`runner.toolKinds`). Every session it runs follows them from its next tool call, and every session it opens starts with them, one that was opening when they changed included.
+  - A change is sent to every connected runner at once, and to a runner again whenever it (re)connects. Pushes to a runner go one at a time, each with the rules as they are when it goes, so a late one never puts older rules back.
+  - Each start, turn and steered message carries a fingerprint of the rules as the server has them (`toolKindsDigest`). A runner with other ones refuses it before doing anything (`tool_kinds_stale`); it is sent the current rules, and the work goes again. So nothing starts, begins a turn or takes a message on older rules, after a runner restart, a missed change or a start that raced one.
+  - A runner too old to keep them (`RunnerCapabilities.toolKinds`) gets no work while any are declared (`tool_kinds_unsupported`).
+- **Providers:**
+  - **Claude Code:** its PreToolUse hook sees every tool call, including ones Claude Code's own allow-lists allow, so a declared tool always reaches Agent Rishi's approval. A tool is matched on its whole `mcp__<server>__<tool>` name against each rule's server, so a server named with `__` is found too. That name can't tell `team`'s tool `mail__send` from `team__mail`'s `send`, so a server's `*` also covers servers named `team__…`: it asks more, never less.
+  - **Fake:** a third-party tool (`mail: send_email`, `[mail]` in a message) for tests.
+  - Other providers take the rules but don't enforce them yet (F9b, F9c).
+- **Known limits:**
+  - Only Claude Code enforces the rules so far.
+  - A turn already running on a runner that couldn't be reached when the rules changed follows them once the runner reconnects, or from its next turn.
+  - Declaring a kind needs a settings change through the API or the settings file until F9d.
+  - Integrations (§11) declaring their own kinds come with F13.
+
 ## 8. Usage and budgets
 
 - Prices per model and connection: API connections show actual spend, subscriptions an "API-equivalent" estimate, as today.

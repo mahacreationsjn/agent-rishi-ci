@@ -144,6 +144,17 @@ export const Settings = z.object({
     })
     .prefault({})
     .catch({ orchestrator: [], pm: [], agent: [], utility: [] }),
+  /**
+   * Policy (`docs/foundation.md` §7): the owner's declarations of what MCP tools do
+   * (`ToolKindRule`), so a call to one always needs the owner's own approval. Read loosely, as
+   * routing is (`toolKindRules`); a settings change is checked strictly before it is saved.
+   */
+  policy: z
+    .object({
+      toolKinds: z.array(z.unknown()).default([]).catch([]),
+    })
+    .prefault({})
+    .catch({ toolKinds: [] }),
   /** Small, cheap model for side jobs (§7.4). */
   utilityModel: z
     .object({

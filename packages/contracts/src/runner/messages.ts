@@ -41,6 +41,12 @@ export const RunnerCapabilities = z.object({
    * to a runner that says it can.
    */
   apiConnections: z.boolean().optional(),
+  /**
+   * Keeps the owner's tool kinds (`runner.toolKinds`, `docs/foundation.md` §7) and refuses a
+   * start or a turn sent with other ones than it has (`tool_kinds_stale`). An older runner
+   * would ignore them, so the server sends it no work while any are declared.
+   */
+  toolKinds: z.boolean().optional(),
 });
 export type RunnerCapabilities = z.infer<typeof RunnerCapabilities>;
 

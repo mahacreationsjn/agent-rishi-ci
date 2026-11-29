@@ -239,6 +239,8 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
       else browserBridge.onStream(stream);
     },
     onReady: (runnerId) => {
+      // The owner's tool kinds (§7), for the sessions it may still be running.
+      void services.toolKinds.refresh(runners.forRunnerId(runnerId));
       services.checksLoop.onRunnerReady();
       void services.recovery.onRunnerReady(runnerId);
     },

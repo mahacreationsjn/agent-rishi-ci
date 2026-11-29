@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ActionKind } from "./action-kinds";
 import { ErrorInfo, Id, JsonValue } from "./common";
 import { AnswerFormat } from "./form-answers";
 import { UserInput } from "./input";
@@ -232,6 +233,11 @@ export const ApprovalRequestItem = z.object({
    */
   url: z.url({ protocol: /^https?$/ }).optional(),
   options: z.array(ApprovalDecision).default(["allow_once", "allow_session", "deny"]),
+  /**
+   * What the call does, as the owner declared it (`docs/foundation.md` §7): only the owner
+   * approves it, once (no "allow for this session"), at every permission level.
+   */
+  actionKind: ActionKind.optional(),
   decision: ApprovalDecision.optional(),
   decidedBy: ApprovalDecider.optional(),
 });

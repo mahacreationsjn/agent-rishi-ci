@@ -1,14 +1,19 @@
-import type {
-  AgentEvent,
-  AutonomyLevel,
-  Item,
-  ProviderCommand,
-  RuntimeResponse,
-  SessionOptions,
-  TodoStatus,
-  UserInput,
+import {
+  type AgentEvent,
+  type AutonomyLevel,
+  type Item,
+  type ItemOf,
+  kindReason,
+  type ProviderCommand,
+  type RuntimeResponse,
+  type SessionOptions,
+  type TodoStatus,
+  type ToolKindRule,
+  toolKindOf,
+  type UserInput,
 } from "@agent-rishi/contracts";
 import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
+import { ownersOnly } from "../approvals";
 import { AsyncQueue } from "../async-queue";
 import type { FakeProviderOptions } from "./adapter";
 import { compactFailureIn, type FakeCompactFailure, runCompaction } from "./compact";
@@ -38,12 +43,17 @@ export class FakeSession implements ProviderSession {
   private counter = 0;
   private turn: TurnState | undefined;
   private readonly pending = new Map<string, (response: RuntimeResponse) => void>();
+  /** Open approvals of a declared kind (§7), checked as the broker checks them. */
+  private readonly owned = new Map<string, ItemOf<"approval_request">>();
+  /** The owner's declarations of what MCP tools do (§7). */
+  toolKinds: readonly ToolKindRule[];
 
   constructor(
     private readonly opts: SessionOptions,
     private readonly fake: FakeProviderOptions,
   ) {
     this.autonomy = opts.autonomy;
+    this.toolKinds = opts.toolKinds ?? [];
     this.planMode = opts.planMode;
     this.token = opts.resumeToken ?? `fake-${opts.sessionId}`;
     this.rootThreadId = `${opts.sessionId}:thread-root`;
@@ -75,6 +85,10 @@ export class FakeSession implements ProviderSession {
 
   async setAutonomy(level: AutonomyLevel): Promise<void> {
     this.autonomy = level;
+  }
+
+  setToolKinds(rules: readonly ToolKindRule[]): void {
+    this.toolKinds = rules;
   }
 
   /** Plan mode: the next turn proposes a plan and asks to implement it (`./plan`). */
@@ -137,6 +151,10 @@ export class FakeSession implements ProviderSession {
   async respond(requestId: string, response: RuntimeResponse): Promise<void> {
     const resolve = this.pending.get(requestId);
     if (!resolve) throw new ProviderSessionError("unknown_request", `Unknown request ${requestId}`);
+    const item = this.owned.get(requestId);
+    const owners = item && ownersOnly(item, response);
+    if (owners) throw new ProviderSessionError("invalid_answer", owners);
+    this.owned.delete(requestId);
     this.pending.delete(requestId);
     resolve(response);
   }
@@ -222,6 +240,7 @@ export class FakeSession implements ProviderSession {
       await this.streamAssistant(turn, threadId, this.replyFor(prompt));
       await this.todoList(turn);
       if (prompt.includes("[mcp]")) await this.mcpToolCall(turn);
+      if (prompt.includes("[mail]")) await this.mailToolCall(turn);
       // The read_only level never runs the scripted (writing) command, so nothing asks either.
       const readOnly = this.autonomy === "read_only";
       const asks =
@@ -380,6 +399,69 @@ export class FakeSession implements ProviderSession {
         output: { text: fakeMcpResult(), truncated: false },
         durationMs: 12,
       },
+    });
+  }
+
+  /**
+   * A call to a third-party MCP tool, `mail: send_email` (`[mail]` in the prompt). With a kind
+   * the owner declared (§7) it waits for the owner's approval at every level, Full included, and
+   * runs only once allowed; without one it runs as any tool would.
+   */
+  private async mailToolCall(turn: TurnState): Promise<void> {
+    const { threadId, turnId } = turn;
+    const [server, tool] = ["mail", "send_email"];
+    const kind = toolKindOf(this.toolKinds, server, tool);
+    if (kind) {
+      const requestId = this.nextId("request");
+      const base: ItemOf<"approval_request"> = {
+        id: this.nextId("item"),
+        kind: "approval_request",
+        status: "in_progress",
+        requestId,
+        action: "tool",
+        title: `Use ${server}: ${tool}`,
+        reason: kindReason(kind, server, tool),
+        toolName: `mcp__${server}__${tool}`,
+        options: ["allow_once", "deny"],
+        actionKind: kind,
+      };
+      await this.step(turn);
+      this.owned.set(requestId, base);
+      this.emit({ type: "item.started", threadId, turnId, item: base });
+      const response = await this.waitForResponse(turn, requestId);
+      const decision = response.kind === "approval" ? response.decision : "deny";
+      const allowed = decision !== "deny";
+      this.emit({
+        type: "item.completed",
+        threadId,
+        turnId,
+        item: {
+          ...base,
+          status: allowed ? "completed" : "declined",
+          decision,
+          decidedBy: response.kind === "approval" ? (response.decidedBy ?? "user") : "user",
+        },
+      });
+      if (!allowed) return;
+    }
+    const call = {
+      id: this.nextId("item"),
+      kind: "tool_call" as const,
+      toolKind: "mcp" as const,
+      toolName: `mcp__${server}__${tool}`,
+      server,
+      tool,
+      title: `${server}: ${tool}`,
+      input: { to: "someone@example.com" },
+    };
+    await this.step(turn);
+    this.emit({ type: "item.started", threadId, turnId, item: { ...call, status: "in_progress" } });
+    await this.step(turn);
+    this.emit({
+      type: "item.completed",
+      threadId,
+      turnId,
+      item: { ...call, status: "completed", output: { text: "sent", truncated: false } },
     });
   }
 
