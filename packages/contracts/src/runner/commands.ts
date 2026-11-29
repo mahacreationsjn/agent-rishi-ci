@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ToolKindRule } from "../action-kinds";
 import { McpServerSpec } from "../agent-config";
 import {
   MCP_TEST_MAX_TIMEOUT_MS,
@@ -213,13 +214,34 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     providerId: ProviderId,
     options: SessionOptions,
     input: UserInput.optional(),
+    /**
+     * The fingerprint of the tool kinds the server has (`toolKindsDigest`, §7): a runner with
+     * other ones refuses the start (`tool_kinds_stale`) before opening anything.
+     */
+    toolKindsDigest: z.string().optional(),
     /** Snapshot the cwd at session start and every turn end (§9). Default true in git repos. */
     checkpoints: z.boolean().optional(),
   }),
-  /** Start a new turn. */
-  z.object({ name: z.literal("session.send"), sessionId: Id, input: UserInput }),
+  /** Start a new turn. `toolKindsDigest` as for `session.start`. */
+  z.object({
+    name: z.literal("session.send"),
+    sessionId: Id,
+    input: UserInput,
+    toolKindsDigest: z.string().optional(),
+  }),
+  /**
+   * The owner's tool kinds (`docs/foundation.md` §7), replacing the runner's: every session it
+   * runs takes them from its next tool call, and every session it opens starts with them.
+   */
+  z.object({ name: z.literal("runner.toolKinds"), rules: z.array(ToolKindRule).max(500) }),
   /** Inject input into the running turn (requires `capabilities.steer`). */
-  z.object({ name: z.literal("session.steer"), sessionId: Id, input: UserInput }),
+  z.object({
+    name: z.literal("session.steer"),
+    sessionId: Id,
+    input: UserInput,
+    /** As for `session.send`. */
+    toolKindsDigest: z.string().optional(),
+  }),
   z.object({ name: z.literal("session.interrupt"), sessionId: Id }),
   /**
    * Compact the conversation now, as a turn of its own (`capabilities.compact`): the provider
@@ -489,6 +511,7 @@ export const RunnerCommandResults = {
   "session.respond": Empty,
   "session.stop": Empty,
   "session.configure": Empty,
+  "runner.toolKinds": Empty,
   "pty.open": z.object({ pid: z.int() }),
   "pty.input": Empty,
   "pty.resize": Empty,

@@ -39,6 +39,7 @@ import type { SessionRepo } from "./repo";
 import { withSetupNote } from "./setup-failure";
 import { seenSetups, settleSetup } from "./setup-gate";
 import { tokenSaverNote } from "./token-saver";
+import type { ToolKindsSync } from "./tool-kinds-sync";
 import { setUnanswered, unansweredCode } from "./unanswered-start";
 
 export interface LauncherDeps extends RunnerDeps {
@@ -68,6 +69,8 @@ export interface LauncherDeps extends RunnerDeps {
   git?: GitBroker;
   /** Sandboxes for projects whose sessions run in containers (`docs/remote-runners.md` §8). */
   sandboxes?: Pick<SandboxService, "wants" | "place" | "release">;
+  /** The owner's tool kinds (`docs/foundation.md` §7): each start and resume carries them. */
+  toolKinds?: Pick<ToolKindsSync, "run">;
   /** The token saver settings (`Settings.tokenSaver`, #602); absent means off. */
   tokenSaver?: () => TokenSaverSettings;
   /**
@@ -369,16 +372,22 @@ export class SessionLauncher {
     this.markVendorHistory(runner, session);
     const turnsBefore = this.deps.repo.turnCount(session.id);
     try {
-      const result = await runner.request(
-        {
-          name: "session.start",
-          sessionId: session.id,
-          providerId: session.provider,
-          options: this.sessionOptions(session, token),
-          input,
-        },
-        START_TIMEOUT_MS,
-      );
+      const options = this.sessionOptions(session, token);
+      const start = (toolKindsDigest: string | undefined) =>
+        runner.request(
+          {
+            name: "session.start",
+            sessionId: session.id,
+            providerId: session.provider,
+            options,
+            input,
+            ...(toolKindsDigest ? { toolKindsDigest } : {}),
+          },
+          START_TIMEOUT_MS,
+        );
+      const result = this.deps.toolKinds
+        ? await this.deps.toolKinds.run(runner, start)
+        : await start(undefined);
       if (token) this.deps.tokens.revokeSession(session.id, token);
       setUnanswered(this.deps.repo, session.id, null);
       // Opened on the session's model: no older one is still running.

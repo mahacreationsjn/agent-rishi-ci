@@ -1,4 +1,11 @@
-import type { ApprovalAction, AutonomyLevel } from "@agent-rishi/contracts";
+import {
+  type ActionKind,
+  type ApprovalAction,
+  type AutonomyLevel,
+  kindReason,
+  qualifiedToolKind,
+  type ToolKindRule,
+} from "@agent-rishi/contracts";
 import type { PermissionMode } from "@anthropic-ai/claude-agent-sdk";
 import { asksAtEveryLevel, touchesAgentRishi } from "../policy/assessment";
 import { isInNotes } from "../policy/paths";
@@ -18,7 +25,15 @@ import {
 const FINISH_PLAN = "Finish the plan and present it with ExitPlanMode; once the user approves it";
 
 /** The decision for one tool call. */
-export type Gate = { ask: false } | { ask: true; action: ApprovalAction; reason: string };
+export type Gate =
+  | { ask: false }
+  | {
+      ask: true;
+      action: ApprovalAction;
+      reason: string;
+      /** A tool the owner declared (§7): only the owner approves it, one call at a time. */
+      kind?: ActionKind;
+    };
 
 /**
  * Native permission mode per autonomy level (§11.2):
@@ -49,6 +64,8 @@ export class ClaudePolicy {
   private readonly credentialAllow = new Set<string>();
   /** Plan mode: edits outside Claude's notes and writing commands are refused. */
   private planning = false;
+  /** The owner's declarations of what MCP tools do (§7). */
+  private toolKinds: readonly ToolKindRule[] = [];
 
   constructor(
     private autonomy: AutonomyLevel,
@@ -67,6 +84,19 @@ export class ClaudePolicy {
    */
   get isReadOnly(): boolean {
     return this.readOnly || this.autonomy === "read_only";
+  }
+
+  /** Replace the declared tool kinds; the next `gate()` uses them. */
+  setToolKinds(rules: readonly ToolKindRule[]): void {
+    this.toolKinds = rules;
+  }
+
+  /**
+   * The kind the owner declared for an MCP tool, or null. Matched on the whole
+   * `mcp__<server>__<tool>` name, so a server whose name has `__` in it is found too.
+   */
+  kindOf(toolName: string): { kind: ActionKind; server: string; tool: string } | null {
+    return qualifiedToolKind(this.toolKinds, toolName);
   }
 
   /** Switch the level; the next `gate()` uses it. `allow_session` decisions are kept. */
@@ -144,6 +174,17 @@ export class ClaudePolicy {
     if (toolName === PLAN_TOOL) {
       return { ask: true, action: "plan", reason: "The agent finished planning" };
     }
+    // A tool the owner declared (§7) asks the owner at every level, Full included, whatever
+    // was allowed for the session before.
+    const declared = this.kindOf(toolName);
+    if (declared) {
+      return {
+        ask: true,
+        action: "tool",
+        reason: kindReason(declared.kind, declared.server, declared.tool),
+        kind: declared.kind,
+      };
+    }
     const risk = this.assess(toolName, input, dir);
     // Agent Rishi's own credentials are covered only by an approval given for them, in the same
     // directory: approving `cat runner/runner.json` in the worktree, or the whole Read tool,
@@ -194,6 +235,8 @@ export class ClaudePolicy {
    * call that touches Agent Rishi's own credentials is remembered only as itself, in `dir`.
    */
   allowForSession(toolName: string, input: Record<string, unknown>, dir?: string): void {
+    // A declared tool is approved one call at a time (§7).
+    if (this.kindOf(toolName)) return;
     this.sessionAllow.add(this.key(toolName, input));
     if (touchesAgentRishi(this.assess(toolName, input, dir))) {
       this.credentialAllow.add(this.credentialKey(toolName, input, dir));

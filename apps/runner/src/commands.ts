@@ -219,6 +219,9 @@ async function runCommand(core: RunnerCore, command: RunnerCommand): Promise<Any
     case "session.configure":
       await host.configure(command);
       return {};
+    case "runner.toolKinds":
+      host.setToolKinds(command.rules);
+      return {};
     case "session.stop": {
       core.checks.cancel(command.sessionId);
       const ctx = { home: core.home, supervisor: core.supervisor, cwds: () => host.cwds() };

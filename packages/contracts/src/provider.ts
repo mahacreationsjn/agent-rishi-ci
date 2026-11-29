@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ToolKindRule } from "./action-kinds";
 import { AutonomyLevel, Id, ProviderId, ReasoningEffort, Role, Timestamp } from "./common";
 import { ConnectionLevel } from "./connection-level";
 import { ApiProvider } from "./connections";
@@ -286,6 +287,12 @@ export const SessionOptions = z.object({
   model: z.string().optional(),
   effort: ReasoningEffort.optional(),
   autonomy: AutonomyLevel,
+  /**
+   * The owner's declarations of what MCP tools do (`settings.policy.toolKinds`, §7): a call
+   * to one always asks the owner. Set by the runner from its own (`runner.toolKinds`), and
+   * changed live through `ProviderSession.setToolKinds`.
+   */
+  toolKinds: z.array(ToolKindRule).max(500).optional(),
   /** Extra system prompt appended to the provider's own. */
   systemPrompt: z.string().optional(),
   /** Provider session/thread id from a previous `resumeToken()`. */

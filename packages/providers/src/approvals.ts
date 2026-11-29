@@ -79,6 +79,8 @@ export class ApprovalBroker {
   respond(requestId: string, response: RuntimeResponse): void {
     const pending = this.pending.get(requestId);
     if (!pending) throw new ProviderSessionError("unknown_request", `Unknown request ${requestId}`);
+    const owners = ownersOnly(pending.item, response);
+    if (owners) throw new ProviderSessionError("invalid_answer", owners);
     const problem = pending.review?.problem?.(response);
     if (problem) throw new ProviderSessionError("invalid_answer", problem);
     pending.resolve(response);
@@ -92,6 +94,23 @@ export class ApprovalBroker {
   cancelAll(): void {
     for (const pending of [...this.pending.values()]) pending.resolve({ kind: "cancel" });
   }
+}
+
+/**
+ * Why a response can't approve a request of a declared kind (`docs/foundation.md` §7), or
+ * undefined: only the owner approves it, and only this call (never for the session). Anyone
+ * may deny it or withdraw it.
+ */
+export function ownersOnly(item: Request, response: RuntimeResponse): string | undefined {
+  if (item.kind !== "approval_request" || !item.actionKind) return undefined;
+  if (response.kind !== "approval" || response.decision === "deny") return undefined;
+  if (response.decidedBy !== undefined && response.decidedBy !== "user") {
+    return "Only the owner can approve this action";
+  }
+  if (response.decision !== "allow_once") {
+    return "This action is approved one call at a time: allow it once or deny it";
+  }
+  return undefined;
 }
 
 function completed(item: Request, response: RuntimeResponse, declined: boolean): Request {

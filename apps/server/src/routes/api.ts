@@ -8,13 +8,14 @@ import {
   type SettingsPatch,
   type Snapshot,
   summarizeActivity,
+  ToolKindRules,
 } from "@agent-rishi/contracts";
 import { eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { rowToAutomation } from "../db/rows";
 import { automations, inboxItems, sessions } from "../db/schema";
 import type { AppServices } from "../services/container";
-import { badRequest } from "../services/errors";
+import { badRequest, ServiceError } from "../services/errors";
 import { archivedSessionCounts, snapshotSessions } from "../services/sessions/archived";
 import { sessionSnapshot } from "../services/sessions/snapshot";
 import { agentConfigRoutes, sessionAgentConfigRoutes } from "./agent-config";
@@ -127,6 +128,9 @@ export function createApi(ctx: ApiContext) {
         let settings: ReturnType<typeof s.settings.update>;
         // A role or utility model the profile doesn't allow is refused (`docs/foundation.md` §5).
         s.models.assertSettingsPatch(s.settings.get(), patch);
+        // The owner's tool kinds (§7) are read loosely from the file: a change is held to the
+        // schema here, so a bad entry can't quietly drop a declared tool.
+        assertPolicyPatch(patch);
         try {
           settings = s.settings.update(patch);
         } catch (error) {
@@ -138,6 +142,8 @@ export function createApi(ctx: ApiContext) {
         // one can take the runner a while, so the response doesn't wait for it; failures are
         // logged by the role sessions.
         if (patch.providers) void s.orchestration.roles.applyProviderSettings(before);
+        // New tool kinds reach the sessions running now from their next tool call.
+        if ((patch as { policy?: unknown }).policy !== undefined) void s.toolKinds.changed();
         return c.json(settings);
       })
       .post("/shutdown", async (c) => {
@@ -149,6 +155,32 @@ export function createApi(ctx: ApiContext) {
 }
 
 export type ApiRoutes = ReturnType<typeof createApi>;
+
+/**
+ * Refuse a settings change whose `policy` isn't `{ toolKinds: ToolKindRule[] }` (§7): the
+ * rules are read loosely from the file, so without this a bad entry would be dropped and a
+ * declared tool quietly left ungated.
+ */
+export function assertPolicyPatch(patch: unknown): void {
+  const policy = (patch as { policy?: unknown }).policy;
+  if (policy === undefined) return;
+  const refuse = (why: string) => {
+    throw new ServiceError(400, "invalid_tool_kinds", why);
+  };
+  if (policy === null || typeof policy !== "object" || Array.isArray(policy)) {
+    refuse("Policy is set as { toolKinds: [...] }");
+  }
+  const extra = Object.keys(policy as object).find((k) => k !== "toolKinds");
+  if (extra !== undefined) refuse(`Policy has no setting named ${extra}`);
+  const rules = (policy as { toolKinds?: unknown }).toolKinds;
+  if (rules === undefined) return;
+  const parsed = ToolKindRules.safeParse(rules);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    const where = issue?.path.length ? ` (${issue.path.join(".")})` : "";
+    refuse(`The tool kinds aren't valid${where}: ${issue?.message ?? "invalid"}`);
+  }
+}
 
 function buildSnapshot(ctx: ApiContext): Snapshot {
   const s = ctx.services;

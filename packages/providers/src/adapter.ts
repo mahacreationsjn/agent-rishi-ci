@@ -12,6 +12,7 @@ import type {
   ReasoningEffort,
   RuntimeResponse,
   SessionOptions,
+  ToolKindRule,
   UserInput,
 } from "@agent-rishi/contracts";
 import type { UtilityModel } from "./utility";
@@ -141,6 +142,12 @@ export interface ProviderSession {
    * reports it with `session.updated { planMode: false }`.
    */
   setPlanMode?(on: boolean): Promise<void>;
+  /**
+   * Replace the owner's declarations of what MCP tools do (`docs/foundation.md` §7), from the
+   * next tool call: a call to a declared tool asks the owner at every level. Optional: a
+   * provider without it doesn't enforce them yet (its coverage is in the docs).
+   */
+  setToolKinds?(rules: readonly ToolKindRule[]): void;
   /** Close the session and end `events`. Idempotent. */
   close(): Promise<void>;
   /** Provider session/thread id for resume, once known. */
