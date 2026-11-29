@@ -60,8 +60,16 @@ export const ProfileSourcePattern = z
     'A source is "*", "sign-in", "sign-in:<cli>", a provider such as "anthropic", or "connection:<name>"',
   );
 
-/** A model id, or a pattern where `*` is any run of characters and `?` any one character. */
-export const ProfileModelPattern = z.string().trim().min(1).max(200);
+/**
+ * A model id, or a pattern where `*` is any run of characters and `?` any one character. No
+ * spaces or commas (model ids have none), so a list of them reads back as it was written.
+ */
+export const ProfileModelPattern = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .refine((v) => !/[\s,]/.test(v), "A model pattern has no spaces or commas");
 
 /** Models from some sources. */
 export const ProfileRule = z.strictObject({
@@ -125,6 +133,32 @@ export const ModelProfilesResponse = z.strictObject({
   dir: z.string(),
 });
 export type ModelProfilesResponse = z.infer<typeof ModelProfilesResponse>;
+
+/**
+ * `GET /api/models/profiles/:name`: one profile file for editing (F7c). `profile` is null when
+ * the file can't be used; `error` says why and `text` is what it holds, to fix it by hand.
+ * `digest` names the content read, so a save made on it is refused if the file changed since.
+ */
+export const ProfileFile = z.strictObject({
+  name: ProfileName,
+  profile: ModelProfile.nullable(),
+  error: z.string().nullable(),
+  text: z.string(),
+  digest: z.string(),
+});
+export type ProfileFile = z.infer<typeof ProfileFile>;
+
+/**
+ * `PUT /api/models/profiles/:name`: save a profile. `create`: make a new file, refused if one
+ * has the name. Otherwise `digest` must name the content the change was made on (from
+ * `ProfileFile`), so another edit isn't overwritten. Comments outside the rules are kept.
+ */
+export const SaveProfileRequest = z.strictObject({
+  profile: ModelProfile,
+  create: z.boolean().default(false),
+  digest: z.string().optional(),
+});
+export type SaveProfileRequest = z.input<typeof SaveProfileRequest>;
 
 /**
  * The owner's own change to one model's capabilities (Settings › Models), on top of probing and

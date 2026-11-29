@@ -338,6 +338,26 @@ F7 lands in three parts:
   - Pickers of their own (project defaults, the factory's tuning, automations' actions, the handoff and review dialogs' first choice) show the full lists; the server refuses a disallowed choice when it is used.
   - Image, speech and transcription models have their own pickers; they join through the media engines (§12).
 
+**Built (F7c: editing profiles in Settings).**
+
+- **Settings › Models › Profile files** lists the files. Each has:
+  - **Edit**: its name, description, and rules as rows. A row is a capability (or every capability), a source (suggested from the CLIs and connections), and model patterns. The rows are in two parts: *Allowed* and *Tags*.
+  - **Delete**: asks once more first. It isn't offered for the profile in use, so the choice never points at a file that is gone.
+- **New profile:** a name, and the profile it starts from (the built-in one, or a file). The file name is made from the name: lowercase letters, digits, `-` and `_`.
+- **A file that can't be read** opens as its error and its text, to fix by hand. The server refuses to save over it, so what couldn't be read is never replaced.
+- **Starting from a file** that has an error by then is refused; the built-in profile is used only when it is the one chosen.
+- **Saving** (`services/models/profile.ts`):
+  - **New files:** a new file is refused if one has the name. It is linked into place, which fails if a file got the name meanwhile, so nothing is replaced.
+  - **Changes:** a change is made only on the content it was read from (`digest`). The digest is checked again just before the new file is swapped in, so an edit made by hand, or in another tab, isn't overwritten; the save says to open the file again. The editor keeps its draft with the content it was made on, and reads the file afresh each time it opens.
+  - **Comments:** an existing file is changed in place as a YAML document, so its comments stay, including a comment on a rules block it replaces. A new file gets a short heading.
+  - **Writing:** each save goes to a temporary file in the folder that is then renamed or linked into place, so a reader never sees half of it. A changed file keeps its permissions.
+  - **The same limits as reading:** a real `profiles` folder; plain files only (a link is never written through, and deleting one removes the link itself); a strict name; 256 KB.
+  - **Model patterns** have no spaces or commas, so the editor's lists read back exactly.
+- **Choosing a profile** that has no file (one just deleted in another tab, say) is refused; choosing the built-in one, or keeping the name already chosen, never is.
+- **A limit:** Node has no file calls relative to an open folder. So the folder is checked just before each write, but something running as the owner that swapped the folder for a link in that instant isn't caught. The data folder is the owner's own, so that would take something already running as them.
+- **API:** `GET`, `PUT` and `DELETE /api/models/profiles/:name` (`ProfileFile`, `SaveProfileRequest`).
+- **Still to come (Enterprise):** locking a department's profile, so its members can read it but not change or replace it.
+
 ## 6. Routing
 
 Each role has an ordered list of (connection, model) choices drawn from the profile. When one is unavailable (not verified, at a usage limit, over budget) the next is used, never a provider's default by accident, and the session says why it moved. The utility model's fixed order (Claude, then Codex, then OpenCode) becomes a routing list like any other.

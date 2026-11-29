@@ -28,7 +28,7 @@ describe("Settings › Models", () => {
         within(select)
           .getAllByRole("option")
           .map((o) => o.textContent),
-      ).toEqual(["Built-in: everything", "Team", "broken (has an error)"]),
+      ).toEqual(["Built-in: everything", "broken (has an error)", "Team"]),
     );
     const groups = await screen.findAllByTestId("model-group");
     expect(groups.map((g) => g.textContent)).toEqual([

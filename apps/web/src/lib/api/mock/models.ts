@@ -6,6 +6,7 @@ import {
   type CatalogModel,
   type ModelCapabilityChange,
   type ModelCatalog,
+  type ProfileFile,
   type ProfileInfo,
 } from "@agent-rishi/contracts";
 import type { ModelsApi } from "../feature-apis";
@@ -57,6 +58,44 @@ const BASE: Array<{
  */
 export function mockModels(): ModelsApi {
   const changes = new Map<string, ModelCapabilityChange>();
+  let revision = 0;
+  const files = new Map<string, ProfileFile>([
+    [
+      "team",
+      {
+        name: "team",
+        profile: {
+          version: 1,
+          name: "Team",
+          description: "Only what the team agreed on.",
+          allow: { "code-agent": [{ source: "sign-in:claude", models: ["demo-*"] }] },
+          tags: {},
+        },
+        error: null,
+        text: "version: 1\nname: Team\n",
+        digest: "d0",
+      },
+    ],
+    [
+      "broken",
+      {
+        name: "broken",
+        profile: null,
+        error: "broken.yaml isn't a valid profile at allow: Invalid input",
+        text: "version: 1\nname: broken\nallow: 3\n",
+        digest: "d-broken",
+      },
+    ],
+  ]);
+  const infoOf = (name: string): ProfileInfo => {
+    const f = files.get(name);
+    return {
+      name,
+      label: f?.profile?.name ?? name,
+      description: f?.profile?.description ?? null,
+      error: f?.error ?? null,
+    };
+  };
   const catalog = (): ModelCatalog => ({
     profile: BUILT_IN,
     warnings: [],
@@ -87,21 +126,37 @@ export function mockModels(): ModelsApi {
         activeProfile: BUILT_IN,
         builtIn: BUILT_IN,
         dir: "~/.agent-rishi/profiles",
-        profiles: [
-          {
-            name: "team",
-            label: "Team",
-            description: "Only what the team agreed on.",
-            error: null,
-          },
-          {
-            name: "broken",
-            label: "broken",
-            description: null,
-            error: "broken.yaml isn't a valid profile at allow: Invalid input",
-          },
-        ],
+        profiles: [...files.keys()].sort().map((name) => infoOf(name)),
       }),
+    async profileFile(name) {
+      const file = files.get(name);
+      if (!file) throw new Error(`${name}.yaml isn't in the profiles folder`);
+      return delay(file);
+    },
+    /** As the server does: a new name only once, and a change only on the content read. */
+    async saveProfile(name, req) {
+      const now = files.get(name);
+      if (req.create && now) throw new Error(`A profile named ${name} already exists`);
+      if (!req.create && (!now || req.digest !== now.digest)) {
+        throw new Error(
+          `${name}.yaml changed since it was opened. Open it again to see the change.`,
+        );
+      }
+      const text = JSON.stringify(req.profile);
+      revision += 1;
+      const file = {
+        name,
+        profile: { allow: {}, tags: {}, ...req.profile },
+        error: null,
+        text,
+        digest: `d${revision}`,
+      };
+      files.set(name, file);
+      return delay(file);
+    },
+    async removeProfile(name) {
+      if (!files.delete(name)) throw new Error(`${name}.yaml isn't in the profiles folder`);
+    },
     /** As the server does it: from what probing gives the model now. */
     async setCapability(req) {
       const key = `${req.source}\n${req.model}`;

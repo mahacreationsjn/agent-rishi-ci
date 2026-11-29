@@ -54,8 +54,10 @@ import type {
   ModelProfilesResponse,
   Notice,
   Overview,
+  ProfileFile,
   ProjectStatus,
   RoleMessageResponse,
+  SaveProfileRequest,
   SecretKey,
   SecretsStatus,
   Session,
@@ -228,6 +230,12 @@ export interface ModelsApi {
   catalog(): Promise<ModelCatalog>;
   /** What the pickers need to follow the profile in use. */
   policy(): Promise<ModelPolicyResponse>;
+  /** One profile file, for the editor (F7c). */
+  profileFile(name: string): Promise<ProfileFile>;
+  /** Save a profile file: a new one (`create`), or the one read (`digest`). */
+  saveProfile(name: string, req: SaveProfileRequest): Promise<ProfileFile>;
+  /** Delete a profile file (not the one in use). */
+  removeProfile(name: string): Promise<void>;
   /** The profile files, the built-in profile and the one in use. */
   profiles(): Promise<ModelProfilesResponse>;
   /** Turn one capability of one model on or off; answers the catalog. */

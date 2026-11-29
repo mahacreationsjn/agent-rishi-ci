@@ -5,7 +5,9 @@ import {
   ModelCapabilityChange,
   ModelProfile,
   ModelSource,
+  ProfileFile,
   ProfileName,
+  SaveProfileRequest,
 } from "../src/model-profiles";
 import { Settings } from "../src/settings";
 
@@ -78,5 +80,37 @@ describe("model profiles", () => {
     expect(settings.models.profile).toBe("../../etc/passwd");
     expect(settings.models.capabilities).toHaveLength(1);
     expect(Settings.parse({}).models).toMatchObject({ profile: null, capabilities: [] });
+  });
+});
+
+describe("the profile editor's messages", () => {
+  it("round-trip a profile file and a save", () => {
+    const file = {
+      name: "team",
+      profile: BUILT_IN_PROFILE,
+      error: null,
+      text: "version: 1\n",
+      digest: "abc",
+    };
+    expect(ProfileFile.parse(JSON.parse(JSON.stringify(file)))).toEqual(file);
+    expect(SaveProfileRequest.parse({ profile: BUILT_IN_PROFILE })).toEqual({
+      profile: BUILT_IN_PROFILE,
+      create: false,
+    });
+    expect(() => SaveProfileRequest.parse({ profile: BUILT_IN_PROFILE, other: 1 })).toThrow();
+    expect(() => ProfileFile.parse({ ...file, name: "../x" })).toThrow();
+  });
+});
+
+describe("model patterns", () => {
+  it("have no spaces or commas, so a list of them reads back as written", () => {
+    const rule = (models: string[]) => ({
+      version: 1,
+      name: "P",
+      allow: { chat: [{ source: "*", models }] },
+    });
+    expect(ModelProfile.safeParse(rule(["sarvam-*", "gpt-?"])).success).toBe(true);
+    expect(ModelProfile.safeParse(rule(["a,b"])).success).toBe(false);
+    expect(ModelProfile.safeParse(rule(["a b"])).success).toBe(false);
   });
 });
