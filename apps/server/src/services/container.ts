@@ -267,7 +267,17 @@ export function createServices(opts: ServicesOptions): AppServices {
   const gitBroker =
     opts.gitBroker ??
     createGitBroker({ exec, token: async () => (await github.auth.token())?.value ?? null });
+  const owner = ensureLocalOwner(opts.db);
+  const vault = opts.vault ?? new VaultService({ db: opts.db, keys: opts.secrets, owner });
+  const connections = new ConnectionService({
+    db: opts.db,
+    vault,
+    owner,
+    fetch: opts.connections?.fetch,
+    log: opts.log,
+  });
   const launcher = new SessionLauncher({
+    connections,
     repo: sessionRepo,
     projects,
     runner: opts.runner,
@@ -306,6 +316,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     utility,
     sandboxes,
     projectChecks: redetector,
+    connections,
   });
   const checksLoop = new ChecksLoop({
     db: opts.db,
@@ -468,8 +479,6 @@ export function createServices(opts: ServicesOptions): AppServices {
     ...opts.unwatchedApprovals,
     log: opts.log,
   });
-  const owner = ensureLocalOwner(opts.db);
-  const vault = opts.vault ?? new VaultService({ db: opts.db, keys: opts.secrets, owner });
   const services: AppServices = {
     db: opts.db,
     store: opts.store,
@@ -480,13 +489,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     sandboxes,
     secrets: opts.secrets,
     vault,
-    connections: new ConnectionService({
-      db: opts.db,
-      vault,
-      owner,
-      fetch: opts.connections?.fetch,
-      log: opts.log,
-    }),
+    connections,
     utility,
     projects,
     redetector,

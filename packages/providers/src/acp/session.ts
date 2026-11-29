@@ -333,6 +333,16 @@ export class AcpSession implements ProviderSession {
     const { spec } = this.config;
     // Set once the handshake is done: an exit during it rejects `startAgent` instead.
     let started: AcpRpc | undefined;
+    // A connection's session authenticates with the connection's key, never the CLI's login.
+    const conn = this.opts.apiConnection;
+    const credentials = conn ? spec.connectionAuth?.(conn) : undefined;
+    if (conn && !credentials) {
+      throw new ProviderSessionError(
+        "connection_mismatch",
+        `${spec.label} can't run on an API-key connection`,
+        "setup",
+      );
+    }
     const { rpc, info } = await startAgent(
       this.config.executable,
       {
@@ -345,8 +355,8 @@ export class AcpSession implements ProviderSession {
       {
         args: spec.args,
         label: spec.label,
-        ...(spec.authMethod ? { authMethod: spec.authMethod } : {}),
-        ...(spec.authGuard
+        ...(credentials ? { credentials } : spec.authMethod ? { authMethod: spec.authMethod } : {}),
+        ...(!credentials && spec.authGuard
           ? {
               authGuard: () =>
                 spec.authGuard?.(this.config.executable) ?? Promise.resolve(undefined),

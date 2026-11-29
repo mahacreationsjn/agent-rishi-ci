@@ -8,6 +8,7 @@ import {
   CreateConnectionRequest as CreateConnectionSchema,
   connectionKind,
   type LocalOwner,
+  type SessionApiConnection,
   type UpdateConnectionRequest,
 } from "@agent-rishi/contracts";
 import { eq } from "drizzle-orm";
@@ -152,6 +153,62 @@ export class ConnectionService {
       });
     }
     return this.get(id);
+  }
+
+  /**
+   * What a session on this connection is opened with: its resolved base URL and its key, read
+   * from the Vault for this one start (or resume) and audited against the session. Refused
+   * (`connection_key_unavailable`) when the connection's own grant is gone or the Vault can't
+   * give the key; the start then fails and says why. Checked as it is now, not as it was when
+   * the session was made: a connection no longer verified (its address changed, say), or one
+   * that no longer lists the session's model, is refused too.
+   */
+  sessionConnection(session: {
+    id: string;
+    connectionId: string;
+    role: string;
+    projectId: string | null;
+    model?: string | null;
+  }): SessionApiConnection {
+    const row = this.row(session.connectionId);
+    const provider = row.provider as ApiProvider;
+    if (row.level !== "verified") {
+      throw badRequest(
+        `${row.name} isn't verified any more. Check it in Settings › Connections.`,
+        "connection_not_verified",
+      );
+    }
+    if (session.model && !models(row).some((m) => m.id === session.model)) {
+      throw badRequest(
+        `${row.name} doesn't list the model ${session.model} any more`,
+        "connection_model_unknown",
+      );
+    }
+    const baseUrl = baseUrlFor(provider, row.baseUrl);
+    if (!baseUrl) throw badRequest(`${row.name} has no base URL`, "connection_key_unavailable");
+    let key: string | null = null;
+    if (row.vaultItemId) {
+      if (!this.granted(row.id, row.vaultItemId)) {
+        throw badRequest(
+          `${row.name}'s key isn't granted to it any more. Choose the key again in Settings › Connections.`,
+          "connection_key_unavailable",
+        );
+      }
+      try {
+        key = this.deps.vault.use(row.vaultItemId, {
+          role: session.role,
+          projectId: session.projectId,
+          destination: connectionDestination(row.id),
+          sessionId: session.id,
+        });
+      } catch (error) {
+        throw badRequest(
+          `${row.name}'s key can't be used: ${errorMessage(error)}`,
+          "connection_key_unavailable",
+        );
+      }
+    }
+    return { connectionId: row.id, provider, baseUrl, key, models: models(row).map((m) => m.id) };
   }
 
   delete(id: string): void {

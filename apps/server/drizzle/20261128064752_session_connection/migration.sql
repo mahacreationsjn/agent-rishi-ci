@@ -1,0 +1,1 @@
+ALTER TABLE `sessions` ADD `connection_id` text;

@@ -37,6 +37,12 @@ export interface RunnerPort {
    * for the home runner, whose sessions' folders are on the server's own disk.
    */
   remote?(): RunnerPlacement;
+  /**
+   * Whether the connected runner opens sessions on an API-key connection
+   * (`RunnerCapabilities.apiConnections`). Absent or false: a connection session isn't sent to
+   * it, since an older runner would open the CLI on its own sign-in instead.
+   */
+  apiConnections?(): boolean;
 }
 
 /** Where a runner other than the home runner runs, as it reported in `welcome`. */
@@ -190,6 +196,7 @@ export function runnerPort(
     runnerId: () => get()?.status.runnerId ?? null,
     providers: () => get()?.status.providers ?? [],
     mcpProxyUrl: () => get()?.mcpProxyUrl ?? null,
+    apiConnections: () => get()?.capabilities?.apiConnections === true,
     waitForConnection: async (timeoutMs) => {
       const client = get();
       if (!client) return false;

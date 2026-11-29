@@ -1,4 +1,4 @@
-import type { ReasoningEffort } from "@agent-rishi/contracts";
+import type { ReasoningEffort, SessionApiConnection } from "@agent-rishi/contracts";
 import type { ApprovalBroker } from "../approvals";
 import type { ResolvedCommand } from "../util/exec";
 import type { AcpToolFacts, AcpToolState } from "./items";
@@ -127,6 +127,13 @@ export interface AcpAgentSpec {
    * opening its own browser login, which Agent Rishi never starts on its own.
    */
   authGuard?: (exe: ResolvedCommand) => Promise<string | undefined>;
+  /**
+   * How a session on an API-key connection (`SessionOptions.apiConnection`) authenticates: the
+   * method and the `_meta` that carries the key. Without it, the agent can't run on one.
+   */
+  connectionAuth?: (
+    connection: SessionApiConnection,
+  ) => { methodId: string; meta: Record<string, unknown> } | undefined;
   /** Its mode ids: full tools, planning, and read-only (when it has them). */
   modes: { agent: string; plan?: string; readOnly?: string };
   /**

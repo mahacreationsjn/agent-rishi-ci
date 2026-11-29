@@ -119,6 +119,11 @@ export const Session = z.object({
   ...workFields,
   title: z.string().nullable(),
   provider: ProviderId,
+  /**
+   * The API-key or OpenAI-compatible connection the session runs on (`docs/foundation.md` §4),
+   * instead of its CLI's own sign-in. Absent or null: the CLI's own sign-in, as before.
+   */
+  connectionId: z.string().nullable().optional(),
   model: z.string().nullable(),
   effort: ReasoningEffort.nullable(),
   autonomy: AutonomyLevel,

@@ -172,6 +172,12 @@ export const StartSessionRequest = z.object({
   role: Role.default("agent"),
   /** Provider id; omitted or `auto` picks the role default / first ready provider. */
   provider: z.union([z.literal("auto"), ProviderId]).optional(),
+  /**
+   * Run on this API-key or OpenAI-compatible connection (`docs/foundation.md` §4) instead of the
+   * CLI's own sign-in. The provider is then the connection's CLI (`connectionHarness`), and the
+   * model one the connection lists.
+   */
+  connectionId: z.string().min(1).optional(),
   model: z.string().min(1).optional(),
   effort: ReasoningEffort.optional(),
   autonomy: AutonomyLevel.optional(),

@@ -10,11 +10,13 @@ import type {
 import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
 import { ApprovalBroker } from "../approvals";
 import { AsyncQueue } from "../async-queue";
+import { openCodeSessionConnection } from "../connection-launch";
 import type { ResolvedCommand } from "../util/exec";
 import { type ApprovalDeps, handleForm, handlePermission } from "./approvals";
 import { seg } from "./client";
 import { OpenCodeCommands, type OpenCodeRoute, runCommand, withSkill } from "./commands";
 import { mcpName, openCodeConfig, toPromptBody } from "./config";
+import { type ConnectionProxy, startConnectionProxy } from "./connection-proxy";
 import type { TurnOutcome } from "./errors";
 import { noticeEvent, type SessionNotice, userMessageEvent } from "./items";
 import { OpenCodeEventMapper } from "./mapper";
@@ -50,6 +52,8 @@ export class OpenCodeSession implements ProviderSession {
   /** The `/` commands and skills OpenCode lists for the worktree, and how input is routed. */
   private readonly commands: OpenCodeCommands;
   private server: OpenCodeServer | undefined;
+  /** Adds a connection's key to OpenCode's API requests (`startConnectionProxy`). */
+  private proxy: ConnectionProxy | undefined;
   private starting: Promise<OpenCodeServer> | undefined;
   private stream: AbortController | undefined;
   private closed = false;
@@ -234,6 +238,7 @@ export class OpenCodeSession implements ProviderSession {
     this.events.close();
     this.stream?.abort();
     await this.server?.close();
+    await this.proxy?.close();
   }
 
   // ---------------------------------------------------------------- internals
@@ -277,13 +282,26 @@ export class OpenCodeSession implements ProviderSession {
       ? readProjectConfig(this.opts.projectDir, { skipIn: this.opts.cwd })
       : undefined;
     for (const message of project?.warnings ?? []) this.notice("project_config_skipped", message);
+    // A connection's key stays in this process: OpenCode reaches the API through a loopback
+    // proxy that adds it, so nothing OpenCode starts can inherit it.
+    const conn = this.opts.apiConnection;
+    if (conn?.key && !this.proxy) {
+      this.proxy = await startConnectionProxy(conn.baseUrl, conn.key);
+    }
+    if (this.closed) {
+      await this.proxy?.close();
+      throw new ProviderSessionError("closed", "Session is closed");
+    }
     const server = await OpenCodeServer.start(this.config.executable, {
       cwd: this.opts.cwd,
       ...(this.opts.env ? { env: this.opts.env } : {}),
-      config: openCodeConfig({
-        mcpServers: this.opts.mcpServers,
-        ...(this.config.pluginDir ? { pluginDir: this.config.pluginDir } : {}),
-      }),
+      config: {
+        ...openCodeConfig({
+          mcpServers: this.opts.mcpServers,
+          ...(this.config.pluginDir ? { pluginDir: this.config.pluginDir } : {}),
+        }),
+        ...openCodeSessionConnection(this.opts, this.proxy?.url),
+      },
       ...(project?.config ? { projectConfig: project.config } : {}),
       ...(this.config.startTimeoutMs ? { startTimeoutMs: this.config.startTimeoutMs } : {}),
     });

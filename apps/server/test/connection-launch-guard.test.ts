@@ -1,0 +1,155 @@
+import { join } from "node:path";
+import type {
+  HandoffSessionRequest,
+  Project,
+  ProviderInfo,
+  ReviewSessionRequest,
+  RunnerCommandName,
+  RunnerCommandOf,
+  Session,
+} from "@agent-rishi/contracts";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { McpTokenStore } from "../src/mcp/tokens";
+import type { ConnectionService } from "../src/services/connections/connection-service";
+import type { ProjectService } from "../src/services/projects/project-service";
+import type { RunnerPort } from "../src/services/runner-port";
+import { forkPlan } from "../src/services/sessions/fork";
+import { handoffPlan } from "../src/services/sessions/handoff";
+import { SessionLauncher } from "../src/services/sessions/launcher";
+import { reviewPlan } from "../src/services/sessions/review";
+import { sampleSession } from "./helpers";
+import { TEST_KEY } from "./support/connection-env";
+import { createGithubEnv, type GithubEnv } from "./support/github-env";
+
+type Command = RunnerCommandOf<RunnerCommandName>;
+
+let env: GithubEnv;
+let sent: Command[];
+/** Whether the fake runner says it opens sessions on a connection. */
+let capable: boolean;
+let asked: Array<{ connectionId: string; model?: string | null }>;
+
+function launcherWith(): SessionLauncher {
+  const runner = {
+    isConnected: () => true,
+    runnerId: () => "r1",
+    providers: () => [],
+    mcpProxyUrl: () => null,
+    apiConnections: () => capable,
+    waitForConnection: async () => true,
+    request: (async (command: Command) => {
+      sent.push(command);
+      if (command.name === "workspace.prepare") return { cwd: env.dir, branch: null };
+      if (command.name !== "session.start") return {};
+      return { resumeToken: "resume-1" };
+    }) as RunnerPort["request"],
+  } as unknown as RunnerPort;
+  const connections = {
+    sessionConnection: (s: { connectionId: string; model?: string | null }) => {
+      asked.push({ connectionId: s.connectionId, model: s.model });
+      return {
+        connectionId: s.connectionId,
+        provider: "anthropic" as const,
+        baseUrl: "https://api.anthropic.com/v1",
+        key: TEST_KEY,
+      };
+    },
+  } as unknown as ConnectionService;
+  return new SessionLauncher({
+    repo: env.repo,
+    projects: { get: () => env.githubProject } as unknown as ProjectService,
+    runner,
+    inbox: env.inbox,
+    home: env.dir,
+    worktreesDir: join(env.dir, "wt"),
+    orchestratorDir: join(env.dir, "orchestrator"),
+    tokens: new McpTokenStore(env.db.db),
+    connections,
+  });
+}
+
+beforeEach(() => {
+  env = createGithubEnv();
+  sent = [];
+  asked = [];
+  capable = true;
+});
+afterEach(() => env.close());
+
+const input = { text: "Build it", attachments: [] };
+const starts = () => sent.filter((c) => c.name === "session.start");
+
+describe("starting a session on a connection", () => {
+  it("gives the runner the key read for this start, with the session's model checked", async () => {
+    const session = env.addSession({
+      status: "starting",
+      provider: "claude",
+      model: "claude-x",
+      connectionId: "con_1",
+    });
+    await launcherWith().launch(session.id, {
+      workspace: { mode: "existing", path: env.dir },
+      input,
+    });
+    expect(asked).toEqual([{ connectionId: "con_1", model: "claude-x" }]);
+    expect(starts()[0]).toMatchObject({
+      options: { apiConnection: { connectionId: "con_1", key: TEST_KEY } },
+    });
+  });
+
+  it("never sends one to a runner too old to open it, which would use the CLI's own sign-in", async () => {
+    capable = false;
+    const session = env.addSession({
+      status: "starting",
+      provider: "claude",
+      model: "claude-x",
+      connectionId: "con_1",
+    });
+    await launcherWith().launch(session.id, {
+      workspace: { mode: "existing", path: env.dir },
+      input,
+    });
+    expect(starts()).toEqual([]);
+    expect(asked).toEqual([]);
+    expect(env.repo.get(session.id).status).toBe("failed");
+    // Its resume is refused the same way.
+    await expect(launcherWith().resume(env.repo.get(session.id), input)).rejects.toMatchObject({
+      code: "connection_runner_outdated",
+    });
+    expect(starts()).toEqual([]);
+  });
+});
+
+describe("sessions made from a session on a connection", () => {
+  const project = { id: "p1", path: "/repo", defaultBranch: "main" } as Project;
+  const claude = { id: "claude", displayName: "Claude Code" } as ProviderInfo;
+  const codex = { id: "codex", displayName: "Codex" } as ProviderInfo;
+  const source: Session = {
+    ...sampleSession,
+    provider: "claude",
+    model: "claude-x",
+    effort: null,
+    connectionId: "con_1",
+  };
+
+  it("a fork continues the conversation on the same connection", () => {
+    const fork = forkPlan(source, project, { checkpoint: null, resumeToken: "t-1" }, {});
+    expect(fork.session).toMatchObject({ connectionId: "con_1", model: "claude-x" });
+  });
+
+  it("a handoff or review runs on the picked CLI's own sign-in, with that CLI's default model", () => {
+    const handoff = (target: ProviderInfo) =>
+      handoffPlan(source, project, target, null, "brief", {
+        provider: target.id,
+      } as HandoffSessionRequest).session;
+    // Even the same CLI: its dialog offers CLIs by their sign-in, not the source's key.
+    expect(handoff(claude)).toMatchObject({ connectionId: null, model: null, effort: null });
+    expect(handoff(codex)).toMatchObject({ connectionId: null, model: null, effort: null });
+    const review = (target: ProviderInfo) =>
+      reviewPlan(source, project, target, null, "brief", {
+        provider: target.id,
+      } as ReviewSessionRequest).session;
+    expect(review(claude)).toMatchObject({ connectionId: null, model: null });
+    expect(review(codex)).toMatchObject({ connectionId: null, model: null });
+  });
+});

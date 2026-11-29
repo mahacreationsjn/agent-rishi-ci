@@ -1,4 +1,4 @@
-import type { ProjectCheck, ProviderInfo } from "@agent-rishi/contracts";
+import type { Connection, ProjectCheck, ProviderInfo } from "@agent-rishi/contracts";
 import { supportsReadOnly } from "@/components/thread/autonomy";
 import { type DraftChoice, pickModel, type ResolvedDraft } from "@/lib/new-session";
 import { ChecksToggle } from "./checks-toggle";
@@ -23,9 +23,12 @@ export function DraftOptions({
   checks,
   projectId,
   projectPath,
+  connections,
   onChange,
 }: {
   providers: ProviderInfo[];
+  /** API-key connections the session may run on instead of a sign-in (verified ones only). */
+  connections?: Connection[];
   /** The project's checks a new session would freeze. */
   checks: ProjectCheck[];
   choice: DraftChoice;
@@ -46,17 +49,72 @@ export function DraftOptions({
       </>
     );
   }
+  const verified = (connections ?? []).filter((c) => c.level === "verified" && c.models.length);
+  const active = resolved.connection
+    ? verified.find((c) => c.id === resolved.connection?.id)
+    : undefined;
+  // A picked connection that can't be used now stays picked, and says why, until another
+  // choice is made: the draft never moves to a sign-in on its own.
+  const waiting = resolved.connectionUnavailable && choice.connection ? choice.connection : null;
+  const waitingListed = waiting && verified.some((c) => c.id === waiting.id);
   return (
     <>
       {workspace}
-      <ModelPicker
-        providers={providers}
-        projectId={projectId}
-        // The resolved choice, defaults included: what the first send starts.
-        value={{ provider: provider.id, model: resolved.model, effort: resolved.effort }}
-        shortcut
-        onChange={(next) => onChange(pickModel(choice, next))}
-      />
+      {(verified.length > 0 || waiting) && (
+        <select
+          aria-label="Run on"
+          title="Run on a CLI's own sign-in, or on an API-key connection"
+          className="h-7 max-w-40 rounded-md border border-border bg-background px-1.5 text-xs"
+          value={active?.id ?? waiting?.id ?? ""}
+          onChange={(e) => {
+            const picked = verified.find((c) => c.id === e.target.value);
+            const model = picked?.models[0]?.id;
+            onChange({ ...choice, connection: picked && model ? { id: picked.id, model } : null });
+          }}
+        >
+          <option value="">CLI sign-in</option>
+          {waiting && !waitingListed && (
+            <option value={waiting.id} disabled>
+              Picked connection (unavailable)
+            </option>
+          )}
+          {verified.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+      )}
+      {resolved.connectionUnavailable && (
+        <span role="status" className="px-1 text-xs text-destructive">
+          {resolved.connectionUnavailable}
+        </span>
+      )}
+      {active && resolved.connection ? (
+        <select
+          aria-label="Connection model"
+          className="h-7 max-w-56 rounded-md border border-border bg-background px-1.5 font-mono text-xs"
+          value={resolved.connection.model}
+          onChange={(e) =>
+            onChange({ ...choice, connection: { id: active.id, model: e.target.value } })
+          }
+        >
+          {active.models.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.id}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <ModelPicker
+          providers={providers}
+          projectId={projectId}
+          // The resolved choice, defaults included: what the first send starts.
+          value={{ provider: provider.id, model: resolved.model, effort: resolved.effort }}
+          shortcut
+          onChange={(next) => onChange(pickModel(choice, next))}
+        />
+      )}
       <AutonomyPicker
         value={resolved.autonomy}
         heading="Permissions for the new session"

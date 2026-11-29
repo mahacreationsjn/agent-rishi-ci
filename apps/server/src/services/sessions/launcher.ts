@@ -14,12 +14,14 @@ import type { SandboxService } from "../../execution/sandboxes";
 import { agentRishiSystemPrompt, MCP_SERVER_NAME } from "../../mcp/prompt";
 import type { McpTokenStore } from "../../mcp/tokens";
 import type { ArtifactService } from "../artifacts";
+import type { ConnectionService } from "../connections/connection-service";
 import { errorMessage, ServiceError } from "../errors";
 import type { GitBroker } from "../git-broker";
 import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
 import {
   clonesWorkspaces,
+  isRemoteRunner,
   type RunnerDeps,
   type RunnerPort,
   runnerErrorCode,
@@ -66,6 +68,8 @@ export interface LauncherDeps extends RunnerDeps {
   sandboxes?: Pick<SandboxService, "wants" | "place" | "release">;
   /** The token saver settings (`Settings.tokenSaver`, #602); absent means off. */
   tokenSaver?: () => TokenSaverSettings;
+  /** Reads a connection session's key for each start (`SessionOptions.apiConnection`). */
+  connections?: Pick<ConnectionService, "sessionConnection">;
 }
 
 /**
@@ -394,6 +398,41 @@ export class SessionLauncher {
       mcpServers,
       ...(ownBranch(session) ? { ownBranch: ownBranch(session) } : {}),
       ...(project?.agentCiEnv === false ? { ciEnv: false } : {}),
+      ...(session.connectionId ? { apiConnection: this.apiConnection(session, runner) } : {}),
+    });
+  }
+
+  /**
+   * A connection session's key and address, read from the Vault for this start only. Its key
+   * goes only to a runner on this computer: a remote or sandboxed one is refused, and so is one
+   * too old to open a session on a connection (it would open the CLI's own sign-in instead).
+   * The connection is checked again here, so a start that waited still runs on what was chosen.
+   */
+  private apiConnection(session: Session, runner: RunnerPort) {
+    const connectionId = session.connectionId as string;
+    if (clonesWorkspaces(runner) || isRemoteRunner(runner)) {
+      throw new ServiceError(
+        409,
+        "connection_remote_runner",
+        "API-key connections run only on this computer's runner for now",
+      );
+    }
+    if (runner.apiConnections?.() !== true) {
+      throw new ServiceError(
+        409,
+        "connection_runner_outdated",
+        "The runner is too old to run a session on an API-key connection: restart Agent Rishi to update it",
+      );
+    }
+    if (!this.deps.connections) {
+      throw new ServiceError(409, "connections_unavailable", "Connections aren't available here");
+    }
+    return this.deps.connections.sessionConnection({
+      id: session.id,
+      connectionId,
+      role: session.role,
+      projectId: session.projectId,
+      model: session.model,
     });
   }
 

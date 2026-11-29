@@ -1,4 +1,5 @@
 import type { AutonomyLevel } from "@agent-rishi/contracts";
+import { useQuery } from "@tanstack/react-query";
 import { FolderX, MessageSquareDashed } from "lucide-react";
 import { useEffect, useMemo } from "react";
 import { EmptyState } from "@/components/common/bits";
@@ -8,6 +9,7 @@ import { useProjectProviders } from "@/components/composer/model-picker/use-proj
 import { ConflictCard } from "@/components/project/conflict-card";
 import { NewSessionHeader } from "@/components/project/new-session-header";
 import { useStartDraft } from "@/components/project/use-start-draft";
+import { useClient } from "@/lib/api";
 import { resolveDraftChoice } from "@/lib/new-session";
 import { useProject, useProjectChecks, useSnapshot, useSnapshotData } from "@/lib/queries";
 import { newSessionDraftKey, useComposerStore } from "@/stores/composer";
@@ -32,6 +34,12 @@ export function NewSessionPage({ projectId }: { projectId: string }) {
   const agent = useSnapshotData((s) => s.settings.providers.agent, null);
   const draft = useNewSessionStore((s) => getNewSessionDraft(s, projectId));
   const { setChoice, setWorkKey } = useNewSessionStore.getState();
+  const client = useClient();
+  // API-key connections (`docs/foundation.md` §4), offered beside the CLIs' own sign-ins.
+  const connections = useQuery({
+    queryKey: ["connections"],
+    queryFn: () => client.connections.list(),
+  }).data;
   const resolved = useMemo(
     () =>
       resolveDraftChoice(draft.choice, {
@@ -39,8 +47,9 @@ export function NewSessionPage({ projectId }: { projectId: string }) {
         project,
         agent,
         defaultAutonomy,
+        connections,
       }),
-    [draft.choice, providers, project, agent, defaultAutonomy],
+    [draft.choice, providers, project, agent, defaultAutonomy, connections],
   );
   const start = useStartDraft(projectId, resolved, draft.workKey);
   const checks = useProjectChecks(projectId);
@@ -97,6 +106,7 @@ export function NewSessionPage({ projectId }: { projectId: string }) {
             checks={checks}
             projectId={projectId}
             projectPath={project.path}
+            connections={connections}
             onChange={(choice) => setChoice(projectId, choice)}
           />
         }

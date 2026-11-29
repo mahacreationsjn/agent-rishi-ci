@@ -11,6 +11,8 @@ export const HIDDEN_ENV_VARS = [
   "OPENCODE_PASSWORD",
   "OPENCODE_SERVER_PASSWORD",
   "OPENCODE_CONFIG_CONTENT",
+  // Codex's variable for a connection's key (`connection-launch.ts`), should one be inherited.
+  "RISHI_CONNECTION_KEY",
 ] as const;
 
 /** The plugin's server entry: an OpenCode v2 server plugin with a shell `create.before` hook. */

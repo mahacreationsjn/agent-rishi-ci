@@ -15,6 +15,7 @@ import {
   ProviderSessionError,
   type RefreshModelsOptions,
 } from "../adapter";
+import { geminiConnectionAuth } from "../connection-launch";
 import { executableFingerprint, ModelFreshness } from "../freshness";
 import { ModelCatalog } from "../models";
 import type { ResolvedCommand } from "../util/exec";
@@ -51,6 +52,7 @@ export const GEMINI_AGENT: AcpAgentSpec = {
   modes: { agent: "default", plan: "plan" },
   extensions: geminiExtensions,
   allowListNotice: geminiAllowListNotice,
+  connectionAuth: geminiConnectionAuth,
 };
 
 /**
@@ -217,7 +219,9 @@ export class GeminiAdapter implements ProviderAdapter {
     const session = new AcpSession(opts, {
       executable: command,
       spec: { ...GEMINI_AGENT, args: geminiSessionArgs(GEMINI_AGENT.args, policies) },
-      onSetup: (setup, info) => this.onSetup(setup, info, command),
+      // A session on a connection lists the key's models, not the sign-in's: kept to itself.
+      onSetup: (setup, info) =>
+        this.onSetup(setup, info, command, opts.apiConnection !== undefined),
       ...(this.options.startTimeoutMs ? { startTimeoutMs: this.options.startTimeoutMs } : {}),
       ...(this.options.interruptTimeoutMs
         ? { interruptTimeoutMs: this.options.interruptTimeoutMs }
@@ -233,12 +237,17 @@ export class GeminiAdapter implements ProviderAdapter {
   }
 
   /** A session reported its models and modes: they are the account's current ones. */
-  private onSetup(setup: AcpSessionSetup, info: AcpInitializeResult, from: ResolvedCommand): void {
+  private onSetup(
+    setup: AcpSessionSetup,
+    info: AcpInitializeResult,
+    from: ResolvedCommand,
+    onConnection = false,
+  ): void {
     this.info = info;
     const modes = modeIds(setup);
     if (modes.length) this.planListed = modes.includes(GEMINI_AGENT.modes.plan ?? "plan");
     const reported = modelsOf(setup);
-    if (reported?.models.length) {
+    if (reported?.models.length && !onConnection) {
       this.freshness.confirm(executableFingerprint(from));
       this.catalog.set(geminiModelInfos(reported.models));
     }

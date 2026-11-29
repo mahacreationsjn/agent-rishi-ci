@@ -24,10 +24,12 @@ import type {
   UserInput,
   WorkspaceRequest,
 } from "@agent-rishi/contracts";
+import { connectionHarness } from "@agent-rishi/contracts";
 import type { SandboxService } from "../../execution/sandboxes";
 import type { McpTokenStore } from "../../mcp/tokens";
 import type { SettingsStore } from "../../settings-store";
 import type { ArtifactService } from "../artifacts";
+import type { ConnectionService } from "../connections/connection-service";
 import { badRequest, conflict, ServiceError } from "../errors";
 import type { InboxService } from "../inbox-service";
 import { projectDefaultProvider } from "../projects/project-config";
@@ -82,6 +84,8 @@ export interface SessionServiceDeps extends RunnerDeps {
    * hasn't reached it yet (#425). Without it, starts trust the record as it is.
    */
   projectChecks?: Pick<ProjectRedetector, "current">;
+  /** API-key connections a start may name (`StartSessionRequest.connectionId`). */
+  connections?: Pick<ConnectionService, "get">;
 }
 
 /** What the session service needs from the checks loop (`ChecksLoop`). */
@@ -162,7 +166,23 @@ export class SessionService {
         this.assertPlanModeSupported(session.role, session.provider, id);
       }
     }
+    if (req.model !== undefined) this.assertConnectionModel(this.deps.repo.get(id), req.model);
     return updateSession(this.deps.repo, this.runnerOf(id), id, req);
+  }
+
+  /**
+   * A session on a connection changes only to another model that connection lists: any other
+   * model (or the CLI's default) could run on the CLI's own sign-in instead.
+   */
+  private assertConnectionModel(session: Session, model: string | null): void {
+    if (!session.connectionId) return;
+    const c = this.deps.connections?.get(session.connectionId);
+    if (!model || !c?.models.some((m) => m.id === model)) {
+      throw badRequest(
+        `This session runs on ${c?.name ?? "a connection"}: choose one of the models it lists`,
+        "connection_model_unknown",
+      );
+    }
   }
 
   /**
@@ -789,6 +809,49 @@ export class SessionService {
     return runner.providers().find((p) => p.id === id);
   }
 
+  /**
+   * A start on an API-key connection (`docs/foundation.md` §4): the connection must be
+   * verified, its CLI loaded, and the model one it lists (its first when none is named). Null
+   * for a start on a CLI's own sign-in.
+   */
+  private connectionStart(
+    req: StartSessionRequest,
+  ): { connectionId: string; provider: string; model: string } | null {
+    if (!req.connectionId) return null;
+    if (!this.deps.connections) {
+      throw badRequest("Connections aren't available here", "connections_unavailable");
+    }
+    const c = this.deps.connections.get(req.connectionId);
+    if (c.level !== "verified") {
+      throw badRequest(
+        `${c.name} isn't verified yet. Check it in Settings › Connections.`,
+        "connection_not_verified",
+      );
+    }
+    const provider = connectionHarness(c.provider);
+    if (req.provider && req.provider !== "auto" && req.provider !== provider) {
+      throw badRequest(
+        `${c.name} runs in ${provider}, not ${req.provider}`,
+        "connection_provider_mismatch",
+      );
+    }
+    const available = this.deps.runner.providers().map((p) => p.id);
+    if (this.deps.runner.isConnected() && !available.includes(provider)) {
+      throw badRequest(
+        `${c.name} runs in ${provider}, which isn't installed or loaded on this computer`,
+        "unknown_provider",
+      );
+    }
+    const model = req.model ?? c.models[0]?.id;
+    if (!model || !c.models.some((m) => m.id === model)) {
+      throw badRequest(
+        model ? `${c.name} doesn't list the model ${model}` : `${c.name} lists no models yet`,
+        "connection_model_unknown",
+      );
+    }
+    return { connectionId: c.id, provider, model };
+  }
+
   private resolveProvider(req: StartSessionRequest, projectDefault: string | null): string {
     const available = this.deps.runner.providers().map((p) => p.id);
     const connected = this.deps.runner.isConnected();
@@ -828,12 +891,14 @@ export class SessionService {
   ): Session {
     const settings = this.deps.settings.get();
     const now = new Date().toISOString();
-    const provider = this.resolveProvider(req, project ? projectDefaultProvider(project) : null);
-    const defaults = roleModelDefaults(
-      settings.providers[req.role],
-      provider,
-      this.provider(provider),
-    );
+    const connection = this.connectionStart(req);
+    const provider =
+      connection?.provider ??
+      this.resolveProvider(req, project ? projectDefaultProvider(project) : null);
+    // A connection's session takes the model chosen from that connection, not the role's.
+    const defaults = connection
+      ? { model: connection.model, effort: null }
+      : roleModelDefaults(settings.providers[req.role], provider, this.provider(provider));
     const autonomy = req.autonomy ?? project?.autonomy ?? settings.autonomy.default;
     // A `docker` project's sessions run in containers, which no provider credentials reach yet.
     this.deps.sandboxes?.assertStartable(req.role, project, this.provider(provider));
@@ -852,6 +917,7 @@ export class SessionService {
       progress: null,
       title: req.title ?? null,
       provider,
+      ...(connection ? { connectionId: connection.connectionId } : {}),
       model: req.model ?? defaults.model,
       effort: req.effort ?? defaults.effort,
       autonomy,

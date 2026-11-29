@@ -173,6 +173,7 @@ export function handoffPlan(
   req: HandoffSessionRequest,
 ): HandoffPlan {
   const same = target.id === source.provider;
+  const inherits = same && !source.connectionId;
   const now = new Date().toISOString();
   const session: Session = {
     id: randomUUID(),
@@ -186,8 +187,11 @@ export function handoffPlan(
     progress: null,
     title: req.title ?? handoffTitle(source, target.displayName),
     provider: target.id,
-    model: req.model ?? (same ? source.model : null),
-    effort: req.effort ?? (same ? source.effort : null),
+    // A new conversation on the picked CLI's own sign-in, never a source connection's key:
+    // the dialog offers CLIs by their sign-in. A connection's model means nothing there.
+    connectionId: null,
+    model: req.model ?? (inherits ? source.model : null),
+    effort: req.effort ?? (inherits ? source.effort : null),
     autonomy: source.autonomy,
     planMode: source.planMode ?? false,
     // Read again from the project's own folder, never the source's worktree (§9 Project checks).

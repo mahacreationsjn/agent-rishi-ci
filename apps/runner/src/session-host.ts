@@ -1,14 +1,21 @@
 import { existsSync } from "node:fs";
-import type {
-  AgentEvent,
-  RunnerCommandOf,
-  RunnerEvent,
-  RunnerSessionInfo,
+import {
+  type AgentEvent,
+  DeltaRedactor,
+  hideValues,
+  type RunnerCommandOf,
+  type RunnerEvent,
+  type RunnerSessionInfo,
+  redactDeep,
+  sortValues,
 } from "@agent-rishi/contracts";
 import {
+  connectionModel,
+  openCodeConnectionModel,
   type ProviderRegistry,
   type ProviderSession,
   ProviderSessionError,
+  withConnection,
 } from "@agent-rishi/providers";
 import { CommandError } from "./errors";
 import { createCheckpoint, nextCheckpointIndex } from "./git/checkpoints";
@@ -36,6 +43,8 @@ interface Hosted {
   compactPending?: boolean;
   /** The root turn compacting the conversation now, if one is. */
   compactTurnId?: string;
+  /** On an API-key connection: the models it lists, which its model is reported and changed as. */
+  connectionModels?: string[];
 }
 
 /** A steer during a compaction (the server answers the same when it knows first). */
@@ -59,11 +68,43 @@ export class SessionHost {
   /** Another runner took this home over: its worktrees get no more checkpoints from here. */
   private checkpointsStopped = false;
 
+  /**
+   * The API keys of sessions on a connection (`SessionOptions.apiConnection`), by session id,
+   * hidden in every event of that session before it reaches the journal or the server, and in
+   * every error its commands answer with.
+   */
+  private readonly secrets = new Map<string, { values: string[]; deltas: DeltaRedactor }>();
+
   constructor(
     private readonly registry: ProviderRegistry,
-    private readonly emit: (event: RunnerEvent) => void,
+    private readonly emitRaw: (event: RunnerEvent) => void,
     private readonly opts: SessionHostOptions = {},
   ) {}
+
+  /** Emit an event with its session's API key hidden in it (`docs/foundation.md` §3.4). */
+  private emit(event: RunnerEvent): void {
+    const secret = "sessionId" in event ? this.secrets.get(event.sessionId) : undefined;
+    if (!secret) {
+      this.emitRaw(event);
+    } else if (event.kind === "agent") {
+      for (const e of secret.deltas.push(event.event)) this.emitRaw({ ...event, event: e });
+    } else {
+      this.emitRaw(redactDeep(event, (s) => hideValues(s, secret.values)));
+    }
+  }
+
+  /**
+   * Run a command of a session, answering any error with the session's key hidden in it. The
+   * key is taken first, so an error after the session ended (and forgot it) is hidden too.
+   */
+  async guarded<T>(sessionId: string, run: () => Promise<T>): Promise<T> {
+    const values = this.secrets.get(sessionId)?.values;
+    try {
+      return await run();
+    } catch (error) {
+      throw values ? hiddenError(error, values) : error;
+    }
+  }
 
   list(): RunnerSessionInfo[] {
     return [...this.sessions.entries()].map(([sessionId, h]) => ({
@@ -90,6 +131,19 @@ export class SessionHost {
    * conversation twice (one of them with an MCP token the server has retired).
    */
   async start(cmd: RunnerCommandOf<"session.start">): Promise<{ resumeToken: string | null }> {
+    const key = cmd.options.apiConnection?.key;
+    const values = key ? sortValues([key]) : [];
+    try {
+      return await this.open(cmd, values);
+    } catch (error) {
+      throw values.length > 0 ? hiddenError(error, values) : error;
+    }
+  }
+
+  private async open(
+    cmd: RunnerCommandOf<"session.start">,
+    values: string[],
+  ): Promise<{ resumeToken: string | null }> {
     if (this.sessions.has(cmd.sessionId) || this.opening.has(cmd.sessionId)) {
       throw new CommandError("session_exists", `Session ${cmd.sessionId} is already running`);
     }
@@ -106,14 +160,21 @@ export class SessionHost {
     // such instead of failing later as a provider's `spawn ENOENT`.
     if (!existsSync(cmd.options.cwd)) throw cwdMissing(cmd.options.cwd);
     this.opening.add(cmd.sessionId);
+    if (values.length > 0) {
+      this.secrets.set(cmd.sessionId, { values, deltas: new DeltaRedactor(values) });
+    }
     let hosted: Hosted;
     try {
       this.emit({ kind: "session.process", sessionId: cmd.sessionId, state: "starting" });
       let opened: ProviderSession;
       try {
-        opened = await adapter.openSession(agentSessionOptions(cmd.options));
+        opened = await adapter.openSession(
+          agentSessionOptions(withConnection(cmd.providerId, cmd.options)),
+        );
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
+        const raw = error instanceof Error ? error.message : String(error);
+        const message = hideValues(raw, values);
+        if (!this.sessions.has(cmd.sessionId)) this.secrets.delete(cmd.sessionId);
         // How the provider classified it (a CLI too old, not signed in): the server keeps new
         // work off the provider instead of trying it again.
         const kind = error instanceof ProviderSessionError ? error.kind : undefined;
@@ -136,6 +197,9 @@ export class SessionHost {
         checkpointChain: Promise.resolve(),
         drainInterrupted: false,
         turnCutOff: false,
+        ...(cmd.options.apiConnection
+          ? { connectionModels: cmd.options.apiConnection.models ?? [] }
+          : {}),
       };
       this.sessions.set(cmd.sessionId, hosted);
     } finally {
@@ -238,9 +302,10 @@ export class SessionHost {
    * change them live. Checks every requested setting before applying any.
    */
   async configure(cmd: RunnerCommandOf<"session.configure">): Promise<void> {
-    const { session } = this.get(cmd.sessionId);
+    const hosted = this.get(cmd.sessionId);
+    const { session } = hosted;
     const change: { model?: string | null; effort?: typeof cmd.effort } = {};
-    if (cmd.model !== undefined) change.model = cmd.model;
+    if (cmd.model !== undefined) change.model = this.connectionModelChange(hosted, cmd.model);
     if (cmd.effort !== undefined) change.effort = cmd.effort;
     const modelOrEffort = Object.keys(change).length > 0;
     if (modelOrEffort && !session.configure) {
@@ -255,6 +320,23 @@ export class SessionHost {
     if (modelOrEffort) await session.configure?.(change);
     if (cmd.autonomy !== undefined) await session.setAutonomy?.(cmd.autonomy);
     if (cmd.planMode !== undefined) await session.setPlanMode?.(cmd.planMode);
+  }
+
+  /**
+   * A model change for a session on a connection: only one the connection lists, since a CLI
+   * would switch to any model it knows, signed in or not. OpenCode names it under the
+   * connection's own provider. Other sessions' changes pass as they are.
+   */
+  private connectionModelChange(hosted: Hosted, model: string | null): string | null {
+    if (!hosted.connectionModels) return model;
+    const id = connectionModel(model ?? undefined, hosted.connectionModels);
+    if (!id || !hosted.connectionModels.includes(id)) {
+      throw new CommandError(
+        "connection_model_unknown",
+        "This session runs on a connection: choose one of the models it lists",
+      );
+    }
+    return hosted.providerId === "opencode" ? openCodeConnectionModel(id) : id;
   }
 
   async respond(cmd: RunnerCommandOf<"session.respond">): Promise<void> {
@@ -383,6 +465,7 @@ export class SessionHost {
       });
     } finally {
       this.sessions.delete(sessionId);
+      this.secrets.delete(sessionId);
     }
   }
 
@@ -391,6 +474,10 @@ export class SessionHost {
    * a compaction starts is marked as one.
    */
   private rewrite(hosted: Hosted, event: AgentEvent): AgentEvent {
+    // OpenCode names a connection's model `rishi-connection/<id>`; the session keeps the id.
+    if (hosted.connectionModels && event.type === "session.updated" && event.model) {
+      return { ...event, model: connectionModel(event.model, hosted.connectionModels) };
+    }
     if (
       hosted.compactPending &&
       event.type === "turn.started" &&
@@ -427,6 +514,18 @@ export class SessionHost {
       if (hosted.checkpoints) this.checkpoint(sessionId, hosted, event.turnId);
     }
   }
+}
+
+/**
+ * `error` with `values` hidden in its message (and stack), keeping its class and code: the
+ * runner answers a failed command with the message, which reaches the server's logs and the
+ * browser.
+ */
+function hiddenError(error: unknown, values: readonly string[]): unknown {
+  if (!(error instanceof Error)) return new Error(hideValues(String(error), values));
+  error.message = hideValues(error.message, values);
+  if (error.stack) error.stack = hideValues(error.stack, values);
+  return error;
 }
 
 function sleep(ms: number): Promise<void> {

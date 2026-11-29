@@ -122,7 +122,20 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         },
       });
     case "authenticate":
-      // Agent Rishi must never send it: Gemini CLI would rewrite the user's login method.
+      // Only a connection's API key, in `_meta`: on a user's own login Agent Rishi never sends
+      // it (Gemini CLI would rewrite the login method in the user's settings).
+      if (msg.params?.methodId === "gemini-api-key" && msg.params?._meta?.["api-key"]) {
+        // What a shell command it ran would inherit, and where its settings live.
+        record({
+          method: "auth-env",
+          params: {
+            GEMINI_API_KEY: env.GEMINI_API_KEY ?? null,
+            GOOGLE_GEMINI_BASE_URL: env.GOOGLE_GEMINI_BASE_URL ?? null,
+            GEMINI_CLI_HOME: env.GEMINI_CLI_HOME ?? null,
+          },
+        });
+        return send({ id: msg.id, result: {} });
+      }
       return send({ id: msg.id, error: { code: -32000, message: "authenticate is not expected" } });
     case "session/new":
       if (env.FAKE_GEMINI_AUTH === "missing") {

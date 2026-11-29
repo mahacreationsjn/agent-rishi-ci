@@ -16,6 +16,13 @@ export interface StartAgentOptions {
    * handshake there (the agent never gets the chance to open a browser login).
    */
   authGuard?: () => Promise<string | undefined>;
+  /**
+   * Instead of `authMethod`: authenticate with credentials the session's API-key connection
+   * carries, in the request's `_meta` (never the environment, so the agent's commands can't
+   * read them). The agent must list `methodId`, or the start fails: it would otherwise run on
+   * the CLI's own sign-in.
+   */
+  credentials?: { methodId: string; meta: Record<string, unknown> };
   /** Extra `clientCapabilities` fields (vendor flags). */
   clientCapabilities?: Record<string, unknown>;
   cwd?: string;
@@ -80,7 +87,16 @@ export async function startAgent(
       );
     }
     const methods = Array.isArray(info?.authMethods) ? info.authMethods : [];
-    if (opts.authMethod && methods.some((m) => m?.id === opts.authMethod)) {
+    if (opts.credentials) {
+      const { methodId, meta } = opts.credentials;
+      if (!methods.some((m) => m?.id === methodId)) {
+        throw new AcpRpcError(
+          -32001,
+          `${opts.label} doesn't offer ${methodId} sign-in, so it can't run on this connection`,
+        );
+      }
+      await Promise.race([rpc.request("authenticate", { methodId, _meta: meta }), timeout]);
+    } else if (opts.authMethod && methods.some((m) => m?.id === opts.authMethod)) {
       const refused = guard ? await Promise.race([guard, timeout]) : undefined;
       if (refused) throw new AcpRpcError(-32001, refused);
       await Promise.race([rpc.request("authenticate", { methodId: opts.authMethod }), timeout]);
