@@ -75,16 +75,44 @@ export const ConnectionBaseUrl = z
     }
   }, "An http or https URL, without a query or a user name and password");
 
+/** Longest model id a connection keeps. */
+export const CONNECTION_MODEL_ID_MAX = 200;
+
+/**
+ * The tool-call check (§4.2): one short request that offers the model a tool and asks it to
+ * call it, which costs a few tokens. `passed`: it made the right call. `failed`: it answered
+ * without the right call, or the API refused a request with a tool. `error`: the check
+ * couldn't tell (unreachable, a refused key, a limit, a cut-off answer), so it may be run again.
+ */
+export const ModelToolCheckResult = z.enum(["passed", "failed", "error"]);
+export type ModelToolCheckResult = z.infer<typeof ModelToolCheckResult>;
+
+export const ModelToolCheck = z.strictObject({
+  at: Timestamp,
+  result: ModelToolCheckResult,
+  /** What happened, in words; never a key. */
+  message: z.string(),
+});
+export type ModelToolCheck = z.infer<typeof ModelToolCheck>;
+
 /** A model as its connection lists it: its id, never hard-coded (§4.2). */
 export const ConnectionModel = z.strictObject({
-  id: z.string().min(1).max(200),
+  id: z.string().min(1).max(CONNECTION_MODEL_ID_MAX),
   name: z.string().max(200).nullable(),
   /** Entered by hand, for a provider that doesn't list its models. */
   manual: z.boolean(),
+  /**
+   * Its last tool-call check; null until one ran. A model that didn't pass can still be picked,
+   * with a warning (the owner's choice).
+   */
+  toolCheck: ModelToolCheck.nullable(),
 });
 export type ConnectionModel = z.infer<typeof ConnectionModel>;
 
-/** The last check: a models request, which costs no tokens. */
+/**
+ * The last check of the connection itself: a models request, which costs no tokens, or a
+ * model's tool-call check that verified a server without a models endpoint.
+ */
 export const ConnectionCheck = z.strictObject({
   at: Timestamp,
   ok: z.boolean(),
@@ -140,7 +168,19 @@ export const UpdateConnectionRequest = z
     baseUrl: ConnectionBaseUrl.nullable().optional(),
     vaultItemId: VaultItemId.nullable().optional(),
     /** Model ids to keep by hand, for a provider that doesn't list its models. */
-    manualModels: z.array(z.string().trim().min(1).max(200)).max(200).optional(),
+    manualModels: z
+      .array(z.string().trim().min(1).max(CONNECTION_MODEL_ID_MAX))
+      .max(200)
+      .optional(),
   })
   .refine((r) => Object.values(r).some((v) => v !== undefined), "Nothing to change");
 export type UpdateConnectionRequest = z.infer<typeof UpdateConnectionRequest>;
+
+/**
+ * `POST /api/connections/:id/models/check`: run the tool-call check on one of its models, and
+ * answer the connection. The id is in the body, since model ids may contain `/`.
+ */
+export const CheckConnectionModelRequest = z.strictObject({
+  model: z.string().min(1).max(CONNECTION_MODEL_ID_MAX),
+});
+export type CheckConnectionModelRequest = z.infer<typeof CheckConnectionModelRequest>;

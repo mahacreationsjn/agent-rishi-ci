@@ -31,8 +31,8 @@ const connection = (over: Partial<Connection> = {}): Connection => ({
   verifiedAt: "2026-11-28T00:00:00.000Z",
   lastCheck: null,
   models: [
-    { id: "grok-a", name: null, manual: false },
-    { id: "grok-b", name: null, manual: false },
+    { id: "grok-a", name: null, manual: false, toolCheck: null },
+    { id: "grok-b", name: null, manual: false, toolCheck: null },
   ],
   ...over,
 });

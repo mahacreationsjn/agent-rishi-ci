@@ -21,14 +21,16 @@ export function mockConnections(): ConnectionsApi {
   const check = (c: Connection) => {
     const at = new Date().toISOString();
     const manual = c.models.filter((m) => m.manual);
+    const kept = (id: string) => c.models.find((m) => m.id === id)?.toolCheck ?? null;
     if (c.baseUrl?.endsWith("/no-models")) {
+      if (manual.some((m) => m.toolCheck?.result === "passed")) return;
       c.level = c.vaultItemId ? "credential_found" : "configured";
       c.verifiedAt = null;
       c.lastCheck = {
         at,
         ok: false,
         message:
-          "The server doesn't list its models at this address. Add its model IDs by hand; it will be verified by a test call.",
+          "The server doesn't list its models at this address. Add its model IDs by hand, then check one with the tool-call check.",
       };
       c.models = manual;
       return;
@@ -37,8 +39,8 @@ export function mockConnections(): ConnectionsApi {
     c.verifiedAt = at;
     c.lastCheck = { at, ok: true, message: "Listed 2 models" };
     c.models = [
-      { id: "demo-large", name: "Demo Large", manual: false },
-      { id: "demo-small", name: "Demo Small", manual: false },
+      { id: "demo-large", name: "Demo Large", manual: false, toolCheck: kept("demo-large") },
+      { id: "demo-small", name: "Demo Small", manual: false, toolCheck: kept("demo-small") },
       ...manual,
     ];
   };
@@ -77,7 +79,7 @@ export function mockConnections(): ConnectionsApi {
           ...listed,
           ...[...new Set(req.manualModels)]
             .filter((m) => !listed.some((l) => l.id === m))
-            .map((m) => ({ id: m, name: null, manual: true })),
+            .map((m) => ({ id: m, name: null, manual: true, toolCheck: null })),
         ];
       }
       c.updatedAt = new Date().toISOString();
@@ -90,6 +92,22 @@ export function mockConnections(): ConnectionsApi {
       const c = find(id);
       check(c);
       return delay(c);
+    },
+    /** A model whose id ends in `-small` doesn't pass; any other does. */
+    async checkModel(id, model) {
+      const c = find(id);
+      const m = c.models.find((x) => x.id === model);
+      if (!m) throw new Error(`${c.name} doesn't list the model ${model}`);
+      const at = new Date().toISOString();
+      m.toolCheck = model.endsWith("-small")
+        ? { at, result: "failed", message: "Answered without calling the tool" }
+        : { at, result: "passed", message: "Called the tool as asked" };
+      if (m.toolCheck.result === "passed" && c.level !== "verified") {
+        c.level = "verified";
+        c.verifiedAt = at;
+        c.lastCheck = { at, ok: true, message: `Verified: ${model} passed the tool-call check` };
+      }
+      return delay(c, 400);
     },
   };
 }

@@ -8,6 +8,8 @@ import {
   CreateConnectionRequest as CreateConnectionSchema,
   connectionKind,
   type LocalOwner,
+  type ModelToolCheck,
+  ModelToolCheck as ModelToolCheckSchema,
   type SessionApiConnection,
   type UpdateConnectionRequest,
 } from "@agent-rishi/contracts";
@@ -23,6 +25,7 @@ import {
   ModelListError,
   privateAddress,
 } from "./model-list";
+import { checkToolUse, type ToolCheckOutcome } from "./tool-check";
 
 export interface ConnectionServiceDeps {
   db: Db;
@@ -39,9 +42,30 @@ type Row = typeof connections.$inferSelect;
 /** The Vault destination a connection's key is granted for. */
 export const connectionDestination = (id: string) => `connection:${id}`;
 
-/** What a check result belongs to: a result for another address or key is dropped. */
-const fingerprint = (row: Pick<Row, "baseUrl" | "vaultItemId">) =>
-  `${row.baseUrl ?? ""}\n${row.vaultItemId ?? ""}`;
+/** Who a key is read for: a session's role and project, or no one (a check from Settings). */
+interface KeyUse {
+  role: string | null;
+  projectId: string | null;
+  sessionId?: string;
+}
+const SETTINGS_USE: KeyUse = { role: null, projectId: null };
+
+/** A session a tool-call check runs for, audited with it. */
+export interface ToolCheckSession {
+  id: string;
+  role: string;
+  projectId: string | null;
+}
+
+/** Why a key couldn't be read, in words for the connection's check. */
+class KeyUnavailable extends Error {
+  constructor(
+    readonly level: ConnectionLevel,
+    message: string,
+  ) {
+    super(message);
+  }
+}
 
 /**
  * API-key and OpenAI-compatible connections (`docs/foundation.md` §4): stored, checked by
@@ -54,10 +78,31 @@ const fingerprint = (row: Pick<Row, "baseUrl" | "vaultItemId">) =>
  * grant, so a key never follows an edited URL to another host without being chosen again.
  */
 export class ConnectionService {
+  /** Tool-call checks running now, by connection, model and fingerprint: one at a time each. */
+  private readonly toolChecks = new Map<string, Promise<void>>();
+
   constructor(private readonly deps: ConnectionServiceDeps) {}
 
   private now(): string {
     return (this.deps.now?.() ?? new Date()).toISOString();
+  }
+
+  /**
+   * What a check's result belongs to: the connection as last changed (any edit, choosing the
+   * same key again included), its address, the Vault item and that item's last change (a new
+   * value under the same item). A result for anything else is dropped; so is a passing one once
+   * the connection's own grant is gone (`stillGranted`).
+   */
+  private fingerprint(row: Pick<Row, "updatedAt" | "baseUrl" | "vaultItemId">): string {
+    let changed = row.updatedAt;
+    if (row.vaultItemId) {
+      try {
+        changed += `\n${this.deps.vault.get(row.vaultItemId).updatedAt}`;
+      } catch {
+        changed += "\ngone";
+      }
+    }
+    return `${row.baseUrl ?? ""}\n${row.vaultItemId ?? ""}\n${changed}`;
   }
 
   list(): Connection[] {
@@ -97,6 +142,8 @@ export class ConnectionService {
       lastCheckMessage: null,
       models: "[]",
       manualModels: "[]",
+      modelChecks: "{}",
+      verifiedBy: null,
     };
     this.deps.db.insert(connections).values(row).run();
     if (req.vaultItemId) this.grantKey(row.id, req.vaultItemId);
@@ -136,10 +183,17 @@ export class ConnectionService {
       next.manualModels = JSON.stringify([...new Set(req.manualModels)]);
     }
     if (baseChanged || keyChosen) {
-      // Whatever was verified was for the old address or key.
-      Object.assign(next, { level: key ? "credential_found" : "configured", verifiedAt: null });
+      // Whatever was verified or checked was for the old address or key.
+      Object.assign(next, {
+        level: key ? "credential_found" : "configured",
+        verifiedAt: null,
+        verifiedBy: null,
+        modelChecks: "{}",
+      });
     }
     this.deps.db.update(connections).set(next).where(eq(connections.id, id)).run();
+    // Hand-entered models changed: one that passed the tool-call check may have gone.
+    if (req.manualModels !== undefined && !(baseChanged || keyChosen)) this.settleToolVerified(id);
     if (keyChosen || baseChanged) this.revokeKey(id, row.vaultItemId);
     if (keyChosen && key) this.grantKey(id, key);
     if (keyChosen || (baseChanged && !key)) return this.check(id);
@@ -188,19 +242,16 @@ export class ConnectionService {
     if (!baseUrl) throw badRequest(`${row.name} has no base URL`, "connection_key_unavailable");
     let key: string | null = null;
     if (row.vaultItemId) {
-      if (!this.granted(row.id, row.vaultItemId)) {
+      const use = { role: session.role, projectId: session.projectId, sessionId: session.id };
+      const grantId = this.ownGrant(row.id, row.vaultItemId, use);
+      if (!grantId) {
         throw badRequest(
           `${row.name}'s key isn't granted to it any more. Choose the key again in Settings › Connections.`,
           "connection_key_unavailable",
         );
       }
       try {
-        key = this.deps.vault.use(row.vaultItemId, {
-          role: session.role,
-          projectId: session.projectId,
-          destination: connectionDestination(row.id),
-          sessionId: session.id,
-        });
+        key = this.useKey(row.id, row.vaultItemId, grantId, use);
       } catch (error) {
         throw badRequest(
           `${row.name}'s key can't be used: ${errorMessage(error)}`,
@@ -209,6 +260,164 @@ export class ConnectionService {
       }
     }
     return { connectionId: row.id, provider, baseUrl, key, models: models(row).map((m) => m.id) };
+  }
+
+  /**
+   * Run the tool-call check (§4.2) on one of the connection's models, and keep its result with
+   * the model. It sends one short request with the connection's key, which costs a few tokens.
+   * A pass also verifies a connection that couldn't list its models (hand-entered ones). A
+   * result is kept only while the connection has the address, key and model it ran with. The
+   * same model's check already running is waited for rather than sent twice.
+   */
+  async checkModel(id: string, model: string, session?: ToolCheckSession): Promise<Connection> {
+    const row = this.row(id);
+    if (!models(row).some((m) => m.id === model)) {
+      throw badRequest(`${row.name} doesn't list the model ${model}`, "connection_model_unknown");
+    }
+    const started = this.fingerprint(row);
+    const running = `${id}\n${model}\n${started}`;
+    let pending = this.toolChecks.get(running);
+    if (!pending) {
+      pending = this.runToolCheck(row, model, started, session).finally(() =>
+        this.toolChecks.delete(running),
+      );
+      this.toolChecks.set(running, pending);
+    }
+    await pending;
+    return this.get(id);
+  }
+
+  /**
+   * The check for a session's model at its first start: run only when the model has none yet,
+   * or the last one couldn't tell. Never throws, and never holds up the start: a model that
+   * didn't pass still runs, with the warning its picker shows (the owner's choice).
+   */
+  async ensureToolCheck(connectionId: string, model: string, session: ToolCheckSession) {
+    try {
+      const row = this.row(connectionId);
+      const last = modelChecks(row).get(model);
+      if (last && last.result !== "error") return;
+      if (!models(row).some((m) => m.id === model)) return;
+      await this.checkModel(connectionId, model, session);
+    } catch (error) {
+      this.deps.log?.(`connection ${connectionId}: tool-call check failed: ${errorMessage(error)}`);
+    }
+  }
+
+  private async runToolCheck(
+    row: Row,
+    model: string,
+    started: string,
+    session: ToolCheckSession | undefined,
+  ): Promise<void> {
+    const at = this.now();
+    const provider = row.provider as ApiProvider;
+    const use: KeyUse = session
+      ? { role: session.role, projectId: session.projectId, sessionId: session.id }
+      : SETTINGS_USE;
+    let outcome: ToolCheckOutcome;
+    try {
+      const base = baseUrlFor(provider, row.baseUrl);
+      if (!base) throw new KeyUnavailable("configured", "It needs a base URL.");
+      const { key, grantId } = this.readKey(row, use);
+      const itemId = row.vaultItemId;
+      outcome = await checkToolUse({
+        provider,
+        baseUrl: base,
+        key,
+        model,
+        fetch: this.deps.fetch,
+        stillAllowed: () => !itemId || this.ownGrant(row.id, itemId, use) === grantId,
+      });
+    } catch (error) {
+      if (!(error instanceof KeyUnavailable)) throw error;
+      outcome = { result: "error", message: error.message };
+    }
+    this.deps.log?.(`connection ${row.id}: tool-call check of ${model}: ${outcome.result}`);
+    this.commitToolCheck(row.id, model, started, { at, ...outcome });
+  }
+
+  /** Keep a check's result, if the connection is still what it ran with. */
+  private commitToolCheck(id: string, model: string, started: string, check: ModelToolCheck) {
+    const current = this.deps.db.select().from(connections).where(eq(connections.id, id)).get();
+    if (!current || this.fingerprint(current) !== started || !this.stillGranted(current)) return;
+    if (!models(current).some((m) => m.id === model)) return;
+    const checks = modelChecks(current);
+    checks.set(model, check);
+    const values: Partial<Row> = { modelChecks: JSON.stringify(Object.fromEntries(checks)) };
+    if (check.result === "passed" && current.level !== "verified") {
+      Object.assign(values, {
+        level: "verified",
+        verifiedAt: check.at,
+        verifiedBy: "tool-check",
+        lastCheckAt: check.at,
+        lastCheckOk: true,
+        lastCheckMessage: `Verified: ${model} passed the tool-call check`,
+      });
+    }
+    this.save(id, values);
+    this.settleToolVerified(id);
+  }
+
+  /**
+   * A connection verified by a tool-call check stays verified while one of its models still
+   * has an answered check (passed, or failed with the warning that allows); once none does
+   * (the model was removed, or its check now can't reach the server) it drops back below
+   * `verified`, saying why.
+   */
+  private settleToolVerified(id: string): void {
+    const row = this.row(id);
+    if (row.level !== "verified" || row.verifiedBy !== "tool-check") return;
+    if (passingCheck(row, true)) return;
+    this.save(id, {
+      level: row.vaultItemId ? "credential_found" : "configured",
+      verifiedAt: null,
+      verifiedBy: null,
+      lastCheckAt: this.now(),
+      lastCheckOk: false,
+      lastCheckMessage:
+        "None of its models has passed the tool-call check now. Add a model ID and check it.",
+    });
+  }
+
+  /**
+   * The connection's key, read under its own grant for `use` (and audited with it). Throws
+   * `KeyUnavailable` in fixed words when the grant or the key is gone.
+   */
+  private readKey(row: Row, use: KeyUse): { key: string | null; grantId: string | null } {
+    const itemId = row.vaultItemId;
+    if (!itemId) return { key: null, grantId: null };
+    const grantId = this.ownGrant(row.id, itemId, use);
+    if (!grantId) {
+      throw new KeyUnavailable(
+        "configured",
+        "Its key isn't granted for this connection any more. Choose the key again to grant it.",
+      );
+    }
+    try {
+      return { key: this.useKey(row.id, itemId, grantId, use), grantId };
+    } catch (error) {
+      const code = error instanceof ServiceError ? error.code : null;
+      throw new KeyUnavailable(
+        "configured",
+        code === "vault_item_not_found"
+          ? "Its key was deleted from the Vault. Choose another key."
+          : code === "vault_locked" || code === "vault_unavailable"
+            ? "The Vault isn't open, so its key can't be read."
+            : "Its key can't be read from the Vault. Choose the key again.",
+      );
+    }
+  }
+
+  /** Read the key under the connection's own grant, and no other. */
+  private useKey(id: string, itemId: string, grantId: string, use: KeyUse): string {
+    return this.deps.vault.use(itemId, {
+      role: use.role,
+      projectId: use.projectId,
+      destination: connectionDestination(id),
+      grantId,
+      ...(use.sessionId ? { sessionId: use.sessionId } : {}),
+    });
   }
 
   delete(id: string): void {
@@ -226,44 +435,32 @@ export class ConnectionService {
     const row = this.row(id);
     const provider = row.provider as ApiProvider;
     const at = this.now();
-    const started = fingerprint(row);
-    const commit = (values: Partial<Row>) => {
+    const started = this.fingerprint(row);
+    const commit = (values: Partial<Row> | ((current: Row) => Partial<Row>)) => {
       const current = this.deps.db.select().from(connections).where(eq(connections.id, id)).get();
-      if (current && fingerprint(current) === started)
-        this.save(id, { lastCheckAt: at, ...values });
+      if (current && this.fingerprint(current) === started) {
+        const next = typeof values === "function" ? values(current) : values;
+        // A pass that finished after the connection's own grant went verifies nothing.
+        const passing = next.level === "verified";
+        if (!passing || this.stillGranted(current)) this.save(id, { lastCheckAt: at, ...next });
+      }
       return this.get(id);
     };
-    const fail = (level: ConnectionLevel, message: string, listed?: ListedModel[]) =>
-      commit({
-        level,
-        verifiedAt: null,
-        lastCheckOk: false,
-        lastCheckMessage: message,
-        ...(listed ? { models: JSON.stringify(listed) } : {}),
-      });
+    const failed = (level: ConnectionLevel, message: string): Partial<Row> => ({
+      level,
+      verifiedAt: null,
+      verifiedBy: null,
+      lastCheckOk: false,
+      lastCheckMessage: message,
+    });
+    const fail = (level: ConnectionLevel, message: string) => commit(failed(level, message));
     let key: string | null = null;
-    if (row.vaultItemId) {
-      const itemId = row.vaultItemId;
-      if (!this.granted(id, itemId)) {
-        return fail(
-          "configured",
-          "Its key isn't granted for this connection any more. Choose the key again to grant it.",
-        );
-      }
-      try {
-        key = this.deps.vault.use(itemId, {
-          role: null,
-          projectId: null,
-          destination: connectionDestination(id),
-        });
-      } catch (error) {
-        const code = error instanceof ServiceError ? error.code : null;
-        const why =
-          code === "vault_item_not_found"
-            ? "Its key was deleted from the Vault. Choose another key."
-            : errorMessage(error);
-        return fail("configured", why);
-      }
+    let grantId: string | null = null;
+    try {
+      ({ key, grantId } = this.readKey(row, SETTINGS_USE));
+    } catch (error) {
+      if (error instanceof KeyUnavailable) return fail(error.level, error.message);
+      throw error;
     }
     const base = baseUrlFor(provider, row.baseUrl);
     if (!base) return fail("configured", "It needs a base URL.");
@@ -275,11 +472,12 @@ export class ConnectionService {
         baseUrl: base,
         key,
         fetch: this.deps.fetch,
-        stillAllowed: () => !itemId || this.granted(id, itemId),
+        stillAllowed: () => !itemId || this.ownGrant(id, itemId, SETTINGS_USE) === grantId,
       });
       return commit({
         level: "verified",
         verifiedAt: at,
+        verifiedBy: "list",
         lastCheckOk: true,
         lastCheckMessage: `Listed ${listed.length} ${listed.length === 1 ? "model" : "models"}`,
         models: JSON.stringify(listed),
@@ -288,12 +486,35 @@ export class ConnectionService {
       if (!(error instanceof ModelListError)) throw error;
       this.deps.log?.(`connection ${id}: ${error.message}`);
       if (error.reason === "unsupported") {
-        // Nothing to list: hand-entered models stay, and verification waits for a real call.
-        return fail(
-          keyLevel,
-          `${error.message}. Add its model IDs by hand; it will be verified by a test call.`,
-          [],
-        );
+        // Nothing to list: hand-entered models stay, and one that passes the tool-call check
+        // verifies the connection (and keeps it verified), as decided when this commits.
+        return commit((current) => {
+          // Judged by the models it has once this commits: the list is emptied, so a model
+          // that was only listed no longer counts.
+          const after = { ...current, models: "[]" };
+          const kept = current.level === "verified" && current.verifiedBy === "tool-check";
+          const passing = passingCheck(after) ?? (kept ? passingCheck(after, true) : null);
+          if (!passing) {
+            return {
+              ...failed(
+                keyLevel,
+                `${error.message}. Add its model IDs by hand, then check one with the tool-call check.`,
+              ),
+              models: "[]",
+            };
+          }
+          return {
+            level: "verified",
+            verifiedAt: passing.check.at,
+            verifiedBy: "tool-check",
+            lastCheckOk: true,
+            lastCheckMessage:
+              passing.check.result === "passed"
+                ? `${error.message}; verified: ${passing.model} passed the tool-call check`
+                : `${error.message}; verified: the server answered ${passing.model}'s tool-call check`,
+            models: "[]",
+          };
+        });
       }
       return fail(keyLevel, error.message);
     }
@@ -309,7 +530,35 @@ export class ConnectionService {
     return row;
   }
 
-  /** Whether this connection's own grant for the key is there and hasn't ended. */
+  /**
+   * This connection's own grant for the key that allows `use`: for its destination, not ended,
+   * and with any role or project it is bound to matching. Its id, or null. Only this grant lets
+   * the connection read the key; a broader one made for something else doesn't.
+   */
+  private ownGrant(id: string, itemId: string, use: KeyUse): string | null {
+    const at = this.now();
+    try {
+      const grant = this.deps.vault
+        .listGrants(itemId)
+        .find(
+          (g) =>
+            g.destination === connectionDestination(id) &&
+            (g.expiresAt === null || g.expiresAt > at) &&
+            (g.role === null || g.role === use.role) &&
+            (g.projectId === null || g.projectId === use.projectId),
+        );
+      return grant?.id ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Whether a connection with a key still has its own grant for it (one without a key does). */
+  private stillGranted(row: Pick<Row, "id" | "vaultItemId">): boolean {
+    return !row.vaultItemId || this.granted(row.id, row.vaultItemId);
+  }
+
+  /** Whether the connection has a grant of its own for the key, whatever it is bound to. */
   private granted(id: string, itemId: string): boolean {
     const at = this.now();
     try {
@@ -382,13 +631,51 @@ function parseList<T>(json: string): T[] {
   }
 }
 
-/** Listed models, then hand-entered ones the list doesn't have. */
+/** Each model's last tool-call check, by model id (a `Map`, so any id is a plain key). */
+function modelChecks(row: Pick<Row, "modelChecks">): Map<string, ModelToolCheck> {
+  const out = new Map<string, ModelToolCheck>();
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(row.modelChecks);
+  } catch {
+    return out;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return out;
+  for (const [id, value] of Object.entries(parsed)) {
+    const check = ModelToolCheckSchema.safeParse(value);
+    if (check.success) out.set(id, check.data);
+  }
+  return out;
+}
+
+/**
+ * A model the connection still has whose last tool-call check passed, the latest such. With
+ * `answered`, one that failed counts too: the server answered it with this key, which is what
+ * keeps a connection verified by the check (a model that fails is still allowed, with a warning).
+ */
+function passingCheck(row: Row, answered = false): { model: string; check: ModelToolCheck } | null {
+  let best: { model: string; check: ModelToolCheck } | null = null;
+  for (const m of models(row)) {
+    const check = m.toolCheck;
+    const counts = check?.result === "passed" || (answered && check?.result === "failed");
+    if (check && counts && (!best || check.at > best.check.at)) best = { model: m.id, check };
+  }
+  return best;
+}
+
+/** Listed models, then hand-entered ones the list doesn't have, each with its last check. */
 function models(row: Row): ConnectionModel[] {
-  const listed = parseList<ListedModel>(row.models).map((m) => ({ ...m, manual: false }));
+  const checks = modelChecks(row);
+  const toolCheck = (id: string) => checks.get(id) ?? null;
+  const listed = parseList<ListedModel>(row.models).map((m) => ({
+    ...m,
+    manual: false,
+    toolCheck: toolCheck(m.id),
+  }));
   const ids = new Set(listed.map((m) => m.id));
   const manual = parseList<string>(row.manualModels)
     .filter((id) => !ids.has(id))
-    .map((id) => ({ id, name: null, manual: true }));
+    .map((id) => ({ id, name: null, manual: true, toolCheck: toolCheck(id) }));
   return [...listed, ...manual];
 }
 

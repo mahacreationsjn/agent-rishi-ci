@@ -1,5 +1,12 @@
-import type { ApiProvider } from "@agent-rishi/contracts";
+import { type ApiProvider, CONNECTION_MODEL_ID_MAX } from "@agent-rishi/contracts";
 import { hideValues } from "../vault/redaction";
+import {
+  endpoint,
+  headerSafe,
+  hostLabel,
+  ProviderRequestError,
+  providerRequest,
+} from "./provider-http";
 
 /**
  * Listing a connection's models (`docs/foundation.md` §4.2): each provider's models endpoint,
@@ -79,16 +86,14 @@ export interface ListModelsOptions {
 const MAX_PAGES = 10;
 /** As many models as a connection keeps; providers list far fewer. */
 export const MAX_MODELS = 2000;
-/** The largest answer read, in bytes. */
-export const MAX_BODY_BYTES = 4 * 1024 * 1024;
 /** Longest model id and name kept (the contract's limit). */
-const MAX_ID = 200;
+const MAX_ID = CONNECTION_MODEL_ID_MAX;
 
 type Json = Record<string, unknown>;
 
 /** The models a connection offers, at most `MAX_MODELS`. */
 export async function listModels(opts: ListModelsOptions): Promise<ListedModel[]> {
-  if (opts.key !== null && !/^[\x21-\x7e]+$/.test(opts.key)) {
+  if (opts.key !== null && !headerSafe(opts.key)) {
     throw new ModelListError(
       "failed",
       "The key has spaces or characters a request header can't carry. Enter it again in the Vault.",
@@ -120,66 +125,32 @@ function clean(models: ListedModel[], key: string | null): ListedModel[] {
   return out;
 }
 
-/** Why a request didn't get an answer, in fixed words. */
-function transportReason(error: unknown): string {
-  if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
-    return "it didn't answer in time";
-  }
-  const code = (error as { cause?: { code?: unknown } } | null)?.cause?.code;
-  return typeof code === "string" && /^[A-Z_]{3,40}$/.test(code) ? code : "the request failed";
-}
-
-/** The answer's text, or null once it passes `MAX_BODY_BYTES`. */
-async function readCapped(res: Response): Promise<string | null> {
-  if (!res.body) return "";
-  const reader = res.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > MAX_BODY_BYTES) {
-      await reader.cancel().catch(() => {});
-      return null;
-    }
-    chunks.push(value);
-  }
-  return Buffer.concat(chunks).toString("utf8");
-}
-
 async function getJson(opts: ListModelsOptions, url: URL, headers: Record<string, string>) {
-  const host = url.host;
-  if (opts.stillAllowed && !opts.stillAllowed()) {
-    throw new ModelListError("failed", "Its key stopped being granted during the check");
-  }
-  let res: Response;
+  const host = hostLabel(url, opts.key);
+  let answer: Awaited<ReturnType<typeof providerRequest>>;
   try {
-    res = await (opts.fetch ?? fetch)(url, {
-      headers: { accept: "application/json", ...headers },
-      redirect: "manual",
-      signal: AbortSignal.timeout(opts.timeoutMs ?? 15_000),
+    answer = await providerRequest({
+      url,
+      headers,
+      key: opts.key,
+      fetch: opts.fetch,
+      timeoutMs: opts.timeoutMs ?? 15_000,
+      stillAllowed: opts.stillAllowed,
     });
   } catch (error) {
-    throw new ModelListError("failed", `Couldn't reach ${host}: ${transportReason(error)}`);
+    if (error instanceof ProviderRequestError) throw new ModelListError("failed", error.message);
+    throw error;
   }
-  if (res.status >= 300 && res.status < 400) {
-    throw new ModelListError(
-      "failed",
-      `${host} sent the request elsewhere (HTTP ${res.status}); Agent Rishi doesn't follow it with a key. Set the base URL it points to.`,
-    );
+  const { status } = answer;
+  if (status === 401 || status === 403) {
+    throw new ModelListError("auth", `${host} refused the key (HTTP ${status})`);
   }
-  if (res.status === 401 || res.status === 403) {
-    throw new ModelListError("auth", `${host} refused the key (HTTP ${res.status})`);
-  }
-  if (res.status === 404 || res.status === 405) {
+  if (status === 404 || status === 405) {
     throw new ModelListError("unsupported", `${host} doesn't list its models at this address`);
   }
-  if (!res.ok) throw new ModelListError("failed", `${host} answered HTTP ${res.status}`);
-  const body = await readCapped(res);
-  if (body === null) throw new ModelListError("failed", `${host} answered with too much data`);
+  if (answer.text === null) throw new ModelListError("failed", `${host} answered HTTP ${status}`);
   try {
-    return JSON.parse(body) as Json;
+    return JSON.parse(answer.text) as Json;
   } catch {
     throw new ModelListError("failed", `${host} didn't answer with a model list`);
   }
@@ -187,14 +158,11 @@ async function getJson(opts: ListModelsOptions, url: URL, headers: Record<string
 
 /** `base` + `/models`, with the query set through the URL, never by joining strings. */
 function modelsUrl(base: string, query: Record<string, string | null> = {}): URL {
-  const url = new URL(base);
-  url.pathname = `${url.pathname.replace(/\/+$/, "")}/models`;
-  for (const [k, v] of Object.entries(query)) if (v !== null) url.searchParams.set(k, v);
-  return url;
+  return endpoint(base, "models", query);
 }
 
-function notAList(url: URL): ModelListError {
-  return new ModelListError("failed", `${url.host} didn't answer with a model list`);
+function notAList(url: URL, key: string | null): ModelListError {
+  return new ModelListError("failed", `${hostLabel(url, key)} didn't answer with a model list`);
 }
 
 const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
@@ -209,7 +177,7 @@ async function listAnthropic(opts: ListModelsOptions): Promise<ListedModel[]> {
       "x-api-key": opts.key ?? "",
       "anthropic-version": "2023-06-01",
     });
-    if (!Array.isArray(body.data)) throw notAList(url);
+    if (!Array.isArray(body.data)) throw notAList(url, opts.key);
     for (const m of body.data as Json[]) {
       const id = text(m.id);
       if (id) out.push({ id, name: text(m.display_name) });
@@ -227,7 +195,7 @@ async function listGemini(opts: ListModelsOptions): Promise<ListedModel[]> {
   for (let page = 0; page < MAX_PAGES && out.length < MAX_MODELS; page++) {
     const url = modelsUrl(opts.baseUrl, { pageSize: "1000", pageToken: token });
     const body = await getJson(opts, url, { "x-goog-api-key": opts.key ?? "" });
-    if (!Array.isArray(body.models)) throw notAList(url);
+    if (!Array.isArray(body.models)) throw notAList(url, opts.key);
     for (const m of body.models as Json[]) {
       const id = text(m.name)?.replace(/^models\//, "");
       const methods = m.supportedGenerationMethods;
@@ -252,7 +220,7 @@ async function listOpenAiStyle(opts: ListModelsOptions): Promise<ListedModel[]> 
   const body = await getJson(opts, url, headers);
   // Most servers answer `{ data: [...] }`; a few answer the array itself.
   const list = Array.isArray(body) ? body : body.data;
-  if (!Array.isArray(list)) throw notAList(url);
+  if (!Array.isArray(list)) throw notAList(url, opts.key);
   return (list as Json[]).flatMap((m) => {
     const id = text(m.id);
     return id ? [{ id, name: text(m.name) }] : [];

@@ -1,9 +1,11 @@
 import type { Connection, ProjectCheck, ProviderInfo } from "@agent-rishi/contracts";
 import { supportsReadOnly } from "@/components/thread/autonomy";
+import { toolCheckSuffix } from "@/lib/model-tool-check";
 import { type DraftChoice, pickModel, type ResolvedDraft } from "@/lib/new-session";
 import { ChecksToggle } from "./checks-toggle";
 import { ModelPicker } from "./model-picker/model-picker";
 import { AutonomyPicker, PlanToggle } from "./pickers";
+import { ToolCheckWarning } from "./tool-check-warning";
 import { WorkspacePicker } from "./workspace-picker";
 
 /**
@@ -68,7 +70,10 @@ export function DraftOptions({
           value={active?.id ?? waiting?.id ?? ""}
           onChange={(e) => {
             const picked = verified.find((c) => c.id === e.target.value);
-            const model = picked?.models[0]?.id;
+            // The first model that passed the tool-call check, else the first listed.
+            const model = (
+              picked?.models.find((m) => m.toolCheck?.result === "passed") ?? picked?.models[0]
+            )?.id;
             onChange({ ...choice, connection: picked && model ? { id: picked.id, model } : null });
           }}
         >
@@ -102,10 +107,15 @@ export function DraftOptions({
           {active.models.map((m) => (
             <option key={m.id} value={m.id}>
               {m.id}
+              {toolCheckSuffix(m.toolCheck)}
             </option>
           ))}
         </select>
-      ) : (
+      ) : null}
+      {active && resolved.connection && (
+        <ToolCheckWarning model={active.models.find((m) => m.id === resolved.connection?.model)} />
+      )}
+      {active && resolved.connection ? null : (
         <ModelPicker
           providers={providers}
           projectId={projectId}

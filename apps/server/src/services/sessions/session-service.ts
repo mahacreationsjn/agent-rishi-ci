@@ -85,7 +85,8 @@ export interface SessionServiceDeps extends RunnerDeps {
    */
   projectChecks?: Pick<ProjectRedetector, "current">;
   /** API-key connections a start may name (`StartSessionRequest.connectionId`). */
-  connections?: Pick<ConnectionService, "get">;
+  connections?: Pick<ConnectionService, "get"> &
+    Partial<Pick<ConnectionService, "ensureToolCheck">>;
 }
 
 /** What the session service needs from the checks loop (`ChecksLoop`). */
@@ -166,8 +167,28 @@ export class SessionService {
         this.assertPlanModeSupported(session.role, session.provider, id);
       }
     }
-    if (req.model !== undefined) this.assertConnectionModel(this.deps.repo.get(id), req.model);
-    return updateSession(this.deps.repo, this.runnerOf(id), id, req);
+    const before = req.model !== undefined ? this.deps.repo.get(id) : null;
+    if (before && req.model !== undefined) this.assertConnectionModel(before, req.model);
+    return updateSession(this.deps.repo, this.runnerOf(id), id, req).then((session) => {
+      if (before && session.connectionId && session.model && session.model !== before.model) {
+        this.checkModelToolUse(session);
+      }
+      return session;
+    });
+  }
+
+  /**
+   * A connection session that changed to another model: that model's tool-call check (§4.2),
+   * when it has none yet. It runs on its own; nothing waits for it and it never fails.
+   */
+  private checkModelToolUse(session: Session): void {
+    const ensure = this.deps.connections?.ensureToolCheck?.bind(this.deps.connections);
+    if (!session.connectionId || !session.model || !ensure) return;
+    void ensure(session.connectionId, session.model, {
+      id: session.id,
+      role: session.role,
+      projectId: session.projectId,
+    });
   }
 
   /**

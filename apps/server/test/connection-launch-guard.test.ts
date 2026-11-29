@@ -28,6 +28,7 @@ let sent: Command[];
 /** Whether the fake runner says it opens sessions on a connection. */
 let capable: boolean;
 let asked: Array<{ connectionId: string; model?: string | null }>;
+let checks: Array<{ connectionId: string; model: string; sessionId: string; role: string }>;
 
 function launcherWith(): SessionLauncher {
   const runner = {
@@ -45,6 +46,11 @@ function launcherWith(): SessionLauncher {
     }) as RunnerPort["request"],
   } as unknown as RunnerPort;
   const connections = {
+    // A check that never ends: the start must not wait for it.
+    ensureToolCheck: (connectionId: string, model: string, s: { id: string; role: string }) => {
+      checks.push({ connectionId, model, sessionId: s.id, role: s.role });
+      return new Promise<void>(() => {});
+    },
     sessionConnection: (s: { connectionId: string; model?: string | null }) => {
       asked.push({ connectionId: s.connectionId, model: s.model });
       return {
@@ -72,6 +78,7 @@ beforeEach(() => {
   env = createGithubEnv();
   sent = [];
   asked = [];
+  checks = [];
   capable = true;
 });
 afterEach(() => env.close());
@@ -95,6 +102,28 @@ describe("starting a session on a connection", () => {
     expect(starts()[0]).toMatchObject({
       options: { apiConnection: { connectionId: "con_1", key: TEST_KEY } },
     });
+  });
+
+  it("runs its model's tool-call check beside the first start, without waiting for it", async () => {
+    const session = env.addSession({
+      status: "starting",
+      provider: "claude",
+      model: "claude-x",
+      connectionId: "con_1",
+    });
+    await launcherWith().launch(session.id, {
+      workspace: { mode: "existing", path: env.dir },
+      input,
+    });
+    expect(checks).toEqual([
+      { connectionId: "con_1", model: "claude-x", sessionId: session.id, role: session.role },
+    ]);
+    // The check hasn't ended, and the session opened all the same.
+    expect(starts()).toHaveLength(1);
+    expect(env.repo.get(session.id).status).toBe("running");
+    // A resume doesn't check again.
+    await launcherWith().resume(env.repo.get(session.id), input);
+    expect(checks).toHaveLength(1);
   });
 
   it("never sends one to a runner too old to open it, which would use the CLI's own sign-in", async () => {
