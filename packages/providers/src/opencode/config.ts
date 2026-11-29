@@ -1,5 +1,11 @@
 import { pathToFileURL } from "node:url";
-import type { McpServerConfig, ReasoningEffort, UserInput } from "@agent-rishi/contracts";
+import {
+  EVERY_TOOL,
+  type McpServerConfig,
+  type ReasoningEffort,
+  type ToolKindRule,
+  type UserInput,
+} from "@agent-rishi/contracts";
 import { ProviderSessionError } from "../adapter";
 import { explicitModel } from "../util/model";
 import { pluginConfigPath } from "./plugin";
@@ -62,6 +68,34 @@ export const SESSION_PERMISSIONS: readonly OcPermissionRule[] = [
   { action: "external_directory", resource: "*", effect: "ask" },
   { action: "webfetch", resource: "*", effect: "ask" },
 ];
+
+/**
+ * OpenCode's permission name for an MCP tool: `<server>_<tool>`, each part as OpenCode writes
+ * it (`mcpName`); `*` for every tool of the server.
+ */
+export function mcpPermission(server: string, tool: string): string {
+  return `${mcpName(server)}_${tool === EVERY_TOOL ? "*" : mcpName(tool)}`;
+}
+
+/**
+ * The session's rules with the owner's tool kinds (`docs/foundation.md` §7): each declared tool
+ * asks too, after the user's own rules (the last match wins), so Agent Rishi's policy sends it to
+ * the owner whatever OpenCode's config allows.
+ */
+export function sessionPermissions(toolKinds: readonly ToolKindRule[] = []): OcPermissionRule[] {
+  if (toolKinds.length === 0) return [...SESSION_PERMISSIONS];
+  return [
+    ...SESSION_PERMISSIONS,
+    // Code Mode off (OpenCode then lists every MCP tool directly): each call is a permission
+    // request of its own, the way Agent Rishi checks declared tools.
+    { action: "execute", resource: "*", effect: "deny" as const },
+    ...toolKinds.map((r) => ({
+      action: mcpPermission(r.server, r.tool),
+      resource: "*",
+      effect: "ask" as const,
+    })),
+  ];
+}
 
 /**
  * An Agent Rishi model id (`<providerID>/<modelID>`, as `opencode run -m` takes it) as an OpenCode

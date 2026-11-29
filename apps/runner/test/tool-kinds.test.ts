@@ -195,7 +195,18 @@ describe("tool kinds on a runner", () => {
     open();
     await started;
     expect(sessions[0]?.toolKinds).toEqual([MAIL]);
-    h.setToolKinds([]);
+    // The runner answers once every session has taken them.
+    await h.setToolKinds([]);
     expect(sessions[0]?.toolKinds).toEqual([]);
+    // The same rules again change nothing: the provider isn't called.
+    let calls = 0;
+    const session = sessions[0] as FakeSession;
+    const own = session.setToolKinds.bind(session);
+    session.setToolKinds = (rules) => {
+      calls += 1;
+      own(rules);
+    };
+    await h.setToolKinds([]);
+    expect(calls).toBe(0);
   });
 });

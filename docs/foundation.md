@@ -457,8 +457,9 @@ The owner decided (F9):
 F9 lands in parts:
 - **F9a:** the rules, owner-only approvals, the rules on every session, and Claude Code.
 - **F9b:** the providers that can't enforce them run nothing while any are declared; the ACP agents' approvals know declared tools.
-- **F9c:** OpenCode and Codex.
-- **F9d:** declaring kinds in Settings, and the kind shown on approval cards and in the Inbox.
+- **F9c:** Codex's own startup closes in time; OpenCode's rules, ready but not yet relied on.
+- **F9d:** Codex, once it can be checked live (it needs a paid sign-in): its `approval_mode` settings can still be overridden by the user's own Codex config or decided by its auto-review.
+- **F9e:** declaring kinds in Settings, and the kind shown on approval cards and in the Inbox.
 
 **Built (F9a: the rules and owner-only approvals).**
 
@@ -491,7 +492,8 @@ F9 lands in parts:
 **Built (F9b: the providers that can't enforce them).**
 
 - **Which providers enforce them:** `ProviderCapabilities.toolKinds`. Claude Code and Fake do. The others don't yet:
-  - Codex and OpenCode: F9c.
+  - Codex: F9d.
+  - OpenCode: its sessions can still run a declared tool without asking (see F9c).
   - Gemini CLI: it can run an MCP tool without asking when its server is trusted in a trusted folder or the tool is on its own allow-list, and it ignores Agent Rishi's admin policy when the machine has system policies, so its asks can't be relied on.
   - Antigravity and Cursor: their permission requests don't say which MCP server and tool they are about, and Cursor's allow-list skips Agent Rishi.
 - **The others run nothing while any are declared** (the owner's decision). The runner refuses, with what to do (`tool_kinds_unenforced`):
@@ -505,8 +507,14 @@ F9 lands in parts:
   - A declared tool is recognised only from the server and tool the agent itself reports (its vendor fields, `AcpToolState.mcp`), never from a name or title the model wrote, and never for a command, an edit or another builtin kind.
   - It asks the owner at every level, before any earlier session allowance, and is refused in a read-only session as any MCP tool is. The agent's own handler for a request never answers it.
 - **An approval asked before its tool was declared** (Claude Code, ACP): once the tool is declared, only the owner's one-time approval is taken; any other answer is refused and the card stays open.
-- **Known limits:**
-  - Codex's own startup isn't interruptible yet: a session it is restarting, or a utility job it is starting, when the rules are declared may still begin that one turn. F9c, which makes Codex enforce the rules, closes this.
+
+**Built (F9c: Codex closes in time; OpenCode's rules).**
+
+- **Codex closes in time:** a session closed while app-server starts shuts it down before any thread or turn, and is checked again right before a turn, a compaction, and a turn sent again after its thread was reopened. A utility job aborted while it starts (its handshake included) closes app-server at once and starts no turn.
+- **The runner:** the same rules pushed again (a reconnect) change nothing; a provider whose own rules must change too is waited for, and a session whose provider doesn't take them is stopped.
+- **OpenCode's rules, ready but not relied on:** `ProviderCapabilities.toolKinds` stays off, so OpenCode runs nothing while any are declared.
+  - Built and checked live on OpenCode 2.4 (a scripted chat server and a test MCP server, at Full): the session's own rules get an `ask` for each declared tool, named as OpenCode names MCP tools (`<server>_<tool>`, `<server>_*` for every tool), and `execute` denied, which turns Code Mode off so each MCP call is a permission request of its own. Agent Rishi's policy recognises the tool from that name and takes only the owner's one-time approval. A declared tool asked, a refusal kept it from running, and the owner's approval ran it, for a server Agent Rishi adds and one in the project's own config, declared before the session started or while it was open.
+  - Not relied on yet, because OpenCode can still let a call through without asking: an "Always allow" the user saved in OpenCode itself (a project-scoped allow rule), a plugin that turns an ask into an allow, and a child (subagent) session that keeps the rules it was created with.
 
 ## 8. Usage and budgets
 
