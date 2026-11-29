@@ -5,6 +5,7 @@ import { useRef } from "react";
 import { toast } from "sonner";
 import { AUTONOMY, supportsReadOnly } from "@/components/thread/autonomy";
 import { useClient } from "@/lib/api";
+import { connectionAllowed, NOT_ALLOWED_NOTE, useModelPolicy } from "@/lib/model-policy";
 import {
   TOOL_CHECK_POLL_FOR_MS,
   TOOL_CHECK_POLL_MS,
@@ -112,11 +113,23 @@ export function SessionOptions({ session, running }: { session: Session; running
     },
   }).data;
   const connection = connections?.find((c) => c.id === session.connectionId);
-  const connectionModels = connection?.models.map((m) => m.id) ?? [];
+  // Only models the model profile allows for agent sessions (§5); the session's own stays.
+  const policy = useModelPolicy();
+  const allowed = (id: string) =>
+    !session.connectionId || connectionAllowed(policy, session.connectionId, id);
+  const connectionModels = (connection?.models.map((m) => m.id) ?? []).filter(
+    (id) => allowed(id) || id === session.model,
+  );
   if (session.model && !connectionModels.includes(session.model)) {
     connectionModels.unshift(session.model);
   }
   const checkOf = (id: string) => connection?.models.find((m) => m.id === id)?.toolCheck ?? null;
+  const suffix = (id: string) =>
+    !allowed(id)
+      ? ` (${NOT_ALLOWED_NOTE.toLowerCase()})`
+      : connection
+        ? toolCheckSuffix(checkOf(id))
+        : "";
 
   return (
     <>
@@ -134,7 +147,7 @@ export function SessionOptions({ session, running }: { session: Session; running
           {connectionModels.map((id) => (
             <option key={id} value={id}>
               {id}
-              {connection ? toolCheckSuffix(checkOf(id)) : ""}
+              {suffix(id)}
             </option>
           ))}
         </select>

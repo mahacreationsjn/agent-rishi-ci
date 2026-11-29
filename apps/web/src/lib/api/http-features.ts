@@ -23,6 +23,7 @@ import {
   McpServerTestResult,
   McpServerWriteResponse,
   ModelCatalog,
+  ModelPolicyResponse,
   ModelProfilesResponse,
   SecretsStatus,
   SkillSwitchDiff,
@@ -251,6 +252,7 @@ export function httpModelsApi(http: Fetcher): ModelsApi {
   const catalog = (v: unknown) => ModelCatalog.parse(v);
   return {
     catalog: () => http.get("/models/catalog", catalog),
+    policy: () => http.get("/models/policy", (v) => ModelPolicyResponse.parse(v)),
     profiles: () => http.get("/models/profiles", (v) => ModelProfilesResponse.parse(v)),
     setCapability: (req) => http.call("PUT", "/models/capabilities", req, catalog),
   };

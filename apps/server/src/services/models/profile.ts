@@ -10,14 +10,11 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import {
-  type ApiProvider,
   BUILT_IN_PROFILE,
-  type Capability,
   type ModelProfile,
   ModelProfile as ModelProfileSchema,
   type ProfileInfo,
   ProfileName,
-  type ProfileRule,
 } from "@agent-rishi/contracts";
 import { parse as parseYaml } from "yaml";
 
@@ -204,87 +201,13 @@ export function parseProfile(
   return { profile: parsed.data };
 }
 
-/** What a rule's source is matched against. */
-export interface SourceFacts {
-  kind: "sign-in" | "connection";
-  /** The CLI's id for a sign-in; the connection's id for a connection. */
-  id: string;
-  /** A connection's provider. */
-  provider?: ApiProvider;
-  /** A connection's name, when no other connection has it (see `uniqueNames`). */
-  uniqueName?: string;
-}
-
-/** Whether a rule's `source` covers a model's source. */
-export function sourceMatches(pattern: string, source: SourceFacts): boolean {
-  if (pattern === "*") return true;
-  if (pattern === "sign-in") return source.kind === "sign-in";
-  if (pattern.startsWith("sign-in:")) {
-    return source.kind === "sign-in" && pattern.slice("sign-in:".length) === source.id;
-  }
-  if (pattern.startsWith("connection:")) {
-    const name = pattern.slice("connection:".length);
-    return source.kind === "connection" && source.uniqueName === name;
-  }
-  return source.kind === "connection" && source.provider === pattern;
-}
-
-/**
- * Whether a model id matches a pattern: `*` is any run of characters, `?` any one, everything
- * else itself; case is ignored. No regular expression: the classic two-pointer wildcard match,
- * which goes back only to the last `*`, so its work stays within pattern length × id length
- * whatever the pattern.
- */
-export function modelMatches(pattern: string, model: string): boolean {
-  const p = [...pattern.toLowerCase()];
-  const s = [...model.toLowerCase()];
-  let i = 0;
-  let j = 0;
-  let star = -1;
-  let mark = 0;
-  while (j < s.length) {
-    if (i < p.length && (p[i] === "?" || (p[i] !== "*" && p[i] === s[j]))) {
-      i++;
-      j++;
-    } else if (i < p.length && p[i] === "*") {
-      star = i++;
-      mark = j;
-    } else if (star >= 0) {
-      i = star + 1;
-      j = ++mark;
-    } else {
-      return false;
-    }
-  }
-  while (i < p.length && p[i] === "*") i++;
-  return i === p.length;
-}
-
-function ruleMatches(rule: ProfileRule, source: SourceFacts, model: string): boolean {
-  return sourceMatches(rule.source, source) && rule.models.some((p) => modelMatches(p, model));
-}
-
-/** The capabilities a profile allows a model for. */
-export function allowedFor(
-  profile: ModelProfile,
-  source: SourceFacts,
-  model: string,
-  capabilities: readonly Capability[],
-): Capability[] {
-  const all = (profile.allow["*"] ?? []).some((r) => ruleMatches(r, source, model));
-  return capabilities.filter(
-    (c) => all || (profile.allow[c] ?? []).some((r) => ruleMatches(r, source, model)),
-  );
-}
-
-/** The capabilities a profile's `tags` give a model. */
-export function taggedWith(
-  profile: ModelProfile,
-  source: SourceFacts,
-  model: string,
-  capabilities: readonly Capability[],
-): Capability[] {
-  return capabilities.filter((c) =>
-    (profile.tags[c] ?? []).some((r) => ruleMatches(r, source, model)),
-  );
-}
+/** Evaluating a profile is shared with the web (`@agent-rishi/contracts`, `model-policy.ts`). */
+export {
+  allowedFor,
+  allowsEveryModel,
+  modelMatches,
+  profileAllows,
+  type SourceFacts,
+  sourceMatches,
+  taggedWith,
+} from "@agent-rishi/contracts";

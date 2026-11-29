@@ -307,11 +307,36 @@ F7 lands in three parts:
 - **Settings › Models:**
   - Choose the profile, see its description, and see its error with how to recover (choose the built-in one).
   - Every model, by source, with its capabilities as toggles. Each toggle shows where its capability came from, or that you took it away, and whether the profile allows the model.
-- **Not yet (F7b):** nothing is refused yet. Pickers, session starts, model changes, role defaults and the utility model all follow the profile in F7b.
+**Built (F7b: the profile enforced).**
 
-  A review of the plan found every place that chooses a model. These are the sessions and their fork, handoff and review, queued delivery and compaction, role sessions, the factory, automations, the PM's tools, the utility model, and the defaults each CLI picks for itself. F7b covers them.
-
-  Image, speech and transcription models have their own pickers. They join through the media engines (§12).
+- **One verdict, shared** (`packages/contracts/src/model-policy.ts`):
+  - `profileAllows` and `allowsEveryModel` decide on the server and in the web alike.
+  - A model id is checked by the rules.
+  - A CLI's own default (no model, or `default`) is checked as the model the CLI names (`isDefault`). When the CLI names none, the default is allowed only if a rule allows **every** model of that source (`*`).
+  - A profile with an error allows nothing.
+- **On the server** (`ModelService.refusal` / `assertAllowed`), a model the profile doesn't allow for agent sessions is refused with `403 model_not_allowed`. The message says which model, which profile, and how to change it. It is checked:
+  - when a session starts, on the provider, model and connection it will run on once defaults are resolved. Every way a session is made comes through here: the New session form, the PM's tools, role sessions, conflicts, the factory and automations;
+  - for a fork, handoff or review, on the new session's model;
+  - when a session changes its model;
+  - by the launcher at every start and resume, on the model as it is then, so a profile changed since the session was made refuses it from then on and the session fails with the reason;
+  - before each new piece of model work on a session the runner still hosts: a message or queued message, steering, and compacting. A model change waits to be applied at the next turn, so until then the runner is still on the old model (`hostedModel`, kept apart from the change). Steering and compacting are checked on that model, and so is a message when the runner couldn't take the change.
+- **The launcher** checks the model as it is when the runner is asked, and asks for that same one, even if the model changed while the workspace was prepared. A connection session's automatic tool-call check isn't run for a model the profile refuses.
+- **A CLI's default:** an entry whose id is the pickers' `default` names no model, so it counts only under a rule for every model (`namedDefault`).
+- **Settings:** a change that sets a role's or the utility model's provider or model (not its effort alone) is judged on the settings and profile it would give, before anything is saved. Only what the change sets is judged, so an old choice a new profile refuses can still be read, other settings changed, and the profile switched back.
+- **The utility model:** a candidate the profile refuses for `utility` is skipped, with a log line, and the next tried. A CLI's own utility default isn't the model it names for sessions, so it is allowed only when the profile allows every model of that CLI.
+- **A role's switch at a usage limit** offers only providers where the model the role would get (its own setting there, else the provider's default) is allowed. A role is never moved to a provider its new session would be refused on.
+- **Pickers** (`apps/web/src/lib/model-policy.ts`, `GET /api/models/policy`):
+  - The model picker and the connection model lists in New session and in a session leave out what the profile doesn't allow.
+  - The model chosen now stays, marked "Not allowed by the model profile", so a choice never vanishes from view. It is resolved on the full list, so a refused default shows as itself.
+  - The utility model's picker follows the `utility` rules.
+  - Picking a connection starts on its first allowed model.
+  - While the profile loads nothing is left out; the server refuses regardless.
+  - The policy is read again when the settings change.
+- **Known limits:**
+  - A session whose start the launcher refuses fails with the reason, and its first message isn't kept to send again. A start that fails any other way behaves the same.
+  - A CLI can still move to another model on its own during a session. Codex can switch at the provider's request, and some CLIs keep a model from their own config on resume. What it reports is shown, but not refused mid-turn.
+  - Pickers of their own (project defaults, the factory's tuning, automations' actions, the handoff and review dialogs' first choice) show the full lists; the server refuses a disallowed choice when it is used.
+  - Image, speech and transcription models have their own pickers; they join through the media engines (§12).
 
 ## 6. Routing
 

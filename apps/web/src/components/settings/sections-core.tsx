@@ -7,6 +7,7 @@ import { ModelPicker } from "@/components/composer/model-picker/model-picker";
 import { KillSwitchButton } from "@/components/factory/kill-switch";
 import { AUTONOMY } from "@/components/thread/autonomy";
 import { Switch } from "@/components/ui/switch";
+import { UTILITY_USE } from "@/lib/model-policy";
 import { useSetupStatus, useSnapshotData } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { type ThemePreference, useThemeStore } from "@/stores/theme";
@@ -313,6 +314,7 @@ export function UtilitySettings() {
             providers={providers}
             align="end"
             effort={false}
+            use={UTILITY_USE}
             placeholder="Auto (smallest available)"
             value={
               utilityAuto

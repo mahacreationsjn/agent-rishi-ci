@@ -17,7 +17,34 @@ export type PendingConfig = {
 /** The settings pushed to the live provider session at once. */
 type LiveConfig = Pick<PendingConfig, "autonomy" | "planMode">;
 
-type MetaWithPending = StoredStartMeta & { pendingConfig?: PendingConfig };
+type MetaWithPending = StoredStartMeta & {
+  pendingConfig?: PendingConfig;
+  /**
+   * The model the runner's session is on while a model change waits (`pendingConfig.model`):
+   * what a steer or a compaction would still use. Kept apart from `pendingConfig`, which is
+   * sent to the runner as it is.
+   */
+  hostedModel?: string | null;
+};
+
+/**
+ * The model the runner's session is on now: the one it had before a model change still
+ * waiting to be applied, else the session's own (`docs/foundation.md` §5).
+ */
+export function hostedModel(repo: SessionRepo, session: Session): string | null {
+  const meta = repo.find(session.id)?.startMeta as MetaWithPending | null | undefined;
+  return meta && meta.hostedModel !== undefined ? meta.hostedModel : session.model;
+}
+
+/** Forget the waiting change's old model: the runner's session is on the session's model now. */
+export function clearHostedModel(repo: SessionRepo, id: string): void {
+  const meta = repo.find(id)?.startMeta as MetaWithPending | null | undefined;
+  if (!meta || meta.hostedModel === undefined) return;
+  repo.setStartMeta(id, (m) => {
+    const { hostedModel: _done, ...rest } = (m ?? fallbackMeta()) as MetaWithPending;
+    return rest;
+  });
+}
 
 /** How long `PATCH` waits for the runner to take an autonomy or plan mode change. */
 const LIVE_TIMEOUT_MS = 10_000;
@@ -58,6 +85,14 @@ export async function updateSession(
   const change: PendingConfig = {};
   if (req.model !== undefined) change.model = req.model;
   if (req.effort !== undefined) change.effort = req.effort;
+  if (change.model !== undefined) {
+    // The first change of model since the last one applied: remember what the runner is on.
+    const before = repo.get(id);
+    const meta = repo.find(id)?.startMeta as MetaWithPending | null | undefined;
+    if (meta?.hostedModel === undefined && before.model !== change.model) {
+      repo.setStartMeta(id, (m) => ({ ...(m ?? fallbackMeta()), hostedModel: before.model }));
+    }
+  }
   const session = repo.update(id, (s) => ({
     ...s,
     ...(change.model !== undefined ? { model: change.model } : {}),
@@ -108,7 +143,11 @@ export async function applyPendingConfig(
   if (!pending) return undefined;
   const clear = () =>
     repo.setStartMeta(session.id, (m) => {
-      const { pendingConfig: _done, ...rest } = (m ?? fallbackMeta()) as MetaWithPending;
+      const {
+        pendingConfig: _done,
+        hostedModel: _applied,
+        ...rest
+      } = (m ?? fallbackMeta()) as MetaWithPending;
       return rest;
     });
   try {

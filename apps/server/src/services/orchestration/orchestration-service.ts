@@ -89,6 +89,8 @@ export interface OrchestrationDeps {
   timezone?: () => string;
   /** Ids of the providers ready for new work (installed, signed in), for a role's fallback. */
   readyProviders?: () => Promise<string[]>;
+  /** Whether the model profile allows a provider's default model for agent work (§5). */
+  modelAllowed?: (providerId: string, role: Session["role"]) => boolean;
   /** The factory loop of a project, for the status digest (null outside the factory modes). */
   factoryLoop?: (projectId: string) => ProjectStatus["factory"];
   options?: OrchestrationOptions;
@@ -133,6 +135,7 @@ export class OrchestrationService {
       ...deps,
       roles: this.roles,
       ready: deps.readyProviders,
+      modelAllowed: deps.modelAllowed,
       timezone: () => this.timezone(),
     });
     this.notices = new NoticeStore(deps.db, deps.store);

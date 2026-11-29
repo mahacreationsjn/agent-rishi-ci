@@ -1,11 +1,49 @@
-import type {
-  Connection,
-  ModelCatalog,
-  ModelProfilesResponse,
-  ProviderInfo,
-  SetModelCapabilityRequest,
-  Settings,
+import {
+  type Capability,
+  type Connection,
+  connectionFacts,
+  type ModelCatalog,
+  type ModelPolicyResponse,
+  type ModelProfilesResponse,
+  namedDefault,
+  type ProviderInfo,
+  profileAllows,
+  type SetModelCapabilityRequest,
+  type Settings,
+  type SettingsPatch,
+  Settings as SettingsSchema,
+  type SourceFacts,
 } from "@agent-rishi/contracts";
+import { deepMerge } from "../../settings-store";
+import { ServiceError } from "../errors";
+
+/** A model to check: a CLI and model (null: its default), on a connection or its own sign-in. */
+export interface ModelTarget {
+  provider: string;
+  model: string | null | undefined;
+  connectionId?: string | null;
+}
+
+/** The id the pickers use for "the CLI's own default model" (`util/model.ts` in providers). */
+const DEFAULT_MODEL_ID = "default";
+
+/** A model id that names a model, or null for the CLI's own default. */
+export function explicitModelId(model: string | null | undefined): string | null {
+  const id = model?.trim();
+  return id && id !== DEFAULT_MODEL_ID ? id : null;
+}
+
+const CAPABILITY_WORDS: Record<Capability, string> = {
+  "code-agent": "agent sessions",
+  reasoning: "reasoning",
+  chat: "chat",
+  indic: "Indian languages",
+  speech: "speech",
+  image: "images",
+  video: "video",
+  utility: "the utility model",
+};
+
 import {
   buildCatalog,
   type CatalogInput,
@@ -53,6 +91,107 @@ export class ModelService {
 
   catalog(): ModelCatalog {
     return buildCatalog(this.input());
+  }
+
+  /** What the pickers need to follow the profile (`GET /api/models/policy`). */
+  policy(): ModelPolicyResponse {
+    const { info, profile } = this.activeProfile();
+    const connections = this.deps.connections();
+    const count = new Map<string, number>();
+    for (const c of connections) count.set(c.name, (count.get(c.name) ?? 0) + 1);
+    return {
+      profile,
+      info,
+      connections: connections.map((c) => ({
+        id: c.id,
+        provider: c.provider,
+        uniqueName: count.get(c.name) === 1 ? c.name : null,
+      })),
+    };
+  }
+
+  /**
+   * Why the profile doesn't allow a model for a capability, in words, or null when it does
+   * (`docs/foundation.md` §5). `model` null or `"default"` is the CLI's own default: the one it
+   * names, else allowed only when the profile allows every model of that source. A connection
+   * no longer known is refused.
+   */
+  refusal(
+    target: ModelTarget,
+    capability: Capability,
+    opts: {
+      /** The CLI's default isn't the one it names (the utility model's own): never resolve it. */
+      unnamedDefault?: boolean;
+      /** Check against this profile name instead of the one in use (a settings change). */
+      profile?: string | null;
+    } = {},
+  ): string | null {
+    const { info, profile } =
+      opts.profile !== undefined ? this.store.active(opts.profile) : this.activeProfile();
+    const label = info.name ? `"${info.label}"` : "the built-in profile";
+    if (info.error) {
+      return `The model profile ${info.name ?? ""} has an error, so it allows no model: ${info.error}. Fix it, or choose another profile in Settings › Models.`;
+    }
+    const model = explicitModelId(target.model);
+    let facts: SourceFacts;
+    let defaultModel: string | null = null;
+    if (target.connectionId) {
+      const policy = this.policy().connections.find((c) => c.id === target.connectionId);
+      if (!policy) return "The session's connection is gone";
+      facts = connectionFacts(policy);
+    } else {
+      facts = { kind: "sign-in", id: target.provider };
+      if (!opts.unnamedDefault) {
+        const provider = this.deps.providers().find((p) => p.id === target.provider);
+        defaultModel = provider ? namedDefault(provider.models) : null;
+      }
+    }
+    if (profileAllows(profile, facts, model, capability, defaultModel)) return null;
+    const what = model ?? defaultModel ?? `${target.provider}'s default model`;
+    return `${what} isn't allowed for ${CAPABILITY_WORDS[capability]} by the model profile ${label}. Pick a model it allows, or change the profile in Settings › Models.`;
+  }
+
+  /** Throw `model_not_allowed` when the profile doesn't allow the model (see `refusal`). */
+  assertAllowed(target: ModelTarget, capability: Capability = "code-agent"): void {
+    const why = this.refusal(target, capability);
+    if (why) throw new ServiceError(403, "model_not_allowed", why);
+  }
+
+  /**
+   * Refuse a settings change that sets a role's or the utility model's provider or model to one
+   * the profile doesn't allow, judged on the settings as they would be, with the profile they
+   * would have (a change may set both). Only what the change touches is judged, so an old choice
+   * a new profile no longer allows can still be read, and other settings changed; a role whose
+   * provider is `auto` is judged when its session starts.
+   */
+  assertSettingsPatch(current: Settings, patch: SettingsPatch): void {
+    const parsed = SettingsSchema.safeParse(deepMerge(current, patch));
+    if (!parsed.success) return; // The update itself refuses it, with the reason.
+    const next = parsed.data;
+    const profile = next.models.profile;
+    for (const role of ["orchestrator", "pm", "agent"] as const) {
+      const touched = patch.providers?.[role];
+      const chosen = next.providers[role];
+      // Only a change of provider or model is judged: an effort change on an old choice isn't.
+      const setsModel = touched && (touched.provider !== undefined || touched.model !== undefined);
+      if (!setsModel || chosen.provider === "auto") continue;
+      const why = this.refusal({ provider: chosen.provider, model: chosen.model }, "code-agent", {
+        profile,
+      });
+      if (why) throw new ServiceError(403, "model_not_allowed", why);
+    }
+    const utility = next.utilityModel;
+    if (
+      patch.utilityModel &&
+      (patch.utilityModel.provider !== undefined || patch.utilityModel.model !== undefined) &&
+      utility.provider !== "auto"
+    ) {
+      const why = this.refusal({ provider: utility.provider, model: utility.model }, "utility", {
+        profile,
+        unnamedDefault: true,
+      });
+      if (why) throw new ServiceError(403, "model_not_allowed", why);
+    }
   }
 
   /**

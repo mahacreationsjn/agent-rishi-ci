@@ -50,6 +50,7 @@ import type {
   MergePrRequest,
   MergePrResponse,
   ModelCatalog,
+  ModelPolicyResponse,
   ModelProfilesResponse,
   Notice,
   Overview,
@@ -225,6 +226,8 @@ export interface ConnectionsApi {
 export interface ModelsApi {
   /** Every known model, with its capabilities and what the active profile allows it for. */
   catalog(): Promise<ModelCatalog>;
+  /** What the pickers need to follow the profile in use. */
+  policy(): Promise<ModelPolicyResponse>;
   /** The profile files, the built-in profile and the one in use. */
   profiles(): Promise<ModelProfilesResponse>;
   /** Turn one capability of one model on or off; answers the catalog. */

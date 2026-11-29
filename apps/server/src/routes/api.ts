@@ -125,6 +125,8 @@ export function createApi(ctx: ApiContext) {
         }
         const before = s.settings.get().providers;
         let settings: ReturnType<typeof s.settings.update>;
+        // A role or utility model the profile doesn't allow is refused (`docs/foundation.md` §5).
+        s.models.assertSettingsPatch(s.settings.get(), patch);
         try {
           settings = s.settings.update(patch);
         } catch (error) {

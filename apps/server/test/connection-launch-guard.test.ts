@@ -30,7 +30,7 @@ let capable: boolean;
 let asked: Array<{ connectionId: string; model?: string | null }>;
 let checks: Array<{ connectionId: string; model: string; sessionId: string; role: string }>;
 
-function launcherWith(): SessionLauncher {
+function launcherWith(refuse = false): SessionLauncher {
   const runner = {
     isConnected: () => true,
     runnerId: () => "r1",
@@ -71,6 +71,11 @@ function launcherWith(): SessionLauncher {
     orchestratorDir: join(env.dir, "orchestrator"),
     tokens: new McpTokenStore(env.db.db),
     connections,
+    models: {
+      assertAllowed: () => {
+        if (refuse) throw Object.assign(new Error("not allowed"), { code: "model_not_allowed" });
+      },
+    },
   });
 }
 
@@ -180,5 +185,24 @@ describe("sessions made from a session on a connection", () => {
       } as ReviewSessionRequest).session;
     expect(review(claude)).toMatchObject({ connectionId: null, model: null });
     expect(review(codex)).toMatchObject({ connectionId: null, model: null });
+  });
+});
+
+describe("a session on a connection under a model profile", () => {
+  it("makes no call to a model the profile refuses, not even its tool-call check", async () => {
+    const session = env.addSession({
+      status: "starting",
+      provider: "claude",
+      model: "claude-x",
+      connectionId: "con_1",
+    });
+    await launcherWith(true).launch(session.id, {
+      workspace: { mode: "existing", path: env.dir },
+      input,
+    });
+    expect(checks).toEqual([]);
+    expect(starts()).toEqual([]);
+    expect(asked).toEqual([]);
+    expect(env.repo.get(session.id).status).toBe("failed");
   });
 });
