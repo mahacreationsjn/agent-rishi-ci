@@ -33,7 +33,7 @@ import type { ConnectionService } from "../connections/connection-service";
 import { badRequest, conflict, errorMessage, ServiceError } from "../errors";
 import type { InboxService } from "../inbox-service";
 import type { ModelService } from "../models/model-service";
-import type { Routed, RoutingService } from "../models/routing";
+import type { RouteCheck, Routed, RoutingService } from "../models/routing";
 import { projectDefaultProvider } from "../projects/project-config";
 import type { ProjectService } from "../projects/project-service";
 import type { ProjectRedetector } from "../projects/redetector";
@@ -955,8 +955,37 @@ export class SessionService {
    * the reason rather than refusing the start. Null: nothing to route (an empty list, or a
    * start that names its own choice).
    */
+  /**
+   * How a start of the role left to settings would be routed now (F8b): null when it wouldn't
+   * be routed (an empty list, or a usable project default); else its choice, or why none can be
+   * used. For a role's switch at its usage limit and its way back up its list (role sessions
+   * start with Auto autonomy), and for the factory's agents before they start.
+   */
+  routeCheck(
+    role: "orchestrator" | "pm" | "agent",
+    projectId: string | null,
+    autonomy?: StartSessionRequest["autonomy"],
+  ): RouteCheck | null {
+    let project: ReturnType<ProjectService["get"]> | null = null;
+    try {
+      project = role !== "orchestrator" && projectId ? this.deps.projects.get(projectId) : null;
+    } catch {
+      return null;
+    }
+    if (role === "pm" && !project) return null;
+    try {
+      const routed = this.routeStart({ role, autonomy }, project);
+      return routed ? { routed } : null;
+    } catch (error) {
+      return { refused: errorMessage(error) };
+    }
+  }
+
   private routeStart(
-    req: StartSessionRequest,
+    req: Pick<
+      StartSessionRequest,
+      "role" | "provider" | "connectionId" | "model" | "autonomy" | "planMode"
+    >,
     project: ReturnType<ProjectService["get"]> | null,
   ): Routed | null {
     if (!this.deps.routing) return null;

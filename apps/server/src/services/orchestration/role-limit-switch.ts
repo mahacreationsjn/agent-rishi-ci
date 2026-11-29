@@ -11,19 +11,22 @@ import {
 } from "@agent-rishi/contracts";
 import type { EventStore } from "../../events/store";
 import type { SettingsStore } from "../../settings-store";
+import { localDateTime } from "../automations/cron";
 import { errorMessage } from "../errors";
 import type { InboxService } from "../inbox-service";
+import { type RouteCheck, sameChoice } from "../models/routing";
 import { projectDefaultProvider } from "../projects/project-config";
 import type { ProjectService } from "../projects/project-service";
 import type { RunnerPort } from "../runner-port";
 import type { SessionRepo } from "../sessions/repo";
+import type { SessionService } from "../sessions/session-service";
 import { afterLimit, pickFallback, roleName, switchText } from "./role-fallback";
 import type { ReplaceReason, RoleSessions } from "./role-sessions";
 
 export interface RoleLimitSwitchDeps {
   store: Pick<EventStore, "append">;
   repo: Pick<SessionRepo, "find">;
-  roles: Pick<RoleSessions, "fallBack">;
+  roles: Pick<RoleSessions, "fallBack" | "reroute">;
   inbox: Pick<InboxService, "put">;
   projects: Pick<ProjectService, "get">;
   settings: Pick<SettingsStore, "get">;
@@ -41,10 +44,43 @@ export interface RoleLimitSwitchDeps {
    * retires a role for one its new session would be refused on. Absent: every provider.
    */
   modelAllowed?: (providerId: string, role: Session["role"]) => boolean;
+  /**
+   * How the role's next session would be routed now (§6, `SessionService.routeCheck`): null
+   * when its routing list is empty, so the provider fallback above applies. A role with a list
+   * moves down it instead (F8b).
+   */
+  route?: (session: Session) => RouteCheck | null;
   /** The user's IANA timezone, for the reset time in the notice. */
   timezone: () => string;
   now?: () => number;
   log?: (message: string) => void;
+}
+
+/**
+ * A role with a routing list (§6) moves down it at a usage limit (`route`, for
+ * `RoleLimitSwitch`) and back up once a choice it passed over at a limit can be used again
+ * (`routeReset`, for `RoleSessions`), F8b.
+ */
+export function roleRouting(deps: {
+  repo: Pick<SessionRepo, "find">;
+  sessions: Pick<SessionService, "routeCheck">;
+}) {
+  const route = (session: Session): RouteCheck | null =>
+    session.role === "agent"
+      ? null
+      : deps.sessions.routeCheck(session.role, session.projectId, "auto");
+  const routeReset = (session: Session): boolean => {
+    const started = deps.repo.find(session.id)?.startMeta?.routing;
+    const limited = started?.skipped.filter((s) => s.reason === "usage_limit") ?? [];
+    if (limited.length === 0) return false;
+    const now = route(session);
+    if (!now || !("routed" in now)) return false;
+    // Back only to a choice it passed over at its limit: a list edited meanwhile waits for
+    // the next start, as for any session.
+    const winner = now.routed.route.chosen;
+    return limited.some((s) => sameChoice(s.choice, winner));
+  };
+  return { route, routeReset };
 }
 
 type Sent = Pick<QueuedMessage, "input" | "from">;
@@ -115,8 +151,11 @@ export class RoleLimitSwitch {
   }
 
   private async switch(session: Session, event: AgentEventOf<"turn.failed">): Promise<void> {
-    const now = this.deps.now?.() ?? Date.now();
     const retryAt = event.error.retryAt ?? null;
+    const at = { threadId: event.threadId, turnId: event.turnId };
+    const route = this.deps.route?.(session) ?? null;
+    if (route) return this.reroute(session, route, retryAt, at);
+    const now = this.deps.now?.() ?? Date.now();
     const earlier = this.deps.repo.find(session.id)?.startMeta?.fallback ?? null;
     const fallback = afterLimit(earlier, session.provider, retryAt, now);
     const settings = this.deps.settings.get().providers;
@@ -134,7 +173,6 @@ export class RoleLimitSwitch {
       limited: fallback.limited,
       now,
     });
-    const at = { threadId: event.threadId, turnId: event.turnId };
     if (!to) {
       const data = { reason: "no_fallback", from: session.provider, to: null, retryAt } as const;
       this.notice(session.id, at, data, this.text(data));
@@ -148,6 +186,55 @@ export class RoleLimitSwitch {
     } finally {
       this.hits.delete(session.id);
     }
+  }
+
+  /**
+   * A role with a routing list (§6) at its usage limit: its next start passes the limited
+   * choice over (`UsageLimits` has it by now), so it moves to the next usable one; with none,
+   * nothing moves and the notice says why each was passed over.
+   */
+  private async reroute(
+    session: Session,
+    route: RouteCheck,
+    retryAt: string | null,
+    at: TurnRef,
+  ): Promise<void> {
+    const was = this.chosen(session);
+    const same =
+      "routed" in route &&
+      (was
+        ? sameChoice(was, route.routed.route.chosen)
+        : session.provider === route.routed.target.provider &&
+          (session.connectionId ?? null) === route.routed.target.connectionId);
+    if ("refused" in route || same) {
+      const data = { reason: "no_fallback", from: session.provider, to: null, retryAt } as const;
+      const until = retryAt
+        ? ` (until ${localDateTime(new Date(retryAt), this.deps.timezone())})`
+        : "";
+      const why = "refused" in route ? ` ${route.refused}` : "";
+      const message = `${this.where(session)} hit its usage limit${until} and no other routing choice can take over, so nothing was switched.${why}`;
+      this.notice(session.id, at, data, message);
+      return;
+    }
+    this.hits.set(session.id, { retryAt, at });
+    try {
+      const created = await this.deps.roles.reroute(session, this.lastSent.get(session.id));
+      if (created) this.lastSent.delete(session.id);
+    } finally {
+      this.hits.delete(session.id);
+    }
+  }
+
+  /** The routing choice a session started on, if its start was routed. */
+  private chosen(session: Session) {
+    return this.deps.repo.find(session.id)?.startMeta?.routing?.chosen;
+  }
+
+  /** How people name where a session runs: its routing choice, else its CLI. */
+  private where(session: Session): string {
+    const chosen = this.chosen(session);
+    if (!chosen) return this.name(session.provider);
+    return `${chosen.label}${chosen.model ? ` (${chosen.model})` : ""}`;
   }
 
   private async readyProviders(): Promise<Set<string> | null> {
@@ -165,7 +252,15 @@ export class RoleLimitSwitch {
    * user's own doing and needs no notice.
    */
   moved(from: Session, to: Session, why: ReplaceReason): void {
-    if ((why !== "limit" && why !== "reset") || from.provider === to.provider) return;
+    if (why !== "limit" && why !== "reset") return;
+    // The same CLI on another connection or model is a move too (a routing list's next choice).
+    const [was, now] = [this.chosen(from), this.chosen(to)];
+    const same =
+      was && now
+        ? sameChoice(was, now)
+        : from.provider === to.provider &&
+          (from.connectionId ?? null) === (to.connectionId ?? null);
+    if (same) return;
     const hit = this.hits.get(from.id);
     const data: ProviderSwitchData = {
       reason: why === "limit" ? "usage_limit" : "limit_reset",
@@ -174,7 +269,15 @@ export class RoleLimitSwitch {
       retryAt: why === "limit" ? (hit?.retryAt ?? null) : null,
     };
     const home = this.deps.repo.find(from.id)?.startMeta?.fallback?.home;
-    const message = this.text(data, home);
+    const message = switchText(
+      data,
+      {
+        from: this.where(from),
+        to: this.where(to),
+        home: home ? this.name(home) : undefined,
+      },
+      this.deps.timezone(),
+    );
     // In the chat that hit the limit (now archived), and in the new one once its turn starts.
     if (why === "limit" && hit) this.notice(from.id, hit.at, data, message);
     this.pending.set(to.id, { data, message });
@@ -204,7 +307,7 @@ export class RoleLimitSwitch {
       status: "open",
       priority: "normal",
       notify: "failure",
-      title: `${who} now runs on ${this.name(to.provider)}`,
+      title: `${who} now runs on ${this.where(to)}`,
       body: message,
       projectId: to.projectId,
       sessionId: to.id,

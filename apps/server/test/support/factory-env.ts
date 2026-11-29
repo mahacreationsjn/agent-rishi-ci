@@ -215,6 +215,8 @@ export function createFactoryEnv(
   } as unknown as FactoryEnv;
 
   const sessions = {
+    // No routing list here (§6): agents are chosen by provider, as before routing.
+    routeCheck: () => null,
     start: async (req: StartSessionRequest): Promise<StartSessionResponse> => {
       env.starts.push(req);
       const provider =
