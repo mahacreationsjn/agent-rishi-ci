@@ -6,6 +6,7 @@ import {
   type ReasoningEffort,
   type RuntimeResponse,
   type SessionOptions,
+  type ToolKindRule,
   type UserInput,
 } from "@agent-rishi/contracts";
 import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
@@ -153,6 +154,10 @@ export class AcpSession implements ProviderSession {
   }
 
   /** Applies from the next permission request; read-only also switches to the read-only mode. */
+  setToolKinds(rules: readonly ToolKindRule[]): void {
+    this.policy.setToolKinds(rules);
+  }
+
   async setAutonomy(level: AutonomyLevel): Promise<void> {
     this.policy.setAutonomy(level);
     if (!this.planning) await this.applyMode().catch(() => undefined);

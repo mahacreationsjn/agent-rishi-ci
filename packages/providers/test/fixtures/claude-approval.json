@@ -25,7 +25,8 @@
   "compact": true,
   "mcpStatus": true,
   "hookRuns": true,
-  "systemPrompt": true
+  "systemPrompt": true,
+  "toolKinds": true
  },
  "preamble": [],
  "turns": [

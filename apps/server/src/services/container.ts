@@ -244,7 +244,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     opts.utility ??
     new ProviderUtilityService({
       settings: () => opts.settings.get(),
-      oneShot: runnerOneShot(opts.runner),
+      // Under the owner's tool kinds (§7); `toolKinds` is made below.
+      oneShot: runnerOneShot(opts.runner, (runner, send) => toolKinds.run(runner, send)),
       // The model profile's `utility` rules (`docs/foundation.md` §5); `models` is made below.
       refusal: (provider, model) =>
         models.refusal({ provider, model: model ?? null }, "utility", { unnamedDefault: true }),

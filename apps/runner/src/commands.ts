@@ -68,6 +68,20 @@ type AnyResult = RunnerCommandResult<RunnerCommand["name"]>;
  * Execute one server command (§4.3). Throws `CommandError` for expected failures. A session's
  * command fails with its connection key hidden in the error (`SessionHost.guarded`).
  */
+/**
+ * Stop a session the way `session.stop` does: its checks, the provider session, its browser
+ * context (cookies, tabs) and processes it left in its own worktree.
+ */
+export async function stopSession(core: RunnerCore, sessionId: string): Promise<void> {
+  const { host } = core;
+  core.checks.cancel(sessionId);
+  const ctx = { home: core.home, supervisor: core.supervisor, cwds: () => host.cwds() };
+  await stopWithLeftovers({ ...ctx, log: core.log }, sessionId, async () => {
+    await host.stop(sessionId);
+    await core.browser.closeSession(sessionId);
+  });
+}
+
 export async function executeCommand(core: RunnerCore, command: RunnerCommand): Promise<AnyResult> {
   if ("sessionId" in command && typeof command.sessionId === "string") {
     return core.host.guarded(command.sessionId, () => runCommand(core, command));
@@ -138,13 +152,18 @@ async function runCommand(core: RunnerCore, command: RunnerCommand): Promise<Any
           `Provider ${command.providerId} has no utility model`,
         );
       }
+      // A utility job on a provider that can't enforce the owner's tool kinds could reach the
+      // user's MCP servers: none runs while any are declared (§7).
       const model = command.model ?? utility.defaultModel;
-      const text = await utility.runOneShot({
-        prompt: command.prompt,
-        system: command.system,
-        model,
-        timeoutMs: command.timeoutMs,
-      });
+      const text = await host.utilityJob(command.providerId, command.toolKindsDigest, (signal) =>
+        utility.runOneShot({
+          prompt: command.prompt,
+          system: command.system,
+          model,
+          timeoutMs: command.timeoutMs,
+          signal,
+        }),
+      );
       return { text, model };
     }
     case "provider.fork": {
@@ -152,6 +171,8 @@ async function runCommand(core: RunnerCore, command: RunnerCommand): Promise<Any
       if (!adapter?.capabilities().fork || !adapter.forkConversation) {
         throw new CommandError("unsupported", `Provider ${command.providerId} cannot fork`);
       }
+      host.assertToolKinds(command.toolKindsDigest);
+      host.assertEnforced(command.providerId);
       try {
         const resumeToken = await adapter.forkConversation(command.resumeToken, {
           cwd: command.cwd,
@@ -211,7 +232,7 @@ async function runCommand(core: RunnerCore, command: RunnerCommand): Promise<Any
       await host.interrupt(command.sessionId);
       return {};
     case "session.compact":
-      await host.compact(command.sessionId);
+      await host.compact(command.sessionId, command.toolKindsDigest);
       return {};
     case "session.respond":
       await host.respond(command);
@@ -222,16 +243,9 @@ async function runCommand(core: RunnerCore, command: RunnerCommand): Promise<Any
     case "runner.toolKinds":
       host.setToolKinds(command.rules);
       return {};
-    case "session.stop": {
-      core.checks.cancel(command.sessionId);
-      const ctx = { home: core.home, supervisor: core.supervisor, cwds: () => host.cwds() };
-      await stopWithLeftovers({ ...ctx, log: core.log }, command.sessionId, async () => {
-        await host.stop(command.sessionId);
-        // The session's browser context (cookies, tabs) ends with the session.
-        await core.browser.closeSession(command.sessionId);
-      });
+    case "session.stop":
+      await stopSession(core, command.sessionId);
       return {};
-    }
 
     case "pty.open":
       return terminals.open(command);

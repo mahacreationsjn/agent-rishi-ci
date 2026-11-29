@@ -65,6 +65,13 @@ export interface SessionHostOptions {
  */
 export class SessionHost {
   private readonly sessions = new Map<string, Hosted>();
+  /**
+   * How a session closed for the owner's tool kinds is stopped: the runner's own stop (its
+   * checks, browser context and leftover processes too). Default: the session alone.
+   */
+  policyStop: ((sessionId: string) => Promise<void>) | undefined;
+  /** Utility jobs running, by the provider they run on. */
+  private readonly utilityJobs = new Map<AbortController, string>();
   /** The owner's tool kinds (§7), as the server last sent them. */
   private toolKinds: { rules: ToolKindRule[]; digest: string } = {
     rules: [],
@@ -153,12 +160,61 @@ export class SessionHost {
    */
   setToolKinds(rules: readonly ToolKindRule[]): void {
     this.toolKinds = { rules: [...rules], digest: toolKindsDigest(rules) };
-    for (const hosted of this.sessions.values())
+    for (const [id, hosted] of this.sessions) {
       hosted.session.setToolKinds?.(this.toolKinds.rules);
+      // A session on a provider that can't enforce them is closed, whatever it is doing: a
+      // turn it is starting or running could call a declared tool. Its next message is refused.
+      if (rules.length > 0 && !this.enforcing(hosted.providerId) && hosted.state !== "closing") {
+        void (this.policyStop ?? ((sid: string) => this.stop(sid)))(id).catch(() => undefined);
+      }
+    }
+    // So is a utility job on one.
+    if (rules.length > 0) {
+      for (const [job, providerId] of this.utilityJobs) {
+        if (!this.enforcing(providerId)) job.abort(new Error("Tool kinds were declared"));
+      }
+    }
+  }
+
+  /**
+   * Refuse work on a provider that can't enforce the owner's tool kinds while any are declared
+   * (`ProviderCapabilities.toolKinds`, §7): it would run a declared tool without the owner.
+   */
+  assertEnforced(providerId: string): void {
+    if (this.toolKinds.rules.length === 0 || this.enforcing(providerId)) return;
+    const name = this.registry.get(providerId)?.displayName ?? providerId;
+    throw new CommandError(
+      "tool_kinds_unenforced",
+      `${name} can't make the MCP tools you declared kinds for ask you first, so it runs no sessions while any are declared. Use a provider that can, or remove the declarations.`,
+    );
+  }
+
+  private enforcing(providerId: string): boolean {
+    return this.registry.get(providerId)?.capabilities().toolKinds === true;
+  }
+
+  /**
+   * A utility job (`provider.oneShot`) under the owner's tool kinds: refused on a provider that
+   * can't enforce them while any are declared, and aborted if they are declared while it runs.
+   */
+  async utilityJob<T>(
+    providerId: string,
+    digest: string | undefined,
+    run: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T> {
+    this.assertToolKinds(digest);
+    this.assertEnforced(providerId);
+    const job = new AbortController();
+    this.utilityJobs.set(job, providerId);
+    try {
+      return await run(job.signal);
+    } finally {
+      this.utilityJobs.delete(job);
+    }
   }
 
   /** Refuse work sent with other tool kinds than this runner has: the server sends them first. */
-  private assertToolKinds(digest: string | undefined): void {
+  assertToolKinds(digest: string | undefined): void {
     if (digest === undefined || digest === this.toolKinds.digest) return;
     throw new CommandError("tool_kinds_stale", "This runner doesn't have the current tool kinds");
   }
@@ -172,6 +228,7 @@ export class SessionHost {
     }
     this.assertToolKinds(cmd.toolKindsDigest);
     const adapter = this.registry.get(cmd.providerId);
+    if (adapter) this.assertEnforced(cmd.providerId);
     if (!adapter) {
       const available = this.registry.list().map((a) => a.id);
       throw new CommandError(
@@ -215,6 +272,21 @@ export class SessionHost {
         throw new CommandError("open_failed", `Could not open the session: ${message}`);
       }
       const checkpoints = cmd.checkpoints !== false && (await isWorkTree(cmd.options.cwd));
+      // Declared while it opened, on a provider that can't enforce them: closed before it is
+      // hosted, so nothing of it is left behind and the same id can start again later.
+      try {
+        this.assertEnforced(cmd.providerId);
+      } catch (error) {
+        await opened.close().catch(() => undefined);
+        this.secrets.delete(cmd.sessionId);
+        this.emit({
+          kind: "session.process",
+          sessionId: cmd.sessionId,
+          state: "crashed",
+          error: { code: "tool_kinds_unenforced", message: (error as Error).message },
+        });
+        throw error;
+      }
       hosted = {
         providerId: cmd.providerId,
         session: opened,
@@ -241,6 +313,13 @@ export class SessionHost {
     if (cmd.input) {
       // The baseline must capture the tree before the first turn touches it.
       await hosted.checkpointChain;
+      // Declared while it opened: a provider that can't enforce them takes no turn, and closes.
+      try {
+        this.assertEnforced(cmd.providerId);
+      } catch (error) {
+        await this.stop(cmd.sessionId).catch(() => undefined);
+        throw error;
+      }
       await session.send(cmd.input);
       this.acknowledgeDelivery(cmd.sessionId, cmd.input);
     }
@@ -250,10 +329,13 @@ export class SessionHost {
   async send(cmd: RunnerCommandOf<"session.send">): Promise<void> {
     const hosted = this.get(cmd.sessionId);
     this.assertToolKinds(cmd.toolKindsDigest);
+    this.assertEnforced(hosted.providerId);
     await hosted.checkpointChain;
     // A message's turn is work, never a compaction.
     const compactPending = hosted.compactPending;
     hosted.compactPending = false;
+    // Declared while it waited for its checkpoint.
+    this.assertEnforced(hosted.providerId);
     try {
       await hosted.session.send(cmd.input);
       this.acknowledgeDelivery(cmd.sessionId, cmd.input);
@@ -280,6 +362,7 @@ export class SessionHost {
     const { session } = hosted;
     if (!session.steer) throw new CommandError("unsupported", "This provider cannot steer turns");
     this.assertToolKinds(cmd.toolKindsDigest);
+    this.assertEnforced(hosted.providerId);
     // A compaction has no conversation turn to fold a message into (Codex refuses outright).
     if (hosted.compactPending || hosted.compactTurnId) {
       throw new CommandError("compacting", COMPACTING);
@@ -303,12 +386,15 @@ export class SessionHost {
    * Compact the conversation now, as a turn of its own (`capabilities.compact`). The turn it
    * starts goes out marked `kind: "compact"`, whichever provider runs it.
    */
-  async compact(sessionId: string): Promise<void> {
+  async compact(sessionId: string, toolKindsDigest?: string): Promise<void> {
     const hosted = this.get(sessionId);
+    this.assertToolKinds(toolKindsDigest);
     if (!hosted.session.compact) {
       throw new CommandError("unsupported", "This provider cannot compact a conversation");
     }
+    this.assertEnforced(hosted.providerId);
     await hosted.checkpointChain;
+    this.assertEnforced(hosted.providerId);
     hosted.compactPending = true;
     try {
       await hosted.session.compact();

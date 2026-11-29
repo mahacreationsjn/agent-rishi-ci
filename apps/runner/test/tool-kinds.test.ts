@@ -7,6 +7,7 @@ import {
   ProviderRegistry,
 } from "@agent-rishi/providers";
 import { afterEach, describe, expect, it } from "vitest";
+import { executeCommand, type RunnerCore } from "../src/commands";
 import { SessionHost } from "../src/session-host";
 
 /** The owner's tool kinds on a runner (`docs/foundation.md` §7, F9a). */
@@ -89,6 +90,96 @@ describe("tool kinds on a runner", () => {
         toolKindsDigest: toolKindsDigest([]),
       }),
     ).rejects.toMatchObject({ code: "tool_kinds_stale" });
+  });
+
+  it("runs nothing on a provider that can't enforce them while any are declared", async () => {
+    const sessions: FakeSession[] = [];
+    const plain = fake(sessions);
+    const adapter: ProviderAdapter = {
+      ...plain,
+      capabilities: () => ({ ...plain.capabilities(), toolKinds: false }),
+      // A fork and a utility model that would answer, so only the tool kinds refuse them.
+      forkConversation: async (token: string) => `${token}:fork`,
+      utilityModel: () =>
+        ({ defaultModel: "m", runOneShot: async () => "ok" }) as unknown as ReturnType<
+          NonNullable<ProviderAdapter["utilityModel"]>
+        >,
+    };
+    const h = host(adapter);
+    await start(h);
+    await h.send({ name: "session.send", sessionId: "s1", input: { text: "hi", attachments: [] } });
+    h.setToolKinds([MAIL]);
+    await expect(
+      h.send({ name: "session.send", sessionId: "s1", input: { text: "hi", attachments: [] } }),
+    ).rejects.toMatchObject({ code: "tool_kinds_unenforced" });
+    await h.closeAll();
+    const again = host(adapter);
+    again.setToolKinds([MAIL]);
+    await expect(start(again)).rejects.toMatchObject({ code: "tool_kinds_unenforced" });
+    again.setToolKinds([]);
+    await start(again);
+    expect(sessions).toHaveLength(2);
+    // Nor a compaction, a fork or a utility job on it.
+    again.setToolKinds([MAIL]);
+    await expect(again.compact("s1")).rejects.toMatchObject({ code: "tool_kinds_unenforced" });
+    const core = {
+      registry: new ProviderRegistry([adapter]),
+      host: again,
+    } as unknown as RunnerCore;
+    for (const command of [
+      { name: "provider.fork", providerId: "fake", resumeToken: "fake-s1", cwd: "." },
+      { name: "provider.oneShot", providerId: "fake", prompt: "hi", system: "x", timeoutMs: 1000 },
+    ]) {
+      await expect(executeCommand(core, command as never)).rejects.toMatchObject({
+        code: "tool_kinds_unenforced",
+      });
+    }
+  });
+
+  it("closes a session on such a provider, and aborts its utility job, when they are declared", async () => {
+    const sessions: FakeSession[] = [];
+    const plain = fake(sessions);
+    const adapter: ProviderAdapter = {
+      ...plain,
+      capabilities: () => ({ ...plain.capabilities(), toolKinds: false }),
+    };
+    const h = host(adapter);
+    await start(h);
+    let aborted = false;
+    const job = h.utilityJob("fake", undefined, (signal) => {
+      return new Promise<string>((_, reject) => {
+        signal.addEventListener("abort", () => {
+          aborted = true;
+          reject(new Error("aborted"));
+        });
+      });
+    });
+    h.setToolKinds([MAIL]);
+    await expect(job).rejects.toThrow("aborted");
+    expect(aborted).toBe(true);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(h.list().map((s) => s.sessionId)).toEqual([]);
+  });
+
+  it("leaves nothing behind when declared while such a session opens, so it can start later", async () => {
+    const sessions: FakeSession[] = [];
+    let open = () => {};
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const plain = fake(sessions, gate);
+    const h = host({
+      ...plain,
+      capabilities: () => ({ ...plain.capabilities(), toolKinds: false }),
+    });
+    const started = start(h);
+    h.setToolKinds([MAIL]);
+    open();
+    await expect(started).rejects.toMatchObject({ code: "tool_kinds_unenforced" });
+    expect(h.list()).toEqual([]);
+    h.setToolKinds([]);
+    await start(h);
+    expect(h.list().map((s) => s.sessionId)).toEqual(["s1"]);
   });
 
   it("gives every session new rules at once, one that was opening included", async () => {

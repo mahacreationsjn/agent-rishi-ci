@@ -103,6 +103,8 @@ export const RunnerCommand = z.discriminatedUnion("name", [
   /** One tool-less utility-model call (§7.4) through a provider's `utilityModel()`. */
   z.object({
     name: z.literal("provider.oneShot"),
+    /** As for `session.send`: a runner with other tool kinds refuses it (§7). */
+    toolKindsDigest: z.string().optional(),
     providerId: ProviderId,
     prompt: z.string().min(1),
     system: z.string().optional(),
@@ -116,6 +118,8 @@ export const RunnerCommand = z.discriminatedUnion("name", [
    */
   z.object({
     name: z.literal("provider.fork"),
+    /** As for `session.send`: a runner with other tool kinds refuses it (§7). */
+    toolKindsDigest: z.string().optional(),
     providerId: ProviderId,
     /** The resume token of the conversation to copy. */
     resumeToken: z.string().min(1),
@@ -248,7 +252,12 @@ export const RunnerCommand = z.discriminatedUnion("name", [
    * summarizes its history to free up context. `turn_running` while a turn runs, `unsupported`
    * when the provider can't compact on demand.
    */
-  z.object({ name: z.literal("session.compact"), sessionId: Id }),
+  z.object({
+    name: z.literal("session.compact"),
+    sessionId: Id,
+    /** As for `session.send`. */
+    toolKindsDigest: z.string().optional(),
+  }),
   /** Answer an approval request or user question. */
   z.object({
     name: z.literal("session.respond"),
