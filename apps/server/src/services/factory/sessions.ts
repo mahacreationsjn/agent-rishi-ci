@@ -98,7 +98,18 @@ export class FactorySessions {
    * (`isActiveSession`), leaving out `except` (a session's own slot).
    */
   activeCount(projectId: string, except?: string): number {
-    return this.list(projectId).filter((s) => s.id !== except && isActiveSession(s)).length;
+    return this.list(projectId).filter((s) => s.id !== except && this.takesSlot(s)).length;
+  }
+
+  /** A budget-held start is parked until its stage is admitted again. */
+  takesSlot(session: Session): boolean {
+    return (
+      isActiveSession(session) &&
+      !(
+        session.status === "queued" &&
+        this.deps.repo.find(session.id)?.startMeta?.pending?.factoryOwned
+      )
+    );
   }
 
   /** Providers the runner offers (the Fake provider only when nothing else is there). */
@@ -124,7 +135,7 @@ export class FactorySessions {
   agentRoute(project: Pick<Project, "id">): string | null | undefined {
     const check = this.deps.sessions.routeCheck("agent", project.id);
     if (!check) return undefined;
-    return "refused" in check ? check.refused : null;
+    return "refused" in check && !check.heldByBudget ? check.refused : null;
   }
 
   /** Registered providers that can't take new work, and why. */
@@ -511,6 +522,7 @@ export class FactorySessions {
         workspace: { mode: "worktree" },
         ...req,
       }),
+      { factoryAdmission: true },
     );
   }
 }

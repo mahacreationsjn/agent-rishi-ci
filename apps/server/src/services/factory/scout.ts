@@ -258,6 +258,7 @@ async function startRound(
       return scout;
     }
     const res = await ctx.sessions.startScout(project.id, text, agent.choice);
+    if (res.status === "queued" && res.heldBy?.length) return scout;
     if (res.status !== "started" && res.status !== "queued") return scout;
     sessionId = res.sessionId;
   }

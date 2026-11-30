@@ -58,6 +58,16 @@ export async function startIntegrator(
     ),
     agent,
   );
+  if (res.status === "queued" && res.heldBy?.length) {
+    ctx.store.updateItem(
+      item.id,
+      (i) => ({ ...i, note: res.heldBy?.[0]?.reason ?? "Held by Usage" }),
+      {
+        touch: false,
+      },
+    );
+    return false;
+  }
   if (res.status !== "started") {
     ctx.store.updateItem(item.id, (i) => ({
       ...i,

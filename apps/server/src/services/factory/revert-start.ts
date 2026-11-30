@@ -65,9 +65,12 @@ export async function startRevertAgent(
   projectId: string,
   merge: { sha: string; prNumber: number; title: string },
   agent: AgentChoice,
-): Promise<StartedRevert | { why: string }> {
+): Promise<StartedRevert | { why: string } | AgentWait> {
   try {
     const res = await ctx.sessions.startRevert(projectId, merge, agent);
+    if (res.status === "queued" && res.heldBy?.length) {
+      return { waiting: res.heldBy[0]?.reason ?? "Held by Usage" };
+    }
     if (res.status !== "started")
       return { why: `no agent could start to write it (${res.status})` };
     const session = ctx.repo.find(res.sessionId)?.session;
@@ -165,6 +168,10 @@ export async function startQueuedReverts(
       continue;
     }
     const started = await startRevertAgent(ctx, project.id, merge, agent);
+    if ("waiting" in started) {
+      ctx.store.updateItem(item.id, (i) => ({ ...i, note: started.waiting }), { touch: false });
+      continue;
+    }
     if ("why" in started) {
       next = await revertStartFailed(ctx, project, next, item, started.why);
       continue;

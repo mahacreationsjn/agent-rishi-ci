@@ -127,6 +127,9 @@ async function startReviewer(
     text,
     text ? undefined : await briefLessons(ctx, item),
   );
+  if (res.status === "queued" && res.heldBy?.length) {
+    return { waiting: res.heldBy[0]?.reason ?? "Held by Usage" };
+  }
   if (res.status !== "started") return { status: res.status };
   return { sessionId: res.sessionId, provider: choice.provider, note: choice.note };
 }

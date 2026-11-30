@@ -341,6 +341,10 @@ async function startBuilder(
       }));
       return false;
     }
+    if (res.status === "queued" && res.heldBy?.length) {
+      scheduleNote(ctx, item.id, res.heldBy[0]?.reason ?? "Held by Usage");
+      return false;
+    }
     if (res.status !== "started" && res.status !== "queued") return false;
     const session = ctx.repo.find(res.sessionId)?.session;
     ctx.store.updateItem(item.id, (i) => ({

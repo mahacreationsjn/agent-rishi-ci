@@ -52,6 +52,7 @@ export async function startPlannedLenses(
   const lensSessions = { ...scout.lensSessions };
   const lenses = [...round.lenses];
   const waiting: DiscoveryArea[] = [];
+  const held: DiscoveryArea[] = [];
   const failed: DiscoveryArea[] = [];
   for (const lens of plan.lenses.filter((l) => plan.pending.includes(l.area))) {
     const { reuse, replaces } = scoutSessionPlan(ctx, lensSessions[lens.area], agent);
@@ -62,6 +63,10 @@ export async function startPlannedLenses(
     retireScoutSession(ctx, replaces);
     const text = brief(lens, !reuse);
     const sessionId = await startLens(ctx, project.id, lens.area, text, reuse, agent.choice);
+    if (sessionId === HELD_LENS) {
+      held.push(lens.area);
+      continue;
+    }
     if (!sessionId) {
       failed.push(lens.area);
       continue;
@@ -75,13 +80,13 @@ export async function startPlannedLenses(
     ctx.log?.(`factory: area reviewers ${dropped.join(", ")}: no free agent within 15 minutes`);
   }
   const next = { ...scout, lensSessions };
-  if (lenses.length === 0 && (late || waiting.length === 0)) {
+  if (lenses.length === 0 && held.length === 0 && (late || waiting.length === 0)) {
     const areas = [...failed, ...dropped].join(", ");
     const why = late ? "no free agent within 15 minutes" : "their sessions failed to start";
     return { scout: next, closed: `Closed: couldn't start area reviewers (${areas}): ${why}.` };
   }
   const phase = lenses.length > 0 ? "reviewing" : round.phase;
-  const pending = late ? [] : waiting;
+  const pending = late ? held : [...waiting, ...held];
   return {
     scout: { ...next, round: { ...round, phase, lenses, plan: { ...plan, pending } } },
     closed: null,
@@ -124,6 +129,8 @@ export function retireScoutSession(ctx: FactoryContext, session: Session | undef
   ctx.archiveSessions([session.id]);
 }
 
+const HELD_LENS = Symbol("held lens");
+
 /**
  * Start a new area reviewer, or wake the idle one (not awaited; compacted first when its context
  * has grown, `scout-compact.ts`); its session id, or null.
@@ -135,7 +142,7 @@ async function startLens(
   text: string,
   reuse: Session | undefined,
   choice: ScoutAgent["choice"],
-): Promise<string | null> {
+): Promise<string | typeof HELD_LENS | null> {
   try {
     if (reuse) {
       wakeForRoundInBackground(ctx, reuse, text, `area reviewer ${area}`);
@@ -146,6 +153,7 @@ async function startLens(
       return null;
     }
     const res = await ctx.sessions.startLens(projectId, area, text, choice);
+    if (res.status === "queued" && res.heldBy?.length) return HELD_LENS;
     return res.status === "started" || res.status === "queued" ? res.sessionId : null;
   } catch (error) {
     ctx.log?.(`factory: area reviewer ${area}: ${errorMessage(error)}`);
