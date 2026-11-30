@@ -35,8 +35,27 @@ export const InboxItemKind = z.enum([
    * Dismissed: still held, and not asked again.
    */
   "setup_change",
+  /**
+   * A budget with Stop reached its limit and holds new work in its scope (§8, F10b); one per stop
+   * episode (`InboxItem.budget`). Answered with raise the limit, allow the rest of the period, or
+   * keep it stopped (`POST /api/inbox/:id/budget`); dismissing it keeps it stopped. Settled by
+   * Agent Rishi when the stop clears another way.
+   */
+  "budget_stop",
 ]);
 export type InboxItemKind = z.infer<typeof InboxItemKind>;
+
+/** What a `budget_stop` item is about: its budget's stop episode and the figures it stopped at. */
+export const InboxBudgetRef = z.object({
+  budgetId: Id,
+  episodeId: Id,
+  period: z.iso.date(),
+  timezone: z.string(),
+  sessionId: Id.nullable(),
+  spentUsd: z.number().nonnegative(),
+  limitUsd: z.number().positive(),
+});
+export type InboxBudgetRef = z.infer<typeof InboxBudgetRef>;
 
 export const InboxItemStatus = z.enum(["open", "resolved", "dismissed"]);
 export type InboxItemStatus = z.infer<typeof InboxItemStatus>;
@@ -76,6 +95,8 @@ export const InboxItem = z.object({
   issue: GitHubIssueRef.nullable(),
   pr: GitHubPrRef.nullable(),
   automationRunId: Id.nullable(),
+  /** A `budget_stop` item's budget and stop episode; absent on other items. */
+  budget: InboxBudgetRef.nullable().optional(),
   /**
    * How many times it happened; absent means once (`inboxAttempts`). A session has one
    * `run_failed` item: a later failure of the same session (a failed Retry, another crash)
@@ -101,7 +122,7 @@ export function inboxAttempts(item: Pick<InboxItem, "attempts">): number {
 /**
  * Kinds that ask the user for an answer or a decision before work goes on: approvals, questions
  * (an MCP server's form is a question too), factory specs, changed setup commands, start
- * conflicts and triage decisions.
+ * conflicts, triage decisions and budgets that stopped work.
  */
 export const INBOX_ANSWER_KINDS: readonly InboxItemKind[] = [
   "question",
@@ -110,6 +131,7 @@ export const INBOX_ANSWER_KINDS: readonly InboxItemKind[] = [
   "setup_change",
   "conflict",
   "triage",
+  "budget_stop",
 ];
 const ANSWER_KINDS: ReadonlySet<InboxItemKind> = new Set(INBOX_ANSWER_KINDS);
 

@@ -480,6 +480,11 @@ export function createServices(opts: ServicesOptions): AppServices {
     billing: async () => (setup.lastStatus ? billingFromSetup(setup.lastStatus) : {}),
     log: opts.log,
   });
+  // Dismissing a budget's stop keeps it stopped (§8, F10b).
+  inbox.setBudgetStops({
+    keep: (item) => usage.keepBudgetStop(item),
+    enforced: () => usage.enforced(),
+  });
   const orchestration = new OrchestrationService({
     db: opts.db,
     store: opts.store,

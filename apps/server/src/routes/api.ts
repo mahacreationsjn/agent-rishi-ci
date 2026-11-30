@@ -3,7 +3,6 @@ import {
   AGENT_RISHI_VERSION,
   changeToolKinds,
   type HealthResponse,
-  type InboxItem,
   type Session,
   SessionSnapshotQuery,
   type SettingsPatch,
@@ -13,10 +12,10 @@ import {
   ToolKindChangeError,
   ToolKindRules,
 } from "@agent-rishi/contracts";
-import { eq, inArray } from "drizzle-orm";
+import { inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { rowToAutomation } from "../db/rows";
-import { automations, inboxItems, sessions } from "../db/schema";
+import { automations, sessions } from "../db/schema";
 import type { AppServices } from "../services/container";
 import { badRequest, ServiceError } from "../services/errors";
 import { archivedSessionCounts, snapshotSessions } from "../services/sessions/archived";
@@ -239,10 +238,5 @@ function buildActivity(s: AppServices): ActivitySummary {
     .from(sessions)
     .where(inArray(sessions.status, ["starting", "running", "waiting"]))
     .all() as Array<{ status: Session["status"] }>;
-  const open = s.db
-    .select({ status: inboxItems.status })
-    .from(inboxItems)
-    .where(eq(inboxItems.status, "open"))
-    .all() as Array<{ status: InboxItem["status"] }>;
-  return summarizeActivity(active, open);
+  return summarizeActivity(active, s.inbox.openStatuses());
 }

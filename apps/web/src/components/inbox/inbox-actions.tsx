@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { useClient } from "@/lib/api";
 import { platform } from "@/lib/platform";
 import { useLayoutStore } from "@/stores/layout";
+import { BudgetStopActions } from "./budget-stop-actions";
 import { RunFailedActions } from "./run-failed-actions";
 
 const prIdOf = (item: InboxItem) =>
@@ -183,6 +184,8 @@ export function InboxActions({ item }: { item: InboxItem }) {
           </Button>
         </>
       );
+    case "budget_stop":
+      return <BudgetStopActions item={item} />;
     case "automation_result":
     case "message":
       return dismissButton;

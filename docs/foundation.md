@@ -679,6 +679,65 @@ F10b must cover, so nothing is left behind:
   - A running turn finishes and takes live answers while its next message and a checks repair wait.
   - For F10b2–4, each caller above neither loses work nor spends attempts while held.
 
+**Built (F10b1a: budgets, the gate, and the Inbox's question).** Behind the enforcement switch, which is off.
+
+- **With the switch off** nothing stops work and nothing new is asked:
+  - the gate returns nothing without reading the settings, and they aren't read at start;
+  - no stop episode starts or ends by itself, and no `budget_stop` item is made or closed;
+  - open `budget_stop` items left from a time budgets were enforced aren't listed or counted anywhere (Inbox lists and counts, bulk dismiss by filter or by ids, the desktop tray); closed ones stay in the Inbox's history. Dismissing one, allowing a period or answering a stop is refused (`409 budgets_not_enforced`);
+  - alerts are raised as before.
+
+  What changes on purpose: the editor's new fields and Stop switch; `PUT /api/usage/settings` needing its revision and every owner field (an older client's save is refused, never filled with defaults); budget changes needing their revision. A budget's stop state follows the owner's edits whether or not enforced: editing a budget's scope or period, removing it, or a new timezone ends its episodes and drops its allowances; a new limit ends its episodes and keeps its allowance (the rest of the period was allowed, whatever the limit). Their items are settled once enforced.
+- **Contracts** (`packages/contracts/src/usage.ts`):
+  - `UsageBudget` gains `role`, `connection` (`BudgetConnection`), `perRun` and `stop` (read as `false` when absent).
+  - Budget changes: `BudgetCreate` (Stop on), and `BudgetPatch` with no defaults, so a field left out stays as it is.
+  - Revision-bound requests: `BudgetPatchRequest`, `BudgetRemoveQuery` (a whole number, never a blank read as 0), `BudgetLimitRequest`, `BudgetAllowRequest`. `BudgetsResponse.revision` is the revision the budget statuses were read at.
+  - Settings: `UsageSettings.revision`, `allowances` (`BudgetAllowance`) and `episodes` (`BudgetStopEpisode`, with the `answer` that ended it and whether it was a dismissal); `UsageSettingsUpdate` (every owner field required, the timezone checked with `isTimeZone`).
+  - The gate and the Inbox's answer: `BudgetStatus.stopping`, `allowed` and `runs`, `BudgetTarget`, `BudgetHold`, `BudgetStopAnswer`.
+  - The Inbox gains the `budget_stop` kind (an answer kind, so bulk dismiss keeps it) and `InboxItem.budget`, stored in `inbox_items.budget`.
+- **Settings writes:** one at a time, each adding one to the revision. An owner change (`commit`) is made on the file read again (`UsageService.reload`). The server's own stop state (`commitState`) is written only if the file is still what its pass read (checked without changing the file); edited meanwhile, nothing is written and the pass runs again on the next tick from the edit. A refused step-1 write (episodes starting or ending) stops the pass before it changes any Inbox item; a refused step-3 cleanup comes after the Inbox changes of step 2, which the next pass leaves as they are. A change that changes nothing (an empty patch, a `PUT` of what is stored) writes nothing.
+  - An owner change made on an older revision is refused (`409 settings_changed`).
+  - A hand edit is seen at the next write, stop check, alert check or (enforced) gate check. It counts as a new revision even if it left the number as it was (so a change made on what was read before it is refused), and it ends stop episodes and allowances as the owner's edit would. It is written back at once with that revision, so the revision a client is given is the file's, and a later hand edit is compared with this one; alerts and a stop pass follow, even when the request that saw it is refused.
+  - A broken file read while usage events are delivered is reported after them, so every listener sees events in order.
+  - `PUT` ignores what a client sends of allowances and episodes.
+  - Budgets are changed, removed, raised and allowed one at a time (`/api/usage/budgets`), each on its revision. *Unlike the plan*, adding a budget takes no revision: it changes nothing that was read, so there is nothing for it to overwrite.
+  - Once a change is written it stands: a failure reconciling stops after it is logged, not returned (so a retried add doesn't add the budget twice), and the next check repairs it.
+  - A timezone the machine doesn't know, in a hand-edited file, counts days in the machine's timezone and is logged once, instead of failing.
+- **The evaluator and the gate** (`services/usage/budgets.ts`): the same spend and one test of the limit (`atLimit`: spent at or past it) for statuses, alerts, episodes, the gate and answers. The rounded percentage shown has no part in stopping; the warning level compares the unrounded share.
+  - `budgetMatches`: null is any; a project budget never counts projectless work; `unknown` counts only for any connection.
+  - `evaluateBudget`, `budgetHolds` / `UsageService.budgetGate`, `budgetSpend` (unrounded) and `budgetStopsNow`.
+  - Spend counts local days from the period's first day to today, as reports do. A turn dated after today isn't counted until its day comes.
+- **Spend** comes from the month's priced turns kept in memory (`BudgetSpendIndex`). The whole month is loaded once per month, timezone and prices, and updated one turn at a time from each committed usage report, so a check never prices a month again.
+  - While the service isn't started (or was stopped), nothing keeps it current, so each read loads the month again.
+  - *Unlike the plan*, there are no running sums per budget and no ledger generation: each check adds up the month's matching turns in memory, and the set is kept current by each committed usage event instead. That is one pass over at most a month of turns per budget that matches. It costs no query or repricing, and sums can be added later without changing anything else.
+- **Stop episodes** (in `usage-settings.json`, the server's), each pass from the file read again. A stop starting or ending is observed at each committed usage batch, so a stop that clears and starts again between two ticks is two episodes. Its Inbox item follows on the next tick. A full pass also runs on every settings write (a dismissal and an answer included), at each alert check, at start and each new day. Each pass works in order, so a crash between steps is repaired by the next pass:
+  1. A stop that took effect starts an episode, and one that cleared ends its episode, in one write.
+  2. Each episode's item is made to match it. Open `budget_stop` items are read in one query, and the items of open episodes in a batched lookup, so settled history isn't read again:
+     - an open episode without its item gets it;
+     - a kept or ended one's open item is closed with the answer written with the episode, as resolved or (a dismissal) dismissed; kept without one: dismissed; ended without one: settled;
+     - an open episode whose item was closed anyway is kept;
+     - an open item no episode refers to (its episode was lost, as with a reset file) is settled.
+  3. Ended episodes of past months whose items are closed are forgotten, and allowances of past periods are dropped.
+- **The answers** (`POST /api/inbox/:id/budget`) and dismissing an item first apply any answer already written for that stop (it wins, even when the pass that should have applied it failed, and the new one is refused as already answered), then are checked against the same live stop (`liveStop`), in the write that applies them. The item must be its episode's, and the episode open in the current period. The limit must be the one the item shows (a new limit ends the episode and asks again; this is the card's version, in place of the plan's revision). The budget must still stop that work.
+  - A raised limit must be above what is spent, unrounded.
+  - Raise and allow end the episode at once, so a limit reached again asks again; keep ends the question for that episode. The answer is written with the episode, and its item closed with it.
+  - Dismissing the item keeps a live stop, written with the episode as a dismissal so its item is closed as dismissed even after a crash or a later clear (a kept episode from before, with no answer written, keeps its dismissal when it ends); a stop that is over is only closed; resolving it without an answer is refused.
+  - Once enforced, a budget with Stop raises its warning (also when spend jumps straight past the limit) but no exceeded alert.
+- **A new day** is looked for every minute (only while budgets are enforced), so periods turn over without usage.
+- **Web:**
+  - The budget editor has role, connection, "each session on its own" and Stop: on for a new budget, with a switch per budget in the list. A row's change is sent on the revision its budgets were read at, in one snapshot with them. The form for a new budget stays until the budget is saved, so a refused save can be sent again. Until enforced it says Stop takes effect later, in the panel and in its toasts.
+  - The budget list is read again every minute.
+  - The prices dialog lets a draft begin only once the prices are read, and saves it on the revision it was begun on. Refused as changed (`settings_changed`), it keeps the draft and says so, and **Save again**, once the prices are read again (a fetch of them for that conflict that succeeds, not a cache write from another change; after a failed one it offers **Read prices again**), applies it to the prices as they are now; editing the draft meanwhile doesn't pin the old revision again. Removing an override never moves the draft's revision. While a save is on its way the draft and the row actions are disabled.
+  - The Inbox shows "Budgets that stopped work" with Raise the limit (above what is spent), Allow this period and Keep it stopped.
+  - The sample data client checks settings and budget changes (PUT, POST, PATCH and DELETE) with the same request schemas, unique ids and revision as the server, and like it keeps the revision for a change that changes nothing.
+- **Known limits:**
+  - Nothing is held yet (F10b1b), so the budget list and the Inbox item don't say what is held, and no session shows "Held by budget".
+  - An existing budget's limit, period, scope or alert share can't be edited in the editor (remove it and add it again, or `PATCH /api/usage/budgets/:id`). Only its Stop switch can, so the editor has no draft of an existing budget to keep on a conflict: a refused row change is made again on the list as read again.
+  - A `budget_stop` item shows the spend it stopped at and says its limit is reached (not that work waits, until F10b1b holds it); it isn't updated as spend goes on.
+  - The revision is a safe integer. One set at the largest by hand can't go higher: writes are refused (`409 revision_exhausted`) until it is set lower in the file and the server restarted. Close or reload every open Agent Rishi window first: a window that read a revision from before could otherwise save over newer settings once the number comes round again.
+  - The revision guards one server's writes and hand edits between them, not two servers on one data folder, and there is no lock with outside editors: an outside write landing between the server reading the file and replacing it (one synchronous step) can still be lost.
+  - A hand edit made while the server is down is taken as it is at start; its episodes are ended by the start pass only if their stop no longer stands.
+
 **Built (F10a: the figures budgets rely on).**
 
 - **Prices** (`services/usage/prices.ts`):

@@ -33,16 +33,51 @@ export type Responder = (
   response: RuntimeResponse,
 ) => Promise<void>;
 
+/**
+ * What the inbox needs from budgets (§8, F10b): dismissing a stop keeps it stopped, and while
+ * budgets that stop work aren't enforced their stop items aren't listed.
+ */
+export interface BudgetStops {
+  keep(item: InboxItem): InboxItem;
+  enforced(): boolean;
+}
+
 /** The inbox (§11.1): everything waiting on the user. */
 export class InboxService {
+  private budgetStops: BudgetStops | undefined;
+
   constructor(
     private readonly db: Db,
     private readonly store: EventStore,
     private readonly responder: () => Responder,
   ) {}
 
+  setBudgetStops(stops: BudgetStops): void {
+    this.budgetStops = stops;
+  }
+
   list(query: ListInboxQuery = {}): InboxItem[] {
-    return this.newest(matching(query), 1000);
+    return this.newest(this.listed(matching(query), query.status), 1000);
+  }
+
+  /** How many items are open, as listed (the desktop tray and badge). */
+  openStatuses(): Array<Pick<InboxItem, "status">> {
+    return this.db
+      .select({ status: inboxItems.status })
+      .from(inboxItems)
+      .where(this.listed(eq(inboxItems.status, "open"), "open"))
+      .all() as Array<Pick<InboxItem, "status">>;
+  }
+
+  /** Whether an open item is listed (not a budget stop while budgets aren't enforced). */
+  private isListed(item: InboxItem): boolean {
+    return !(item.kind === "budget_stop" && this.budgetStops && !this.budgetStops.enforced());
+  }
+
+  /** `where`, less open budget stops while budgets that stop work aren't enforced. */
+  private listed(where: SQL | undefined, status: ListInboxQuery["status"]): SQL | undefined {
+    const hide = this.budgetStops && !this.budgetStops.enforced() && (status ?? "open") === "open";
+    return hide ? and(where, not(eq(inboxItems.kind, "budget_stop"))) : where;
   }
 
   /** The newest `limit` items `where` matches. */
@@ -93,6 +128,17 @@ export class InboxService {
   async resolve(id: string, req: ResolveInboxRequest): Promise<InboxItem> {
     const item = this.get(id);
     if (item.status !== "open") return item;
+    // A budget that stopped work is answered with `POST /api/inbox/:id/budget`; dismissing it
+    // keeps it stopped (§8, F10b).
+    if (item.kind === "budget_stop") {
+      if (req.status === "resolved") {
+        throw badRequest(
+          "Answer it: raise the limit, allow the rest of the period, or keep it stopped",
+          "budget_answer_required",
+        );
+      }
+      return this.budgetStops ? this.budgetStops.keep(item) : this.close(item, "dismissed", null);
+    }
     const answerable = (item.kind === "approval" || item.kind === "question") && item.requestId;
     if (answerable && req.status === "resolved") {
       if (!req.response) throw badRequest("This item needs a response", "response_required");
@@ -177,7 +223,7 @@ export class InboxService {
     const open = [...new Set(ids)]
       .slice(0, INBOX_BULK_MAX)
       .map((id) => this.find(id))
-      .filter((item): item is InboxItem => item?.status === "open");
+      .filter((item): item is InboxItem => item?.status === "open" && this.isListed(item));
     const items = open.filter((item) => !inboxWaitsOnYou(item));
     return { items, kept: open.length - items.length };
   }
@@ -189,7 +235,7 @@ export class InboxService {
    * notices (#433).
    */
   private byFilter(filter: InboxDismissFilter): BulkScope {
-    const scope = matching(filter);
+    const scope = this.listed(matching(filter), "open");
     const waits = waitsOnYou();
     const items = this.newest(and(scope, not(waits)), INBOX_BULK_MAX);
     const row = this.db.select({ n: count() }).from(inboxItems).where(and(scope, waits)).get();

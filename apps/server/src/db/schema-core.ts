@@ -7,6 +7,7 @@ import type {
   GitHubIssueRef,
   GitHubPrRef,
   GitHubRepo,
+  InboxBudgetRef,
   Item,
   JsonValue,
   McpServerState,
@@ -222,6 +223,8 @@ export const inboxItems = sqliteTable(
     issue: json<GitHubIssueRef>("issue"),
     pr: json<GitHubPrRef>("pr"),
     automationRunId: text("automation_run_id"),
+    /** A `budget_stop` item's budget and stop episode (`InboxItem.budget`). */
+    budget: json<InboxBudgetRef>("budget"),
     /** How many times it happened (`InboxItem.attempts`): a failed run counts each retry. */
     attempts: integer("attempts").notNull().default(1),
     createdAt: text("created_at").notNull(),
