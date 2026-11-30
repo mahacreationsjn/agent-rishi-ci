@@ -538,22 +538,146 @@ The owner decided (F10):
 - The Inbox asks with three choices: raise the limit, allow the rest of this period, or keep it stopped. A new period starts work again by itself.
 - Budgets are per run (a session for now, a team run with F11), role, project and everything, each daily or monthly. Team budgets and spend by team come with teams (F11).
 
-F10 lands in two parts:
+The owner decided (F10b):
+- Each budget has a **Stop** switch. Budgets saved before F10b keep alerting only (off); a new one starts with it on.
+- The checks after a turn (tests, lint) still run, since they cost no model use; the repair turn they would send stops.
+- A turn waiting on the owner's answer or approval may finish once answered; the next message stops.
+- Utility jobs (titles, summaries, follow-up suggestions, the factory's intake) are counted in the ledger and the budgets but never stopped (F10c).
+- Work a budget stops is kept and runs later, all of it: starts, messages, the factory's work, automation runs, the PM's and orchestrator's wakes, retries and recovery. It lands in stages; Stop takes effect only once the last stage is in.
+- A budget can also name a connection (an API key, or a CLI's sign-in). Routing then passes a stopped connection over to the next choice and says why (§6).
+
+F10 lands in these parts:
 - **F10a:** the usage errors, and spend by connection.
-- **F10b:** budgets that stop work and ask in the Inbox. It must cover, so nothing is left behind:
-  - scopes: run (a session), role, project and everything, each daily or monthly (§8 above);
+- **F10b:** budgets that stop work and ask in the Inbox, in four stages (the plan below):
+  - **F10b1a:** the budget model and its versioned settings, the evaluator and the gate, the enforcement switch (off), stop episodes and the Inbox item, and the web's budget editor and Inbox card;
+  - **F10b1b:** operation ids and receipts, claims, held messages, compactions and starts of sessions, starting again, and routing, still behind the switch;
+  - **F10b2:** the factory;
+  - **F10b3:** the PM's and orchestrator's wakes, asks and role messages, role switches and replacements, and automations (triage included);
+  - **F10b4:** recovery, reconnects, retries, the checks loop and late answers; then the switch is turned on and Stop takes effect.
+- **F10c:** utility jobs' usage in the ledger, counted but never stopped.
+
+F10b must cover, so nothing is left behind:
+  - scopes: run (a session), role, project, connection and everything, each daily or monthly (§8 above);
   - every way new work starts or continues, checked when it is asked for and again when it runs, with work a budget holds kept to run later rather than dropped (a turn already running finishes):
     - a session's start, whatever starts it: the New session form, the PM's tools, role sessions, the factory, automations, forks (whose provider call comes before the launch), handoffs (whose summary comes before the launch) and reviews; a start saved as queued behind a conflict and launched later by the lifecycle hook;
     - a message: sent, queued and delivered later from the outbox (after a turn, or a reconnect), **Send now** steering a turn, delivery that reopens an archived session or resumes one the runner no longer hosts, and an `ask_user` answer sent as a new message;
     - steering and compacting;
     - work that replays itself: restart recovery's continuation (`sendNow`), timed auto-retry, the Inbox's retry, and a role's switch at a usage limit that starts a new session with the last message;
-    - the checks loop after a turn: its repair turn is a message; whether its commands stop too is the owner's call;
-    - answers to a waiting turn (`session.respond`, from the API, the Inbox or an unattended approval): whether a turn already waiting may finish;
-  - routing (§6) passing over a choice its budget has stopped, saying why, as it does at a usage limit; the F8b known limit "Budgets (F10) aren't checked yet" goes then;
+    - the checks loop after a turn: its repair turn is a message and stops; its commands run (the owner's decision);
+    - answers to a waiting turn (`session.respond`, from the API, the Inbox or an unattended approval) are taken, so the turn finishes (the owner's decision);
+  - routing (§6) passing over a connection its budget has stopped, saying why, as it does at a usage limit; the F8b known limit "Budgets (F10) aren't checked yet" goes then;
   - the Inbox item with its three choices, and work starting again when a new period begins or the limit is raised;
   - how the factory's own daily budget and the existing alert-only budgets fit with budgets that stop work;
   - what spend means at the moment of a check: the ledger is priced again with the current prices, so a new or changed price can move a period's spend without a new turn; unpriced tokens count $0; periods follow the usage timezone; today's alert check waits 1.5 seconds after usage arrives;
-  - open questions for the owner before it is built: what happens to the budgets saved today (they only alert); whether the checks loop's commands stop; whether a turn waiting on an answer may finish; and utility jobs (titles, summaries, handoff summaries, follow-up suggestions, read-aloud summaries, the factory's intake): their usage isn't in the ledger today, so they can't count until it is.
+  - the Stop switch, and budgets saved before it alerting only;
+  - utility jobs (titles, summaries, handoff summaries, follow-up suggestions, read-aloud summaries, the factory's intake) never stop (F10c counts them).
+
+**Plan (F10b: budgets that stop work).** Revised after three reviews.
+
+*The budget and its settings*
+
+- **A budget** (`UsageBudget`, in `usage-settings.json`) keeps its id, period (daily or monthly), limit, warning share and on/off, and gains:
+  - `role`: one role, or every role (null);
+  - `connection`: `connection:<id>` or `sign-in:<cli>`, the `connection` dimension's keys and mapping (`sourceKey`), or every connection (null). Usage recorded as `unknown` counts for a budget of every connection, never for one naming a connection;
+  - `perRun`: the limit applies to each session on its own, per period;
+  - `stop`: reaching the limit stops new work. A budget in the file without it reads as `false` (alert only, so budgets saved before F10b keep alerting); the editor and the API's "add a budget" set it `true`.
+
+  Null is "any". Every field must match: a project budget never counts projectless work (the orchestrator), an all-projects one does. A run budget counts a session's turns in the period, archived sessions included; a new session starts at zero, a resumed one keeps what it spent.
+- **A period** is identified by its first day and the timezone it was counted in. A timezone change starts new periods: allowances, stop episodes and caches of the old one no longer apply.
+- **Allowances** (the owner's "allow the rest of this period") are kept by the server, never by the editor: one per budget, period and, for a run budget, session, so allowing one session under a run budget never unlocks another. An edit to a budget's scope or period drops its allowances.
+- **Changes are atomic and versioned.** Usage settings carry a revision. `GET /api/usage/settings` returns it; `PUT` sends the revision its draft was read at and is refused with `409 settings_changed` if the file changed since, and it can't touch allowances or stop episodes. Budget operations (add, update, remove, allow, raise) and the Inbox's answers go through one serialized compare-and-write. The budget editor and the prices dialog keep the revision of the data they were opened on, keep the draft on a conflict and let the owner try again on fresh data; usage settings and budget queries are fetched again after an Inbox answer or a budget's state change.
+
+*The gate*
+
+- **`BudgetGate.check(target)`**, synchronous, for a target (project, role, connection key, and the session or none), returns every budget that is on, has `stop`, matches, is at or past its limit in its current period and isn't allowed, in a stable order, so clearing one shows the next. Each decision uses one clock reading and one settings snapshot.
+- **Spend** is what reports show: the ledger priced with today's prices (a reported figure, else the estimate, unpriced tokens $0), on the ledger's first-usage day, filtered to exact local days after the padded UTC query. The gate, budget statuses and warnings share one evaluator.
+- **Cost of checking:** per budget, period and (run) session, sums are kept up to date from each committed ledger change (an upsert's difference, the backfill included) under a ledger generation, and recomputed in full when prices or the timezone change; entries are bounded and dropped when their period ends. So a check never prices a month of turns again. The 1.5-second alert delay is for notifications only.
+- **The enforcement switch** (`budgets.enforce`, server-side, off until F10b4): while off, the gate holds nothing, routing passes nothing over for a budget, no stop is shown or asked about in the Inbox, alerts are raised as today, and the editor says a saved Stop takes effect once budgets that stop work are complete. A test saves `stop: true`, crosses the limit with the switch off, and checks that alerts, routing and every dispatch work as before.
+
+*Admitting work*
+
+- **The dispatch boundary:** work is admitted when the server hands its command to the runner (`session.start` with or without a prompt, `session.send`, `session.steer`, `session.compact`, `provider.fork`) or makes a model call of its own (a connection's first tool-call check, F6c, at its outbound request). That check waits with its launch: it runs only once the launch is admitted, and a hold records no failed check and logs nothing as an error. The gate is checked synchronously right before each, after every await before it (the workspace, pending configuration, tool-kind sync), and again on each retry of the command (a resume after `unknown_session`, a removed worktree or sandbox, a reopened thread).
+  - A command handed over is admitted: a runner waiting for a checkpoint before calling the provider isn't stopped, and turns admitted can go past a limit by usage not yet reported.
+  - Side effects (cancelling checks, counting a checks round, claiming a role's notice, setting a session running or reopening it) move behind admission where they can. Where they can't, a late hold undoes them: the status, `endedAt` and `archivedAt` as they were.
+- **Claims:** one claim per operation and per session is shared by every path that dispatches (send, Send now, the queue's flush, the lifecycle hook, the release sweep, reconnects). Right before dispatch the claim checks the operation still exists, so a withdrawal during preparation wins.
+- **Operation ids and receipts:** every dispatched operation has a stable id (a message's delivery id; a new one for starts, with or without a prompt, compactions and forks) that it keeps through retries, reopens and resumes; the runner client's per-attempt request id is separate. The runner records a receipt for the id before it calls the provider, and keeps a fork's result with it. After a lost reply or a reconnect, the server asks the runner for the receipt (`operation.status`): with one, the operation ran and isn't sent again (a fork's result is taken from it); without one, from a runner that kept running, it didn't run and is sent again; from a runner that restarted, it is judged by the journal (a delivery event, a started turn) and, when that can't tell, kept pending and shown as "couldn't tell whether it ran", never sent twice on its own. The gate decides whether work may run now; receipts decide whether it already ran.
+
+*Held work is stored, never dropped*
+
+- **Every held operation** has a persisted ordering key (one sequence across starts, messages and compactions), who asked for it (the owner, a PM, the orchestrator, an automation run, a factory item and stage, an Inbox item), an idempotency key, and the budgets that hold it. Its owner's link to it is saved in the same step that holds it, before the source (a conflict, a triage item, a scheduler tick) is settled.
+- **Messages** stay in the session's outbox at their place, marked held. `send`, Send now and steering answer `queued` with `heldBy` (the budget and why). Send now keeps its original row; if the running turn ends before release, that same row goes as an ordinary message, never a second copy. `flushOutbox` neither removes a held row nor counts it as a failed delivery.
+- **Compacting** asked for while held is stored as a pending compaction in the session's queue, in order with its messages, and runs when released once it is the head of the queue (messages behind it don't refuse it, as they refuse a compaction asked for directly). `CompactSessionResponse` gains `held` with `heldBy`, and the web says "Compaction held by budget …" instead of "Compacting". The factory's compaction waits the same way.
+- **Starts** keep a pending-start record in the session's start metadata, with conflict blockers and budget holds apart, so a start can wait on either or both:
+  - The record keeps what the launch needs until it is accepted: the input and attachments, the workspace, a handoff's or review's brief (a handoff's summary is a utility job and runs at once), and for a fork its request, or once `provider.fork` has succeeded its token and fork point, so a later hold never forks twice or from a newer turn.
+  - A start held only by a budget is never a blocker for other queued work. When released it goes through conflict admission again before it launches.
+  - The session shows why it waits: "Held by budget …" or "Queued behind running work", in its details, Now/Next and triage.
+  - `start`, `fork`, `handoff` and `review` answer with the queued session and `heldBy`. A fork, handoff or review is judged on the new session (its project, the agent role, its connection). A start launched later (`startQueued`) is checked at `open` and goes back to waiting with its record instead of failing.
+  - A send or compaction held while reopening an existing session keeps that session and its pending operation; it is not a new start.
+- **Conflicts:** **Join** is a message to the session joined, judged on that session's scope; **Skip** settles at once; **Wait** and **Force** hold the start with its record, and the conflict item is settled in the same step.
+- **Stopping or withdrawing** works as today: Stop on a waiting session cancels its start; `dropQueued` and removing a queued message withdraw it.
+
+*Starting again*
+
+- **Triggers:** a settings or price change; an allowance or raised limit; a budget turned off, edited or removed; committed usage that lowers spend (a turn's report corrected); a new period (a timer for the next local midnight in the usage timezone, set again after each run and on a timezone change, also when no usage arrives); the server starting and a runner reconnecting, each after its own reconciliation; a project unarchived.
+- **The sweep** (`BudgetRelease.sweep`) reads every held start, held compaction and session with held messages from the database, not only hosted or listed sessions. It takes the oldest eligible operation by its ordering key, keeps each session's queue order (a newer operation of a session never overtakes an older blocked one) and its steering behaviour, and skips what is still blocked. It uses the shared claims; wakes that arrive during a pass are coalesced into one more pass. It is also woken when a busy session settles or a withdrawn head leaves eligible work behind it.
+- **Eligibility** is the rule delivery uses: an agent session reopens if archived and resumes if the runner no longer hosts it; a retired role's held work moves to its replacement as its queue does today; an archived project's work waits until it is unarchived.
+- **Owners release their own work:** factory work through the factory's admission (F10b2), role work through its wake (F10b3), automation runs through their run (F10b3), recovery and retries through their own records (F10b4). A generic flush never sends their work around those checks.
+
+*Routing (§6)*
+
+- Routing gets a typed `budget` outcome (`RouteSkipReason`), not `unsupported`: a choice whose connection a budget has stopped is passed over, naming the budget, like a usage limit; usage-limit fallback works as today.
+- A usable project default is checked too, since it can be taken before the list.
+- When every usable choice is stopped by a budget, the start is held as a routable start with each choice's reason, and routed again when released.
+- A stop that doesn't name a connection (its project, role or run) holds the start itself whatever routing would choose, Auto starts with an empty list included.
+- A start that names its target (or a pinned one) holds on that connection; a routed start whose choice becomes stopped before dispatch is routed again.
+- The same applies to role starts and the factory's agent choice. Utility routing is exempt.
+- The §6 note about a start waiting in the queue keeping its choice is updated to say this.
+
+*The Inbox*
+
+- One open `budget_stop` item per **stop episode**: a budget, period and (run budgets) session, and each time its stop takes effect after being clear (a raised limit reached again, or repricing crossing it again, is a new episode). Episodes are persisted. The item waits on the owner (`INBOX_ANSWER_KINDS`, so bulk dismiss keeps it), carries what it is about (`InboxItem.budget`: budget, period, session, episode, spent, limit, what is held), and its held-work summary is updated in place.
+- Its answers (`POST /api/inbox/:id/budget`), each checked against the current episode, scope, session, revision and spend, a stale answer refused:
+  - **Raise the limit** to a figure above what is spent now;
+  - **Allow the rest of this period**;
+  - **Keep it stopped**: resolved with that decision, no allowance, and no new prompt in that episode. Dismissing it one at a time is the same.
+- It settles itself when the stop clears another way. A settings write that succeeded before its Inbox event was appended is reconciled at start.
+- For a budget with Stop, the exceeded alert isn't raised as well; the warning share still is, and alert-only budgets alert as today.
+
+*Stage by stage*
+
+- **F10b2, the factory:**
+  - Model work of an item, stage or scout round waits while its scope is stopped, as a held intent linked to its stage or round before dispatch, so a runner event finds its owner at once.
+  - `startTurn`, the `message` wrapper and scout rounds return a held outcome their callers handle: no attempt spent, no deadline or wait started until the work is handed to the runner, no round advanced, and ticks don't queue it twice.
+  - On release, builder, reviewer, integrator, revert and scout work goes through the factory's admission (slots, drain, kill switch, caps, the PR still valid); review, integration and revert sessions are attached to their stage when they launch.
+  - Work without a model (CI, merge checks) goes on.
+  - The factory's own daily limit stays as it is. It stops only new factory work, after in-flight work and reverts, so it can't stand in for a Usage stop, which the gate enforces.
+- **F10b3, the PM, the orchestrator and automations:**
+  - A role wake whose session would be held leaves its notices pending, doesn't spend its busy retries or report "sent", and one wake is set again for release; the orchestrator's loop-guard relay works the same way.
+  - A role message (`sendToRole`) whose role session can't be made because its start is held is stored as a held intent and delivered once the session exists.
+  - An ask to a PM (status probes included) answers at once that the PM is held by a budget; the ask and its reply stay linked across a restart, and its reply timeout starts when it is delivered. A late reply that becomes a message to the orchestrator follows the message rules.
+  - A role switch, fallback or fresh start checks the gate before the old session is retired. A held replacement keeps the old role session in place, with the replay input and the pending switch stored, and retirement and the queue's move are recoverable if the last check holds. The replayed input is judged on the original run's budget too, so a new session id can't escape it.
+  - An automation run: one held intent per triggering occurrence, with a stable key, linked before the scheduler moves on. The run is `held` and counts towards concurrency, dedupe and daily counts as a run. It becomes `running` when its work is accepted, and is cancelled if the automation was removed or turned off by the time it is released; in an archived project it waits until the project is unarchived, as all held work does. A held **Join** (a message to the session joined) keeps the run linked to that message, and the run completes when the message is accepted, not when it is queued. The role-message branch carries the held outcome to the run instead of finishing it. Run statuses and the runs table learn `held`. A trusted triage's auto-start is a held start linked to its item.
+- **F10b4, recovery, retries, checks, answers, and turning it on:**
+  - Restart recovery's continuation is a held message keyed by the interrupted turn, after orphan cleanup leaves the session in a state the queue can deliver from, instead of failing the session.
+  - Reconnect release runs after the reconnect's own reconciliation.
+  - Timed auto-retry and the Inbox's Retry are kept per turn or item and deduplicated across the timer, a reconnect and the owner. Only a retry that is handed over counts as an attempt, and the `run_failed` item stays open and linked until it runs.
+  - The checks loop's commands run. A message from the owner already held supersedes the repair, and that is recorded; otherwise the repair and its round are stored as a held message before the loop returns, and the run isn't marked `continuing` until it is handed over.
+  - A late `ask_user` answer that becomes a new message is stored in the outbox in the same step that settles the question, from the API, the Inbox and unattended answers alike. Native answers and approvals continue a waiting turn and are never held.
+  - Then the switch is turned on, with a reconciliation at start of existing spend, alerts, Inbox items and queues; the F8b known limit "Budgets (F10) aren't checked yet" goes.
+
+*Surfaces and tests*
+
+- **API and tools:** `heldBy` (the budget and why) on `StartSessionResponse`, `SendMessageResponse`, steering, the queue's Send now, fork, handoff and review responses, and the role-message tools, so the PM's and orchestrator's tools see it in their text. `BudgetStatus` gains `stopping`, what is held, and for a run budget the sessions it stops.
+- **Web:** the budget editor gains role, connection, "each session on its own" and Stop (with the switch's note until F10b4); the list shows "Stopped" and what is held; a session shows "Held by budget …" above its held messages, compaction or start; the Inbox card offers the three answers.
+- **Tests:**
+  - Each dispatch point holds, including a late hold after its awaits, and undoes its side effects.
+  - Held messages, compactions and starts survive a restart and run in order on each trigger.
+  - Overlapping budgets; a run budget's allowance stays with its session; a stale settings save is refused; the midnight rollover with no usage; a timezone change.
+  - Routing passes a stopped connection over, and holds a routable start when every choice is stopped.
+  - A stop episode asks once; a stale answer is refused.
+  - Budgets saved before F10b only alert, and nothing changes while the switch is off.
+  - A running turn finishes and takes live answers while its next message and a checks repair wait.
+  - For F10b2–4, each caller above neither loses work nor spends attempts while held.
 
 **Built (F10a: the figures budgets rely on).**
 
