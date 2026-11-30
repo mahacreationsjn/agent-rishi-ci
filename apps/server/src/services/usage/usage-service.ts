@@ -15,7 +15,14 @@ import {
 } from "@agent-rishi/contracts";
 import { and, eq, gte, inArray, lt } from "drizzle-orm";
 import type { Db } from "../../db/client";
-import { automations, githubPrs, inboxItems, projects, sessions } from "../../db/schema";
+import {
+  automations,
+  connections,
+  githubPrs,
+  inboxItems,
+  projects,
+  sessions,
+} from "../../db/schema";
 import { rateLimitWindows, usageLedger } from "../../db/schema-usage";
 import type { EventStore } from "../../events/store";
 import { writeJsonFile } from "../../json-file";
@@ -383,6 +390,13 @@ export class UsageService {
         .all()
         .map((a) => [a.id, a.name]),
     );
+    const connectionNames = new Map(
+      db
+        .select({ id: connections.id, name: connections.name })
+        .from(connections)
+        .all()
+        .map((c) => [c.id, c.name]),
+    );
     const ids = [...new Set(rows.map((r) => r.sessionId))];
     const sessionRows = ids.length
       ? db.select().from(sessions).where(inArray(sessions.id, ids)).all()
@@ -418,6 +432,7 @@ export class UsageService {
       automation: (id) => automationNames.get(id) ?? null,
       session: (id) => info.get(id) ?? null,
       merged: (id) => merged.has(id),
+      connection: (id) => connectionNames.get(id) ?? null,
     };
   }
 
@@ -440,6 +455,7 @@ function toLedgerRow(r: typeof usageLedger.$inferSelect): LedgerRow {
     turnId: r.turnId,
     projectId: r.projectId,
     provider: r.provider,
+    connectionId: r.connectionId,
     model: r.model,
     role: r.role,
     source: r.source,

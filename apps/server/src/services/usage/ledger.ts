@@ -79,6 +79,7 @@ export function attribution(tx: Tx, sessionId: string) {
   return {
     projectId: s.projectId,
     provider: s.provider,
+    connectionId: s.connectionId ?? null,
     model: s.model ?? "default",
     role: s.role as Session["role"],
     source: sourceOf(startedBy, (project?.mode as AutonomyMode | undefined) ?? null),

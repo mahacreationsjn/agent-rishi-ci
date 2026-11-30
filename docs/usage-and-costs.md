@@ -12,7 +12,7 @@ Every turn records a **usage delta**, computed from the provider's own numbers (
 
 - input, output, cache-read and cache-write tokens, and reasoning tokens where reported;
 - cost in USD;
-- the session, project, provider, model, role (orchestrator, PM or agent), who started it, the automation (if any) and the time.
+- the session, project, provider, the connection it ran on (or the CLI's own sign-in), model, role (orchestrator, PM or agent), who started it, the automation (if any) and the time.
 
 The ledger lives in your local database, never anywhere else.
 
@@ -28,19 +28,21 @@ The billing mode comes from how each CLI reports its login: API keys and console
 
 ### The price table
 
-Agent Rishi bundles list prices for current Claude and OpenAI models, taken from the providers' pricing pages. Open **Prices** on the Usage page to see them and to add or override a model's price; your entries win over the bundled table. Turns whose model has no price and no reported cost are counted as **unpriced**, so a missing price never hides spend silently.
+Agent Rishi bundles list prices for current Claude, OpenAI and Gemini models, taken from the providers' pricing pages (each row says when it was checked). Open **Prices** on the Usage page to see them and to add or override a model's price; your entries win over the bundled table. Turns whose model has no price and no reported cost are counted as **unpriced**, so a missing price never hides spend silently.
+
+A Claude Code alias (`fable`, `opus`, `sonnet`, `haiku`) is reported and priced as the model it stands for now (`opus` is Opus 5.5), so a session started on the alias and one started on the full id add up in one row.
 
 OpenCode usually reports each turn's cost itself. When it doesn't (OpenCode's free models, or a provider it has no prices for), OpenCode model ids such as `anthropic/claude-opus-5-5` and `openai/gpt-5.5` are priced from the Claude and OpenAI rows; other vendors' models are unpriced unless you add a price for the full id under provider `opencode`.
 
 Cursor bills through your Cursor plan and reports no prices, so its turns show the token counts and context use the CLI reports (when it reports them) and count as **unpriced**. Add a price under provider `cursor` if you want an estimate.
 
-Gemini CLI reports each turn's tokens (cached and thinking tokens included) and its context use, but no cost. Add prices under provider `gemini` for the models you use if you want estimates; until then its turns count as **unpriced**.
+Gemini CLI and Antigravity CLI report each turn's tokens but no cost. Their Gemini models are priced from Google's standard rates (Gemini 4 Carbon and Argon at the rates from 1 December 2026); Antigravity CLI's Claude models (`claude-opus-4-6-thinking`) are priced as Claude's. Other models count as **unpriced** until you add a price under provider `gemini` or `antigravity`.
 
 ## Reports
 
 - **Range:** today, 7, 30 or 90 days, or a custom range, in your timezone.
-- **Totals:** cost, tokens, cache hit rate, average cost per session and per merged PR.
-- **Daily spend chart**, stacked by **provider**, **model**, **project**, **role** or **started by**, in cost or tokens. **Click a bar** to drill into the sessions behind it.
+- **Totals:** cost, tokens, cache hit rate, average cost per session and per merged PR. The daily average divides by the days in range that had any use.
+- **Daily spend chart**, stacked by **provider**, **connection** (each API-key connection by name, or a CLI's own sign-in), **model**, **project**, **role** or **started by**, in cost or tokens. **Click a bar** to drill into the sessions behind it.
 - **Breakdown table** for the chosen dimension: share of spend, cost, tokens, turns and sessions.
 - **Top sessions** by cost.
 - **Automation and factory spend**, per automation.
@@ -75,4 +77,4 @@ Budgets are alerts; they don't stop work. To hard-stop autonomous work on spend,
 
 ## API
 
-The local API (install token as a bearer token) exposes the same data: `GET /api/usage/report?from=YYYY-MM-DD&to=YYYY-MM-DD` (optional `projectId`, `provider`, `model`, `role`), `GET /api/usage/export.csv`, `GET /api/usage/limits`, `GET /api/usage/budgets`, and `GET` / `PUT /api/usage/settings`.
+The local API (install token as a bearer token) exposes the same data: `GET /api/usage/report?from=YYYY-MM-DD&to=YYYY-MM-DD` (optional `projectId`, `provider`, `connection` as `connection:<id>` or `sign-in:<cli>`, `model`, `role`), `GET /api/usage/export.csv`, `GET /api/usage/limits`, `GET /api/usage/budgets`, and `GET` / `PUT /api/usage/settings`.

@@ -532,6 +532,29 @@ F9 lands in parts:
 - **Budgets** per run, role, team and month. Reaching one stops new work there and asks in the Inbox.
 - The known usage errors are fixed here, since budgets depend on them: missing prices for Codex and Antigravity models, the opus alias, and the daily average.
 
+The owner decided (F10):
+- Budgets count everything the reports count: API spend and the API-equivalent estimate of subscription work.
+- Reaching a budget stops new sessions and new messages (and steering) in its scope; a turn already running finishes.
+- The Inbox asks with three choices: raise the limit, allow the rest of this period, or keep it stopped. A new period starts work again by itself.
+- Budgets are per run (a session for now, a team run with F11), role, project and everything, each daily or monthly. Team budgets and spend by team come with teams (F11).
+
+F10 lands in two parts:
+- **F10a:** the usage errors, and spend by connection.
+- **F10b:** budgets that stop work and ask in the Inbox.
+
+**Built (F10a: the figures budgets rely on).**
+
+- **Prices** (`services/usage/prices.ts`):
+  - Codex: GPT-6.2 Sol and Astra, at their rates for prompts up to 272k tokens.
+  - Gemini CLI and Antigravity CLI: the Gemini 4 and Gemini 3.8/3.6 Flash models at Google's standard rates. Gemini 4 Carbon and Argon are at the rates from 2026-12-01.
+  - Antigravity CLI's Claude models (`claude-opus-4-6-thinking`) are priced from Claude's table.
+- **Aliases:** a Claude Code alias is reported and priced as the model it stands for (`canonicalModel`): `opus` is `claude-opus-5-5`, keeping a context suffix. Reports apply it to every row, old ones included, so one model is one row; a report narrowed to `opus` finds them, and the factory scorecard groups the same way. The alias rows left the bundled table; a price the owner saved for an alias itself still wins.
+- **Daily average:** spend divided by the days in range with any use (`averages.perActiveDayUsd`, `activeDays`), not by every day in the range.
+- **Spend by connection:**
+  - The ledger records the connection each turn's session ran on (`usage_ledger.connection_id`). The migration fills it in for turns recorded before, from their session; a turn whose session is gone is marked unknown (`""`), never counted as a sign-in.
+  - The `connection` dimension keys a row `connection:<id>` or `sign-in:<cli>`, labelled by the connection's name ("Removed connection" once it is gone) or "Claude sign-in"; an unknown one is `unknown`. Reports can be narrowed to one (`UsageQuery.connection`), and the CSV has a `connection_id` column.
+- Spend by role was already there; by team comes with F11.
+
 ## 9. Role templates and teams
 
 ### 9.1 Role templates

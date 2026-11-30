@@ -18,11 +18,15 @@ import { useSnapshotData } from "@/lib/queries";
 import { PageHeader } from "../page-header";
 import { SpendCard } from "./spend-card";
 
-type Filters = Pick<UsageQuery, "projectId" | "provider" | "model" | "role" | "source">;
+type Filters = Pick<
+  UsageQuery,
+  "projectId" | "provider" | "connection" | "model" | "role" | "source"
+>;
 type Filter = { field: keyof Filters; value: string; label: string };
 
 const FIELD_OF: Record<UsageDimension, keyof Filters> = {
   provider: "provider",
+  connection: "connection",
   model: "model",
   project: "projectId",
   role: "role",
@@ -30,6 +34,7 @@ const FIELD_OF: Record<UsageDimension, keyof Filters> = {
 };
 const FIELD_NAMES: Record<keyof Filters, string> = {
   provider: "Provider",
+  connection: "Connection",
   model: "Model",
   projectId: "Project",
   role: "Role",

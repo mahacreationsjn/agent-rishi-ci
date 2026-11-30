@@ -363,6 +363,49 @@ describe("migrations", { timeout: 30_000 }, () => {
     });
   });
 
+  it("give earlier ledger turns their session's connection, and mark a gone session's unknown", () => {
+    const file = join(tempDir(), "before-usage-connection.db");
+    const old = openDatabase(
+      file,
+      partialMigrations((n) => !n.endsWith("_usage_connection")),
+    );
+    // Every required column of a session, filled with a placeholder.
+    const required = (
+      old.client.prepare("PRAGMA table_info(sessions)").all() as {
+        name: string;
+        notnull: number;
+        dflt_value: unknown;
+      }[]
+    ).filter((c) => c.notnull && c.dflt_value === null && c.name !== "id");
+    const session = (id: string, connectionId: string | null) =>
+      old.client
+        .prepare(
+          `INSERT INTO sessions (id, connection_id, ${required.map((c) => c.name).join(", ")}) VALUES (?, ?, ${required.map(() => "'x'").join(", ")})`,
+        )
+        .run(id, connectionId);
+    session("s-conn", "c1");
+    session("s-sign-in", null);
+    const turn = old.client.prepare(
+      "INSERT INTO usage_ledger (session_id, turn_id, thread_id, provider, model, role, source, ts, updated_at) VALUES (?, 't', 't', 'claude', 'opus', 'agent', 'user', 'x', 'x')",
+    );
+    for (const id of ["s-conn", "s-sign-in", "s-gone"]) turn.run(id);
+    old.close();
+    const database = openDatabase(file, all);
+    try {
+      expect(
+        database.client
+          .prepare("SELECT session_id, connection_id FROM usage_ledger ORDER BY session_id")
+          .all(),
+      ).toEqual([
+        { session_id: "s-conn", connection_id: "c1" },
+        { session_id: "s-gone", connection_id: "" },
+        { session_id: "s-sign-in", connection_id: null },
+      ]);
+    } finally {
+      database.close();
+    }
+  });
+
   it("add the runners table to a database from before several runners, keeping its data", () => {
     const file = join(tempDir(), "one-runner.db");
     const old = openDatabase(

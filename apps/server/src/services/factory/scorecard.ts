@@ -6,6 +6,7 @@ import type {
   ScorecardAgent,
   ScorecardDays,
 } from "@agent-rishi/contracts";
+import { canonicalModel } from "../usage/prices";
 import type { FactoryContext } from "./context";
 import { itemCosts } from "./item-cost";
 import { isInfraFailure } from "./recover";
@@ -57,7 +58,9 @@ function agent(
   models: ScorecardFacts["models"],
 ): ScorecardAgent | null {
   if (!provider) return null;
-  return { provider, model: (sessionId ? models.get(sessionId) : null) ?? null };
+  const model = (sessionId ? models.get(sessionId) : null) ?? null;
+  // A Claude Code alias is the model it stands for, as in the usage report.
+  return { provider, model: model === null ? null : canonicalModel(provider, model) };
 }
 
 interface Tally {

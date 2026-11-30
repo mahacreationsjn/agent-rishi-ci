@@ -123,7 +123,29 @@ describe("usage ledger projection", () => {
       outputTokens: 40,
       cacheReadTokens: 300,
       reportedCostUsd: 0.07,
+      connectionId: null,
     });
+  });
+
+  it("records the connection a session runs on, and reports it by name", async () => {
+    store.append([
+      {
+        type: "session.created",
+        sessionId: "s2",
+        payload: { session: session({ id: "s2", projectId: "p1", connectionId: "c9" }) },
+      },
+    ]);
+    emit("s2", { type: "thread.started", thread: { id: "t" } });
+    turn("s2", "u1", { inputTokens: 10, costUsd: 0.5 });
+    turn("s1", "u1", { inputTokens: 10, costUsd: 0.25 });
+    const rows = database.db.select().from(usageLedger).all();
+    expect(rows.find((r) => r.sessionId === "s2")?.connectionId).toBe("c9");
+    const report = await usage.report({ from: "2026-11-07", to: "2026-11-07" });
+    // The connection was never saved here, so it reads as removed.
+    expect(report.series.connection.map((s) => [s.key, s.label, s.costUsd])).toEqual([
+      ["connection:c9", "Removed connection", 0.5],
+      ["sign-in:claude", "Claude sign-in", 0.25],
+    ]);
   });
 
   it("keeps rate-limit readings without touching the turn's tokens", () => {

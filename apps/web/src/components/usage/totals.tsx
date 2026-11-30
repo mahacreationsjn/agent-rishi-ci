@@ -45,7 +45,11 @@ export function UsageTotals({ report }: { report: UsageReport }) {
   const p = report.previousTotals;
   const estimated = t.estimatedCostUsd > 0;
   const apiEquivalent = isApiEquivalent(report.billing);
-  const perDay = t.costUsd / Math.max(1, report.days.length);
+  const { perActiveDayUsd, activeDays } = report.averages;
+  const perDay =
+    perActiveDayUsd === null
+      ? "no use in this range"
+      : `${money(perActiveDayUsd)} a day on the ${activeDays} ${activeDays === 1 ? "day" : "days"} with use`;
   return (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
       <Tile
@@ -65,11 +69,7 @@ export function UsageTotals({ report }: { report: UsageReport }) {
         }
         value={money(t.costUsd, estimated)}
         delta={trend(t.costUsd, p.costUsd)}
-        sub={
-          estimated
-            ? `${money(perDay)}/day · ${money(t.estimatedCostUsd)} estimated`
-            : `${money(perDay)} a day on average`
-        }
+        sub={estimated ? `${perDay} · ${money(t.estimatedCostUsd)} estimated` : perDay}
       />
       <Tile
         testId="usage-tokens"

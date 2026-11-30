@@ -186,6 +186,15 @@ describe("usage components", () => {
     expect(screen.getByText("11 merged PRs")).toBeTruthy();
   });
 
+  it("averages spend over the days with use", () => {
+    const sparse = {
+      ...report,
+      averages: { ...report.averages, perActiveDayUsd: 7, activeDays: 2 },
+    };
+    renderWithClient(<UsageTotals report={sparse} />);
+    expect(screen.getByText(/\$7\.00 a day on the 2 days with use/)).toBeTruthy();
+  });
+
   it("narrows the report from a breakdown row", () => {
     const onPick = vi.fn();
     renderWithClient(<BreakdownTable report={report} dimension="provider" onPick={onPick} />);
@@ -272,6 +281,11 @@ describe("usage components", () => {
     fireEvent.click(await screen.findByText("Codex"));
     expect(
       await screen.findByRole("button", { name: /Remove filter Provider: Codex/ }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Connection" }));
+    fireEvent.click(await screen.findByText("Anthropic API"));
+    expect(
+      await screen.findByRole("button", { name: /Remove filter Connection: Anthropic API/ }),
     ).toBeTruthy();
   });
 });

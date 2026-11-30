@@ -77,6 +77,11 @@ export function mockReport(q: UsageQuery): UsageReport {
       { key: "claude", label: "Claude", weight: 0.8 },
       { key: "codex", label: "Codex", weight: 0.2 },
     ]),
+    connection: series(dayList, [
+      { key: "sign-in:claude", label: "Claude sign-in", weight: 0.7 },
+      { key: "connection:c-anthropic", label: "Anthropic API", weight: 0.1 },
+      { key: "sign-in:codex", label: "Codex sign-in", weight: 0.2 },
+    ]),
     project: series(dayList, [
       { key: "p-web", label: "storefront", weight: 0.55 },
       { key: "p-api", label: "payments-api", weight: 0.35 },
@@ -130,7 +135,13 @@ export function mockReport(q: UsageQuery): UsageReport {
         { automationId: "a2", name: "Dependency updates", costUsd: cost * 0.07, sessions: 9 },
       ],
     },
-    averages: { perSessionUsd: 2.1, perMergedPrUsd: 6.8, mergedPrs: 11 },
+    averages: {
+      perActiveDayUsd: cost / Math.max(1, dayList.length),
+      activeDays: dayList.length,
+      perSessionUsd: 2.1,
+      perMergedPrUsd: 6.8,
+      mergedPrs: 11,
+    },
     billing: { claude: "subscription", codex: "subscription" },
   };
 }

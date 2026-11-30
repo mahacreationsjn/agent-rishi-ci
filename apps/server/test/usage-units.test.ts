@@ -1,9 +1,11 @@
 import type { ModelPrice, UsageBudget } from "@agent-rishi/contracts";
 import { describe, expect, it } from "vitest";
 import {
+  activeDays,
   dayKey,
   daysBetween,
   type PricedRow,
+  priceRows,
   seriesOf,
   totalsOf,
 } from "../src/services/usage/aggregate";
@@ -17,14 +19,15 @@ import {
 import { deltaFromTotals } from "../src/services/usage/backfill";
 import { billingFromAuthMethod } from "../src/services/usage/billing";
 import { reportedCost, sourceOf } from "../src/services/usage/ledger";
-import { costOf, findPrice, priceTokens } from "../src/services/usage/prices";
-import { toCsv } from "../src/services/usage/report";
+import { canonicalModel, costOf, findPrice, priceTokens } from "../src/services/usage/prices";
+import { buildReport, toCsv } from "../src/services/usage/report";
 
 const row = (extra: Partial<PricedRow> = {}): PricedRow => ({
   sessionId: "s1",
   turnId: "t1",
   projectId: "p1",
   provider: "claude",
+  connectionId: null,
   model: "claude-sonnet-4-5",
   role: "agent",
   source: "user",
@@ -49,7 +52,8 @@ describe("price table", () => {
     expect(findPrice("claude", "claude-opus-5-5")?.label).toBe("Opus 5.5");
     expect(findPrice("claude", "claude-opus-5-20260101")?.label).toBe("Opus 5");
     expect(findPrice("claude", "claude-opus-5-5[1m]")?.label).toBe("Opus 5.5");
-    expect(findPrice("claude", "sonnet")?.label).toBe("Sonnet (latest)");
+    expect(findPrice("claude", "sonnet")?.label).toBe("Sonnet 5.5");
+    expect(findPrice("claude", "opus[1m]")?.label).toBe("Opus 5.5");
     expect(findPrice("claude", "claude-fable-5-2")).toMatchObject({
       label: "Fable 5.2",
       inputPerMTok: 8,
@@ -59,15 +63,62 @@ describe("price table", () => {
     });
     // `claude-fable-5` must not swallow `claude-fable-5-2`, nor 5.1 its own id.
     expect(findPrice("claude", "claude-fable-5-1")?.label).toBe("Fable 5.1");
-    expect(findPrice("claude", "fable")).toMatchObject({
-      label: "Fable (latest)",
-      inputPerMTok: 8,
-    });
+    expect(findPrice("claude", "fable")).toMatchObject({ label: "Fable 5.2", inputPerMTok: 8 });
     expect(findPrice("codex", "gpt-5.1-codex-mini")?.inputPerMTok).toBe(0.25);
     // `gpt-5` must not swallow `gpt-5.5`.
     expect(findPrice("codex", "gpt-5.5")?.inputPerMTok).toBe(5);
     expect(findPrice("codex", "mystery-model")).toBeNull();
     expect(findPrice("fake", "default")).toBeNull();
+  });
+
+  it("prices GPT-6.2 and the Gemini models of Gemini CLI and Antigravity CLI", () => {
+    expect(findPrice("codex", "gpt-6.2-sol")).toMatchObject({
+      label: "GPT-6.2 Sol",
+      inputPerMTok: 2,
+      outputPerMTok: 10,
+      cacheReadPerMTok: 0.1,
+    });
+    // `gpt-6.2-sol` must not be priced as a longer or shorter id.
+    expect(findPrice("codex", "gpt-6.2-astra")?.inputPerMTok).toBe(8);
+    for (const provider of ["antigravity", "gemini"]) {
+      expect(findPrice(provider, "gemini-4-hydrogen")).toMatchObject({
+        label: "Gemini 4 Hydrogen",
+        inputPerMTok: 1.5,
+        outputPerMTok: 7.5,
+        cacheReadPerMTok: 0.075,
+        cacheWritePerMTok: 0,
+      });
+    }
+    // Antigravity CLI's Claude models are priced as Claude's own.
+    expect(findPrice("antigravity", "claude-opus-4-6-thinking")?.label).toBe("Opus 4.6");
+    expect(findPrice("gemini", "claude-opus-4-6")).toBeNull();
+    expect(findPrice("antigravity", "mystery-model")).toBeNull();
+  });
+
+  it("reports a Claude Code alias as the model it stands for", () => {
+    expect(canonicalModel("claude", "opus")).toBe("claude-opus-5-5");
+    expect(canonicalModel("claude", "Sonnet[1m]")).toBe("claude-sonnet-5-5[1m]");
+    expect(canonicalModel("claude", "claude-opus-5-5")).toBe("claude-opus-5-5");
+    expect(canonicalModel("opencode", "opus")).toBe("opus");
+    const ledger = (model: string, turnId: string) => {
+      const { costUsd: _c, costSource: _s, day: _d, ...r } = row({ model, turnId });
+      return r;
+    };
+    const priced = priceRows([ledger("opus", "t1"), ledger("claude-opus-5-5", "t2")], [], "UTC");
+    const series = seriesOf(priced, ["2026-11-07"], "model", (k) => k);
+    expect(series.map((s) => [s.key, s.turns])).toEqual([["claude-opus-5-5", 2]]);
+    // A price saved for the alias itself still wins over the model it stands for.
+    const mine: ModelPrice = {
+      provider: "claude",
+      model: "opus",
+      inputPerMTok: 1,
+      outputPerMTok: 1,
+      cacheReadPerMTok: 0,
+      cacheWritePerMTok: 0,
+      asOf: "2026-11-01",
+    };
+    expect(findPrice("claude", "opus", [mine])?.inputPerMTok).toBe(1);
+    expect(findPrice("claude", "claude-opus-5-5", [mine])?.inputPerMTok).toBe(4);
   });
 
   it("prices OpenCode's vendor/model ids from the vendor's table", () => {
@@ -218,12 +269,81 @@ describe("aggregation", () => {
     expect(series[0]?.label).toBe("A");
   });
 
+  it("breaks spend down by where it ran, and averages over the days with use", () => {
+    const names = {
+      project: () => null,
+      automation: () => null,
+      session: () => null,
+      merged: () => false,
+      connection: (id: string) => (id === "c1" ? "Sarvam" : null),
+    };
+    const rows = [
+      row({ day: "2026-11-05", ts: "2026-11-05T10:00:00.000Z", costUsd: 1 }),
+      row({ turnId: "t2", connectionId: "c1", costUsd: 3 }),
+      row({ turnId: "t3", connectionId: "gone", costUsd: 2 }),
+    ];
+    const report = buildReport(rows, { from: "2026-11-01", to: "2026-11-30" }, "UTC", names, {});
+    expect(report.series.connection.map((s) => [s.key, s.label])).toEqual([
+      ["connection:c1", "Sarvam"],
+      ["connection:gone", "Removed connection"],
+      ["sign-in:claude", "Claude sign-in"],
+    ]);
+    // $6 over the two days with use, not the 30 days in range.
+    expect(report.averages).toMatchObject({ activeDays: 2, perActiveDayUsd: 3 });
+    expect(activeDays([])).toBe(0);
+    const narrowed = buildReport(
+      rows,
+      { from: "2026-11-01", to: "2026-11-30", connection: "sign-in:claude" },
+      "UTC",
+      names,
+      {},
+    );
+    expect(narrowed.totals.costUsd).toBe(1);
+  });
+
+  it("counts a day with tokens but no cost as a day with use, and narrows by an alias", () => {
+    const names = {
+      project: () => null,
+      automation: () => null,
+      session: () => null,
+      merged: () => false,
+      connection: () => null,
+    };
+    const q = { from: "2026-11-01", to: "2026-11-30" };
+    const rows = [
+      // Tokens priced at nothing, and an unpriced model: both days had use.
+      row({ day: "2026-11-03", costUsd: 0, reportedCostUsd: 0 }),
+      row({ day: "2026-11-04", costUsd: 0, costSource: "unpriced", reportedCostUsd: null }),
+      // Nothing at all: not a day with use.
+      row({
+        day: "2026-11-05",
+        costUsd: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+      }),
+      row({ day: "2026-11-06", model: "claude-opus-5-5", costUsd: 3 }),
+      // A turn recorded before connections were, whose session was gone.
+      row({ day: "2026-11-06", turnId: "t9", connectionId: "", costUsd: 1 }),
+    ];
+    const report = buildReport(rows, q, "UTC", names, {});
+    expect(report.averages.activeDays).toBe(3);
+    expect(report.averages.perActiveDayUsd).toBeCloseTo(4 / 3, 5);
+    expect(report.series.connection.find((s) => s.key === "unknown")?.label).toBe("Unknown");
+    expect(buildReport([], q, "UTC", names, {}).averages.perActiveDayUsd).toBeNull();
+    // A report narrowed to `opus` finds the turns it is reported as.
+    expect(buildReport(rows, { ...q, model: "opus" }, "UTC", names, {}).totals.costUsd).toBe(3);
+    expect(toCsv(rows, q, names)).not.toContain(",,unknown");
+  });
+
   it("escapes CSV cells", () => {
     const names = {
       project: () => 'My "app", v2',
       automation: () => null,
       session: () => null,
       merged: () => false,
+      connection: () => null,
     };
     const csv = toCsv([row()], { from: "2026-11-07", to: "2026-11-07" }, names);
     const [header, line] = csv.trim().split("\r\n");
