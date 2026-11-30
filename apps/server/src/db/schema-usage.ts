@@ -16,6 +16,11 @@ export const usageLedger = sqliteTable(
     threadId: text("thread_id").notNull(),
     projectId: text("project_id"),
     provider: text("provider").notNull(),
+    /**
+     * The connection the session ran on (`Session.connectionId`); null: the CLI's own sign-in;
+     * "": unknown (a turn recorded before this column whose session was gone by then).
+     */
+    connectionId: text("connection_id"),
     model: text("model").notNull(),
     role: text("role").$type<Role>().notNull(),
     source: text("source").$type<UsageSource>().notNull(),

@@ -13,6 +13,7 @@ import { colorSlots, OTHER_COLOR, SERIES_COLORS } from "./palette";
 
 export const DIMENSION_LABELS: Record<UsageDimension, string> = {
   provider: "Provider",
+  connection: "Connection",
   model: "Model",
   project: "Project",
   role: "Role",

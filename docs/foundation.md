@@ -486,7 +486,7 @@ F9 lands in parts:
 - **Known limits:**
   - Only Claude Code enforces the rules so far (F9b stops the others while any are declared).
   - A turn already running on a runner that couldn't be reached when the rules changed follows them once the runner reconnects, or from its next turn.
-  - Declaring a kind needs a settings change through the API or the settings file until F9e.
+  - Declaring a kind needed a settings change through the API or the settings file until F9e, which added the editor.
   - Integrations (§11) declaring their own kinds come with F13.
 
 **Built (F9b: the providers that can't enforce them).**
@@ -529,8 +529,54 @@ F9 lands in parts:
 
 - Prices per model and connection: API connections show actual spend, subscriptions an "API-equivalent" estimate, as today.
 - Spend is broken down by role, team, project and connection.
-- **Budgets** per run, role, team and month. Reaching one stops new work there and asks in the Inbox.
+- **Budgets** per run, role, team, project and everything, daily or monthly (teams with F11; see the owner's decisions below). Reaching one stops new work there and asks in the Inbox.
 - The known usage errors are fixed here, since budgets depend on them: missing prices for Codex and Antigravity models, the opus alias, and the daily average.
+
+The owner decided (F10):
+- Budgets count everything the reports count: API spend and the API-equivalent estimate of subscription work.
+- Reaching a budget stops new sessions and new messages (and steering) in its scope; a turn already running finishes.
+- The Inbox asks with three choices: raise the limit, allow the rest of this period, or keep it stopped. A new period starts work again by itself.
+- Budgets are per run (a session for now, a team run with F11), role, project and everything, each daily or monthly. Team budgets and spend by team come with teams (F11).
+
+F10 lands in two parts:
+- **F10a:** the usage errors, and spend by connection.
+- **F10b:** budgets that stop work and ask in the Inbox. It must cover, so nothing is left behind:
+  - scopes: run (a session), role, project and everything, each daily or monthly (§8 above);
+  - every way new work starts or continues, checked when it is asked for and again when it runs, with work a budget holds kept to run later rather than dropped (a turn already running finishes):
+    - a session's start, whatever starts it: the New session form, the PM's tools, role sessions, the factory, automations, forks (whose provider call comes before the launch), handoffs (whose summary comes before the launch) and reviews; a start saved as queued behind a conflict and launched later by the lifecycle hook;
+    - a message: sent, queued and delivered later from the outbox (after a turn, or a reconnect), **Send now** steering a turn, delivery that reopens an archived session or resumes one the runner no longer hosts, and an `ask_user` answer sent as a new message;
+    - steering and compacting;
+    - work that replays itself: restart recovery's continuation (`sendNow`), timed auto-retry, the Inbox's retry, and a role's switch at a usage limit that starts a new session with the last message;
+    - the checks loop after a turn: its repair turn is a message; whether its commands stop too is the owner's call;
+    - answers to a waiting turn (`session.respond`, from the API, the Inbox or an unattended approval): whether a turn already waiting may finish;
+  - routing (§6) passing over a choice its budget has stopped, saying why, as it does at a usage limit; the F8b known limit "Budgets (F10) aren't checked yet" goes then;
+  - the Inbox item with its three choices, and work starting again when a new period begins or the limit is raised;
+  - how the factory's own daily budget and the existing alert-only budgets fit with budgets that stop work;
+  - what spend means at the moment of a check: the ledger is priced again with the current prices, so a new or changed price can move a period's spend without a new turn; unpriced tokens count $0; periods follow the usage timezone; today's alert check waits 1.5 seconds after usage arrives;
+  - open questions for the owner before it is built: what happens to the budgets saved today (they only alert); whether the checks loop's commands stop; whether a turn waiting on an answer may finish; and utility jobs (titles, summaries, handoff summaries, follow-up suggestions, read-aloud summaries, the factory's intake): their usage isn't in the ledger today, so they can't count until it is.
+
+**Built (F10a: the figures budgets rely on).**
+
+- **Prices** (`services/usage/prices.ts`):
+  - Codex: GPT-6.2 Sol and Astra, at their rates for prompts up to 272k tokens.
+  - Gemini CLI and Antigravity CLI: the Gemini 4 and Gemini 3.8/3.6 Flash models at Google's standard rates. Gemini 4 Carbon and Argon are at the rates from 2026-12-01.
+  - Antigravity CLI's Claude models (`claude-opus-4-6-thinking`) are priced from Claude's table.
+- **Aliases:** a Claude Code alias is reported and priced as the model it stands for (`canonicalModel`): `opus` is `claude-opus-5-5`, keeping a context suffix. Reports apply it to every row, old ones included, so one model is one row (a context suffix keeps its own: `opus[1m]` joins `claude-opus-5-5[1m]`, not `claude-opus-5-5`); a report or CSV narrowed to `opus` finds them, and the factory scorecard groups the same way. The alias rows left the bundled table; a price the owner saved for an alias itself still wins.
+- **Daily average:** spend divided by the days in range with any use (`averages.perActiveDayUsd`, `activeDays`), not by every day in the range. A day with tokens counts even if they cost nothing; a day with neither doesn't.
+- **What a turn costs** is the same whatever the connection: the provider's own figure when it reports one, else an estimate from the price table, else nothing (`unpriced`). So "priced as" below is about the estimate; a reported figure always wins.
+- **Spend by connection:**
+  - The ledger records the connection each turn's session ran on (`usage_ledger.connection_id`). The migration fills it in for turns recorded before, from their session; a turn whose session is gone is marked unknown (`""`), never counted as a sign-in.
+  - The `connection` dimension keys a row `connection:<id>` or `sign-in:<cli>`, labelled by the connection's name ("Removed connection" once it is gone) or "Claude sign-in"; an unknown one is `unknown`. Reports can be narrowed to one (`UsageQuery.connection`), and the CSV has a `connection_id` column.
+- Spend by role was already there; by team comes with F11, which needs a team run recorded on the ledger rows of every session it runs.
+- **Known limits:**
+  - Prices have no effective dates (`asOf` says when a row was checked, and lookup ignores it): a price applies to every turn, before its change too. Gemini 4 Carbon and Argon turns before 2026-12-01 are estimated at the higher new rates. Gemini 3.8 and 3.6 Flash rise on 2027-01-01, and the table needs that change then.
+  - Longer prompts' rates aren't modelled: GPT-6.2 past 272k tokens and Haiku 5.5 past 100k are estimated at the shorter rate, so such turns are estimated low. Charges other than tokens (Google's cache storage, grounding) aren't estimated.
+  - An alias is priced as the model it stands for today, so a turn from when `opus` meant an older model is estimated at today's rates.
+  - An id that only starts with an alias (`opus-thinking`) isn't one: it counts as unpriced, and shows as such, until a price is added for it.
+  - A model id that extends a priced one at a `-` (`gpt-6.2-sol-mini`) is priced as that one, as dated snapshots are. A variant with a price of its own needs its own row.
+  - A subagent's card prices each entry as the provider reported it, so an entry without a model (the session's `opus`) and one naming `claude-opus-5-5` show as two lines with the same name.
+  - The migration reads only the session row, not its events. Sessions are archived, never deleted, so a ledger turn without its session (`unknown`) means the row was lost some other way. Sign-in and unknown both export as an empty `connection_id`.
+  - Utility jobs (titles, summaries and the like) record no usage, so they are in no report.
 
 ## 9. Role templates and teams
 

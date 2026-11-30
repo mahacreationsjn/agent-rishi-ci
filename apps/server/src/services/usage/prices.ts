@@ -2,7 +2,9 @@ import type { CostSource, ModelPrice, TokenCounts } from "@agent-rishi/contracts
 
 const ANTHROPIC = "https://platform.claude.com/docs/en/about-claude/pricing";
 const OPENAI = "https://developers.openai.com/api/docs/pricing";
+const GOOGLE = "https://ai.google.dev/gemini-api/docs/pricing";
 const AS_OF = "2026-11-10";
+const CHECKED = "2026-11-30";
 
 type Row = [
   model: string,
@@ -13,7 +15,7 @@ type Row = [
   write: number,
 ];
 
-function table(provider: string, sourceUrl: string, rows: Row[]): ModelPrice[] {
+function table(provider: string, sourceUrl: string, rows: Row[], asOf = AS_OF): ModelPrice[] {
   return rows.map(([model, label, input, output, read, write]) => ({
     provider,
     model,
@@ -22,16 +24,32 @@ function table(provider: string, sourceUrl: string, rows: Row[]): ModelPrice[] {
     outputPerMTok: output,
     cacheReadPerMTok: read,
     cacheWritePerMTok: write,
-    asOf: AS_OF,
+    asOf,
     sourceUrl,
   }));
 }
 
 /**
- * Bundled list prices in USD per million tokens, checked on `AS_OF` against the providers'
- * pricing pages. Cache writes are the 5-minute rate for Claude; OpenAI charges none for the
- * models Codex runs. Haiku 5.5 uses its rate for prompts up to 100k tokens. Users can
- * override or add models in the usage settings.
+ * Gemini models at Google's standard rates for prompts of any length (Gemini 4 has no
+ * prompt-length tiers). Context caching is implicit, so there is no cache-write charge. Gemini 4
+ * Carbon and Argon are at the rates that apply from 2026-12-01; Gemini 3.8 and 3.6 Flash at the
+ * rates that apply until 2026-12-31.
+ */
+const GEMINI: Row[] = [
+  ["gemini-4-neon", "Gemini 4 Neon", 3, 15, 0.15, 0],
+  ["gemini-4-carbon", "Gemini 4 Carbon", 4, 20, 0.2, 0],
+  ["gemini-4-argon", "Gemini 4 Argon", 4, 20, 0.2, 0],
+  ["gemini-4-hydrogen", "Gemini 4 Hydrogen", 1.5, 7.5, 0.075, 0],
+  ["gemini-3.8-flash", "Gemini 3.8 Flash", 0.75, 3.75, 0.075, 0],
+  ["gemini-3.6-flash", "Gemini 3.6 Flash", 0.75, 3.75, 0.075, 0],
+];
+
+/**
+ * Bundled list prices in USD per million tokens, checked against the providers' pricing pages
+ * (each row's `asOf`). Cache writes are the 5-minute rate for Claude and the 30-minute rate for
+ * GPT-6.2; OpenAI charges none for the older models Codex runs. Haiku 5.5 uses its rate for
+ * prompts up to 100k tokens, GPT-6.2 its rate for prompts up to 272k. Gemini CLI and Antigravity
+ * CLI share Google's rates. Users can override or add models in the usage settings.
  */
 export const BUNDLED_PRICES: ModelPrice[] = [
   ...table("claude", ANTHROPIC, [
@@ -52,13 +70,10 @@ export const BUNDLED_PRICES: ModelPrice[] = [
     ["claude-sonnet-4-5", "Sonnet 4.5", 3, 15, 0.3, 3.75],
     ["claude-haiku-5-5", "Haiku 5.5", 0.1, 0.5, 0.01, 0.125],
     ["claude-haiku-4-5", "Haiku 4.5", 1, 5, 0.1, 1.25],
-    // Claude Code aliases, which resolve to the newest model of each family.
-    ["fable", "Fable (latest)", 8, 40, 0.2, 10],
-    ["opus", "Opus (latest)", 4, 20, 0.2, 5],
-    ["sonnet", "Sonnet (latest)", 2, 10, 0.1, 2.5],
-    ["haiku", "Haiku (latest)", 0.1, 0.5, 0.01, 0.125],
   ]),
   ...table("codex", OPENAI, [
+    ["gpt-6.2-astra", "GPT-6.2 Astra", 8, 40, 0.4, 10],
+    ["gpt-6.2-sol", "GPT-6.2 Sol", 2, 10, 0.1, 2.5],
     ["gpt-6.1-sol", "GPT-6.1 Sol", 2, 10, 0.1, 0],
     ["gpt-6.1-terra", "GPT-6.1 Terra", 1, 5, 0.05, 0],
     ["gpt-6-sol", "GPT-6 Sol", 2, 10, 0.2, 0],
@@ -83,7 +98,33 @@ export const BUNDLED_PRICES: ModelPrice[] = [
     ["o3", "o3", 2, 8, 0.5, 0],
     ["o4-mini", "o4-mini", 1.1, 4.4, 0.275, 0],
   ]),
+  ...table("gemini", GOOGLE, GEMINI, CHECKED),
+  ...table("antigravity", GOOGLE, GEMINI, CHECKED),
 ];
+
+/**
+ * Claude Code's model aliases and the model each stands for now (the newest of its family).
+ * A turn recorded under an alias is reported and priced as that model, so one model is never
+ * split across two rows.
+ */
+const CLAUDE_ALIASES: Record<string, string> = {
+  fable: "claude-fable-5-2",
+  opus: "claude-opus-5-5",
+  sonnet: "claude-sonnet-5-5",
+  haiku: "claude-haiku-5-5",
+};
+
+/**
+ * The model id reports use: a Claude Code alias becomes the model it stands for, keeping a
+ * context suffix (`opus[1m]` -> `claude-opus-5-5[1m]`). Any other id is returned as it is.
+ */
+export function canonicalModel(provider: string, model: string): string {
+  if (provider !== "claude") return model;
+  const m = /^\s*([^[\s]+)\s*(\[[^\]]*\])?\s*$/.exec(model);
+  const alias = m?.[1]?.toLowerCase();
+  const target = alias && Object.hasOwn(CLAUDE_ALIASES, alias) ? CLAUDE_ALIASES[alias] : undefined;
+  return target ? `${target}${m?.[2] ?? ""}` : model;
+}
 
 /** Model ids as providers report them can carry a context suffix, e.g. `claude-opus-5[1m]`. */
 function normalizeModel(model: string): string {
@@ -100,17 +141,38 @@ function normalizeModel(model: string): string {
 const VENDOR_TABLES: Record<string, string> = { anthropic: "claude", openai: "codex" };
 
 /**
+ * Another provider's table for a model this provider has no price for: Antigravity CLI runs
+ * Claude models under their own ids (`claude-opus-4-6-thinking`), priced as Claude's.
+ */
+function crossTable(provider: string, model: string): { provider: string; model: string } | null {
+  const slash = model.indexOf("/");
+  const vendor = slash > 0 ? VENDOR_TABLES[model.slice(0, slash).toLowerCase()] : undefined;
+  if (vendor && vendor !== provider) return { provider: vendor, model: model.slice(slash + 1) };
+  if (provider === "antigravity" && normalizeModel(model).startsWith("claude-")) {
+    return { provider: "claude", model };
+  }
+  return null;
+}
+
+/**
  * The price for a model: user overrides first, then the bundled table; within each, an exact
  * id match, else the longest entry the id starts with at a `-` boundary (dated snapshots such
- * as `claude-sonnet-4-5-20250929`). A `<vendor>/<model>` id with no price of its own falls back
- * to the vendor's table (`anthropic/` -> Claude, `openai/` -> Codex). Null when nothing matches.
+ * as `claude-sonnet-4-5-20250929`). A Claude Code alias is priced as the model it stands for. A
+ * `<vendor>/<model>` id with no price of its own falls back to the vendor's table (`anthropic/`
+ * -> Claude, `openai/` -> Codex), and an Antigravity CLI Claude model to Claude's. Null when
+ * nothing matches.
  */
 export function findPrice(
   provider: string,
   model: string,
   overrides: ModelPrice[] = [],
 ): ModelPrice | null {
-  const id = normalizeModel(model);
+  const id = normalizeModel(canonicalModel(provider, model));
+  // A price of the user's own for the alias itself, saved before aliases were resolved, still wins.
+  const raw = normalizeModel(model);
+  const own =
+    raw !== id && overrides.find((p) => p.provider === provider && normalizeModel(p.model) === raw);
+  if (own) return own;
   for (const list of [overrides, BUNDLED_PRICES]) {
     const candidates = list.filter((p) => p.provider === provider);
     const exact = candidates.find((p) => normalizeModel(p.model) === id);
@@ -124,10 +186,8 @@ export function findPrice(
     }
     if (best) return best;
   }
-  const slash = model.indexOf("/");
-  const vendor = slash > 0 ? VENDOR_TABLES[model.slice(0, slash).toLowerCase()] : undefined;
-  if (vendor && vendor !== provider) return findPrice(vendor, model.slice(slash + 1), overrides);
-  return null;
+  const other = crossTable(provider, model);
+  return other ? findPrice(other.provider, other.model, overrides) : null;
 }
 
 /** USD for token counts at a price. */

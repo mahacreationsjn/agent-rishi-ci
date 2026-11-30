@@ -45,6 +45,7 @@ describe("usage contracts", () => {
       turnId: "t1",
       projectId: null,
       provider: "claude",
+      connectionId: "c1",
       model: "claude-sonnet-4-5",
       role: "agent",
       source: "user",

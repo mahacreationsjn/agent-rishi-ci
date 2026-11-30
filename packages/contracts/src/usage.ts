@@ -42,6 +42,8 @@ export const UsageEntry = z.object({
   turnId: Id,
   projectId: Id.nullable(),
   provider: ProviderId,
+  /** The connection the session ran on; null: the CLI's own sign-in; "": unknown. */
+  connectionId: z.string().nullable(),
   model: z.string(),
   role: Role,
   source: UsageSource,
@@ -113,6 +115,11 @@ export const UsageQuery = z.object({
   to: z.iso.date(),
   projectId: Id.optional(),
   provider: ProviderId.optional(),
+  /**
+   * Where the work ran: `connection:<id>`, `sign-in:<cli>` or `unknown` (the `connection`
+   * dimension's keys).
+   */
+  connection: z.string().optional(),
   model: z.string().optional(),
   role: Role.optional(),
   source: UsageSource.optional(),
@@ -135,7 +142,14 @@ export const UsageTotals = z.object({
 export type UsageTotals = z.infer<typeof UsageTotals>;
 
 /** Dimensions reports break down by. */
-export const UsageDimension = z.enum(["provider", "model", "project", "role", "source"]);
+export const UsageDimension = z.enum([
+  "provider",
+  "connection",
+  "model",
+  "project",
+  "role",
+  "source",
+]);
 export type UsageDimension = z.infer<typeof UsageDimension>;
 
 /** One value of a dimension with its daily cost and tokens (aligned with `UsageReport.days`). */
@@ -198,6 +212,10 @@ export const UsageReport = z.object({
     byAutomation: z.array(AutomationSpend),
   }),
   averages: z.object({
+    /** Spend divided by the days in range that had any use (null with none). */
+    perActiveDayUsd: z.number().nonnegative().nullable(),
+    /** Days in range with any use. */
+    activeDays: z.int().nonnegative(),
     perSessionUsd: z.number().nonnegative().nullable(),
     /** Spend of sessions whose PR merged, divided by the merged PRs (null with none). */
     perMergedPrUsd: z.number().nonnegative().nullable(),

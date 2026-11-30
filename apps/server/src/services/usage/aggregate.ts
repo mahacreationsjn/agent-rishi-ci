@@ -8,7 +8,7 @@ import type {
   UsageSource,
   UsageTotals,
 } from "@agent-rishi/contracts";
-import { costOf } from "./prices";
+import { canonicalModel, costOf } from "./prices";
 
 /** A ledger row as reports see it: tokens, attribution, priced cost and local day. */
 export interface PricedRow {
@@ -16,6 +16,8 @@ export interface PricedRow {
   turnId: string;
   projectId: string | null;
   provider: string;
+  /** The connection the session ran on; null: the CLI's own sign-in; "": unknown. */
+  connectionId: string | null;
   model: string;
   role: Role;
   source: UsageSource;
@@ -74,9 +76,32 @@ export function utcWindow(from: string, to: string): { start: string; end: strin
   };
 }
 
-/** Price ledger rows and stamp their local day. */
+/**
+ * Price ledger rows and stamp their local day. A Claude Code alias is reported as the model it
+ * stands for, so one model is one row.
+ */
 export function priceRows(rows: LedgerRow[], prices: ModelPrice[], timeZone: string): PricedRow[] {
-  return rows.map((r) => ({ ...r, ...costOf(r, prices), day: dayKey(r.ts, timeZone) }));
+  return rows.map((r) => ({
+    ...r,
+    model: canonicalModel(r.provider, r.model),
+    ...costOf(r, prices),
+    day: dayKey(r.ts, timeZone),
+  }));
+}
+
+/**
+ * Where a row ran, as the `connection` dimension keys it: a connection, a CLI's sign-in, or
+ * `unknown` for a turn recorded before connections were, whose session was gone by then
+ * (`connectionId` is `""`).
+ */
+export function sourceKey(r: Pick<PricedRow, "provider" | "connectionId">): string {
+  if (r.connectionId === "") return "unknown";
+  return r.connectionId ? `connection:${r.connectionId}` : `sign-in:${r.provider}`;
+}
+
+/** Local days in the rows that used tokens or cost something. */
+export function activeDays(rows: PricedRow[]): number {
+  return new Set(rows.filter((r) => r.costUsd > 0 || tokensOf(r) > 0).map((r) => r.day)).size;
 }
 
 /** Rows inside the query's days and filters. */
@@ -87,7 +112,8 @@ export function filterRows(rows: PricedRow[], q: UsageQuery): PricedRow[] {
       r.day <= q.to &&
       (!q.projectId || r.projectId === q.projectId) &&
       (!q.provider || r.provider === q.provider) &&
-      (!q.model || r.model === q.model) &&
+      (!q.connection || sourceKey(r) === q.connection) &&
+      (!q.model || r.model === canonicalModel(r.provider, q.model)) &&
       (!q.role || r.role === q.role) &&
       (!q.source || r.source === q.source),
   );
@@ -139,6 +165,8 @@ export function keyOf(r: PricedRow, dim: UsageDimension): string {
   switch (dim) {
     case "provider":
       return r.provider;
+    case "connection":
+      return sourceKey(r);
     case "model":
       return r.model;
     case "project":

@@ -6,6 +6,7 @@ import type {
   UsageReport,
 } from "@agent-rishi/contracts";
 import {
+  activeDays,
   addDays,
   daysBetween,
   filterRows,
@@ -22,6 +23,8 @@ export interface ReportNames {
   session(id: string): { title: string; pr: GitHubPrRef | null } | null;
   /** True when the session's PR has merged. */
   merged(id: string): boolean;
+  /** A connection's name; null when it is gone. */
+  connection(id: string): string | null;
 }
 
 const ROLE_LABELS: Record<string, string> = {
@@ -46,10 +49,22 @@ const PROVIDER_LABELS: Record<string, string> = {
   fake: "Fake",
 };
 
+/** A `connection` dimension key as shown: the connection's name, or "Claude sign-in". */
+function sourceLabel(key: string, names: ReportNames): string {
+  if (key === "unknown") return "Unknown";
+  if (key.startsWith("connection:")) {
+    return names.connection(key.slice("connection:".length)) ?? "Removed connection";
+  }
+  const cli = key.slice("sign-in:".length);
+  return `${PROVIDER_LABELS[cli] ?? cli} sign-in`;
+}
+
 function labeller(dim: UsageDimension, names: ReportNames): (key: string) => string {
   switch (dim) {
     case "provider":
       return (k) => PROVIDER_LABELS[k] ?? k;
+    case "connection":
+      return (k) => sourceLabel(k, names);
     case "model":
       return (k) => k;
     case "project":
@@ -61,7 +76,14 @@ function labeller(dim: UsageDimension, names: ReportNames): (key: string) => str
   }
 }
 
-const DIMENSIONS: UsageDimension[] = ["provider", "model", "project", "role", "source"];
+const DIMENSIONS: UsageDimension[] = [
+  "provider",
+  "connection",
+  "model",
+  "project",
+  "role",
+  "source",
+];
 
 /**
  * Build the report for a query from priced rows covering the range and the equally long
@@ -82,6 +104,7 @@ export function buildReport(
     to: addDays(q.from, -1),
   });
   const totals = totalsOf(inRange);
+  const active = activeDays(inRange);
   const series = Object.fromEntries(
     DIMENSIONS.map((dim) => [dim, seriesOf(inRange, days, dim, labeller(dim, names))]),
   ) as UsageReport["series"];
@@ -156,6 +179,8 @@ export function buildReport(
         .sort((a, b) => b.costUsd - a.costUsd),
     },
     averages: {
+      perActiveDayUsd: active > 0 ? round(totals.costUsd / active) : null,
+      activeDays: active,
       perSessionUsd: totals.sessions > 0 ? round(totals.costUsd / totals.sessions) : null,
       perMergedPrUsd: mergedPrs.size > 0 ? round(mergedCost / mergedPrs.size) : null,
       mergedPrs: mergedPrs.size,
@@ -176,6 +201,7 @@ const CSV_COLUMNS = [
   "project_id",
   "project",
   "provider",
+  "connection_id",
   "model",
   "role",
   "source",
@@ -209,6 +235,7 @@ export function toCsv(rows: PricedRow[], q: UsageQuery, names: ReportNames): str
         r.projectId,
         r.projectId ? names.project(r.projectId) : null,
         r.provider,
+        r.connectionId || null,
         r.model,
         r.role,
         r.source,

@@ -3,7 +3,14 @@ import { BreakdownTable, DIMENSION_LABELS } from "@/components/usage/breakdown";
 import { type ChartMetric, DailyChart, type DrillTarget } from "@/components/usage/daily-chart";
 import { cn } from "@/lib/utils";
 
-const DIMENSIONS: UsageDimension[] = ["provider", "model", "project", "role", "source"];
+const DIMENSIONS: UsageDimension[] = [
+  "provider",
+  "connection",
+  "model",
+  "project",
+  "role",
+  "source",
+];
 
 function Segmented<T extends string>({
   value,
