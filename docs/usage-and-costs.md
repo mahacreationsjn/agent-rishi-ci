@@ -16,6 +16,8 @@ Every turn records a **usage delta**, computed from the provider's own numbers (
 
 The ledger lives in your local database, never anywhere else.
 
+Small background jobs (session titles, summaries, follow-up suggestions) record no usage yet, so they aren't in the reports.
+
 ## Honest cost labels
 
 | Label | Means |

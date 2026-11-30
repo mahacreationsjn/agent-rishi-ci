@@ -334,6 +334,16 @@ describe("aggregation", () => {
     expect(buildReport([], q, "UTC", names, {}).averages.perActiveDayUsd).toBeNull();
     // A report narrowed to `opus` finds the turns it is reported as.
     expect(buildReport(rows, { ...q, model: "opus" }, "UTC", names, {}).totals.costUsd).toBe(3);
+    expect(
+      buildReport(rows, { ...q, model: "claude-opus-5-5" }, "UTC", names, {}).totals.costUsd,
+    ).toBe(3);
+    for (const model of ["opus", "claude-opus-5-5"]) {
+      const lines = toCsv(rows, { ...q, model }, names)
+        .trim()
+        .split("\r\n");
+      expect(lines).toHaveLength(2);
+      expect(lines[1]).toContain(",claude-opus-5-5,");
+    }
     expect(toCsv(rows, q, names)).not.toContain(",,unknown");
   });
 
