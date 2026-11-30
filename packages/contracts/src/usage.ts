@@ -75,7 +75,21 @@ export const ModelPrice = z.object({
 });
 export type ModelPrice = z.infer<typeof ModelPrice>;
 
-/** A spend alert: daily or monthly, for everything or one project. */
+/**
+ * Where work ran, as a budget names it: `connection:<id>` (an API-key connection) or
+ * `sign-in:<cli>` (a CLI's own sign-in), the `connection` dimension's keys.
+ */
+export const BudgetConnection = z.string().regex(/^(connection|sign-in):.+$/, {
+  message: "A connection is connection:<id> or sign-in:<cli>",
+});
+export type BudgetConnection = z.infer<typeof BudgetConnection>;
+
+/**
+ * A spend budget (§8, F10): daily or monthly, over the work its scope names. Null is "any": a
+ * project budget never counts projectless work, an all-projects one does. With `perRun` the
+ * limit applies to each session on its own. With `stop`, reaching the limit stops new work in
+ * its scope (once budgets that stop work are enforced); without it, the budget only alerts.
+ */
 export const UsageBudget = z.object({
   id: Id,
   projectId: Id.nullable(),
@@ -84,9 +98,139 @@ export const UsageBudget = z.object({
   /** Warn once spend reaches this share of the limit (and again when it is exceeded). */
   warnAtPercent: z.int().min(1).max(100).default(80),
   enabled: z.boolean().default(true),
+  /** One role's work, or every role's (null). */
+  role: Role.nullable().default(null),
+  /** Work on one connection or sign-in, or on any (null). */
+  connection: BudgetConnection.nullable().default(null),
+  /** The limit applies to each session (run) on its own, per period. */
+  perRun: z.boolean().default(false),
+  /**
+   * Reaching the limit stops new work. A budget saved without it (before F10b) only alerts; the
+   * editor and `POST /api/usage/budgets` add budgets with it on.
+   */
+  stop: z.boolean().default(false),
 });
 export type UsageBudget = z.infer<typeof UsageBudget>;
 export type UsageBudgetInit = z.input<typeof UsageBudget>;
+
+/** `POST /api/usage/budgets`: a new budget; the server gives it its id, and Stop is on unless said. */
+export const BudgetCreate = UsageBudget.omit({ id: true }).extend({
+  stop: z.boolean().default(true),
+});
+export type BudgetCreate = z.input<typeof BudgetCreate>;
+
+/**
+ * `PATCH /api/usage/budgets/:id`: the fields to change. No defaults: a field left out stays as
+ * it is (a `.partial()` of `UsageBudget` would fill its defaults in and turn Stop off).
+ */
+export const BudgetPatch = z
+  .object({
+    projectId: Id.nullable(),
+    period: z.enum(["daily", "monthly"]),
+    limitUsd: z.number().positive(),
+    warnAtPercent: z.int().min(1).max(100),
+    enabled: z.boolean(),
+    role: Role.nullable(),
+    connection: BudgetConnection.nullable(),
+    perRun: z.boolean(),
+    stop: z.boolean(),
+  })
+  .partial();
+export type BudgetPatch = z.input<typeof BudgetPatch>;
+
+/** The settings revision a change was made on; refused (`409 settings_changed`) if it moved since. */
+const AtRevision = z.object({ revision: z.int().nonnegative() });
+
+/** `PATCH /api/usage/budgets/:id`: the fields to change, on the revision they were read at. */
+export const BudgetPatchRequest = BudgetPatch.extend(AtRevision.shape);
+export type BudgetPatchRequest = z.input<typeof BudgetPatchRequest>;
+
+/** `DELETE /api/usage/budgets/:id?revision=`. */
+export const BudgetRemoveQuery = z.object({
+  revision: z
+    .string()
+    .regex(/^\d+$/, "revision must be a whole number")
+    .transform(Number)
+    .pipe(z.int().nonnegative()),
+});
+export type BudgetRemoveQuery = z.infer<typeof BudgetRemoveQuery>;
+
+/** `POST /api/usage/budgets/:id/limit`: a new limit. */
+export const BudgetLimitRequest = z.object({
+  limitUsd: z.number().positive(),
+  ...AtRevision.shape,
+});
+export type BudgetLimitRequest = z.infer<typeof BudgetLimitRequest>;
+
+/**
+ * `POST /api/usage/budgets/:id/allow`: allow the rest of the current period (a run budget: one
+ * session's). Only while budgets that stop work are enforced.
+ */
+export const BudgetAllowRequest = z.object({
+  sessionId: Id.nullable().default(null),
+  ...AtRevision.shape,
+});
+export type BudgetAllowRequest = z.input<typeof BudgetAllowRequest>;
+
+/** True when the runtime knows the IANA timezone. */
+export function isTimeZone(zone: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The owner's "allow the rest of this period" for a budget that stopped work: one per budget,
+ * period (its first day, in the timezone it was counted in) and, for a run budget, session.
+ * Kept by the server; a settings save never sets or clears one.
+ */
+export const BudgetAllowance = z.object({
+  budgetId: Id,
+  period: z.iso.date(),
+  timezone: z.string(),
+  sessionId: Id.nullable(),
+});
+export type BudgetAllowance = z.infer<typeof BudgetAllowance>;
+
+/** `POST /api/inbox/:id/budget`: the owner's answer to a budget that stopped work. */
+export const BudgetStopAnswer = z.discriminatedUnion("decision", [
+  /** Raise the limit to a figure above what is spent now. */
+  z.object({ decision: z.literal("raise"), limitUsd: z.number().positive() }),
+  /** Allow the rest of this period. */
+  z.object({ decision: z.literal("allow") }),
+  /** Keep it stopped: not asked again in this episode. */
+  z.object({ decision: z.literal("keep") }),
+]);
+export type BudgetStopAnswer = z.infer<typeof BudgetStopAnswer>;
+
+/**
+ * One stop of a budget, from when it takes effect until it clears (§8, F10b): a budget, period
+ * and (run budgets) session. The Inbox asks once per episode. `kept`: the owner chose to keep it
+ * stopped, so it isn't asked again until it clears and stops again. Kept by the server.
+ */
+export const BudgetStopEpisode = z.object({
+  id: Id,
+  budgetId: Id,
+  period: z.iso.date(),
+  timezone: z.string(),
+  sessionId: Id.nullable(),
+  /** The limit it stopped at. */
+  limitUsd: z.number().positive(),
+  startedAt: Timestamp,
+  state: z.enum(["open", "kept", "cleared"]),
+  inboxItemId: Id,
+  /**
+   * The owner's answer that ended it (null: dismissed, or it cleared another way), written with
+   * the episode's end so its Inbox item is closed with that answer even after a crash.
+   */
+  answer: BudgetStopAnswer.nullable().default(null),
+  /** The answer was a dismissal of the item (closed as dismissed, not resolved). */
+  dismissed: z.boolean().default(false),
+});
+export type BudgetStopEpisode = z.infer<typeof BudgetStopEpisode>;
 
 /** User-editable usage settings (`usage-settings.json` in the data directory). */
 export const UsageSettings = z.object({
@@ -97,15 +241,44 @@ export const UsageSettings = z.object({
   rateLimitWarnPercent: z.int().min(1).max(100).default(85),
   /** IANA timezone that days and months are counted in; the machine's when null. */
   timezone: z.string().nullable().default(null),
+  /** Counts every change to the file, so a save made on older settings is refused. */
+  revision: z.int().nonnegative().default(0),
+  /** Kept by the server (`BudgetAllowance`). */
+  allowances: z.array(BudgetAllowance).default([]),
+  /** Kept by the server (`BudgetStopEpisode`). */
+  episodes: z.array(BudgetStopEpisode).default([]),
 });
 export type UsageSettings = z.infer<typeof UsageSettings>;
 export type UsageSettingsInit = z.input<typeof UsageSettings>;
 
-/** `GET /api/usage/settings` and `PUT /api/usage/settings`. */
+/**
+ * `PUT /api/usage/settings`: the owner's settings with the revision they were read at. Refused
+ * with `409 settings_changed` if the file changed since; allowances and stop episodes are the
+ * server's and stay as they are.
+ */
+export const UsageSettingsUpdate = z.object({
+  // Every field is required: a request that leaves one out is refused, never filled with defaults.
+  prices: z.array(ModelPrice),
+  budgets: z.array(UsageBudget),
+  rateLimitWarnPercent: z.int().min(1).max(100),
+  timezone: z
+    .string()
+    .refine(isTimeZone, { message: "Not a timezone this machine knows" })
+    .nullable(),
+  revision: z.int().nonnegative(),
+});
+export type UsageSettingsUpdate = z.input<typeof UsageSettingsUpdate>;
+
+/** `GET /api/usage/settings` and every change to it. */
 export const UsageSettingsResponse = z.object({
   settings: UsageSettings,
   /** The bundled list prices (read-only; override them in `settings.prices`). */
   bundledPrices: z.array(ModelPrice),
+  /**
+   * Whether budgets with Stop stop work yet. Off until budgets that stop work are complete
+   * (F10b4): until then a budget's Stop is saved but holds nothing.
+   */
+  enforced: z.boolean().default(false),
 });
 export type UsageSettingsResponse = z.infer<typeof UsageSettingsResponse>;
 
@@ -303,18 +476,65 @@ export const RateLimitsResponse = z.object({
 });
 export type RateLimitsResponse = z.infer<typeof RateLimitsResponse>;
 
-/** Where a budget stands in its current period. */
+/** Where one session stands under a run budget. */
+export const BudgetRunStatus = z.object({
+  sessionId: Id,
+  spentUsd: z.number().nonnegative(),
+  percent: z.number().nonnegative(),
+  state: z.enum(["ok", "warning", "exceeded"]),
+  /** It stops this session's new work now. */
+  stopping: z.boolean(),
+});
+export type BudgetRunStatus = z.infer<typeof BudgetRunStatus>;
+
+/**
+ * Where a budget stands in its current period. A run budget's figures are its most-spending
+ * session's; `runs` lists the sessions at or past its warning share.
+ */
 export const BudgetStatus = z.object({
   budget: UsageBudget,
   periodStart: z.iso.date(),
   spentUsd: z.number().nonnegative(),
   percent: z.number().nonnegative(),
   state: z.enum(["ok", "warning", "exceeded"]),
+  /** It stops new work now (only once budgets that stop work are enforced). */
+  stopping: z.boolean().default(false),
+  /** The owner allowed the rest of this period (all of it, for a budget that isn't per run). */
+  allowed: z.boolean().default(false),
+  runs: z.array(BudgetRunStatus).default([]),
 });
 export type BudgetStatus = z.infer<typeof BudgetStatus>;
 
+/**
+ * What the gate checks work against (§8, F10b): its project, role, where it runs (a
+ * `BudgetConnection`), and the session it continues (none for a new start).
+ */
+export const BudgetTarget = z.object({
+  projectId: Id.nullable(),
+  role: Role,
+  connection: BudgetConnection,
+  sessionId: Id.nullable(),
+});
+export type BudgetTarget = z.infer<typeof BudgetTarget>;
+
+/** A budget that stops a target's work now, and what it counts. */
+export const BudgetHold = z.object({
+  budgetId: Id,
+  periodStart: z.iso.date(),
+  sessionId: Id.nullable(),
+  spentUsd: z.number().nonnegative(),
+  limitUsd: z.number().positive(),
+  /** Why, in words: "Monthly budget for Shop: $52.10 of $50.00". */
+  reason: z.string(),
+});
+export type BudgetHold = z.infer<typeof BudgetHold>;
+
 /** `GET /api/usage/budgets`. */
-export const BudgetsResponse = z.object({ budgets: z.array(BudgetStatus) });
+export const BudgetsResponse = z.object({
+  budgets: z.array(BudgetStatus),
+  /** The settings revision these budgets were read at: what a change to one of them is made on. */
+  revision: z.int().nonnegative(),
+});
 export type BudgetsResponse = z.infer<typeof BudgetsResponse>;
 
 /** `GET /api/usage/projects/:id`: the project home spend card. */

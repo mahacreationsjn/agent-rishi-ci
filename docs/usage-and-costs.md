@@ -65,10 +65,12 @@ Agent Rishi records each provider's limit status as the provider reports it: Cla
 
 Add budgets on the Usage page:
 
-- **Daily** or **monthly**, for **all projects** or one project, in USD.
-- A **warning** share (default 80%) and the limit itself. Crossing either raises an inbox item and a notification, once per budget and period.
+- **Daily** or **monthly**, in USD.
+- **What it counts:** all projects or one, every role or one (orchestrator, project manager, agent), and every connection or one (an API-key connection, or a CLI's own sign-in). With **each session on its own**, the limit applies to every session separately.
+- A **warning** share (default 80%) and the limit itself. Crossing either raises an inbox item and a notification, once per budget and period. Spend that goes straight past the limit between two checks raises only the limit's item.
+- **Stop:** a budget added now has Stop on. Reaching its limit will hold new sessions and messages in its scope and ask you in the inbox to raise the limit, allow the rest of the period, or keep it stopped. **Stop isn't in effect yet**: it is saved with the budget and takes effect once budgets that stop work are complete. Until then every budget alerts as before. Budgets saved before Stop existed have it off; turn it on from the list.
 
-Budgets are alerts; they don't stop work. To hard-stop autonomous work on spend, use the [factory's daily budget](software-factory.md#settings-and-limits).
+To hard-stop autonomous work on spend today, use the [factory's daily budget](software-factory.md#settings-and-limits).
 
 ## Where it's stored
 
@@ -80,3 +82,5 @@ Budgets are alerts; they don't stop work. To hard-stop autonomous work on spend,
 ## API
 
 The local API (install token as a bearer token) exposes the same data: `GET /api/usage/report?from=YYYY-MM-DD&to=YYYY-MM-DD` (optional `projectId`, `provider`, `connection` as `connection:<id>` or `sign-in:<cli>`, `model`, `role`), `GET /api/usage/export.csv`, `GET /api/usage/limits`, `GET /api/usage/budgets`, and `GET` / `PUT /api/usage/settings`.
+
+`PUT /api/usage/settings` takes all of the settings (prices, budgets, warning level, timezone) with the `revision` they were read at, and is refused (`409 settings_changed`) if they changed since. Budgets can also be changed one at a time, each with the `revision` it was read at (`GET /api/usage/budgets` returns the revision its budgets were read at): `POST /api/usage/budgets` (no revision, as it overwrites nothing; Stop on unless said), `PATCH /api/usage/budgets/:id`, `DELETE /api/usage/budgets/:id?revision=` (a whole number), `POST /api/usage/budgets/:id/limit`. Once Stop is in effect, `POST /api/usage/budgets/:id/allow` allows the rest of a period, and a budget that stopped work is answered with `POST /api/inbox/:id/budget` (`raise` with `limitUsd`, `allow`, or `keep`).

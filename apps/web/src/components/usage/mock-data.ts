@@ -1,11 +1,17 @@
-import type {
-  UsageDimension,
-  UsageQuery,
-  UsageReport,
-  UsageSeries,
-  UsageSettings,
-  UsageTotals,
+import {
+  BudgetCreate,
+  BudgetPatchRequest,
+  BudgetRemoveQuery,
+  UsageBudget,
+  type UsageDimension,
+  type UsageQuery,
+  type UsageReport,
+  type UsageSeries,
+  type UsageSettings,
+  UsageSettingsUpdate,
+  type UsageTotals,
 } from "@agent-rishi/contracts";
+import { ApiRequestError } from "@/lib/api/http";
 import type { UsageApi } from "./api";
 
 /** Sample usage for the mock client (`VITE_AGENT_RISHI_MOCK=1`): deterministic, never persisted. */
@@ -146,7 +152,36 @@ export function mockReport(q: UsageQuery): UsageReport {
   };
 }
 
-let settings: UsageSettings = { prices: [], budgets: [], rateLimitWarnPercent: 85, timezone: null };
+let settings: UsageSettings = {
+  prices: [],
+  budgets: [],
+  rateLimitWarnPercent: 85,
+  timezone: null,
+  revision: 0,
+  allowances: [],
+  episodes: [],
+};
+
+/** The mock's settings after a change, one revision on. */
+/** As the server does: a change made on an older revision is refused. */
+function atRevision(revision: number) {
+  if (revision !== settings.revision) {
+    throw new ApiRequestError(
+      409,
+      "settings_changed",
+      "Usage settings changed since you opened them. Your changes are kept: look again and save.",
+    );
+  }
+}
+
+/** As the server: a change that changes nothing keeps the revision. */
+function changed(next: Partial<UsageSettings>) {
+  const merged = { ...settings, ...next };
+  if (JSON.stringify(merged) !== JSON.stringify(settings)) {
+    settings = { ...merged, revision: settings.revision + 1 };
+  }
+  return { settings, bundledPrices: [], enforced: false };
+}
 
 export const mockUsageApi: UsageApi = {
   report: async (q) => mockReport(q),
@@ -228,11 +263,59 @@ export const mockUsageApi: UsageApi = {
     warnPercent: settings.rateLimitWarnPercent,
     billing: { claude: "subscription" },
   }),
-  budgets: async () => ({ budgets: [] }),
-  settings: async () => ({ settings, bundledPrices: [] }),
-  saveSettings: async (next) => {
-    settings = next;
-    return { settings, bundledPrices: [] };
+  budgets: async () => ({
+    budgets: settings.budgets.map((budget) => ({
+      budget,
+      periodStart:
+        budget.period === "daily"
+          ? new Date().toISOString().slice(0, 10)
+          : `${new Date().toISOString().slice(0, 7)}-01`,
+      spentUsd: 0,
+      percent: 0,
+      state: "ok" as const,
+      stopping: false,
+      allowed: false,
+      runs: [],
+    })),
+    revision: settings.revision,
+  }),
+  settings: async () => ({ settings, bundledPrices: [], enforced: false }),
+  // Checked as the server checks them: every owner field, unique budget ids, the revision.
+  saveSettings: async (input) => {
+    const { revision, ...next } = UsageSettingsUpdate.parse(input);
+    atRevision(revision);
+    const ids = next.budgets.map((b) => b.id);
+    if (new Set(ids).size !== ids.length) throw new Error("Budget ids must be unique");
+    return changed(next);
+  },
+  addBudget: async (budget) =>
+    changed({
+      budgets: [
+        ...settings.budgets,
+        UsageBudget.parse({
+          ...BudgetCreate.parse(budget),
+          id: `budget-${crypto.randomUUID()}`,
+        }),
+      ],
+    }),
+  updateBudget: async (id, input, at) => {
+    const { revision, ...patch } = BudgetPatchRequest.parse({ ...input, revision: at });
+    atRevision(revision);
+    if (!settings.budgets.some((b) => b.id === id)) throw new Error(`No budget ${id}`);
+    return changed({
+      budgets: settings.budgets.map((b) =>
+        b.id === id ? UsageBudget.parse({ ...b, ...patch }) : b,
+      ),
+    });
+  },
+  removeBudget: async (id, at) => {
+    const { revision } = BudgetRemoveQuery.parse({ revision: String(at) });
+    atRevision(revision);
+    if (!settings.budgets.some((b) => b.id === id)) throw new Error(`No budget ${id}`);
+    return changed({ budgets: settings.budgets.filter((b) => b.id !== id) });
+  },
+  answerBudgetStop: async () => {
+    throw new Error("The sample data has no budget stops");
   },
   csvUrl: () => "data:text/csv,timestamp",
 };

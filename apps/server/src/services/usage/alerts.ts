@@ -1,20 +1,36 @@
 import type { BudgetStatus, RateLimitWindow, UsageBudget } from "@agent-rishi/contracts";
+import { budgetScopeLabel } from "./budgets";
 
 /** First local day of a budget's current period. */
 export function periodStart(period: UsageBudget["period"], today: string): string {
   return period === "daily" ? today : `${today.slice(0, 7)}-01`;
 }
 
+/**
+ * True when spend is at or past a budget's limit: the one test statuses, stop episodes, the gate
+ * and answers all use (§8, F10b). The percentage is for display only.
+ */
+export function atLimit(spentUsd: number, limitUsd: number): boolean {
+  return spentUsd >= limitUsd;
+}
+
 /** Where a budget stands given what was spent in its period. Pure. */
 export function budgetStatus(budget: UsageBudget, spentUsd: number, start: string): BudgetStatus {
   const percent = (spentUsd / budget.limitUsd) * 100;
-  const state = percent >= 100 ? "exceeded" : percent >= budget.warnAtPercent ? "warning" : "ok";
+  const state = atLimit(spentUsd, budget.limitUsd)
+    ? "exceeded"
+    : percent >= budget.warnAtPercent
+      ? "warning"
+      : "ok";
   return {
     budget,
     periodStart: start,
     spentUsd: Math.round(spentUsd * 1e6) / 1e6,
     percent: Math.round(percent * 10) / 10,
     state,
+    stopping: false,
+    allowed: false,
+    runs: [],
   };
 }
 
@@ -29,19 +45,28 @@ export interface AlertSpec {
 
 const usd = (n: number) => `$${n.toFixed(2)}`;
 
-/** Alerts for budgets past their warning share or limit (one per budget, period and level). */
+/**
+ * Alerts for budgets past their warning share or limit (one per budget, period and level). Once
+ * budgets with Stop are enforced, such a budget's limit asks in the Inbox (`budget_stop`)
+ * instead, so its exceeded alert isn't raised as well; its warning still is.
+ */
 export function budgetAlerts(
   statuses: BudgetStatus[],
   projectName: (id: string) => string,
+  opts: { connectionName?: (key: string) => string; enforced?: boolean } = {},
 ): AlertSpec[] {
   const out: AlertSpec[] = [];
+  const names = { project: projectName, connection: opts.connectionName ?? ((k: string) => k) };
   for (const s of statuses) {
     if (!s.budget.enabled || s.state === "ok") continue;
-    const scope = s.budget.projectId ? projectName(s.budget.projectId) : "All projects";
+    const scope = budgetScopeLabel(s.budget, names);
     const period = s.budget.period === "daily" ? "Daily" : "Monthly";
-    const exceeded = s.state === "exceeded";
+    // An enforced budget with Stop asks about its limit in the Inbox (`budget_stop`): past its
+    // limit it raises only its warning, which a jump straight past the limit still gets.
+    const exceeded = s.state === "exceeded" && !(opts.enforced && s.budget.stop);
+    const level = exceeded ? "exceeded" : "warning";
     out.push({
-      id: `inbox:usage:budget:${s.budget.id}:${s.periodStart}:${s.state}`,
+      id: `inbox:usage:budget:${s.budget.id}:${s.periodStart}:${level}`,
       title: exceeded
         ? `${period} budget exceeded: ${scope} spent ${usd(s.spentUsd)} of ${usd(s.budget.limitUsd)}`
         : `${period} budget at ${Math.floor(s.percent)}%: ${scope} spent ${usd(s.spentUsd)} of ${usd(s.budget.limitUsd)}`,

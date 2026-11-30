@@ -1,4 +1,5 @@
-import type { BudgetStatus, UsageBudget, UsageSettings } from "@agent-rishi/contracts";
+import type { BudgetCreate, BudgetStatus, Role, UsageBudget } from "@agent-rishi/contracts";
+import { useQuery } from "@tanstack/react-query";
 import { BellRing, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -11,9 +12,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
+import { useClient } from "@/lib/api";
 import { useSnapshot } from "@/lib/queries";
 import { cn } from "@/lib/utils";
-import { useBudgets, useSaveUsageSettings, useUsageSettings } from "./api";
+import { useBudgetChange, useBudgets, useUsageSettings } from "./api";
 import { money } from "./format";
 
 const STATE_BAR: Record<BudgetStatus["state"], string> = {
@@ -26,20 +29,60 @@ const STATE_TEXT: Record<BudgetStatus["state"], string> = {
   warning: "Near the limit",
   exceeded: "Over the limit",
 };
+const ROLE_NAMES: Record<Role, string> = {
+  orchestrator: "Orchestrator",
+  pm: "Project manager",
+  agent: "Agent",
+};
+/** The CLIs whose own sign-in a budget can name (`sign-in:<cli>`). */
+const SIGN_INS: Record<string, string> = {
+  claude: "Claude sign-in",
+  codex: "Codex sign-in",
+  opencode: "OpenCode sign-in",
+  cursor: "Cursor sign-in",
+  gemini: "Gemini CLI sign-in",
+  antigravity: "Antigravity CLI sign-in",
+};
+
+/** Names a budget's scope is shown with. */
+interface Names {
+  project(id: string | null): string;
+  connection(key: string): string;
+}
+
+/** A budget's scope in words: "Shop · Project manager · Sarvam AI · each session". */
+export function budgetScope(budget: UsageBudget, names: Names): string {
+  const parts = [names.project(budget.projectId)];
+  if (budget.role) parts.push(ROLE_NAMES[budget.role]);
+  if (budget.connection) parts.push(names.connection(budget.connection));
+  if (budget.perRun) parts.push("each session");
+  return parts.join(" · ");
+}
 
 function BudgetRow({
   status,
   scope,
+  enforced,
+  busy,
+  onStop,
   onDelete,
 }: {
   status: BudgetStatus;
   scope: string;
+  enforced: boolean;
+  busy: boolean;
+  onStop: (stop: boolean) => void;
   onDelete: () => void;
 }) {
   const { budget, spentUsd, percent, state } = status;
+  const label = status.stopping
+    ? "Stopped"
+    : enforced && status.allowed
+      ? "Allowed for this period"
+      : STATE_TEXT[state];
   return (
     <div className="space-y-1.5 py-3" data-testid="budget-row">
-      <div className="flex items-center gap-2 text-xs">
+      <div className="flex flex-wrap items-center gap-2 text-xs">
         <span className="font-medium">{scope}</span>
         <span className="text-muted-foreground">
           · {budget.period === "daily" ? "per day" : "per month"} · alert at {budget.warnAtPercent}%
@@ -47,16 +90,29 @@ function BudgetRow({
         <span
           className={cn(
             "ml-auto text-2xs",
-            state === "ok" ? "text-muted-foreground" : "font-medium text-foreground",
+            state === "ok" && !status.stopping
+              ? "text-muted-foreground"
+              : "font-medium text-foreground",
           )}
         >
-          {STATE_TEXT[state]}
+          {label}
+        </span>
+        <span className="flex items-center gap-1 text-2xs text-muted-foreground">
+          <Switch
+            size="sm"
+            checked={budget.stop}
+            disabled={busy}
+            onCheckedChange={onStop}
+            aria-label={`Stop work at the limit: ${scope}`}
+          />
+          Stop
         </span>
         <Button
           variant="ghost"
           size="icon-xs"
           aria-label={`Delete ${scope} budget`}
           onClick={onDelete}
+          disabled={busy}
         >
           <Trash2 />
         </Button>
@@ -68,55 +124,88 @@ function BudgetRow({
         />
       </div>
       <div className="text-2xs text-muted-foreground tabular-nums">
+        {budget.perRun ? "Most by one session: " : ""}
         {money(spentUsd)} of {money(budget.limitUsd)} ({Math.round(percent)}%)
+        {budget.stop &&
+          !enforced &&
+          " · Stop takes effect once budgets that stop work are complete"}
       </div>
     </div>
   );
 }
 
-/** Daily and monthly spend alerts, globally or per project, raised as inbox items. */
+/**
+ * Daily and monthly budgets (§8): over everything, a project, a role, a connection or each
+ * session. Each alerts in the inbox; with Stop, reaching its limit stops new work in its scope
+ * once budgets that stop work are complete (F10b).
+ */
 export function BudgetsPanel() {
+  const client = useClient();
   const budgets = useBudgets();
   const settings = useUsageSettings();
-  const save = useSaveUsageSettings();
+  const change = useBudgetChange();
   // Undefined until the snapshot loads: a budget's project isn't "deleted" before then (#400).
   const projects = useSnapshot().data?.projects;
+  const connections = useQuery({
+    queryKey: ["connections"],
+    queryFn: () => client.connections.list(),
+  });
   const [adding, setAdding] = useState(false);
   const [projectId, setProjectId] = useState("all");
+  const [role, setRole] = useState<string>("any");
+  const [connection, setConnection] = useState<string>("any");
   const [period, setPeriod] = useState<UsageBudget["period"]>("daily");
   const [limit, setLimit] = useState(25);
   const [warnAtPercent, setWarn] = useState(80);
+  const [perRun, setPerRun] = useState(false);
+  const [stop, setStop] = useState(true);
 
-  const current: UsageSettings | undefined = settings.data?.settings;
-  const projectName = (id: string | null) =>
-    !id
-      ? "All projects"
-      : !projects
-        ? "…"
-        : (projects.find((p) => p.id === id)?.name ?? "Deleted project");
+  const loaded = Boolean(settings.data);
+  const enforced = settings.data?.enforced ?? false;
+  // A row's change is made on the revision its budgets were read at (one snapshot with them); a
+  // change made elsewhere meanwhile is refused.
+  const revision = budgets.data?.revision;
+  const names: Names = {
+    project: (id) =>
+      !id
+        ? "All projects"
+        : !projects
+          ? "…"
+          : (projects.find((p) => p.id === id)?.name ?? "Deleted project"),
+    connection: (key) =>
+      key.startsWith("connection:")
+        ? (connections.data?.find((c) => `connection:${c.id}` === key)?.name ??
+          (connections.data ? "Removed connection" : "…"))
+        : (SIGN_INS[key.slice("sign-in:".length)] ?? key),
+  };
 
-  const persist = (next: UsageSettings, message: string) =>
-    save.mutate(next, {
-      onSuccess: () => toast.success(message),
-      onError: (e) => toast.error(e.message),
+  const run = (input: Parameters<typeof change.mutate>[0], message: string, after?: () => void) =>
+    change.mutate(input, {
+      onSuccess: () => {
+        toast.success(message);
+        after?.();
+      },
+      onError: (e) => toast.error("Not saved", { description: e.message }),
     });
 
   const add = () => {
-    if (!current) return;
     if (!(limit > 0)) {
       toast.error("Enter a limit above $0");
       return;
     }
-    const budget: UsageBudget = {
-      id: `budget-${Date.now().toString(36)}`,
+    const budget: BudgetCreate = {
       projectId: projectId === "all" ? null : projectId,
+      role: role === "any" ? null : (role as Role),
+      connection: connection === "any" ? null : connection,
       period,
       limitUsd: limit,
       warnAtPercent,
+      perRun,
+      stop,
       enabled: true,
     };
-    persist({ ...current, budgets: [...current.budgets, budget] }, "Budget added");
-    setAdding(false);
+    // The form stays until the server took the budget, so a refusal can be corrected.
+    run({ add: budget }, "Budget added", () => setAdding(false));
   };
 
   const list = budgets.data?.budgets ?? [];
@@ -131,7 +220,7 @@ export function BudgetsPanel() {
             size="xs"
             className="ml-auto"
             onClick={() => setAdding(true)}
-            disabled={!current}
+            disabled={!loaded}
           >
             <Plus /> Add budget
           </Button>
@@ -139,76 +228,135 @@ export function BudgetsPanel() {
       </div>
       <p className="mt-1 text-2xs text-muted-foreground">
         Crossing the alert level or the limit puts an item in your inbox and sends a notification.
+        {enforced
+          ? " With Stop, reaching the limit holds new sessions and messages in its scope until you raise it, allow the rest of the period, or the next period begins."
+          : " Stop is saved with a budget and takes effect once budgets that stop work are complete."}{" "}
         Factory limits enforce the same figures.
       </p>
       {budgets.data && list.length === 0 && !adding && (
         <p className="py-4 text-xs text-muted-foreground">No budgets yet.</p>
       )}
       <div className="divide-y divide-border">
-        {list.map((s) => (
-          <BudgetRow
-            key={s.budget.id}
-            status={s}
-            scope={projectName(s.budget.projectId)}
-            onDelete={() =>
-              current &&
-              persist(
-                { ...current, budgets: current.budgets.filter((b) => b.id !== s.budget.id) },
-                "Budget removed",
-              )
-            }
-          />
-        ))}
+        {list.map((s) => {
+          const scope = budgetScope(s.budget, names);
+          return (
+            <BudgetRow
+              key={s.budget.id}
+              status={s}
+              scope={scope}
+              enforced={enforced}
+              busy={change.isPending}
+              onStop={(next) =>
+                revision !== undefined &&
+                run(
+                  { update: { id: s.budget.id, patch: { stop: next }, revision } },
+                  !next
+                    ? "This budget only alerts"
+                    : enforced
+                      ? "This budget stops work at its limit"
+                      : "Saved: it stops work at its limit once budgets that stop work are complete",
+                )
+              }
+              onDelete={() =>
+                revision !== undefined &&
+                run({ remove: { id: s.budget.id, revision } }, "Budget removed")
+              }
+            />
+          );
+        })}
       </div>
       {adding && (
-        <div className="mt-3 grid grid-cols-2 gap-2 border-t border-border pt-3 text-xs md:grid-cols-[1.4fr_1fr_1fr_1fr_auto]">
-          <Select value={projectId} onValueChange={setProjectId}>
-            <SelectTrigger size="sm" aria-label="Scope" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All projects</SelectItem>
-              {projects?.map((p) => (
-                <SelectItem key={p.id} value={p.id}>
-                  {p.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Select value={period} onValueChange={(v) => setPeriod(v as UsageBudget["period"])}>
-            <SelectTrigger size="sm" aria-label="Period" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="daily">Per day</SelectItem>
-              <SelectItem value="monthly">Per month</SelectItem>
-            </SelectContent>
-          </Select>
-          <NumberField
-            aria-label="Limit in USD"
-            decimal
-            min={0}
-            className="h-7"
-            value={limit}
-            onChange={setLimit}
-            placeholder="Limit $"
-          />
-          <NumberField
-            aria-label="Alert at percent"
-            min={1}
-            max={100}
-            className="h-7"
-            value={warnAtPercent}
-            onChange={setWarn}
-            placeholder="Alert %"
-          />
-          <div className="col-span-2 flex justify-end gap-1 md:col-span-1">
-            <Button size="sm" variant="ghost" onClick={() => setAdding(false)}>
-              Cancel
-            </Button>
-            <Button size="sm" onClick={add} disabled={save.isPending}>
-              Save
-            </Button>
+        <div className="mt-3 space-y-2 border-t border-border pt-3 text-xs">
+          <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
+            <Select value={projectId} onValueChange={setProjectId}>
+              <SelectTrigger size="sm" aria-label="Project" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All projects</SelectItem>
+                {projects?.map((p) => (
+                  <SelectItem key={p.id} value={p.id}>
+                    {p.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select value={role} onValueChange={setRole}>
+              <SelectTrigger size="sm" aria-label="Role" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="any">Every role</SelectItem>
+                {(Object.keys(ROLE_NAMES) as Role[]).map((r) => (
+                  <SelectItem key={r} value={r}>
+                    {ROLE_NAMES[r]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select value={connection} onValueChange={setConnection}>
+              <SelectTrigger size="sm" aria-label="Connection" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="any">Every connection</SelectItem>
+                {connections.data?.map((c) => (
+                  <SelectItem key={c.id} value={`connection:${c.id}`}>
+                    {c.name}
+                  </SelectItem>
+                ))}
+                {Object.entries(SIGN_INS).map(([cli, label]) => (
+                  <SelectItem key={cli} value={`sign-in:${cli}`}>
+                    {label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select value={period} onValueChange={(v) => setPeriod(v as UsageBudget["period"])}>
+              <SelectTrigger size="sm" aria-label="Period" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="daily">Per day</SelectItem>
+                <SelectItem value="monthly">Per month</SelectItem>
+              </SelectContent>
+            </Select>
+            <NumberField
+              aria-label="Limit in USD"
+              decimal
+              min={0}
+              className="h-7"
+              value={limit}
+              onChange={setLimit}
+              placeholder="Limit $"
+            />
+            <NumberField
+              aria-label="Alert at percent"
+              min={1}
+              max={100}
+              className="h-7"
+              value={warnAtPercent}
+              onChange={setWarn}
+              placeholder="Alert %"
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-4">
+            <span className="flex items-center gap-1.5">
+              <Switch id="budget-per-run" size="sm" checked={perRun} onCheckedChange={setPerRun} />
+              <label htmlFor="budget-per-run">Each session on its own</label>
+            </span>
+            <span className="flex items-center gap-1.5">
+              <Switch id="budget-stop" size="sm" checked={stop} onCheckedChange={setStop} />
+              <label htmlFor="budget-stop">Stop work at the limit</label>
+            </span>
+            <div className="ml-auto flex gap-1">
+              <Button size="sm" variant="ghost" onClick={() => setAdding(false)}>
+                Cancel
+              </Button>
+              <Button size="sm" onClick={add} disabled={change.isPending}>
+                Save
+              </Button>
+            </div>
           </div>
         </div>
       )}

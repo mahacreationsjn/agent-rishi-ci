@@ -1,4 +1,5 @@
 import {
+  BudgetStopAnswer,
   DismissInboxRequest,
   ListInboxQuery,
   ResolveInboxRequest,
@@ -14,31 +15,37 @@ import { jsonBody, queryOf } from "./validate";
  * (§11.1).
  */
 export function inboxRoutes(s: AppServices) {
-  return new Hono()
-    .get("/", queryOf(ListInboxQuery), (c) => c.json(s.inbox.list(c.req.valid("query"))))
-    .get("/counts", (c) => c.json(s.inbox.counts()))
-    .post("/dismiss", jsonBody(DismissInboxRequest), (c) => {
-      const { ids, filter, note } = c.req.valid("json");
-      const scope = ids ? { ids } : { filter: filter ?? {} };
-      return c.json(s.inbox.dismissMany(scope, note));
-    })
-    .post("/restore", jsonBody(RestoreInboxRequest), (c) =>
-      c.json(s.inbox.restoreMany(c.req.valid("json").ids)),
-    )
-    .get("/:id", (c) => c.json(s.inbox.get(c.req.param("id"))))
-    .post("/:id/resolve", jsonBody(ResolveInboxRequest), async (c) =>
-      c.json(await s.inbox.resolve(c.req.param("id"), c.req.valid("json"))),
-    )
-    .post("/:id/retry", async (c) => {
-      const item = await retryRunFailed(
-        {
-          inbox: s.inbox,
-          repo: s.sessionRepo,
-          sessions: s.sessions,
-          runnable: (provider) => s.factory.providerRunnableNow(provider),
-        },
-        c.req.param("id"),
-      );
-      return c.json({ item });
-    });
+  return (
+    new Hono()
+      .get("/", queryOf(ListInboxQuery), (c) => c.json(s.inbox.list(c.req.valid("query"))))
+      .get("/counts", (c) => c.json(s.inbox.counts()))
+      .post("/dismiss", jsonBody(DismissInboxRequest), (c) => {
+        const { ids, filter, note } = c.req.valid("json");
+        const scope = ids ? { ids } : { filter: filter ?? {} };
+        return c.json(s.inbox.dismissMany(scope, note));
+      })
+      .post("/restore", jsonBody(RestoreInboxRequest), (c) =>
+        c.json(s.inbox.restoreMany(c.req.valid("json").ids)),
+      )
+      .get("/:id", (c) => c.json(s.inbox.get(c.req.param("id"))))
+      .post("/:id/resolve", jsonBody(ResolveInboxRequest), async (c) =>
+        c.json(await s.inbox.resolve(c.req.param("id"), c.req.valid("json"))),
+      )
+      // A budget that stopped work: raise its limit, allow the rest of the period, or keep it (§8).
+      .post("/:id/budget", jsonBody(BudgetStopAnswer), (c) =>
+        c.json(s.usage.answerBudgetStop(s.inbox.get(c.req.param("id")), c.req.valid("json"))),
+      )
+      .post("/:id/retry", async (c) => {
+        const item = await retryRunFailed(
+          {
+            inbox: s.inbox,
+            repo: s.sessionRepo,
+            sessions: s.sessions,
+            runnable: (provider) => s.factory.providerRunnableNow(provider),
+          },
+          c.req.param("id"),
+        );
+        return c.json({ item });
+      })
+  );
 }

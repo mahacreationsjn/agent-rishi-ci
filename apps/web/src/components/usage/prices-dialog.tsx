@@ -1,6 +1,6 @@
 import type { ModelPrice } from "@agent-rishi/contracts";
 import { Pencil, Tag, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { NumberField } from "@/components/common/number-field";
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { ApiRequestError } from "@/lib/api/http";
 import { useSaveUsageSettings, useUsageSettings } from "./api";
 import { localToday, PROVIDER_NAMES } from "./format";
 
@@ -50,17 +51,68 @@ const emptyDraft: Draft = {
 export function PricesDialog() {
   const settings = useUsageSettings();
   const save = useSaveUsageSettings();
-  const [draft, setDraft] = useState<Draft>(emptyDraft);
+  const [draft, setDraftState] = useState<Draft>(emptyDraft);
+  // The revision the draft was begun on: saved on it, so a change made elsewhere meanwhile is
+  // refused rather than overwritten. Refused, the draft stays and Save goes again explicitly.
+  const [base, setBase] = useState<number | null>(null);
+  const [conflict, setConflict] = useState(false);
+  // After a conflict, Save again waits for the prices as they are now: a read of them that
+  // succeeds after the conflict (its own, a retry, or one finished later, such as on focus).
+  // Only a settings fetch for the current conflict counts (a cache write from another change
+  // doesn't): each conflict has its own number, and a fetch for an older one is ignored.
+  const [stale, setStale] = useState(false);
+  const conflictNo = useRef(0);
+  const fresh = !stale;
+  const readAgain = () => {
+    const no = conflictNo.current;
+    void settings.refetch().then((r) => {
+      if (r.isSuccess && no === conflictNo.current) setStale(false);
+    });
+  };
   const current = settings.data?.settings;
   const overrides = current?.prices ?? [];
   const bundled = settings.data?.bundledPrices ?? [];
   const overridden = new Set(overrides.map((p) => `${p.provider}:${p.model}`));
 
-  const savePrices = (prices: ModelPrice[], message: string) => {
+  /**
+   * Saved on the settings as they were read (their revision): changed elsewhere since, the save
+   * is refused, the settings are read again, and the draft stays to look at and save again. The
+   * draft can only be begun once the settings are read, so it always has its revision.
+   */
+  const setDraft = (next: Draft | ((d: Draft) => Draft)) => {
     if (!current) return;
+    // After a conflict the draft takes no revision from what is shown: Save again uses the prices
+    // as they are read again.
+    if (base === null && !conflict) setBase(current.revision);
+    setDraftState(next);
+  };
+
+  /**
+   * Save the overrides on `revision`; refused because they changed since, nothing is lost and
+   * `onConflict` runs (the draft's own, so removing an override never moves the draft's base).
+   */
+  const savePrices = (
+    prices: ModelPrice[],
+    message: string,
+    revision: number,
+    handlers: { after?: () => void; onConflict?: () => void } = {},
+  ) => {
+    if (!current) return;
+    const { prices: _old, allowances: _a, episodes: _e, revision: _r, ...rest } = current;
     save.mutate(
-      { ...current, prices },
-      { onSuccess: () => toast.success(message), onError: (e) => toast.error(e.message) },
+      { ...rest, prices, revision },
+      {
+        onSuccess: () => {
+          toast.success(message);
+          handlers.after?.();
+        },
+        onError: (e) => {
+          toast.error("Not saved", { description: e.message });
+          if (e instanceof ApiRequestError && e.code === "settings_changed") {
+            handlers.onConflict?.();
+          }
+        },
+      },
     );
   };
 
@@ -81,19 +133,34 @@ export function PricesDialog() {
     const rest = overrides.filter(
       (p) => !(p.provider === price.provider && p.model === price.model),
     );
-    savePrices([...rest, price], `Price for ${price.model} saved`);
-    setDraft(emptyDraft);
+    if (!current) return;
+    savePrices([...rest, price], `Price for ${price.model} saved`, base ?? current.revision, {
+      after: () => {
+        setDraftState(emptyDraft);
+        setBase(null);
+        setConflict(false);
+        setStale(false);
+      },
+      // Saved again on the prices as they are now, once the owner chooses to.
+      onConflict: () => {
+        setConflict(true);
+        setBase(null);
+        conflictNo.current += 1;
+        setStale(true);
+        readAgain();
+      },
+    });
   };
 
   const edit = (p: ModelPrice) =>
-    setDraft({
+    setDraft(() => ({
       provider: p.provider,
       model: p.model,
       inputPerMTok: p.inputPerMTok,
       outputPerMTok: p.outputPerMTok,
       cacheReadPerMTok: p.cacheReadPerMTok,
       cacheWritePerMTok: p.cacheWritePerMTok,
-    });
+    }));
 
   const row = (p: ModelPrice, override: boolean) => (
     <TableRow key={`${override ? "o" : "b"}:${p.provider}:${p.model}`}>
@@ -117,11 +184,14 @@ export function PricesDialog() {
           <Button
             variant="ghost"
             size="icon-xs"
+            disabled={save.isPending}
             aria-label={`Remove ${p.model} override`}
             onClick={() =>
+              current &&
               savePrices(
                 overrides.filter((o) => o !== p),
                 "Override removed",
+                current.revision,
               )
             }
           >
@@ -131,6 +201,7 @@ export function PricesDialog() {
           <Button
             variant="ghost"
             size="icon-xs"
+            disabled={save.isPending}
             aria-label={`Override ${p.model}`}
             onClick={() => edit(p)}
           >
@@ -161,6 +232,7 @@ export function PricesDialog() {
           <Input
             aria-label="Provider"
             className="h-7"
+            disabled={!current || save.isPending}
             value={draft.provider}
             onChange={(e) => setDraft({ ...draft, provider: e.target.value })}
             placeholder="provider"
@@ -168,6 +240,7 @@ export function PricesDialog() {
           <Input
             aria-label="Model id"
             className="col-span-2 h-7 font-mono"
+            disabled={!current || save.isPending}
             value={draft.model}
             onChange={(e) => setDraft({ ...draft, model: e.target.value })}
             placeholder="model id"
@@ -180,14 +253,26 @@ export function PricesDialog() {
               optional
               min={0}
               className="h-7"
+              disabled={!current || save.isPending}
               value={draft[k]}
               onChange={(v) => setDraft((d) => ({ ...d, [k]: v }))}
               placeholder={label}
             />
           ))}
-          <div className="col-span-3 flex justify-end md:col-span-7">
-            <Button size="sm" onClick={add} disabled={save.isPending || !current}>
-              Save price
+          <div className="col-span-3 flex items-center justify-end gap-2 md:col-span-7">
+            {conflict && (
+              <span role="status" className="text-2xs text-muted-foreground">
+                Prices changed elsewhere since you began. Your draft is kept: save it again to apply
+                it to the prices as they are now.
+              </span>
+            )}
+            {conflict && !fresh && settings.isError && (
+              <Button size="sm" variant="ghost" onClick={readAgain}>
+                Read prices again
+              </Button>
+            )}
+            <Button size="sm" onClick={add} disabled={save.isPending || !current || !fresh}>
+              {conflict ? "Save again" : "Save price"}
             </Button>
           </div>
         </div>

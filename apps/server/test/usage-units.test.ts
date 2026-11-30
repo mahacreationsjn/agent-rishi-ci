@@ -371,6 +371,10 @@ describe("budgets and rate limits", () => {
     limitUsd: 100,
     warnAtPercent: 80,
     enabled: true,
+    role: null,
+    connection: null,
+    perRun: false,
+    stop: false,
   };
 
   it("computes periods and states", () => {

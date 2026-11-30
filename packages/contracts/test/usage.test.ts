@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  BudgetCreate,
+  BudgetPatch,
   ModelPrice,
   RateLimitWindow,
   SessionUsage,
@@ -24,13 +26,36 @@ const totals = {
 };
 
 describe("usage contracts", () => {
+  it("takes a budget's DELETE revision only as a whole number", async () => {
+    const { BudgetRemoveQuery } = await import("../src/usage");
+    expect(BudgetRemoveQuery.parse({ revision: "7" })).toEqual({ revision: 7 });
+    expect(BudgetRemoveQuery.parse({ revision: "1000000000000000" }).revision).toBe(1e15);
+    expect(BudgetRemoveQuery.parse({ revision: String(Number.MAX_SAFE_INTEGER) }).revision).toBe(
+      Number.MAX_SAFE_INTEGER,
+    );
+    for (const revision of ["", " ", "1.5", "-1", "x", "99999999999999999999"]) {
+      expect(BudgetRemoveQuery.safeParse({ revision }).success).toBe(false);
+    }
+  });
+
   it("fills settings defaults", () => {
     expect(UsageSettings.parse({})).toEqual({
       prices: [],
       budgets: [],
       rateLimitWarnPercent: 85,
       timezone: null,
+      revision: 0,
+      allowances: [],
+      episodes: [],
     });
+    // A budget saved before F10b only alerts; one added from then on stops work.
+    expect(
+      UsageBudget.parse({ id: "b1", projectId: null, period: "daily", limitUsd: 5 }),
+    ).toMatchObject({ stop: false, role: null, connection: null, perRun: false });
+    expect(BudgetCreate.parse({ projectId: null, period: "daily", limitUsd: 5 }).stop).toBe(true);
+    // A change names only what it changes.
+    expect(BudgetPatch.parse({ limitUsd: 9 })).toEqual({ limitUsd: 9 });
+    expect(BudgetPatch.safeParse({ connection: "sarvam" }).success).toBe(false);
     expect(
       UsageBudget.parse({ id: "b1", projectId: null, period: "daily", limitUsd: 5 }),
     ).toMatchObject({ warnAtPercent: 80, enabled: true });
