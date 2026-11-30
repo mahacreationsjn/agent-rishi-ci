@@ -1,7 +1,9 @@
 import {
+  type BudgetHold,
   type Capability,
   type Connection,
   connectionHarness,
+  type ModelSource,
   type ProviderInfo,
   type RouteChoice,
   type RoutedRole,
@@ -13,6 +15,22 @@ import {
 } from "@agent-rishi/contracts";
 import { ServiceError } from "../errors";
 import type { ModelTarget } from "./model-service";
+
+/**
+ * Thrown by `RoutingService.route` when every usable choice in the list is stopped by a budget
+ * (§6, §8 F10b), carrying the budget holds and every skipped choice's reason so the start waits
+ * as a routable start instead of failing with `no_route`.
+ */
+export class RouteBudgetHeldError extends Error {
+  constructor(
+    readonly holds: BudgetHold[],
+    readonly skipped: RouteSkip[],
+    message: string,
+  ) {
+    super(message);
+    this.name = "RouteBudgetHeldError";
+  }
+}
 
 /**
  * Routing (`docs/foundation.md` §6): a role's ordered choices (`settings.routing.<role>`), and the
@@ -122,18 +140,27 @@ export class RoutingService {
   candidates(
     role: RoutedRole,
     eligible?: (target: RouteTarget) => string | null,
-  ): Array<{ choice: RouteChoice; target: RouteTarget } | RouteSkip> {
+    budget?: (source: ModelSource) => BudgetHold[],
+  ): Array<
+    { choice: RouteChoice; target: RouteTarget } | (RouteSkip & { budgetHolds?: BudgetHold[] })
+  > {
     const capability = roleCapability(role);
     const providers = this.deps.providers();
     const connected = this.deps.connected();
     const loaded = (id: string) => !connected || providers.some((p) => p.id === id);
     return this.list(role).map((choice) => {
-      const skip = (reason: RouteSkipReason, detail: string, until: string | null = null) => ({
+      const skip = (
+        reason: RouteSkipReason,
+        detail: string,
+        until: string | null = null,
+        budgetHolds?: BudgetHold[],
+      ) => ({
         choice,
         label: this.label(choice),
         reason,
         detail,
         until,
+        ...(budgetHolds ? { budgetHolds } : {}),
       });
       let target: RouteTarget;
       if (choice.source.startsWith("connection:")) {
@@ -179,21 +206,35 @@ export class RoutingService {
       if (refused) return skip("not_allowed", refused);
       const unfit = eligible?.(target);
       if (unfit) return skip("unsupported", unfit);
+      if (role !== "utility" && budget) {
+        const holds = budget(choice.source);
+        if (holds.length > 0) {
+          return skip("budget", holds[0]?.reason ?? "Stopped by a budget", null, holds);
+        }
+      }
       return { choice, target };
     });
   }
 
   /**
    * The first usable choice of the role's list, with the ones passed over; null when the list
-   * is empty. Throws `no_route` when none can be used, naming each with its reason.
+   * is empty. Throws `RouteBudgetHeldError` when every usable choice is stopped by a budget, or
+   * `no_route` when none can be used, naming each with its reason.
    */
-  route(role: RoutedRole, eligible?: (target: RouteTarget) => string | null): Routed | null {
-    const all = this.candidates(role, eligible);
+  route(
+    role: RoutedRole,
+    eligible?: (target: RouteTarget) => string | null,
+    budget?: (source: ModelSource) => BudgetHold[],
+  ): Routed | null {
+    const all = this.candidates(role, eligible, budget);
     if (all.length === 0) return null;
     const skipped: RouteSkip[] = [];
+    const budgetHolds: BudgetHold[] = [];
     for (const c of all) {
       if ("reason" in c) {
-        skipped.push(c);
+        const { budgetHolds: holds, ...publicSkip } = c;
+        skipped.push(publicSkip);
+        if (holds?.length) budgetHolds.push(...holds);
         continue;
       }
       return {
@@ -208,10 +249,22 @@ export class RoutingService {
     const why = skipped.map(
       (s) => `${s.label}${s.choice.model ? ` (${s.choice.model})` : ""}: ${s.detail}`,
     );
-    throw new ServiceError(
-      409,
-      "no_route",
-      `None of the ${role === "pm" ? "PM" : role}'s routing choices can be used now. ${why.join("; ")}. Change the list in Settings › Providers.`,
-    );
+    const message = `None of the ${role === "pm" ? "PM" : role}'s routing choices can be used now. ${why.join("; ")}. Change the list in Settings › Providers.`;
+    if (budgetHolds.length > 0) {
+      throw new RouteBudgetHeldError(dedupeHolds(budgetHolds), skipped, message);
+    }
+    throw new ServiceError(409, "no_route", message);
   }
+}
+
+function dedupeHolds(holds: BudgetHold[]): BudgetHold[] {
+  const seen = new Set<string>();
+  const out: BudgetHold[] = [];
+  for (const h of holds) {
+    const k = `${h.budgetId}\n${h.sessionId ?? ""}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(h);
+  }
+  return out;
 }

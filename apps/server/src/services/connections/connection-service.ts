@@ -1,17 +1,22 @@
 import { randomBytes } from "node:crypto";
+import type {
+  ApiProvider,
+  BudgetHold,
+  BudgetTarget,
+  Connection,
+  ConnectionLevel,
+  ConnectionModel,
+  CreateConnectionRequest,
+  LocalOwner,
+  ModelToolCheck,
+  Role,
+  SessionApiConnection,
+  UpdateConnectionRequest,
+} from "@agent-rishi/contracts";
 import {
-  type ApiProvider,
-  type Connection,
-  type ConnectionLevel,
-  type ConnectionModel,
-  type CreateConnectionRequest,
   CreateConnectionRequest as CreateConnectionSchema,
   connectionKind,
-  type LocalOwner,
-  type ModelToolCheck,
   ModelToolCheck as ModelToolCheckSchema,
-  type SessionApiConnection,
-  type UpdateConnectionRequest,
 } from "@agent-rishi/contracts";
 import { eq } from "drizzle-orm";
 import type { Db } from "../../db/client";
@@ -33,6 +38,8 @@ export interface ConnectionServiceDeps {
   owner: LocalOwner;
   /** Model listing transport (tests point it at a stub). */
   fetch?: typeof fetch;
+  /** Budget gate (§8, F10b): checked before a session's first tool-call check makes a request. */
+  budgetGate?: (target: BudgetTarget) => BudgetHold[];
   now?: () => Date;
   log?: (message: string) => void;
 }
@@ -80,8 +87,16 @@ class KeyUnavailable extends Error {
 export class ConnectionService {
   /** Tool-call checks running now, by connection, model and fingerprint: one at a time each. */
   private readonly toolChecks = new Map<string, Promise<void>>();
+  private budgetGateFn: ((target: BudgetTarget) => BudgetHold[]) | undefined;
 
-  constructor(private readonly deps: ConnectionServiceDeps) {}
+  constructor(private readonly deps: ConnectionServiceDeps) {
+    this.budgetGateFn = deps.budgetGate;
+  }
+
+  /** Wire the budget gate after `UsageService` is built (§8, F10b). */
+  setBudgetGate(fn: (target: BudgetTarget) => BudgetHold[]): void {
+    this.budgetGateFn = fn;
+  }
 
   private now(): string {
     return (this.deps.now?.() ?? new Date()).toISOString();
@@ -293,6 +308,7 @@ export class ConnectionService {
    * didn't pass still runs, with the warning its picker shows (the owner's choice).
    */
   async ensureToolCheck(connectionId: string, model: string, session: ToolCheckSession) {
+    if (this.isBudgetHeld(connectionId, session)) return;
     try {
       const row = this.row(connectionId);
       const last = modelChecks(row).get(model);
@@ -302,6 +318,18 @@ export class ConnectionService {
     } catch (error) {
       this.deps.log?.(`connection ${connectionId}: tool-call check failed: ${errorMessage(error)}`);
     }
+  }
+
+  private isBudgetHeld(connectionId: string, session: ToolCheckSession | undefined): boolean {
+    if (!session || !this.budgetGateFn) return false;
+    return (
+      this.budgetGateFn({
+        projectId: session.projectId,
+        role: session.role as Role,
+        connection: connectionDestination(connectionId),
+        sessionId: session.id,
+      }).length > 0
+    );
   }
 
   private async runToolCheck(
@@ -320,6 +348,9 @@ export class ConnectionService {
       const base = baseUrlFor(provider, row.baseUrl);
       if (!base) throw new KeyUnavailable("configured", "It needs a base URL.");
       const { key, grantId } = this.readKey(row, use);
+      // Synchronous gate check right at the outbound request (§8, F10b): a hold records no
+      // failed check and logs nothing as an error.
+      if (this.isBudgetHeld(row.id, session)) return;
       const itemId = row.vaultItemId;
       outcome = await checkToolUse({
         provider,

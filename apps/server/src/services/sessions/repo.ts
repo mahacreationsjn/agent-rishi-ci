@@ -1,5 +1,7 @@
 import {
   agentEventToNewEvent,
+  type BudgetHold,
+  type ForkSessionRequest,
   type Item,
   type ItemOf,
   type ItemRecord,
@@ -7,6 +9,7 @@ import {
   type NewEvent,
   type Session,
   SessionStartMeta,
+  type StartSessionRequest,
   type ThreadItemsPage,
   type ThreadItemsQuery,
   type ToolCallItem,
@@ -40,6 +43,7 @@ import { notFound } from "../errors";
 import type { RoleFallback } from "../orchestration/role-fallback";
 import { ACTIVE_RUN_STATUSES, ACTIVE_SESSION_STATUSES } from "./conflicts";
 import type { ForkStart } from "./fork";
+import type { LaunchFork } from "./launcher";
 import type { UnansweredStart } from "./unanswered-start";
 
 /** Session ids per query of `modelsOf`, so no query has too many parameters. */
@@ -48,10 +52,50 @@ const ID_CHUNK = 500;
 /** A `file_edit` tool call. */
 export type FileEditCall = Extract<ToolCallItem, { toolKind: "file_edit" }>;
 
+/** How a start was left to routing, so release re-routes it (§6, §8 F10b). */
+export interface RoutableStart {
+  role: "orchestrator" | "pm" | "agent";
+  provider?: StartSessionRequest["provider"];
+  autonomy?: StartSessionRequest["autonomy"];
+  planMode?: boolean;
+}
+
 /** What a queued session needs to start later (kept with its start metadata). */
 export interface PendingStart {
   input?: UserInput;
   workspace: WorkspaceRequest;
+  fork?: LaunchFork;
+  /** Deferred `provider.fork` request when held before the provider call (§8, F10b). */
+  forkRequest?: { sourceId: string; req: ForkSessionRequest };
+  orderKey?: number;
+  operationId?: string;
+  heldBy?: BudgetHold[];
+  routable?: RoutableStart;
+  /** True when the start is also waiting on conflicting work (§8.4 `wait`). */
+  conflictWait?: boolean;
+  /** True when a runner restarted mid-start and the journal couldn't tell whether it ran. */
+  uncertain?: boolean;
+}
+
+/** In-flight operation recorded right before sending a command to the runner (§8, F10b). */
+export interface DispatchedOperation {
+  operationId: string;
+  kind: "start" | "fork" | "message" | "compact";
+  messageId?: string;
+  runnerInstanceId: string | null;
+  dispatchedAt: string;
+  turnsBefore: number;
+  hasInput?: boolean;
+  hadResumeToken?: boolean;
+  previousStatus?: Session["status"];
+}
+
+/** True when a queued start is waiting only on a budget (never a conflict blocker for other work). */
+export function isBudgetHeldOnly(meta: StoredStartMeta | null | undefined): boolean {
+  const held = meta?.pending?.heldBy;
+  return (
+    Boolean(held?.length) && !meta?.pending?.conflictWait && (meta?.queuedBehind.length ?? 0) === 0
+  );
 }
 
 /**
@@ -61,6 +105,7 @@ export interface PendingStart {
  */
 export type StoredStartMeta = SessionStartMeta & {
   pending?: PendingStart | null;
+  dispatched?: DispatchedOperation | null;
   prFeedback?: Record<string, { rounds: number; keys: string[] }>;
   /**
    * Whether the turn this role session's last accepted delivery started carries the user's
@@ -176,7 +221,12 @@ export class SessionRepo {
 
   /** Public view of the start metadata. */
   publicStartMeta(meta: StoredStartMeta | null): SessionStartMeta | null {
-    return meta ? SessionStartMeta.parse(meta) : null;
+    if (!meta) return null;
+    return SessionStartMeta.parse({
+      ...meta,
+      ...(meta.pending?.heldBy?.length ? { heldBy: meta.pending.heldBy } : {}),
+      ...(meta.pending?.uncertain ? { uncertain: true } : {}),
+    });
   }
 
   list(query: ListSessionsQuery = {}): Session[] {
@@ -298,9 +348,44 @@ export class SessionRepo {
       .map(rowToSession);
   }
 
+  /** Every queued session with its start metadata, oldest first (§8, F10b). */
+  queuedWithMeta(): Array<{ session: Session; meta: StoredStartMeta | null }> {
+    return this.db
+      .select()
+      .from(sessions)
+      .where(eq(sessions.status, "queued"))
+      .orderBy(asc(sessions.createdAt))
+      .all()
+      .map((r) => ({ session: rowToSession(r), meta: r.startMeta ?? null }));
+  }
+
+  /** Sessions that currently record an in-flight runner operation (`startMeta.dispatched`). */
+  sessionsWithDispatchedOp(): Array<{ session: Session; meta: StoredStartMeta }> {
+    return this.db
+      .select()
+      .from(sessions)
+      .where(sql`json_extract(${sessions.startMeta}, '$.dispatched') IS NOT NULL`)
+      .all()
+      .flatMap((r) =>
+        r.startMeta?.dispatched ? [{ session: rowToSession(r), meta: r.startMeta }] : [],
+      );
+  }
+
   /** Running or queued work in a project: sessions and automation runs (§8.4). */
   activeWork(projectId: string | null): WorkSummary[] {
-    const sessionRows = this.db
+    return this.workRows(projectId, false);
+  }
+
+  /**
+   * Running or queued work that counts as a conflict blocker (§8.4, §8 F10b): excludes starts
+   * held only by a budget, which never block other queued work.
+   */
+  conflictWork(projectId: string | null): WorkSummary[] {
+    return this.workRows(projectId, true);
+  }
+
+  private workRows(projectId: string | null, excludeBudgetHeldOnly: boolean): WorkSummary[] {
+    const rawSessionRows = this.db
       .select()
       .from(sessions)
       .where(
@@ -311,8 +396,14 @@ export class SessionRepo {
       )
       .orderBy(asc(sessions.createdAt))
       .all()
-      .map(rowToSession)
-      .filter((s) => s.projectId === projectId);
+      .filter((r) => r.projectId === projectId)
+      .filter(
+        (r) => !excludeBudgetHeldOnly || !(r.status === "queued" && isBudgetHeldOnly(r.startMeta)),
+      );
+    const sessionRows = rawSessionRows.map((r) => ({
+      session: rowToSession(r),
+      heldBy: r.status === "queued" ? r.startMeta?.pending?.heldBy : undefined,
+    }));
     const runRows = this.db
       .select()
       .from(automationRuns)
@@ -320,10 +411,10 @@ export class SessionRepo {
       .all()
       // A run whose session is listed already is the same work; list it once.
       .filter((r) => r.projectId === projectId)
-      .filter((r) => !(r.sessionId && sessionRows.some((s) => s.id === r.sessionId)));
+      .filter((r) => !(r.sessionId && sessionRows.some((s) => s.session.id === r.sessionId)));
     return [
       ...sessionRows.map(
-        (s): WorkSummary => ({
+        ({ session: s, heldBy }): WorkSummary => ({
           kind: "session",
           id: s.id,
           sessionId: s.id,
@@ -335,6 +426,7 @@ export class SessionRepo {
           progress: s.progress,
           status: s.status,
           startedAt: s.createdAt,
+          ...(heldBy?.length ? { heldBy } : {}),
         }),
       ),
       ...runRows.map(

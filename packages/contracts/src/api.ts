@@ -20,6 +20,7 @@ import { UserInput } from "./input";
 import { FollowupsItem } from "./items";
 import { BrokenExecutable, ProjectModels, ProviderInfo, RuntimeResponse } from "./provider";
 import { SessionRoute } from "./routing";
+import { BudgetHold } from "./usage";
 import { ConflictDecision, StartedBy, StartWorkResult, WorkKey } from "./work";
 import { SetupStep } from "./workbench";
 import { ClientSubscribe, ClientToServerMessage, ServerToClientMessage } from "./ws";
@@ -233,9 +234,16 @@ export const StartSessionResponse = z.discriminatedUnion("status", [
     sessionId: Id,
     /** Work this session waits for. */
     behind: z.array(Id),
+    /** Budgets holding this start, when held by a budget (§8, F10b). */
+    heldBy: z.array(BudgetHold).optional(),
+    uncertain: z.boolean().optional(),
   }),
   z.object({ status: z.literal("skipped") }),
-  z.object({ status: z.literal("joined"), sessionId: Id }),
+  z.object({
+    status: z.literal("joined"),
+    sessionId: Id,
+    heldBy: z.array(BudgetHold).optional(),
+  }),
 ]);
 export type StartSessionResponse = z.infer<typeof StartSessionResponse>;
 
@@ -254,8 +262,12 @@ export const ForkSessionRequest = z.object({
 });
 export type ForkSessionRequest = z.infer<typeof ForkSessionRequest>;
 
-/** `POST /api/sessions/:id/fork` response: the new session (it starts in the background). */
-export const ForkSessionResponse = z.object({ sessionId: Id });
+/** `POST /api/sessions/:id/fork` response: the new session (it starts in the background, or waits on a budget). */
+export const ForkSessionResponse = z.object({
+  sessionId: Id,
+  status: z.enum(["started", "queued"]).optional(),
+  heldBy: z.array(BudgetHold).optional(),
+});
 export type ForkSessionResponse = z.infer<typeof ForkSessionResponse>;
 
 /**
@@ -297,8 +309,12 @@ export const HandoffSessionRequest = z.object({
 });
 export type HandoffSessionRequest = z.infer<typeof HandoffSessionRequest>;
 
-/** `POST /api/sessions/:id/handoff` response: the new session (it starts in the background). */
-export const HandoffSessionResponse = z.object({ sessionId: Id });
+/** `POST /api/sessions/:id/handoff` response: the new session (it starts in the background, or waits on a budget). */
+export const HandoffSessionResponse = z.object({
+  sessionId: Id,
+  status: z.enum(["started", "queued"]).optional(),
+  heldBy: z.array(BudgetHold).optional(),
+});
 export type HandoffSessionResponse = z.infer<typeof HandoffSessionResponse>;
 
 /** Longest focus a review request passes on ("What should it focus on?"). */
@@ -328,8 +344,12 @@ export const ReviewSessionRequest = z.object({
 });
 export type ReviewSessionRequest = z.infer<typeof ReviewSessionRequest>;
 
-/** `POST /api/sessions/:id/review` response: the review session (it starts in the background). */
-export const ReviewSessionResponse = z.object({ sessionId: Id });
+/** `POST /api/sessions/:id/review` response: the review session (it starts in the background, or waits on a budget). */
+export const ReviewSessionResponse = z.object({
+  sessionId: Id,
+  status: z.enum(["started", "queued"]).optional(),
+  heldBy: z.array(BudgetHold).optional(),
+});
 export type ReviewSessionResponse = z.infer<typeof ReviewSessionResponse>;
 
 /** Recorded with a session about how it was started (forced starts keep their reason). */
@@ -343,6 +363,10 @@ export const SessionStartMeta = z.object({
   setup: z.array(SetupStep).optional(),
   /** How the session was routed (`docs/foundation.md` §6), when its start was left to settings. */
   routing: SessionRoute.optional(),
+  /** Budgets holding this session's start, when waiting on a budget (§8, F10b). */
+  heldBy: z.array(BudgetHold).optional(),
+  /** True when a runner restarted mid-start and the journal couldn't tell whether it ran. */
+  uncertain: z.boolean().optional(),
 });
 export type SessionStartMeta = z.infer<typeof SessionStartMeta>;
 
@@ -417,18 +441,22 @@ export type SendMessageRequestInit = z.input<typeof SendMessageRequest>;
 
 export const SendMessageResponse = z.object({
   status: z.enum(["sent", "queued", "steered"]),
+  heldBy: z.array(BudgetHold).optional(),
 });
 export type SendMessageResponse = z.infer<typeof SendMessageResponse>;
 
 /**
  * `POST /api/sessions/:id/compact` ("Compact now"): the provider compacts the conversation as a
- * turn of its own (`ProviderCapabilities.compact`). Its progress arrives as ordinary turn and
- * notice events; messages sent meanwhile queue behind it. 409 `turn_running` while a turn runs or
- * messages wait, `checks_running` while the project's checks run after a turn (§9),
- * `unsupported` when the provider can't compact on demand, `not_started` and `archived` for
- * sessions with no conversation to compact.
+ * turn of its own (`ProviderCapabilities.compact`), or queues it while held by a budget. Its
+ * progress arrives as ordinary turn and notice events; messages sent meanwhile queue behind it.
+ * 409 `turn_running` while a turn runs or messages wait, `checks_running` while the project's
+ * checks run after a turn (§9), `unsupported` when the provider can't compact on demand,
+ * `not_started` and `archived` for sessions with no conversation to compact.
  */
-export const CompactSessionResponse = z.object({ status: z.literal("compacting") });
+export const CompactSessionResponse = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("compacting") }),
+  z.object({ status: z.literal("held"), heldBy: z.array(BudgetHold).min(1) }),
+]);
 export type CompactSessionResponse = z.infer<typeof CompactSessionResponse>;
 
 /** `POST /api/sessions/:id/steer`. */

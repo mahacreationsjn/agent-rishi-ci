@@ -25,6 +25,7 @@ import type { McpLinkChannel } from "./mcp/link-upstream";
 import { listPorts } from "./ports";
 import type { ProcessSupervisor } from "./process/supervisor";
 import type { TerminalHost } from "./pty/terminal-host";
+import type { OperationReceipts } from "./receipts";
 import type { SessionHost } from "./session-host";
 import type { CheckRunner } from "./workspace/checks";
 import type { WorkspaceFsHost } from "./workspace/fs";
@@ -36,6 +37,9 @@ export interface RunnerCore {
   home: string;
   /** Where this runner runs, reported in `welcome` (`docs/remote-runners.md` §5). */
   backend: RunnerBackendId;
+  /** Ephemeral id of this runner process, changing on every restart (§8, F10b). */
+  instanceId: string;
+  receipts: OperationReceipts;
   version: string;
   journal: Journal;
   host: SessionHost;
@@ -98,7 +102,19 @@ async function runCommand(core: RunnerCore, command: RunnerCommand): Promise<Any
         ptys: terminals.ids(),
         journal: { lastSeq: journal.lastSeq, unacked: journal.unacked },
         draining: core.isDraining(),
+        instanceId: core.instanceId,
       };
+    case "operation.status": {
+      const receipt = core.receipts.get(command.operationId);
+      if (!receipt) return { found: false, instanceId: core.instanceId };
+      return {
+        found: true,
+        instanceId: core.instanceId,
+        state: receipt.state,
+        ...(receipt.resumeToken !== undefined ? { resumeToken: receipt.resumeToken } : {}),
+        ...(receipt.error ? { error: receipt.error } : {}),
+      };
+    }
     case "runner.drain":
       core.drain(command);
       return {};
@@ -173,19 +189,21 @@ async function runCommand(core: RunnerCore, command: RunnerCommand): Promise<Any
       }
       host.assertToolKinds(command.toolKindsDigest);
       host.assertEnforced(command.providerId);
+      core.receipts?.recordRunning(command.operationId);
       try {
         const resumeToken = await adapter.forkConversation(command.resumeToken, {
           cwd: command.cwd,
           ...(command.upTo ? { upTo: command.upTo } : {}),
         });
+        core.receipts?.recordSucceeded(command.operationId, resumeToken);
         return { resumeToken };
       } catch (error) {
         // The conversation no longer holds the fork point: say so, apart from other failures.
         const missing = (error as { code?: unknown }).code === FORK_POINT_MISSING;
-        throw new CommandError(
-          missing ? FORK_POINT_MISSING : "fork_failed",
-          (error as Error).message,
-        );
+        const code = missing ? FORK_POINT_MISSING : "fork_failed";
+        const message = (error as Error).message;
+        core.receipts?.recordFailed(command.operationId, { code, message });
+        throw new CommandError(code, message);
       }
     }
     // Only the conversations the server names (from its own record) are looked at or hidden.
@@ -232,7 +250,7 @@ async function runCommand(core: RunnerCore, command: RunnerCommand): Promise<Any
       await host.interrupt(command.sessionId);
       return {};
     case "session.compact":
-      await host.compact(command.sessionId, command.toolKindsDigest);
+      await host.compact(command.sessionId, command.toolKindsDigest, command.operationId);
       return {};
     case "session.respond":
       await host.respond(command);

@@ -1,6 +1,12 @@
-import { type Session, UserInput, type UserInputInit } from "@agent-rishi/contracts";
+import {
+  type Session,
+  type SessionStartMeta,
+  UserInput,
+  type UserInputInit,
+} from "@agent-rishi/contracts";
 import { Loader2 } from "lucide-react";
 import { useMemo } from "react";
+import { formatBudgetHolds } from "@/lib/held-text";
 import { UserMessage } from "./messages";
 
 /**
@@ -11,16 +17,20 @@ import { UserMessage } from "./messages";
 export function FirstMessage({
   input,
   status,
+  startMeta,
 }: {
   input: UserInputInit;
   /** The session's status: a note says what it waits for while it is starting or queued. */
   status: Session["status"];
+  startMeta?: SessionStartMeta | null;
 }) {
   const note =
     status === "starting"
       ? "Starting the session…"
       : status === "queued"
-        ? "Queued behind running work…"
+        ? startMeta?.uncertain
+          ? "Couldn't tell whether it ran"
+          : (formatBudgetHolds(startMeta?.heldBy) ?? "Queued behind running work…")
         : null;
   const item = useMemo(
     () => ({

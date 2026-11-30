@@ -45,7 +45,11 @@ function invalidateWorkbench(queryClient: QueryClient, env: EventEnvelope): void
   if (env.type === "session.created" || env.type === "session.updated")
     void queryClient.invalidateQueries({ queryKey: ["project-status"] });
   if (GITHUB_EVENTS.has(env.type)) void queryClient.invalidateQueries({ queryKey: ["github"] });
-  if (env.type === "message.queued" || env.type === "message.dequeued") {
+  if (
+    env.type === "message.queued" ||
+    env.type === "message.dequeued" ||
+    env.type === "message.updated"
+  ) {
     const id =
       env.type === "message.queued" ? env.payload.message.sessionId : env.payload.sessionId;
     void queryClient.invalidateQueries({ queryKey: ["session-detail", id] });

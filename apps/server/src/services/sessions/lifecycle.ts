@@ -25,6 +25,8 @@ export interface LifecycleDeps {
   settings: SettingsStore;
   utility: UtilityService;
   tokens: McpTokenStore;
+  /** Called when a busy session settles or a project unarchives so held work can release. */
+  onReleaseDue?: (sessionId?: string) => void;
   log?: (message: string) => void;
 }
 
@@ -58,13 +60,15 @@ export class SessionLifecycle {
     this.unsubscribe?.();
   }
 
-  /** Start every queued session that no longer conflicts with earlier work. */
+  /** Start every queued session that no longer conflicts with earlier work (and isn't held). */
   drainQueue(): void {
-    const queued = this.deps.repo.queued();
-    queued.forEach((session, index) => {
-      const later = new Set(queued.slice(index + 1).map((s) => s.id));
+    const entries = this.deps.repo
+      .queuedWithMeta()
+      .filter(({ meta }) => !meta?.pending?.heldBy?.length && !meta?.pending?.uncertain);
+    entries.forEach(({ session }, index) => {
+      const later = new Set(entries.slice(index + 1).map((e) => e.session.id));
       const others = this.deps.repo
-        .activeWork(session.projectId)
+        .conflictWork(session.projectId)
         .filter((w) => w.id !== session.id && !later.has(w.id));
       const blockers = findConflicts({ workKey: session.workKey, scope: session.scope }, others);
       if (blockers.length === 0) this.deps.sessions.startQueued(session);
@@ -78,10 +82,20 @@ export class SessionLifecycle {
         sessionsChanged = true;
         const { session } = e.payload as { session: Session };
         if (ENDED.has(session.status)) this.deps.tokens.revokeSession(session.id);
-        const settled = session.status === "idle" || session.status === "failed";
-        if (settled && this.deps.sessions.hasOutbox(session.id)) {
-          setImmediate(() => void this.deps.sessions.flushOutbox(session.id));
+        const settled =
+          session.status === "idle" ||
+          session.status === "failed" ||
+          session.status === "stopped" ||
+          session.status === "completed";
+        if (settled) {
+          if (this.deps.sessions.hasOutbox(session.id)) {
+            setImmediate(() => void this.deps.sessions.flushOutbox(session.id));
+          }
+          this.deps.onReleaseDue?.(session.id);
         }
+      } else if (e.type === "project.updated") {
+        const { project } = e.payload as { project?: { archivedAt?: string | null } };
+        if (project && project.archivedAt === null) this.deps.onReleaseDue?.();
       } else if (
         (e.type === "agent.item.started" || e.type === "agent.item.completed") &&
         e.sessionId

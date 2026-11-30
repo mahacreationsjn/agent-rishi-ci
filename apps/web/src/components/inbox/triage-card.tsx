@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useClient } from "@/lib/api";
+import { formatBudgetHolds } from "@/lib/held-text";
 import { platform } from "@/lib/platform";
 
 /** "Should I take this on? #12 Fix the login" -> the issue title part. */
@@ -39,14 +40,18 @@ export function TriageCard({ item }: { item: InboxItem }) {
       return;
     }
     const sessionId = start && "sessionId" in start ? start.sessionId : null;
-    toast.success(start?.status === "queued" ? "Queued behind running work" : "Taking it on", {
-      action: sessionId
-        ? {
-            label: "Open session",
-            onClick: () => void navigate({ to: "/sessions/$sessionId", params: { sessionId } }),
-          }
-        : undefined,
-    });
+    const heldText = start?.status === "queued" ? formatBudgetHolds(start.heldBy) : null;
+    toast.success(
+      heldText ?? (start?.status === "queued" ? "Queued behind running work" : "Taking it on"),
+      {
+        action: sessionId
+          ? {
+              label: "Open session",
+              onClick: () => void navigate({ to: "/sessions/$sessionId", params: { sessionId } }),
+            }
+          : undefined,
+      },
+    );
   };
   const accept = useMutation({
     mutationFn: () => client.automations.acceptTriage(item.id),

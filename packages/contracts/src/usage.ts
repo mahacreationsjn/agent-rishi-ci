@@ -476,6 +476,21 @@ export const RateLimitsResponse = z.object({
 });
 export type RateLimitsResponse = z.infer<typeof RateLimitsResponse>;
 
+/** How much work a stopping budget is holding right now (§8, F10b). */
+export const BudgetHeldCounts = z.object({
+  starts: z.int().nonnegative(),
+  messages: z.int().nonnegative(),
+  compactions: z.int().nonnegative(),
+});
+export type BudgetHeldCounts = z.infer<typeof BudgetHeldCounts>;
+
+export const ZERO_BUDGET_HELD: BudgetHeldCounts = { starts: 0, messages: 0, compactions: 0 };
+
+/** Total operations held (`starts + messages + compactions`). */
+export function totalBudgetHeld(held: BudgetHeldCounts | undefined): number {
+  return held ? held.starts + held.messages + held.compactions : 0;
+}
+
 /** Where one session stands under a run budget. */
 export const BudgetRunStatus = z.object({
   sessionId: Id,
@@ -484,6 +499,8 @@ export const BudgetRunStatus = z.object({
   state: z.enum(["ok", "warning", "exceeded"]),
   /** It stops this session's new work now. */
   stopping: z.boolean(),
+  /** What is currently held for this session. */
+  held: BudgetHeldCounts.optional(),
 });
 export type BudgetRunStatus = z.infer<typeof BudgetRunStatus>;
 
@@ -501,6 +518,8 @@ export const BudgetStatus = z.object({
   stopping: z.boolean().default(false),
   /** The owner allowed the rest of this period (all of it, for a budget that isn't per run). */
   allowed: z.boolean().default(false),
+  /** Work currently held by this budget. */
+  held: BudgetHeldCounts.default({ starts: 0, messages: 0, compactions: 0 }),
   runs: z.array(BudgetRunStatus).default([]),
 });
 export type BudgetStatus = z.infer<typeof BudgetStatus>;

@@ -1,0 +1,833 @@
+import { mkdirSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  agentEventToNewEvent,
+  type Connection,
+  Project,
+  ProviderInfo,
+  type RunnerCommand,
+  type Session,
+  type Usage,
+  type UsageBudget,
+  type UserInput,
+} from "@agent-rishi/contracts";
+import { eq } from "drizzle-orm";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { type Database, openDatabase } from "../src/db/client";
+import { rowToInbox } from "../src/db/rows";
+import { inboxItems } from "../src/db/schema";
+import { EventStore } from "../src/events/store";
+import { ensureHome } from "../src/paths";
+import { RunnerCommandError } from "../src/runner/client";
+import { createServices } from "../src/services/container";
+import { RoutingService } from "../src/services/models/routing";
+import type { RunnerPort } from "../src/services/runner-port";
+import { MemorySecretStore } from "../src/services/secrets";
+import { Outbox } from "../src/services/sessions/outbox";
+import { reconcileOperation, recordDispatched } from "../src/services/sessions/reconcile";
+import { VaultService } from "../src/services/vault/vault-service";
+import { SettingsStore } from "../src/settings-store";
+import { removeTree } from "./support/remove-tree";
+
+/** F10b1b: held work, dispatch gate, operation ids, reconciliation, routing and release. */
+
+const NOW = Date.parse("2026-11-07T15:00:00.000Z");
+const TODAY = "2026-11-07";
+
+const baseCapabilities = {
+  resume: true,
+  interrupt: true,
+  approvals: true,
+  userQuestions: true,
+  subagents: true,
+  rollback: false,
+  images: true,
+  mcp: true,
+  skills: true,
+  reasoningEffort: true,
+  steer: true,
+  compact: true,
+  fork: true,
+  readOnly: true,
+  planMode: true,
+  toolKinds: true,
+};
+
+const providers: ProviderInfo[] = [
+  ProviderInfo.parse({
+    id: "claude",
+    displayName: "Claude Code",
+    models: [{ id: "claude-sonnet-5-5", label: "Sonnet", isDefault: true }],
+    capabilities: baseCapabilities,
+  }),
+  ProviderInfo.parse({
+    id: "codex",
+    displayName: "Codex",
+    models: [{ id: "gpt-6", label: "GPT-6", isDefault: true }],
+    capabilities: { ...baseCapabilities, planMode: false },
+  }),
+];
+
+const budget = (extra: Partial<UsageBudget> = {}): UsageBudget => ({
+  id: "b1",
+  projectId: null,
+  period: "daily",
+  limitUsd: 5,
+  warnAtPercent: 80,
+  enabled: true,
+  role: null,
+  connection: null,
+  perRun: false,
+  stop: true,
+  ...extra,
+});
+
+function createScriptedRunner() {
+  const calls: RunnerCommand[] = [];
+  const sentTexts: string[] = [];
+  let connected = true;
+  let instanceId = "runner-inst-1";
+  const hosted = new Set<string>();
+  let customHandler: ((cmd: RunnerCommand) => Promise<unknown> | unknown) | undefined;
+
+  const port = {
+    isConnected: () => connected,
+    waitForConnection: async () => connected,
+    instanceId: () => instanceId,
+    runnerId: () => null,
+    apiConnections: () => true,
+    mcpProxyUrl: () => null,
+    providers: () => providers,
+    request: vi.fn(async (cmd: RunnerCommand) => {
+      calls.push(cmd);
+      if (customHandler) {
+        const res = await customHandler(cmd);
+        if (res !== undefined) return res;
+      }
+      if (cmd.name === "runner.status") {
+        return {
+          runnerVersion: "test",
+          runnerInstanceId: instanceId,
+          providers,
+          sessions: [...hosted].map((sessionId) => ({
+            sessionId,
+            providerId: "claude",
+            running: false,
+            waiting: false,
+          })),
+        };
+      }
+      if (cmd.name === "workspace.prepare") {
+        const repoPath = cmd.repoPath ?? dir;
+        const sid = cmd.sessionId ?? "ws";
+        return {
+          cwd: repoPath,
+          worktreePath: join(repoPath, ".wt", sid),
+          branch: `work/${sid.slice(0, 6)}`,
+          baseBranch: "main",
+          fallback: null,
+          setupNote: null,
+          ranSetup: false,
+        };
+      }
+      if (cmd.name === "session.start") {
+        hosted.add(cmd.sessionId);
+        if (cmd.input?.text) sentTexts.push(cmd.input.text);
+        return { resumeToken: `rt-${cmd.sessionId}` };
+      }
+      if (cmd.name === "session.send") {
+        if (!hosted.has(cmd.sessionId)) {
+          throw new RunnerCommandError("unknown_session", "No session");
+        }
+        if (cmd.input?.text) sentTexts.push(cmd.input.text);
+        return {};
+      }
+      if (cmd.name === "session.steer") return {};
+      if (cmd.name === "session.compact") return {};
+      if (cmd.name === "checkpoint.list") return { checkpoints: [{ index: 1 }] };
+      if (cmd.name === "provider.fork") return { resumeToken: `fork-rt-${calls.length}` };
+      if (cmd.name === "operation.status") return { found: false, instanceId };
+      return {};
+    }),
+  } as unknown as RunnerPort;
+
+  return {
+    port,
+    calls,
+    sentTexts,
+    hosted,
+    setConnected: (v: boolean) => {
+      connected = v;
+    },
+    setInstanceId: (v: string) => {
+      instanceId = v;
+    },
+    onRequest: (fn: ((cmd: RunnerCommand) => Promise<unknown> | unknown) | undefined) => {
+      customHandler = fn;
+    },
+  };
+}
+
+let dir: string;
+let database: Database;
+let store: EventStore;
+let cleanupServices: ReturnType<typeof createServices> | undefined;
+
+function setupEnv(enforceBudgets = true, clockMs = () => Date.now()) {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+  dir = mkdtempSync(join(tmpdir(), "agent-rishi-budgets-hold-"));
+  const paths = ensureHome(dir);
+  const projectDir = join(dir, "repo");
+  mkdirSync(projectDir, { recursive: true });
+  database = openDatabase(paths.db);
+  store = new EventStore(database.db);
+  const settings = new SettingsStore(paths.settings);
+  const runner = createScriptedRunner();
+  const services = createServices({
+    db: database.db,
+    store,
+    settings,
+    paths,
+    runner: runner.port,
+    secrets: new MemorySecretStore(),
+    usage: { enforceBudgets, now: clockMs },
+  });
+  cleanupServices = services;
+  services.lifecycle.start();
+  services.usage.start();
+
+  const project = Project.parse({
+    id: "p1",
+    kind: "local",
+    name: "Shop",
+    slug: "shop",
+    path: projectDir,
+    defaultBranch: "main",
+    isGitRepo: true,
+    defaultProvider: null,
+    autonomy: "auto",
+    timezone: null,
+    archivedAt: null,
+    createdAt: `${TODAY}T08:00:00.000Z`,
+    updatedAt: `${TODAY}T08:00:00.000Z`,
+  });
+  store.append([{ type: "project.created", sessionId: null, payload: { project } }]);
+
+  return {
+    paths,
+    project,
+    settings,
+    runner,
+    services,
+    outbox: new Outbox(database.db, store),
+  };
+}
+
+function recordSpend(session: Session, turnId: string, costUsd: number) {
+  const usage: Usage = {
+    inputTokens: 100,
+    outputTokens: 50,
+    costUsd,
+  };
+  store.append([
+    agentEventToNewEvent(session.id, { type: "turn.started", threadId: "th1", turnId }),
+    agentEventToNewEvent(session.id, {
+      type: "usage.updated",
+      threadId: "th1",
+      turnId,
+      usage,
+    }),
+    agentEventToNewEvent(session.id, { type: "turn.completed", threadId: "th1", turnId }),
+  ]);
+}
+
+function createAgentSession(
+  services: ReturnType<typeof setupEnv>["services"],
+  extra: Partial<Session> = {},
+): Session {
+  const s: Session = {
+    id: extra.id ?? "s1",
+    projectId: "projectId" in extra ? (extra.projectId ?? null) : "p1",
+    role: extra.role ?? "agent",
+    parentSessionId: null,
+    startedBy: { kind: "user" },
+    purpose: "Work",
+    workKey: `work:${extra.id ?? "s1"}`,
+    scope: { projectId: "projectId" in extra ? (extra.projectId ?? null) : "p1" },
+    progress: null,
+    title: "Work",
+    provider: extra.provider ?? "claude",
+    connectionId: extra.connectionId ?? null,
+    model: extra.model ?? "claude-sonnet-5-5",
+    effort: null,
+    autonomy: "auto",
+    planMode: false,
+    checks: extra.checks ?? null,
+    status: extra.status ?? "idle",
+    cwd: join(dir, "repo"),
+    worktreePath: join(dir, "repo", ".wt"),
+    branch: "work/branch",
+    baseBranch: "main",
+    issue: null,
+    pr: null,
+    resumeToken: "resumeToken" in extra ? (extra.resumeToken ?? null) : "rt-s1",
+    runnerId: null,
+    automationRunId: null,
+    rootThreadId: "th1",
+    createdAt: `${TODAY}T09:00:00.000Z`,
+    updatedAt: `${TODAY}T09:00:00.000Z`,
+    endedAt: null,
+  };
+  services.sessionRepo.create(s, {
+    workspaceMode: "worktree",
+    workspaceFallback: null,
+    forced: null,
+    queuedBehind: [],
+  });
+  return s;
+}
+
+const textInput = (text: string): UserInput => ({ text, attachments: [], from: "user" });
+
+afterEach(async () => {
+  vi.useRealTimers();
+  cleanupServices?.usage.stop();
+  cleanupServices?.lifecycle.stop();
+  await cleanupServices?.budgetRelease.stop();
+  await new Promise((r) => setImmediate(r));
+  cleanupServices = undefined;
+  database?.close();
+  if (dir) await removeTree(dir);
+});
+
+describe("F10b1b budget holds & release", () => {
+  it("never holds anything while enforceBudgets is off", async () => {
+    const { services, runner } = setupEnv(false);
+    const seed = createAgentSession(services, { id: "s0", status: "idle" });
+    services.usage.saveSettings({
+      ...services.usage.settings(),
+      budgets: [budget({ limitUsd: 1 })],
+    });
+    recordSpend(seed, "t1", 5);
+
+    const startRes = await services.sessions.start({
+      projectId: "p1",
+      role: "agent",
+      provider: "claude",
+      startedBy: { kind: "user" },
+      purpose: "Still starts",
+      workspace: { mode: "worktree" },
+      input: textInput("go"),
+    });
+    expect(startRes.status).toBe("started");
+    if (startRes.status === "started") {
+      await services.sessions.launching.get(startRes.sessionId);
+    }
+
+    runner.hosted.add("s0");
+    const sendRes = await services.sessions.send("s0", {
+      input: textInput("hello"),
+      whenBusy: "queue",
+    });
+    expect(sendRes).toEqual({ status: "sent" });
+  });
+
+  it("holds messages (including on stopped sessions and Send now) in place without overtaking", async () => {
+    const { services, runner } = setupEnv(true);
+    const s = createAgentSession(services, {
+      id: "s1",
+      status: "stopped",
+      checks: {
+        commands: [{ command: "pnpm test" }],
+        untilPass: false,
+        maxRounds: 3,
+        round: 1,
+      },
+    });
+    services.usage.saveSettings({
+      ...services.usage.settings(),
+      budgets: [budget({ id: "b-msg", projectId: "p1", limitUsd: 5 })],
+    });
+    recordSpend(s, "t1", 6);
+
+    const first = await services.sessions.send("s1", {
+      input: textInput("first msg"),
+      whenBusy: "queue",
+    });
+    expect(first.status).toBe("queued");
+    expect(first.heldBy?.[0]?.budgetId).toBe("b-msg");
+    // Session keeps stopped status and does not bump checks round or call runner.
+    const kept = services.sessionRepo.get("s1");
+    expect(kept.status).toBe("stopped");
+    expect(kept.checks?.round).toBe(1);
+    expect(
+      runner.calls.filter((c) => c.name === "session.send" || c.name === "session.start"),
+    ).toEqual([]);
+
+    // Sending another message queues behind the held head instead of overtaking it.
+    const second = await services.sessions.send("s1", {
+      input: textInput("second msg"),
+      whenBusy: "queue",
+    });
+    expect(second.status).toBe("queued");
+
+    // Held-work summary appears on BudgetStatus and InboxItem.budget.held.
+    await new Promise((r) => setImmediate(r));
+    const statuses = services.usage.budgets().budgets;
+    expect(statuses[0]?.held).toEqual({ starts: 0, messages: 1, compactions: 0 });
+    const openInbox = database.db
+      .select()
+      .from(inboxItems)
+      .where(eq(inboxItems.kind, "budget_stop"))
+      .all()
+      .map(rowToInbox);
+    expect(openInbox[0]?.budget?.held).toEqual({ starts: 0, messages: 1, compactions: 0 });
+
+    // Running turn Send now keeps the original queued row rather than appending a duplicate.
+    services.sessionRepo.update("s1", (cur) => ({ ...cur, status: "running" }));
+    const queuedList = services.queue.list("s1");
+    expect(queuedList).toHaveLength(2);
+    const secondItem = queuedList[1];
+    if (!secondItem) throw new Error("expected second queued item");
+    const steerNow = await services.queue.sendNow("s1", secondItem.id);
+    expect(steerNow.status).toBe("queued");
+    expect(steerNow.heldBy?.[0]?.budgetId).toBe("b-msg");
+    expect(services.queue.list("s1")).toHaveLength(2);
+    expect(services.queue.list("s1")[1]?.heldBy?.[0]?.budgetId).toBe("b-msg");
+
+    // When settled + raised above spend, BudgetRelease flushes first msg, then after turn ends, second msg.
+    services.sessionRepo.update("s1", (cur) => ({ ...cur, status: "stopped" }));
+    const rev = services.usage.settings().revision;
+    services.usage.raiseBudget("b-msg", 20, rev);
+    await services.budgetRelease.drain();
+    // Simulate turn 1 finishing so the second queued message flushes behind it.
+    services.sessionRepo.update("s1", (cur) => ({ ...cur, status: "idle" }));
+    await services.budgetRelease.drain();
+
+    expect(runner.sentTexts).toEqual(["first msg", "second msg"]);
+    expect(services.queue.list("s1")).toHaveLength(0);
+    expect(services.usage.budgets().budgets[0]?.held).toEqual({
+      starts: 0,
+      messages: 0,
+      compactions: 0,
+    });
+  });
+
+  it("holds compactions in queue order and releases them when allowed", async () => {
+    const { services, runner } = setupEnv(true);
+    const s = createAgentSession(services, { id: "s1", status: "idle" });
+    runner.hosted.add("s1");
+    services.usage.saveSettings({
+      ...services.usage.settings(),
+      budgets: [budget({ limitUsd: 2 })],
+    });
+    recordSpend(s, "t1", 3);
+
+    const comp = await services.sessions.compact("s1");
+    expect(comp.status).toBe("held");
+    if (comp.status === "held") expect(comp.heldBy[0]?.budgetId).toBe("b1");
+
+    const queued = services.queue.list("s1");
+    expect(queued).toHaveLength(1);
+    const compactItem = queued[0];
+    if (!compactItem) throw new Error("expected compact item");
+    expect(compactItem.kind).toBe("compact");
+    expect(() => services.queue.edit("s1", compactItem.id, "edit")).toThrow();
+
+    // Another message queues behind held compaction; second compact refuses cleanly.
+    await expect(services.sessions.compact("s1")).rejects.toMatchObject({ code: "turn_running" });
+    await services.sessions.send("s1", { input: textInput("after compact"), whenBusy: "queue" });
+    expect(services.usage.budgets().budgets[0]?.held).toEqual({
+      starts: 0,
+      messages: 0,
+      compactions: 1,
+    });
+
+    // Allow the rest of the period -> compaction runs first, then after settling message runs.
+    await new Promise((r) => setImmediate(r));
+    const item = database.db
+      .select()
+      .from(inboxItems)
+      .where(eq(inboxItems.kind, "budget_stop"))
+      .all()
+      .map(rowToInbox)[0];
+    if (!item) throw new Error("expected budget_stop inbox item");
+    services.usage.answerBudgetStop(item, { decision: "allow" });
+    await services.budgetRelease.drain();
+
+    expect(runner.calls.some((c) => c.name === "session.compact")).toBe(true);
+    expect(services.queue.list("s1").map((m) => m.input.text)).toEqual(["after compact"]);
+  });
+
+  it("holds start, fork (before provider.fork), handoff, review, and keeps budget-held starts out of conflictWork", async () => {
+    const { services, runner } = setupEnv(true);
+    const src = createAgentSession(services, { id: "src", status: "idle", resumeToken: "rt-src" });
+    services.usage.saveSettings({
+      ...services.usage.settings(),
+      budgets: [budget({ id: "b-proj", projectId: "p1", limitUsd: 3 })],
+    });
+    recordSpend(src, "t1", 4);
+
+    // Normal start held by budget does not block another queued start via conflictWork.
+    const sHold = await services.sessions.start({
+      projectId: "p1",
+      role: "agent",
+      provider: "claude",
+      workKey: "issue:shared-key",
+      startedBy: { kind: "user" },
+      purpose: "Held task",
+      workspace: { mode: "worktree" },
+      input: textInput("first start"),
+    });
+    expect(sHold.status).toBe("queued");
+    if (sHold.status === "queued") expect(sHold.heldBy?.[0]?.budgetId).toBe("b-proj");
+    expect(services.sessionRepo.conflictWork("p1")).toEqual([]);
+    expect(services.sessionRepo.activeWork("p1").some((w) => w.heldBy?.length)).toBe(true);
+
+    // Fork held before provider.fork never calls provider.fork yet, keeps forkRequest in pending.
+    const forkRes = await services.sessions.fork("src", {});
+    expect(forkRes.status).toBe("queued");
+    expect(forkRes.heldBy?.[0]?.budgetId).toBe("b-proj");
+    expect(runner.calls.some((c) => c.name === "provider.fork")).toBe(false);
+
+    // Handoff and review also queue cleanly when held.
+    const handoffRes = await services.sessions.handoff("src", { provider: "codex" });
+    expect(handoffRes.status).toBe("queued");
+    expect(handoffRes.heldBy?.[0]?.budgetId).toBe("b-proj");
+
+    const reviewRes = await services.sessions.review("src", { provider: "codex" });
+    expect(reviewRes.status).toBe("queued");
+    expect(reviewRes.heldBy?.[0]?.budgetId).toBe("b-proj");
+
+    expect(services.usage.budgets().budgets[0]?.held).toEqual({
+      starts: 4,
+      messages: 0,
+      compactions: 0,
+    });
+
+    // Raise limit -> releases all 4 held starts in orderKey order, including deferred fork.
+    const rev = services.usage.settings().revision;
+    services.usage.raiseBudget("b-proj", 20, rev);
+    await services.budgetRelease.drain();
+    await Promise.all([...services.sessions.launching.values()]);
+
+    expect(runner.calls.some((c) => c.name === "provider.fork")).toBe(true);
+    const startedIds = runner.calls
+      .filter(
+        (c): c is Extract<RunnerCommand, { name: "session.start" }> => c.name === "session.start",
+      )
+      .map((c) => c.sessionId);
+    expect(startedIds).toHaveLength(4);
+    expect(startedIds[0]).toBe(sHold.status === "queued" ? sHold.sessionId : "");
+  });
+
+  it("undoes late holds after workspace preparation inside SessionLauncher and during toolKinds.run", async () => {
+    const { services, runner } = setupEnv(true);
+    const s = createAgentSession(services, { id: "s1", status: "idle" });
+    runner.hosted.add("s1");
+    services.usage.saveSettings({
+      ...services.usage.settings(),
+      budgets: [budget({ id: "b-late", projectId: "p1", limitUsd: 10 })],
+    });
+
+    // Late hold inside launcher during workspace.prepare: spend crosses limit before session.start.
+    runner.onRequest((cmd) => {
+      if (cmd.name === "workspace.prepare") {
+        recordSpend(s, "late-t1", 12);
+      }
+      return undefined;
+    });
+    const startRes = await services.sessions.start({
+      projectId: "p1",
+      role: "agent",
+      provider: "claude",
+      startedBy: { kind: "user" },
+      purpose: "Late start",
+      workspace: { mode: "worktree" },
+      input: textInput("late go"),
+    });
+    expect(startRes.status).toBe("started");
+    if (startRes.status === "started") {
+      await services.sessions.launching.get(startRes.sessionId);
+      const stored = services.sessionRepo.find(startRes.sessionId);
+      expect(stored?.session.status).toBe("queued");
+      expect(stored?.startMeta?.pending?.heldBy?.[0]?.budgetId).toBe("b-late");
+      expect(runner.calls.some((c) => c.name === "session.start")).toBe(false);
+    }
+
+    // Also test late hold inside toolKinds/applyPendingConfig on `send`: raise budget then exceed mid-deliver.
+    const rev = services.usage.settings().revision;
+    services.usage.raiseBudget("b-late", 20, rev);
+    runner.onRequest((cmd) => {
+      if (cmd.name === "session.configure") {
+        recordSpend(s, "late-t2", 15);
+        return {};
+      }
+      return undefined;
+    });
+    await services.sessions.update("s1", { model: "claude-opus-5-5" });
+    const lateSend = await services.sessions.send("s1", {
+      input: textInput("late send"),
+      whenBusy: "queue",
+    });
+    expect(lateSend.status).toBe("queued");
+    expect(lateSend.heldBy?.[0]?.budgetId).toBe("b-late");
+    expect(services.sessionRepo.get("s1").status).toBe("idle");
+  });
+
+  it("skips F6c tool-call checks silently without error or failed status when budget holds the connection", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ data: [{ id: "gpt-5" }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    dir = mkdtempSync(join(tmpdir(), "agent-rishi-f6c-"));
+    const paths = ensureHome(dir);
+    database = openDatabase(paths.db);
+    store = new EventStore(database.db);
+    const settings = new SettingsStore(paths.settings);
+    const runner = createScriptedRunner();
+    const secrets = new MemorySecretStore();
+    const vault = new VaultService({
+      db: database.db,
+      keys: secrets,
+      owner: { id: "local", name: "Owner" } as never,
+      allowMemoryKey: true,
+    });
+    await vault.open();
+    const services = createServices({
+      db: database.db,
+      store,
+      settings,
+      paths,
+      runner: runner.port,
+      secrets,
+      vault,
+      connections: { fetch: fetchMock as unknown as typeof fetch },
+      usage: { enforceBudgets: true, now: () => NOW },
+    });
+    cleanupServices = services;
+    services.usage.start();
+
+    const key = vault.create({
+      kind: "api-credential",
+      name: "OpenAI key",
+      provider: "openai",
+      value: "sk-test-123",
+    });
+    const conn: Connection = await services.connections.create({
+      name: "OpenAI key",
+      provider: "openai",
+      vaultItemId: key.id,
+    });
+    const s = createAgentSession(services, {
+      id: "s-conn",
+      provider: "codex",
+      connectionId: conn.id,
+      model: "gpt-5",
+    });
+    services.usage.saveSettings({
+      ...services.usage.settings(),
+      budgets: [budget({ id: "b-conn", connection: `connection:${conn.id}`, limitUsd: 1 })],
+    });
+    recordSpend(s, "t-conn", 2);
+
+    const callsBefore = fetchMock.mock.calls.length;
+    await services.connections.ensureToolCheck(conn.id, "gpt-5", {
+      id: s.id,
+      role: "agent",
+      projectId: s.projectId,
+    });
+    expect(fetchMock.mock.calls.length).toBe(callsBefore);
+    expect(services.connections.get(conn.id).models[0]?.toolCheck).toBeNull();
+  });
+
+  it("reconciles lost replies via operation.status, marks uncertain after unknown restart, and wakes release on reconnect", async () => {
+    const { services, runner, outbox } = setupEnv(true);
+    createAgentSession(services, { id: "s1", status: "running", resumeToken: "rt-1" });
+    const queued = outbox.push("s1", textInput("reconcile me"), "user", { id: "op-1" });
+
+    // Case 1: runner kept running and receipt says succeeded -> message removed as sent.
+    recordDispatched(services.sessionRepo, "s1", {
+      operationId: "op-1",
+      kind: "message",
+      messageId: queued.id,
+      runnerInstanceId: "runner-inst-1",
+      dispatchedAt: new Date(NOW).toISOString(),
+      turnsBefore: 0,
+      previousStatus: "idle",
+    });
+    runner.onRequest((cmd) => {
+      if (cmd.name === "operation.status") {
+        return { found: true, instanceId: "runner-inst-1", state: "succeeded" };
+      }
+      return undefined;
+    });
+    const resOk = await reconcileOperation(
+      { repo: services.sessionRepo, outbox },
+      "s1",
+      runner.port,
+    );
+    expect(resOk).toEqual({ resolved: true, outcome: "succeeded", resumeToken: undefined });
+    expect(outbox.get("s1", queued.id)).toBeUndefined();
+
+    // Case 2: runner restarted (different instanceId), no turn started -> marked uncertain & never re-sent.
+    const queued2 = outbox.push("s1", textInput("maybe ran"), "user", { id: "op-2" });
+    services.sessionRepo.update("s1", (cur) => ({ ...cur, status: "running" }));
+    recordDispatched(services.sessionRepo, "s1", {
+      operationId: "op-2",
+      kind: "message",
+      messageId: queued2.id,
+      runnerInstanceId: "runner-inst-old",
+      dispatchedAt: new Date(NOW).toISOString(),
+      turnsBefore: 0,
+      previousStatus: "idle",
+    });
+    runner.onRequest((cmd) => {
+      if (cmd.name === "operation.status") {
+        return { found: false, instanceId: "runner-inst-new" };
+      }
+      return undefined;
+    });
+    runner.hosted.add("s1");
+    await services.recovery.onRunnerReady();
+
+    const stillQueued = outbox.get("s1", queued2.id);
+    expect(stillQueued?.uncertain).toBe(true);
+    expect(services.sessionRepo.get("s1").status).toBe("idle");
+    // Flush & release sweep never re-dispatch an uncertain item.
+    const sendsBefore = runner.calls.filter((c) => c.name === "session.send").length;
+    await services.sessions.flushOutbox("s1");
+    await services.budgetRelease.drain();
+    expect(runner.calls.filter((c) => c.name === "session.send").length).toBe(sendsBefore);
+  });
+
+  it("routing skips budget-stopped choices, checks project defaults, holds routable starts, and re-routes on release", async () => {
+    const { services, runner, settings } = setupEnv(true);
+    const seed = createAgentSession(services, {
+      id: "s-route",
+      provider: "claude",
+      connectionId: null,
+      model: null,
+    });
+    settings.update({
+      routing: {
+        agent: [
+          { source: "sign-in:claude", model: null },
+          { source: "sign-in:codex", model: null },
+        ],
+      },
+    });
+    services.usage.saveSettings({
+      ...services.usage.settings(),
+      budgets: [
+        budget({ id: "b-claude", connection: "sign-in:claude", limitUsd: 1 }),
+        budget({ id: "b-codex", connection: "sign-in:codex", limitUsd: 1 }),
+      ],
+    });
+    recordSpend(seed, "t-claude", 5);
+    // Spend on codex too so both routing choices are budget-stopped.
+    const seedCodex = createAgentSession(services, {
+      id: "s-codex",
+      provider: "codex",
+      connectionId: null,
+      model: null,
+    });
+    recordSpend(seedCodex, "t-codex", 5);
+
+    // Direct RoutingService unit check skips usable choices with reason "budget".
+    const directRouting = new RoutingService({
+      settings: () => services.settings.get(),
+      providers: () => providers,
+      connected: () => true,
+      connections: () => [],
+      refusal: () => null,
+    });
+    const candidates = directRouting.candidates("agent", undefined, (src) =>
+      services.usage.budgetGate({
+        projectId: "p1",
+        role: "agent",
+        connection: src,
+        sessionId: null,
+      }),
+    );
+    expect(candidates.map((c) => ("reason" in c ? c.reason : "ok"))).toEqual(["budget", "budget"]);
+
+    // Routable start holds instead of throwing `no_route`.
+    const heldStart = await services.sessions.start({
+      projectId: "p1",
+      role: "agent",
+      startedBy: { kind: "user" },
+      purpose: "Routable held start",
+      workspace: { mode: "worktree" },
+      input: textInput("route me later"),
+    });
+    expect(heldStart.status).toBe("queued");
+    if (heldStart.status !== "queued") throw new Error("expected queued");
+    expect(heldStart.heldBy?.map((h) => h.budgetId).sort()).toEqual(["b-claude", "b-codex"]);
+    expect(
+      services.sessionRepo.find(heldStart.sessionId)?.startMeta?.pending?.routable,
+    ).toBeDefined();
+
+    // Unblock only codex -> BudgetRelease re-routes onto codex and launches it!
+    const rev = services.usage.settings().revision;
+    services.usage.raiseBudget("b-codex", 20, rev);
+    await services.budgetRelease.drain();
+    await Promise.all([...services.sessions.launching.values()]);
+
+    const launched = services.sessionRepo.get(heldStart.sessionId);
+    const launchFound = services.sessionRepo.find(heldStart.sessionId);
+    expect({
+      provider: launched.provider,
+      status: launched.status,
+      pending: launchFound?.startMeta?.pending,
+    }).toEqual({
+      provider: "codex",
+      status: "running",
+      pending: null,
+    });
+    expect(
+      runner.calls.some((c) => c.name === "session.start" && c.sessionId === launched.id),
+    ).toBe(true);
+  });
+
+  it("releases held work on midnight rollover and project unarchive", async () => {
+    let clock = Date.parse("2026-11-07T23:59:59.000Z");
+    const { services, runner, project } = setupEnv(true, () => clock);
+    const s = createAgentSession(services, { id: "s-unarch", status: "idle" });
+    runner.hosted.add("s-unarch");
+    services.usage.saveSettings({
+      ...services.usage.settings(),
+      budgets: [budget({ id: "b-daily", period: "daily", limitUsd: 2 })],
+    });
+    recordSpend(s, "t-day1", 4);
+
+    const held = await services.sessions.send("s-unarch", {
+      input: textInput("wait for midnight & unarchive"),
+      whenBusy: "queue",
+    });
+    expect(held.status).toBe("queued");
+
+    // Roll into the next day AND archive project -> still held by archived project; then unarchive -> released!
+    clock = Date.parse("2026-11-08T00:00:01.000Z");
+    vi.setSystemTime(clock);
+    store.append([{ type: "project.archived", sessionId: null, payload: { projectId: "p1" } }]);
+    await services.budgetRelease.drain();
+    expect(services.queue.list("s-unarch")).toHaveLength(1);
+
+    store.append([
+      {
+        type: "project.updated",
+        sessionId: null,
+        payload: { project: { ...project, archivedAt: null } },
+      },
+    ]);
+    await services.budgetRelease.drain();
+    expect(services.queue.list("s-unarch")).toHaveLength(0);
+    expect(runner.calls.some((c) => c.name === "session.send")).toBe(true);
+  });
+});

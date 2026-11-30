@@ -157,6 +157,7 @@ export class RunnerClient {
   private readonly pending = new Map<string, Pending>();
   private connectedWaiters: Array<() => void> = [];
   private runnerId: string | undefined;
+  private runnerInstance: string | null = null;
   private lastAckedSeq = 0;
   private proxyUrl: string | null = null;
   private runnerPid: number | undefined;
@@ -179,6 +180,11 @@ export class RunnerClient {
 
   get status(): RunnerConnectionStatus {
     return this.current;
+  }
+
+  /** Ephemeral id of the connected runner process instance; null before handshake. */
+  get instanceId(): string | null {
+    return this.runnerInstance;
   }
 
   /** Agent-facing MCP proxy URL on the runner, once configured. */
@@ -486,6 +492,7 @@ export class RunnerClient {
 
   private onWelcome(msg: RunnerWelcome): void {
     this.runnerId = msg.runnerId;
+    this.runnerInstance = msg.instanceId ?? null;
     const { platform, arch, home, backend } = msg;
     this.where = platform || arch || home || backend ? { platform, arch, home, backend } : null;
     this.features = msg.capabilities;

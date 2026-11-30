@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { GitHubIssueRef, GitHubPrRef, Id, JsonValue, Timestamp } from "../common";
+import { BudgetHeldCounts } from "../usage";
 
 /** What an inbox item asks of the user (§11.1). */
 export const InboxItemKind = z.enum([
@@ -54,6 +55,8 @@ export const InboxBudgetRef = z.object({
   sessionId: Id.nullable(),
   spentUsd: z.number().nonnegative(),
   limitUsd: z.number().positive(),
+  /** Summary of work currently held under this stop, updated in place. */
+  held: BudgetHeldCounts.optional(),
 });
 export type InboxBudgetRef = z.infer<typeof InboxBudgetRef>;
 

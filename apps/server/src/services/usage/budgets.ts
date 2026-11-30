@@ -1,11 +1,13 @@
-import type {
-  BudgetAllowance,
-  BudgetHold,
-  BudgetRunStatus,
-  BudgetStatus,
-  BudgetTarget,
-  Role,
-  UsageBudget,
+import {
+  type BudgetAllowance,
+  type BudgetHeldCounts,
+  type BudgetHold,
+  type BudgetRunStatus,
+  type BudgetStatus,
+  type BudgetTarget,
+  type Role,
+  type UsageBudget,
+  ZERO_BUDGET_HELD,
 } from "@agent-rishi/contracts";
 import { type PricedRow, sourceKey } from "./aggregate";
 import { atLimit, budgetStatus, periodStart } from "./alerts";
@@ -138,6 +140,7 @@ export function evaluateBudget(
       ...status,
       allowed,
       stopping: stops && status.state === "exceeded" && !allowed,
+      held: ZERO_BUDGET_HELD,
       runs: [],
     };
   }
@@ -161,8 +164,51 @@ export function evaluateBudget(
     ...budgetStatus(budget, top, start),
     allowed: false,
     stopping: runs.some((r) => r.stopping),
+    held: ZERO_BUDGET_HELD,
     runs,
   };
+}
+
+/** Held-work counts per budget, and per session for run budgets. */
+export interface HeldByBudget {
+  total: BudgetHeldCounts;
+  bySession: Map<string, BudgetHeldCounts>;
+}
+
+const addCount = (
+  map: Map<string, HeldByBudget>,
+  budgetId: string,
+  sessionId: string | null,
+  field: keyof BudgetHeldCounts,
+) => {
+  let entry = map.get(budgetId);
+  if (!entry) {
+    entry = { total: { ...ZERO_BUDGET_HELD }, bySession: new Map() };
+    map.set(budgetId, entry);
+  }
+  entry.total[field] += 1;
+  if (sessionId) {
+    const run = entry.bySession.get(sessionId) ?? { ...ZERO_BUDGET_HELD };
+    run[field] += 1;
+    entry.bySession.set(sessionId, run);
+  }
+};
+
+/** Build per-budget held-work counts from held starts, messages and compactions. */
+export function summarizeHeldWork(
+  items: Iterable<{
+    kind: "start" | "message" | "compact";
+    heldBy?: readonly BudgetHold[];
+  }>,
+): Map<string, HeldByBudget> {
+  const out = new Map<string, HeldByBudget>();
+  for (const item of items) {
+    if (!item.heldBy?.length) continue;
+    const field: keyof BudgetHeldCounts =
+      item.kind === "start" ? "starts" : item.kind === "compact" ? "compactions" : "messages";
+    for (const h of item.heldBy) addCount(out, h.budgetId, h.sessionId, field);
+  }
+  return out;
 }
 
 /**

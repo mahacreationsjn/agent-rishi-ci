@@ -1,4 +1,4 @@
-import { type InboxItem, InboxSettlement } from "@agent-rishi/contracts";
+import { type InboxItem, InboxSettlement, totalBudgetHeld } from "@agent-rishi/contracts";
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRight, CircleDot, GitPullRequest } from "lucide-react";
 import { ProjectTile } from "@/components/shell/sidebar/project-group";
@@ -7,6 +7,7 @@ import { QuestionCard } from "@/components/thread/cards/question-card";
 import { Markdown } from "@/components/thread/markdown";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ago } from "@/lib/format";
+import { formatHeldCounts } from "@/lib/held-text";
 import { platform } from "@/lib/platform";
 import { useProject, useTranscript } from "@/lib/queries";
 import type { TranscriptState } from "@/lib/transcript/reducer";
@@ -146,6 +147,14 @@ export function InboxEntry({ item, focused = false }: { item: InboxItem; focused
               </p>
             ))}
           {item.kind === "pr_review" && !resolved && <PrReviewStatus item={item} />}
+          {item.kind === "budget_stop" &&
+            !resolved &&
+            item.budget?.held &&
+            totalBudgetHeld(item.budget.held) > 0 && (
+              <p className="mt-1.5 text-2xs font-medium text-muted-foreground">
+                {formatHeldCounts(item.budget.held)}
+              </p>
+            )}
           {!resolved && (
             <div className="mt-3 flex flex-wrap items-center gap-1.5">
               <InboxActions item={item} />

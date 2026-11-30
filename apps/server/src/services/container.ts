@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { messageFrom, type Session } from "@agent-rishi/contracts";
+import { type BudgetTarget, messageFrom, type Session } from "@agent-rishi/contracts";
 import { createImageEngineRegistry, type ImageEngineRegistry } from "@agent-rishi/providers";
 import type { Db } from "../db/client";
 import type { EventStore } from "../events/store";
@@ -45,6 +45,7 @@ import { isRemoteRunner, type RunnerPort, type RunnerRouter, singleRunner } from
 import type { SecretStore } from "./secrets";
 import { AutoRetry, type AutoRetryDeps } from "./sessions/auto-retry";
 import { ChecksLoop } from "./sessions/checks-loop";
+import { DispatchClaims, OperationOrder } from "./sessions/claims";
 import { GeneratedImages } from "./sessions/generated-images";
 import { SessionLauncher } from "./sessions/launcher";
 import { SessionLifecycle } from "./sessions/lifecycle";
@@ -66,7 +67,8 @@ import { DesktopUpdateService } from "./updates/desktop";
 import { notesSources, updateRegistry } from "./updates/registry";
 import { type SelfUpdateHost, UpdateService, type Updates } from "./updates/service";
 import { billingFromSetup } from "./usage/billing";
-import { UsageService } from "./usage/usage-service";
+import { BudgetRelease } from "./usage/release";
+import { UsageService, type UsageServiceOptions } from "./usage/usage-service";
 import { ProviderUtilityService, runnerOneShot, type UtilityService } from "./utility";
 import { VaultService } from "./vault/vault-service";
 import { LocalSttService, type LocalSttServiceDeps } from "./voice/local/local-stt-service";
@@ -145,6 +147,8 @@ export interface ServicesOptions {
   unwatchedApprovals?: Pick<UnwatchedApprovalsDeps, "waitMs" | "now">;
   /** Shorter retry waits (tests). */
   autoRetry?: Pick<AutoRetryDeps, "delaysMs" | "usageMarginMs">;
+  /** Usage clock and enforcement switch (§8, F10b; tests). */
+  usage?: Pick<UsageServiceOptions, "now" | "enforceBudgets">;
   log?: (message: string) => void;
 }
 
@@ -212,6 +216,8 @@ export interface AppServices {
   github: GithubService;
   /** Usage and cost reports, budgets and rate limits (§12.6). */
   usage: UsageService;
+  /** Releases held work once its budgets allow it (§8, F10b). */
+  budgetRelease: BudgetRelease;
   /** Automations: definitions, scheduler, runs and issue triage (§10). */
   automations: AutomationService;
   /** Autonomy modes and the dark-factory loop (§10.1). */
@@ -277,6 +283,8 @@ export function createServices(opts: ServicesOptions): AppServices {
   const sessionRepo = new SessionRepo(opts.db, opts.store);
   const artifacts = new ArtifactService(opts.db, opts.store, opts.paths.artifacts);
   const outbox = new Outbox(opts.db, opts.store);
+  const claims = new DispatchClaims();
+  const order = new OperationOrder(opts.db);
   const mcpTokens = new McpTokenStore(opts.db);
   const questions = new QuestionBroker({
     db: opts.db,
@@ -350,6 +358,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     tokens: mcpTokens,
     git: gitBroker,
     sandboxes,
+    outbox,
+    order,
     tokenSaver: () => opts.settings.get().tokenSaver,
     log: opts.log,
   });
@@ -374,6 +384,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     settings: opts.settings,
     launcher,
     outbox,
+    claims,
+    order,
     questions,
     tokens: mcpTokens,
     utility,
@@ -404,6 +416,10 @@ export function createServices(opts: ServicesOptions): AppServices {
     sessions,
     artifacts,
     providers: (sessionId) => runners.forSession(sessionId).providers(),
+    onChanged: () => {
+      usage.syncHeldSummaries();
+      budgetRelease.wake();
+    },
   });
   const lifecycle = new SessionLifecycle({
     db: opts.db,
@@ -413,6 +429,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     settings: opts.settings,
     utility,
     tokens: mcpTokens,
+    onReleaseDue: () => budgetRelease.wake(),
     log: opts.log,
   });
   const github = new GithubService({
@@ -478,7 +495,27 @@ export function createServices(opts: ServicesOptions): AppServices {
     store: opts.store,
     settingsFile: join(opts.paths.home, "usage-settings.json"),
     billing: async () => (setup.lastStatus ? billingFromSetup(setup.lastStatus) : {}),
+    ...opts.usage,
     log: opts.log,
+  });
+  const budgetRelease = new BudgetRelease({
+    repo: sessionRepo,
+    outbox,
+    projects,
+    runner: opts.runner,
+    runners,
+    sessions,
+    syncHeldSummaries: () => usage.syncHeldSummaries(),
+  });
+  const budgetGate = (target: BudgetTarget) => usage.budgetGate(target);
+  const onHeldChanged = () => usage.syncHeldSummaries();
+  const onReleaseDue = () => budgetRelease.wake();
+  connections.setBudgetGate(budgetGate);
+  launcher.setBudgetGate(budgetGate, onHeldChanged);
+  sessions.setBudgetGate(budgetGate, onHeldChanged, onReleaseDue);
+  usage.setReleaseHook({
+    onReleaseDue,
+    heldByBudget: () => budgetRelease.heldByBudget(),
   });
   // Dismissing a budget's stop keeps it stopped (§8, F10b).
   inbox.setBudgetStops({
@@ -579,8 +616,10 @@ export function createServices(opts: ServicesOptions): AppServices {
       repo: sessionRepo,
       sessions,
       launcher,
+      outbox,
       runner: opts.runner,
       runners,
+      onReleaseDue: () => budgetRelease.wake(),
       sweepVendorHistory: (runner, skip) => providerHistory.sweep(runner, skip),
       log: opts.log,
     }),
@@ -629,6 +668,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     setup,
     claudeSdk,
     usage,
+    budgetRelease,
     factory,
     worktreeCleanup,
     unwatchedApprovals,

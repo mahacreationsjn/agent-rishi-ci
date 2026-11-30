@@ -1,4 +1,9 @@
-import type { Attachment, QueuedMessage, Session } from "@agent-rishi/contracts";
+import {
+  type Attachment,
+  type QueuedMessage,
+  queueItemKind,
+  type Session,
+} from "@agent-rishi/contracts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { FileText, ListOrdered, Pencil, SendHorizontal, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -8,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useClient } from "@/lib/api";
 import { attachmentGallery } from "@/lib/attachments";
+import { formatBudgetHolds } from "@/lib/held-text";
 import { useSnapshotData } from "@/lib/queries";
 import { queueKey, queuePosition, senderLabel, useQueuedMessages } from "@/lib/queue";
 
@@ -82,8 +88,14 @@ function QueuedRow({
   });
   const sendNow = useMutation({
     mutationFn: () => client.queue.sendNow(session.id, message.id),
-    onSuccess: ({ status }) => {
-      toast(status === "queued" ? "Kept in the queue" : "Sent to the running turn");
+    onSuccess: ({ status, heldBy }) => {
+      toast(
+        heldBy?.length
+          ? (formatBudgetHolds(heldBy) ?? "Held by budget — kept in the queue")
+          : status === "queued"
+            ? "Kept in the queue"
+            : "Sent to the running turn",
+      );
       void refresh();
     },
     onError,
@@ -93,7 +105,11 @@ function QueuedRow({
     [message.input.attachments, client],
   );
   const busy = edit.isPending || remove.isPending || sendNow.isPending;
-  const from = senderLabel(message.from);
+  const isCompact = queueItemKind(message) === "compact";
+  const from = isCompact ? "Compaction" : senderLabel(message.from);
+  const holdText = message.uncertain
+    ? "Couldn't tell whether it ran"
+    : formatBudgetHolds(message.heldBy);
   const save = () => {
     if (draft === null) return;
     if (draft.trim() === message.input.text.trim()) setDraft(null);
@@ -111,6 +127,13 @@ function QueuedRow({
       </span>
       <div className="min-w-0 flex-1 space-y-1">
         {from && <div className="text-3xs font-medium text-primary/80">{from}</div>}
+        {holdText && (
+          <div className="text-2xs font-medium text-status-waiting" data-testid="queued-hold">
+            {isCompact && message.heldBy?.length
+              ? `Compaction ${holdText.charAt(0).toLowerCase()}${holdText.slice(1)}`
+              : holdText}
+          </div>
+        )}
         {draft === null ? (
           message.input.text && (
             <p className="line-clamp-3 text-xs leading-relaxed whitespace-pre-wrap text-foreground">
@@ -161,7 +184,7 @@ function QueuedRow({
       </div>
       {draft === null && (
         <div className="flex shrink-0 items-center gap-0.5 opacity-70 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-          {canSteer && (
+          {canSteer && !isCompact && !message.uncertain && (
             <Button
               size="icon-xs"
               variant="ghost"
@@ -173,16 +196,18 @@ function QueuedRow({
               <SendHorizontal />
             </Button>
           )}
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label="Edit"
-            title="Edit"
-            disabled={busy}
-            onClick={() => setDraft(message.input.text)}
-          >
-            <Pencil />
-          </Button>
+          {!isCompact && (
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label="Edit"
+              title="Edit"
+              disabled={busy}
+              onClick={() => setDraft(message.input.text)}
+            >
+              <Pencil />
+            </Button>
+          )}
           <Button
             size="icon-xs"
             variant="ghost"

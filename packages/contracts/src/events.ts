@@ -25,6 +25,7 @@ import { ConflictRecord, Notice } from "./orchestration";
 import { PtyId } from "./runner/commands";
 import { RunnerDeletedPayload, RunnerRecordRef, RunnerRegisteredPayload } from "./runners";
 import { Settings } from "./settings";
+import { BudgetHold } from "./usage";
 import { Checkpoint, QueuedMessage, SetupStep } from "./workbench";
 
 /**
@@ -144,6 +145,16 @@ export const EventEnvelope = z.discriminatedUnion("type", [
   globalEvent(
     "message.edited",
     z.object({ sessionId: Id, messageId: Id, text: z.string(), at: Timestamp }),
+  ),
+  /** A queued operation's budget hold or uncertain state changed (§8, F10b). */
+  globalEvent(
+    "message.updated",
+    z.object({
+      sessionId: Id,
+      messageId: Id,
+      heldBy: z.array(BudgetHold).nullable().optional(),
+      uncertain: z.boolean().optional(),
+    }),
   ),
   /** A typed orchestration notice for a PM or the orchestrator (§8.2). */
   globalEvent("notice.created", z.object({ notice: Notice })),

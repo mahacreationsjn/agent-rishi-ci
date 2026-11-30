@@ -2,6 +2,7 @@ import { z } from "zod";
 import { Id, Timestamp } from "./common";
 import { MessageSender, UserInput } from "./input";
 import { CheckpointIndex, PtyId } from "./runner/commands";
+import { BudgetHold } from "./usage";
 
 /**
  * Workbench data (§9, §12): turn checkpoints, workspace setup output, persisted message
@@ -36,7 +37,11 @@ export type SetupStep = z.infer<typeof SetupStep>;
 export const QueueSender = MessageSender;
 export type QueueSender = MessageSender;
 
-/** A message sent while a turn was running, waiting to be delivered (survives restarts). */
+/** Kind of item in a session's queue: a message (default) or a held compaction (§8, F10b). */
+export const QueueItemKind = z.enum(["message", "compact"]);
+export type QueueItemKind = z.infer<typeof QueueItemKind>;
+
+/** A message (or held compaction) waiting in a session's queue (survives restarts). */
 export const QueuedMessage = z.object({
   id: Id,
   sessionId: Id,
@@ -44,8 +49,24 @@ export const QueuedMessage = z.object({
   /** Who queued it. Events written before senders were recorded were all the user's. */
   from: QueueSender.default("user"),
   createdAt: Timestamp,
+  /** Kind of queued operation; absent means `"message"`. */
+  kind: QueueItemKind.optional(),
+  /** Global ordering key across starts, messages and compactions (§8, F10b). */
+  orderKey: z.int().nonnegative().optional(),
+  /** Budgets holding this operation, when held (§8, F10b). */
+  heldBy: z.array(BudgetHold).optional(),
+  /**
+   * True when a runner restarted during dispatch and the journal couldn't tell whether it ran
+   * ("couldn't tell whether it ran", never sent twice on its own).
+   */
+  uncertain: z.boolean().optional(),
 });
 export type QueuedMessage = z.infer<typeof QueuedMessage>;
+
+/** Effective kind of a queued item (`"message"` when absent). */
+export function queueItemKind(item: Pick<QueuedMessage, "kind">): QueueItemKind {
+  return item.kind ?? "message";
+}
 
 /** `GET /api/sessions/:id/queue`: the session's queued messages, next to be delivered first. */
 export const QueuedMessageList = z.object({ messages: z.array(QueuedMessage) });
@@ -65,7 +86,10 @@ export type EditQueuedMessageRequest = z.infer<typeof EditQueuedMessageRequest>;
  * `DELETE /api/sessions/:id/queue/:messageId` answers `{ ok: true }`; both answer 409
  * `already_sent` once delivery has taken the message.
  */
-export const SendQueuedNowResponse = z.object({ status: z.enum(["steered", "queued"]) });
+export const SendQueuedNowResponse = z.object({
+  status: z.enum(["steered", "queued"]),
+  heldBy: z.array(BudgetHold).optional(),
+});
 export type SendQueuedNowResponse = z.infer<typeof SendQueuedNowResponse>;
 
 /** Structured result an agent reports with the `finish` tool (§8.3). */

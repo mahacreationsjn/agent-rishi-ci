@@ -275,6 +275,7 @@ export const mockUsageApi: UsageApi = {
       state: "ok" as const,
       stopping: false,
       allowed: false,
+      held: { starts: 0, messages: 0, compactions: 0 },
       runs: [],
     })),
     revision: settings.revision,

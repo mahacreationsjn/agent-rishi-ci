@@ -1,5 +1,5 @@
 import type { FollowupSuggestion } from "@agent-rishi/contracts";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { Sparkles } from "lucide-react";
 import { useMemo } from "react";
 import { EmptyState } from "@/components/common/bits";
@@ -7,6 +7,7 @@ import { SessionComposer } from "@/components/composer/composer";
 import { ArchivedRoleNotice, isArchivedRole } from "@/components/orchestration/start-fresh";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useClient } from "@/lib/api";
+import { formatBudgetHolds } from "@/lib/held-text";
 import {
   useEarlierTurns,
   useProjectArchived,
@@ -110,6 +111,20 @@ export function ThreadView({
   const firstMessage = useNewSessionStore((s) => s.firstMessages[sessionId]);
   // An archived project's sessions are read-only: no follow-ups to send.
   const archived = useProjectArchived(session?.projectId);
+  const client = useClient();
+  const detail = useQuery({
+    queryKey: ["session-detail", sessionId],
+    queryFn: () => client.getSessionDetail(sessionId),
+    enabled: session?.status === "queued",
+    staleTime: 10_000,
+  });
+  const startMeta = detail.data?.startMeta;
+  const startHoldText =
+    session?.status === "queued"
+      ? startMeta?.uncertain
+        ? "Couldn't tell whether it ran"
+        : formatBudgetHolds(startMeta?.heldBy)
+      : null;
 
   if (!session) {
     // Just started from the draft and not in the snapshot yet: its realtime event is on the way.
@@ -141,6 +156,15 @@ export function ThreadView({
       <ThreadHeader session={session} running={running} />
       <McpNotice session={session} />
       <RouteNotice session={session} />
+      {startHoldText && (
+        <div
+          role="status"
+          className="border-b border-border bg-accent/30 px-4 py-2 text-2xs font-medium text-status-waiting"
+          data-testid="start-hold-notice"
+        >
+          {startHoldText}
+        </div>
+      )}
       {error ? (
         <EmptyState icon={<Sparkles />} title="Couldn't load this session" className="flex-1">
           {error.message}
@@ -154,7 +178,7 @@ export function ThreadView({
           earlier={earlier}
         />
       ) : firstMessage ? (
-        <FirstMessage input={firstMessage} status={session.status} />
+        <FirstMessage input={firstMessage} status={session.status} startMeta={startMeta} />
       ) : isLoading || !transcript || !threadId ? (
         <div className="flex-1">
           <TranscriptSkeleton />

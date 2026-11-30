@@ -54,6 +54,20 @@ export function dayKey(ts: string | number | Date, timeZone: string): string {
   return fmt.format(new Date(ts));
 }
 
+/** Milliseconds until the next local midnight in `timeZone` (handles DST transitions). */
+export function msUntilNextMidnight(nowMs: number, timeZone: string): number {
+  const today = dayKey(nowMs, timeZone);
+  let lo = nowMs;
+  let hi = nowMs + 26 * 3_600_000;
+  while (dayKey(hi, timeZone) === today) hi += 2 * 3_600_000;
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (dayKey(mid, timeZone) === today) lo = mid;
+    else hi = mid;
+  }
+  return Math.max(1, hi - nowMs);
+}
+
 /** `day` moved by `n` days (calendar arithmetic, no timezone involved). */
 export function addDays(day: string, n: number): string {
   const d = new Date(`${day}T00:00:00.000Z`);

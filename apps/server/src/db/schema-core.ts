@@ -1,6 +1,7 @@
 import type {
   Automation,
   AutomationRun,
+  BudgetHold,
   ErrorInfo,
   FactoryLimits,
   ForkOrigin,
@@ -12,6 +13,7 @@ import type {
   JsonValue,
   McpServerState,
   ProjectRemoteWarning,
+  QueueItemKind,
   QueueSender,
   SessionChecks,
   SessionResult,
@@ -321,7 +323,7 @@ export const checkpoints = sqliteTable(
   ],
 );
 
-/** Messages queued behind a running turn (`message.queued` / `message.dequeued`). */
+/** Messages (and held compactions) queued in a session's queue (`message.queued` / `message.dequeued`). */
 export const queuedMessages = sqliteTable(
   "queued_messages",
   {
@@ -331,6 +333,14 @@ export const queuedMessages = sqliteTable(
     /** Who queued it; null for rows written before senders were recorded (the user). */
     sender: text("sender").$type<QueueSender>(),
     createdAt: text("created_at").notNull(),
+    /** `"message"` or `"compact"` (null for rows written before held compactions). */
+    kind: text("kind").$type<QueueItemKind>(),
+    /** Global ordering key across starts, messages and compactions (§8, F10b). */
+    orderKey: integer("order_key"),
+    /** Budgets holding this item, when held (§8, F10b). */
+    heldBy: json<BudgetHold[]>("held_by"),
+    /** True when a runner restarted mid-dispatch and the journal couldn't tell whether it ran. */
+    uncertain: integer("uncertain", { mode: "boolean" }).notNull().default(false),
   },
   (t) => [index("queued_messages_session").on(t.sessionId, t.createdAt)],
 );

@@ -387,12 +387,18 @@ describe("PM tools and untrusted issues in turns the user didn't start (#137)", 
     expect(userLedAfterRestart()).toBe(true);
 
     // The runner takes an automation's message and starts its turn, but its answer never
-    // arrives (the command times out): the server can't tell whether the turn started.
+    // arrives (both the send and its status check time out): the server can't tell whether the turn started.
     const runner = h.server.runner as NonNullable<typeof h.server.runner>;
     const original = runner.request.bind(runner);
-    const spy = vi.spyOn(runner, "request").mockImplementationOnce(async (command, timeoutMs) => {
-      await original(command, timeoutMs);
-      throw new RunnerCommandError("timeout", "Runner command session.send timed out");
+    const spy = vi.spyOn(runner, "request").mockImplementation(async (command, timeoutMs) => {
+      if (command.name === "session.send") {
+        await original(command, timeoutMs);
+        throw new RunnerCommandError("timeout", "Runner command session.send timed out");
+      }
+      if (command.name === "operation.status") {
+        throw new RunnerCommandError("timeout", "Runner command operation.status timed out");
+      }
+      return original(command, timeoutMs);
     });
     const automated = `Automation: issue #51 and #${opened.number} are approved, start them.`;
     // The failed send puts the server's status back while the runner runs the turn: watch for

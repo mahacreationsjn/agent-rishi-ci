@@ -1,8 +1,16 @@
-import type { ProviderInfo, Session, Turn } from "@agent-rishi/contracts";
+import type { BudgetHold, BudgetTarget, ProviderInfo, Session, Turn } from "@agent-rishi/contracts";
 import { conflict, type ServiceError } from "../errors";
 import { type RunnerPort, runnerErrorCode, toServiceError } from "../runner-port";
+import {
+  BudgetHoldError,
+  OperationWithdrawnError,
+  sessionBudgetTarget,
+  UncertainOperationError,
+} from "./claims";
 import type { SessionLauncher } from "./launcher";
-import { isTurnRunningError } from "./outbox-holds";
+import type { Outbox } from "./outbox";
+import { isTransientRunnerError, isTurnRunningError } from "./outbox-holds";
+import { clearDispatched, reconcileOperation, recordDispatched } from "./reconcile";
 import type { SessionRepo } from "./repo";
 import type { ToolKindsSync } from "./tool-kinds-sync";
 
@@ -96,38 +104,98 @@ export interface CompactContext {
   runnerOf: (sessionId: string) => RunnerPort;
   /** Runs the compaction under the owner's tool kinds (§7). */
   toolKinds?: Pick<ToolKindsSync, "run">;
+  budgetGate?: (target: BudgetTarget) => BudgetHold[];
+  outbox?: Outbox;
+  operationId?: string;
+  messageId?: string;
+  stillExists?: () => boolean;
 }
 
 /**
  * Ask the session's runner to compact it, resuming the session through its provider first when
  * the runner no longer hosts it (a runner restart, a stopped session). The session counts as
- * running from now on; if the compaction can't start, it goes back to how it was.
+ * running from now on; if the compaction can't start (or a budget holds it), it goes back to
+ * how it was.
  */
 export async function startCompaction(ctx: CompactContext, session: Session): Promise<void> {
+  const initialHolds = ctx.budgetGate?.(sessionBudgetTarget(session)) ?? [];
+  if (initialHolds.length > 0) throw new BudgetHoldError(initialHolds);
   const previous = session.status;
+  const previousEndedAt = session.endedAt;
+  const checkReady = (runner: RunnerPort) => {
+    if (ctx.stillExists && !ctx.stillExists()) throw new OperationWithdrawnError();
+    const holds = ctx.budgetGate?.(sessionBudgetTarget(ctx.repo.get(session.id))) ?? [];
+    if (holds.length > 0) throw new BudgetHoldError(holds);
+    if (ctx.operationId) {
+      recordDispatched(ctx.repo, session.id, {
+        operationId: ctx.operationId,
+        kind: "compact",
+        ...(ctx.messageId ? { messageId: ctx.messageId } : {}),
+        runnerInstanceId: runner.instanceId?.() ?? null,
+        dispatchedAt: new Date().toISOString(),
+        turnsBefore: ctx.repo.turnCount(session.id),
+        previousStatus: previous,
+      });
+    }
+  };
   const request = () => {
     const runner = ctx.runnerOf(session.id);
-    const compact = (toolKindsDigest: string | undefined) =>
-      runner.request({
+    const compact = (toolKindsDigest: string | undefined) => {
+      checkReady(runner);
+      return runner.request({
         name: "session.compact",
+        ...(ctx.operationId ? { operationId: ctx.operationId } : {}),
         sessionId: session.id,
         ...(toolKindsDigest ? { toolKindsDigest } : {}),
       });
+    };
     return ctx.toolKinds ? ctx.toolKinds.run(runner, compact) : compact(undefined);
   };
   ctx.repo.update(session.id, (s) => ({ ...s, status: "running", endedAt: null }));
   try {
     try {
       await request();
+      clearDispatched(ctx.repo, session.id, ctx.operationId);
     } catch (error) {
+      if (error instanceof BudgetHoldError || error instanceof OperationWithdrawnError) throw error;
+      clearDispatched(ctx.repo, session.id, ctx.operationId);
       if (runnerErrorCode(error) !== "unknown_session") throw error;
       await ctx.launcher.resume(ctx.repo.get(session.id));
       await request();
+      clearDispatched(ctx.repo, session.id, ctx.operationId);
     }
   } catch (error) {
+    if (error instanceof BudgetHoldError || error instanceof OperationWithdrawnError) {
+      clearDispatched(ctx.repo, session.id, ctx.operationId);
+      ctx.repo.update(session.id, (s) =>
+        s.status === "running" ? { ...s, status: previous, endedAt: previousEndedAt } : s,
+      );
+      throw error;
+    }
+    const runner = ctx.runnerOf(session.id);
+    if (ctx.outbox && ctx.operationId && isTransientRunnerError(error) && runner.isConnected()) {
+      const reconciled = await reconcileOperation(
+        { repo: ctx.repo, outbox: ctx.outbox },
+        session.id,
+        runner,
+      );
+      if (
+        reconciled.resolved &&
+        (reconciled.outcome === "succeeded" || reconciled.outcome === "running")
+      ) {
+        return;
+      }
+      if (reconciled.resolved && reconciled.outcome === "uncertain") {
+        throw new UncertainOperationError();
+      }
+    } else if (!isTransientRunnerError(error)) {
+      clearDispatched(ctx.repo, session.id, ctx.operationId);
+    }
     // Refused because the provider runs a turn: the session is running, so it stays so.
     if (!isTurnRunningError(error)) {
-      ctx.repo.update(session.id, (s) => (s.status === "running" ? { ...s, status: previous } : s));
+      ctx.repo.update(session.id, (s) =>
+        s.status === "running" ? { ...s, status: previous, endedAt: previousEndedAt } : s,
+      );
     }
     throw toServiceError(error);
   }

@@ -146,4 +146,65 @@ describe("usage contracts", () => {
     expect(UsageQuery.safeParse({ from: "2026-11-01", to: "2026-11-07" }).success).toBe(true);
     expect(UsageQuery.safeParse({ from: "yesterday", to: "2026-11-07" }).success).toBe(false);
   });
+
+  it("round-trips F10b1b hold, operation status, routing skip, and queue schemas", async () => {
+    const {
+      BudgetStatus,
+      CompactSessionResponse,
+      QueuedMessage,
+      RouteSkipReason,
+      RunnerCommand,
+      RunnerCommandResults,
+      StartSessionResponse,
+    } = await import("../src");
+    const hold = {
+      budgetId: "b1",
+      periodStart: "2026-11-07",
+      sessionId: null,
+      spentUsd: 5,
+      limitUsd: 5,
+      reason: "Daily budget reached: $5.00 of $5.00",
+    };
+    expect(
+      BudgetStatus.parse({
+        budget: { id: "b1", projectId: null, period: "daily", limitUsd: 5 },
+        periodStart: "2026-11-07",
+        spentUsd: 5,
+        percent: 100,
+        state: "exceeded",
+      }).held,
+    ).toEqual({ starts: 0, messages: 0, compactions: 0 });
+    expect(CompactSessionResponse.parse({ status: "held", heldBy: [hold] })).toEqual({
+      status: "held",
+      heldBy: [hold],
+    });
+    expect(
+      StartSessionResponse.parse({ status: "queued", sessionId: "s1", behind: [], heldBy: [hold] }),
+    ).toMatchObject({ status: "queued", heldBy: [hold] });
+    expect(
+      QueuedMessage.parse({
+        id: "q1",
+        sessionId: "s1",
+        input: { text: "", attachments: [] },
+        createdAt: "2026-11-07T10:00:00.000Z",
+        kind: "compact",
+        orderKey: 4,
+        heldBy: [hold],
+        uncertain: true,
+      }),
+    ).toMatchObject({ kind: "compact", orderKey: 4, uncertain: true });
+    expect(RouteSkipReason.parse("budget")).toBe("budget");
+    expect(RunnerCommand.parse({ name: "operation.status", operationId: "op1" })).toEqual({
+      name: "operation.status",
+      operationId: "op1",
+    });
+    expect(
+      RunnerCommandResults["operation.status"].parse({
+        found: true,
+        instanceId: "inst-1",
+        state: "succeeded",
+        resumeToken: "rt-1",
+      }),
+    ).toMatchObject({ found: true, state: "succeeded", resumeToken: "rt-1" });
+  });
 });

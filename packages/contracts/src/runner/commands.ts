@@ -7,7 +7,7 @@ import {
   McpStdioEnv,
 } from "../agent-config-mcp-test";
 import { CHECK_OUTPUT_LIMIT } from "../checks";
-import { AutonomyLevel, Id, ProviderId, ReasoningEffort } from "../common";
+import { AutonomyLevel, ErrorInfo, Id, ProviderId, ReasoningEffort } from "../common";
 import { UnpushedWork } from "../execution";
 import { UserInput } from "../input";
 import { CHECK_MAX_TIMEOUT_SEC, ProjectConfigFile } from "../project-config";
@@ -25,6 +25,10 @@ import { GitCredential, WorkspaceFsCommandResults, WorkspaceFsCommands } from ".
 
 /** Terminal (node-pty) id, unique per runner. */
 export const PtyId = z.string().min(1).max(100);
+
+/** Stable id of a dispatched operation across retries, reopens and resumes (§8, F10b). */
+export const OperationId = z.string().min(1).max(100);
+export type OperationId = z.infer<typeof OperationId>;
 
 /** Most characters of a failed setup command's output kept in `workspace.prepare` results. */
 export const SETUP_TAIL_LIMIT = 2000;
@@ -51,6 +55,8 @@ export type DiffFileStat = z.infer<typeof DiffFileStat>;
 export const RunnerCommand = z.discriminatedUnion("name", [
   /** Report sessions, terminals and journal state. */
   z.object({ name: z.literal("runner.status") }),
+  /** Ask whether an operation reached the provider on this runner instance (§8, F10b). */
+  z.object({ name: z.literal("operation.status"), operationId: OperationId }),
   /** Finish or pause running turns, then stop accepting work (before an upgrade). */
   z.object({
     name: z.literal("runner.drain"),
@@ -118,6 +124,8 @@ export const RunnerCommand = z.discriminatedUnion("name", [
    */
   z.object({
     name: z.literal("provider.fork"),
+    /** Stable operation id for receipt dedup (§8, F10b). */
+    operationId: OperationId.optional(),
     /** As for `session.send`: a runner with other tool kinds refuses it (§7). */
     toolKindsDigest: z.string().optional(),
     providerId: ProviderId,
@@ -214,6 +222,7 @@ export const RunnerCommand = z.discriminatedUnion("name", [
   /** Open a provider session; optionally start the first turn. */
   z.object({
     name: z.literal("session.start"),
+    operationId: OperationId.optional(),
     sessionId: Id,
     providerId: ProviderId,
     options: SessionOptions,
@@ -229,6 +238,7 @@ export const RunnerCommand = z.discriminatedUnion("name", [
   /** Start a new turn. `toolKindsDigest` as for `session.start`. */
   z.object({
     name: z.literal("session.send"),
+    operationId: OperationId.optional(),
     sessionId: Id,
     input: UserInput,
     toolKindsDigest: z.string().optional(),
@@ -241,6 +251,7 @@ export const RunnerCommand = z.discriminatedUnion("name", [
   /** Inject input into the running turn (requires `capabilities.steer`). */
   z.object({
     name: z.literal("session.steer"),
+    operationId: OperationId.optional(),
     sessionId: Id,
     input: UserInput,
     /** As for `session.send`. */
@@ -254,6 +265,7 @@ export const RunnerCommand = z.discriminatedUnion("name", [
    */
   z.object({
     name: z.literal("session.compact"),
+    operationId: OperationId.optional(),
     sessionId: Id,
     /** As for `session.send`. */
     toolKindsDigest: z.string().optional(),
@@ -446,6 +458,16 @@ export const RunnerCommandResults = {
     ptys: z.array(PtyId),
     journal: z.object({ lastSeq: z.int().nonnegative(), unacked: z.int().nonnegative() }),
     draining: z.boolean(),
+    /** Ephemeral id of the running runner process, changing on every restart (§8, F10b). */
+    instanceId: z.string().min(1).optional(),
+  }),
+  "operation.status": z.object({
+    found: z.boolean(),
+    /** Ephemeral id of the running runner process, changing on every restart (§8, F10b). */
+    instanceId: z.string().min(1),
+    state: z.enum(["running", "succeeded", "failed"]).optional(),
+    resumeToken: z.string().nullable().optional(),
+    error: ErrorInfo.optional(),
   }),
   "runner.drain": Empty,
   "runner.configure": z.object({ mcpProxyUrl: z.string().nullable() }),

@@ -16,6 +16,8 @@ import { ServiceError } from "./errors";
 export interface RunnerPort {
   isConnected(): boolean;
   runnerId(): string | null;
+  /** Ephemeral id of the runner process instance, changing on every restart (§8, F10b). */
+  instanceId?(): string | null;
   providers(): ProviderInfo[];
   /** Agent-facing MCP proxy URL on the runner (§4.4), once configured. */
   mcpProxyUrl(): string | null;
@@ -203,6 +205,7 @@ export function runnerPort(
     ...(remote ? { remote } : {}),
     isConnected: () => get()?.status.state === "connected",
     runnerId: () => get()?.status.runnerId ?? null,
+    instanceId: () => get()?.instanceId ?? null,
     providers: () => get()?.status.providers ?? [],
     mcpProxyUrl: () => get()?.mcpProxyUrl ?? null,
     apiConnections: () => get()?.capabilities?.apiConnections === true,
