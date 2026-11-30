@@ -795,6 +795,49 @@ describe("F10b1b budget holds & release", () => {
     ).toBe(true);
   });
 
+  it("parks a late factory hold and attaches the owner before the runner sees the start", async () => {
+    const { services, runner } = setupEnv(true);
+    const seed = createAgentSession(services, { id: "s-factory-late", provider: "claude" });
+    services.usage.saveSettings({
+      ...services.usage.settings(),
+      budgets: [budget({ id: "b-factory-late", projectId: "p1", limitUsd: 1 })],
+    });
+
+    const request: Parameters<typeof services.sessions.start>[0] = {
+      projectId: "p1",
+      role: "agent",
+      provider: "claude",
+      startedBy: { kind: "pm", id: "factory" },
+      workKey: "factory:review:late",
+      workspace: { mode: "worktree" },
+      input: textInput("review"),
+    };
+    const owner: string[] = [];
+    const observed: string[][] = [];
+    const start = () =>
+      services.sessions.start(request, {
+        factoryAdmission: true,
+        beforeDispatch: (session) => owner.push(session.id),
+      });
+    runner.onRequest((cmd) => {
+      if (cmd.name === "workspace.prepare") recordSpend(seed, "late-workspace", 5);
+      if (cmd.name === "session.start") observed.push([...owner]);
+      return undefined;
+    });
+
+    const held = await start();
+    if (held.status !== "queued") throw new Error("expected late hold");
+    expect(held.heldBy).toMatchObject([{ budgetId: "b-factory-late" }]);
+    expect(owner).toEqual([]);
+    services.usage.raiseBudget("b-factory-late", 20, services.usage.settings().revision);
+    await services.budgetRelease.drain();
+    expect(observed).toEqual([]);
+
+    const admitted = await start();
+    expect(admitted).toEqual({ status: "started", sessionId: held.sessionId });
+    expect(observed).toEqual([[held.sessionId]]);
+  });
+
   it("reuses a parked factory start after restart and launches it only through readmission", async () => {
     const { services, runner, paths } = setupEnv(true);
     const seed = createAgentSession(services, { id: "s-factory-spend", provider: "claude" });

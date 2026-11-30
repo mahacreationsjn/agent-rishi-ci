@@ -106,6 +106,7 @@ async function startReviewer(
   item: FactoryItem,
   vision: string,
   pr: FactoryPr,
+  attach: (reviewer: { sessionId: string; provider: string; note: string | null }) => void,
   text?: string,
 ): Promise<
   | { sessionId: string; provider: string; note: string | null }
@@ -126,6 +127,7 @@ async function startReviewer(
     mayAutoMerge(item, project.factoryLimits),
     text,
     text ? undefined : await briefLessons(ctx, item),
+    (session) => attach({ sessionId: session.id, provider: session.provider, note: choice.note }),
   );
   if (res.status === "queued" && res.heldBy?.length) {
     return { waiting: res.heldBy[0]?.reason ?? "Held by Usage" };
@@ -211,7 +213,14 @@ export async function ensureReviewer(
       note: "Waiting for a free agent for the review",
     }));
   }
-  const res = await startReviewer(ctx, project, loop, item, vision, pr);
+  const res = await startReviewer(ctx, project, loop, item, vision, pr, (res) => {
+    ctx.store.updateItem(item.id, (i) => {
+      const next = withReviewer(i, res);
+      const { rereview_pending: _pending, ...rest } = next.nudges;
+      const nudges = withAskedHead(rest, pr.headSha, ctx.now().toISOString());
+      return { ...next, note: null, nudges };
+    });
+  });
   if ("waiting" in res) return ctx.store.updateItem(item.id, (i) => ({ ...i, note: res.waiting }));
   if ("status" in res) {
     return ctx.store.updateItem(item.id, (i) => ({
@@ -219,12 +228,7 @@ export async function ensureReviewer(
       note: `Review not started (${res.status})`,
     }));
   }
-  return ctx.store.updateItem(item.id, (i) => {
-    const next = withReviewer(i, res);
-    const { rereview_pending: _pending, ...rest } = next.nudges;
-    const nudges = withAskedHead(rest, pr.headSha, ctx.now().toISOString());
-    return { ...next, note: null, nudges };
-  });
+  return ctx.store.item(item.id) ?? item;
 }
 
 /**
@@ -283,7 +287,25 @@ async function requestRecheck(
       note: `${why}: waiting for a free agent to ${job}`,
     }));
   }
-  const res = await startReviewer(ctx, project, loop, item, vision, pr, prompt(true));
+  const res = await startReviewer(
+    ctx,
+    project,
+    loop,
+    item,
+    vision,
+    pr,
+    (res) => {
+      ctx.store.updateItem(item.id, (i) => {
+        const next = withReviewer(i, res);
+        return {
+          ...next,
+          note: `${why}: a fresh reviewer ${commits ? "re-reviews them" : "re-checks the conflict resolution"}`,
+          nudges: { ...next.nudges, ...sent },
+        };
+      });
+    },
+    prompt(true),
+  );
   if ("waiting" in res) {
     return ctx.store.updateItem(item.id, (i) => ({
       ...i,
@@ -296,14 +318,7 @@ async function requestRecheck(
       note: `${commits ? "Re-review of the new commits" : "Re-check of the conflict resolution"} not started (${res.status})`,
     }));
   }
-  return ctx.store.updateItem(item.id, (i) => {
-    const next = withReviewer(i, res);
-    return {
-      ...next,
-      note: `${why}: a fresh reviewer ${commits ? "re-reviews them" : "re-checks the conflict resolution"}`,
-      nudges: { ...next.nudges, ...sent },
-    };
-  });
+  return ctx.store.item(item.id) ?? item;
 }
 
 /**

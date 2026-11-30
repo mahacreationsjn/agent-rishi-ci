@@ -48,7 +48,7 @@ import { isTransientRunnerError } from "./outbox-holds";
 import { ownBranch } from "./own-branch";
 import { clearDispatched, reconcileOperation, recordDispatched } from "./reconcile";
 import { clearHostedModel } from "./reconfigure";
-import type { RoutableStart, SessionRepo } from "./repo";
+import type { PendingStart, RoutableStart, SessionRepo } from "./repo";
 import { withSetupNote } from "./setup-failure";
 import { seenSetups, settleSetup } from "./setup-gate";
 import { tokenSaverNote } from "./token-saver";
@@ -125,6 +125,8 @@ export interface LaunchOptions {
   operationId?: string;
   orderKey?: number;
   routable?: RoutableStart;
+  factoryOwned?: PendingStart["factoryOwned"];
+  beforeDispatch?: (session: Session) => void;
 }
 
 const PREPARE_TIMEOUT_MS = 10 * 60_000;
@@ -210,6 +212,7 @@ export class SessionLauncher {
         ...(orderKey !== undefined ? { orderKey } : {}),
         ...(opts.operationId ? { operationId: opts.operationId } : {}),
         ...(routable ? { routable } : {}),
+        ...(opts.factoryOwned ? { factoryOwned: opts.factoryOwned } : {}),
         ...(prevPending?.conflictWait ? { conflictWait: true } : {}),
         heldBy: holds,
       },
@@ -314,6 +317,7 @@ export class SessionLauncher {
       },
       withSetupNote(input, ws.setupNote),
       opts.operationId,
+      opts.beforeDispatch,
     );
     if (brief) this.briefDelivered(sessionId);
     repo.update(sessionId, (s) => ({
@@ -447,6 +451,7 @@ export class SessionLauncher {
     given: Session,
     input: UserInput | undefined,
     operationId: string = randomUUID(),
+    beforeDispatch?: (session: Session) => void,
   ) {
     // On the model as it is now (a change may have landed while the workspace was prepared),
     // and the same one is what the runner is asked to open.
@@ -483,6 +488,7 @@ export class SessionLauncher {
           throw new OperationWithdrawnError();
         }
         this.checkBudget({ ...session, model: latest.model, connectionId: latest.connectionId });
+        beforeDispatch?.(latest);
         recordDispatched(this.deps.repo, session.id, {
           operationId,
           kind: "start",

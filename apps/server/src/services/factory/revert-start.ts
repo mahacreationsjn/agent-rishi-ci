@@ -65,9 +65,18 @@ export async function startRevertAgent(
   projectId: string,
   merge: { sha: string; prNumber: number; title: string },
   agent: AgentChoice,
+  itemId: string,
 ): Promise<StartedRevert | { why: string } | AgentWait> {
   try {
-    const res = await ctx.sessions.startRevert(projectId, merge, agent);
+    const res = await ctx.sessions.startRevert(projectId, merge, agent, (session) => {
+      ctx.store.updateItem(itemId, (item) => ({
+        ...item,
+        stage: "building",
+        builderSessionId: session.id,
+        builderProvider: session.provider,
+        note: "An agent is writing the revert",
+      }));
+    });
     if (res.status === "queued" && res.heldBy?.length) {
       return { waiting: res.heldBy[0]?.reason ?? "Held by Usage" };
     }
@@ -167,22 +176,14 @@ export async function startQueuedReverts(
       });
       continue;
     }
-    const started = await startRevertAgent(ctx, project.id, merge, agent);
+    const started = await startRevertAgent(ctx, project.id, merge, agent, item.id);
     if ("waiting" in started) {
       ctx.store.updateItem(item.id, (i) => ({ ...i, note: started.waiting }), { touch: false });
       continue;
     }
     if ("why" in started) {
       next = await revertStartFailed(ctx, project, next, item, started.why);
-      continue;
     }
-    ctx.store.updateItem(item.id, (i) => ({
-      ...i,
-      stage: "building",
-      builderSessionId: started.sessionId,
-      builderProvider: started.provider,
-      note: "An agent is writing the revert",
-    }));
   }
   return next;
 }

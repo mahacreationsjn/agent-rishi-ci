@@ -57,6 +57,18 @@ export async function startIntegrator(
       task,
     ),
     agent,
+    (session) => {
+      const at = ctx.now().toISOString();
+      ctx.store.updateItem(item.id, (i) => ({
+        ...i,
+        builderSessionId: session.id,
+        builderProvider: session.provider,
+        note: `${what}: an integrator took the pull request over`,
+        nudges: { ...i.nudges, ...Object.fromEntries(marks.map((k) => [k, at])) },
+        // Finished work's integrator is archived again once its turn is over.
+        sessionsArchivedAt: FINISHED_STAGES.includes(i.stage) ? null : i.sessionsArchivedAt,
+      }));
+    },
   );
   if (res.status === "queued" && res.heldBy?.length) {
     ctx.store.updateItem(
@@ -75,17 +87,5 @@ export async function startIntegrator(
     }));
     return false;
   }
-  const session = ctx.repo.find(res.sessionId)?.session;
-  const chosen = agent.provider === "auto" ? null : agent.provider;
-  const at = ctx.now().toISOString();
-  ctx.store.updateItem(item.id, (i) => ({
-    ...i,
-    builderSessionId: res.sessionId,
-    builderProvider: session?.provider ?? chosen ?? i.builderProvider,
-    note: `${what}: an integrator took the pull request over`,
-    nudges: { ...i.nudges, ...Object.fromEntries(marks.map((k) => [k, at])) },
-    // Finished work's integrator is archived again once its turn is over.
-    sessionsArchivedAt: FINISHED_STAGES.includes(i.stage) ? null : i.sessionsArchivedAt,
-  }));
   return true;
 }
