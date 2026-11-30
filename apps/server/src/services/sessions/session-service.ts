@@ -330,7 +330,10 @@ export class SessionService {
     };
   }
 
-  async start(req: StartSessionRequest): Promise<StartSessionResponse> {
+  async start(
+    req: StartSessionRequest,
+    options?: { factoryAdmission?: boolean },
+  ): Promise<StartSessionResponse> {
     const { repo, projects } = this.deps;
     // The workspace follows `isGitRepo`: read it once the folder has been checked since start.
     if (req.projectId) await this.deps.projectChecks?.current(req.projectId);
@@ -388,7 +391,41 @@ export class SessionService {
     }
 
     const conflictWait = queuedBehind.length > 0;
+    const factoryOwner = options?.factoryAdmission
+      ? { provider: req.provider ?? null, model: req.model ?? null }
+      : null;
     const routable = this.routableSpec(req);
+    if (factoryOwner && !conflictWait) {
+      const existing = repo
+        .queuedWithMeta()
+        .find(
+          ({ session, meta }) =>
+            session.projectId === req.projectId &&
+            session.workKey === workKey &&
+            meta?.pending?.factoryOwned,
+        );
+      const pending = existing?.meta?.pending;
+      if (
+        existing &&
+        pending?.factoryOwned &&
+        (pending.factoryOwned.provider !== factoryOwner.provider ||
+          pending.factoryOwned.model !== factoryOwner.model)
+      ) {
+        await this.stop(existing.session.id);
+      } else if (existing && pending) {
+        const sessionId = existing.session.id;
+        const storedInput = req.input && this.externalize(existing.session, req.input);
+        repo.setStartMeta(sessionId, (current) => {
+          if (!current?.pending) return current ?? fallbackMeta();
+          return { ...current, pending: { ...current.pending, input: storedInput, workspace } };
+        });
+        if (await this.releaseHeldStart(existing.session, true)) {
+          return { status: "started", sessionId };
+        }
+        const heldBy = repo.find(sessionId)?.startMeta?.pending?.heldBy;
+        return { status: "queued", sessionId, behind: [], ...(heldBy?.length ? { heldBy } : {}) };
+      }
+    }
     let routed: Routed | null = null;
     let heldBy: BudgetHold[] | undefined;
     let routeWasBudgetHeld = false;
@@ -436,6 +473,7 @@ export class SessionService {
             ...(heldBy?.length ? { heldBy } : {}),
             ...(pendingRoutable ? { routable } : {}),
             ...(conflictWait ? { conflictWait: true } : {}),
+            ...(factoryOwner && !conflictWait ? { factoryOwned: factoryOwner } : {}),
           }
         : null,
       ...(routed ? { routing: routed.route } : {}),
@@ -630,11 +668,13 @@ export class SessionService {
    * `routable`, running deferred `forkRequest`, re-checking conflicts and `budgetGate`
    * synchronously right before launching (§8, F10b). Returns true when launched.
    */
-  async releaseHeldStart(session: Session): Promise<boolean> {
+  async releaseHeldStart(session: Session, factoryAdmission = false): Promise<boolean> {
     const initial = this.deps.repo.find(session.id);
     if (!initial || initial.session.status !== "queued") return false;
     const initialPending = initial.startMeta?.pending;
-    if (initialPending?.uncertain) return false;
+    if (initialPending?.uncertain || (initialPending?.factoryOwned && !factoryAdmission)) {
+      return false;
+    }
     const opId = initialPending?.operationId ?? randomUUID();
     const releaseClaim = this.claims.tryClaim(session.id, opId);
     if (!releaseClaim) return false;
@@ -1704,7 +1744,10 @@ export class SessionService {
       const routed = this.routeStart({ role, autonomy }, project);
       return routed ? { routed } : null;
     } catch (error) {
-      return { refused: errorMessage(error) };
+      return {
+        refused: errorMessage(error),
+        ...(error instanceof RouteBudgetHeldError ? { heldByBudget: true as const } : {}),
+      };
     }
   }
 
@@ -1961,6 +2004,7 @@ export class SessionService {
           ...(prev?.forkRequest ? { forkRequest: prev.forkRequest } : {}),
           ...(prev?.operationId ? { operationId: prev.operationId } : {}),
           ...(prev?.routable ? { routable: prev.routable } : {}),
+          ...(prev?.factoryOwned ? { factoryOwned: prev.factoryOwned } : {}),
           ...(orderKey !== undefined ? { orderKey } : {}),
           heldBy: holds,
         },

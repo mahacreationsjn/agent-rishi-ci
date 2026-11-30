@@ -68,7 +68,7 @@ export function sameChoice(
 }
 
 /** How a start left to settings would be routed now: the choice, or why none can be used. */
-export type RouteCheck = { routed: Routed } | { refused: string };
+export type RouteCheck = { routed: Routed } | { refused: string; heldByBudget?: true };
 
 /** Whether a CLI can take new work now, as provider availability says (`factory/availability`). */
 export interface Runnable {

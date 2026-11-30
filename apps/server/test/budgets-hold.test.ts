@@ -795,6 +795,69 @@ describe("F10b1b budget holds & release", () => {
     ).toBe(true);
   });
 
+  it("reuses a parked factory start after restart and launches it only through readmission", async () => {
+    const { services, runner, paths } = setupEnv(true);
+    const seed = createAgentSession(services, { id: "s-factory-spend", provider: "claude" });
+    services.usage.saveSettings({
+      ...services.usage.settings(),
+      budgets: [budget({ id: "b-factory", projectId: "p1", limitUsd: 1 })],
+    });
+    recordSpend(seed, "t-factory", 5);
+    const request: Parameters<typeof services.sessions.start>[0] = {
+      projectId: "p1",
+      role: "agent",
+      provider: "claude",
+      startedBy: { kind: "pm", id: "factory" },
+      workKey: "factory:build:held",
+      purpose: "Build the held item",
+      workspace: { mode: "worktree" },
+      input: textInput("initial brief"),
+    };
+
+    const admit = (req: typeof request) => services.sessions.start(req, { factoryAdmission: true });
+    const first = await admit(request);
+    if (first.status !== "queued") throw new Error("expected a parked factory start");
+    expect(first.heldBy).toMatchObject([{ budgetId: "b-factory" }]);
+    const second = await admit(request);
+    expect(second).toMatchObject({ status: "queued", sessionId: first.sessionId });
+    expect(services.sessionRepo.queuedWithMeta()).toHaveLength(1);
+
+    services.usage.stop();
+    services.lifecycle.stop();
+    await services.budgetRelease.stop();
+    await new Promise((resolve) => setImmediate(resolve));
+    database.close();
+    database = openDatabase(paths.db);
+    store = new EventStore(database.db);
+    const restarted = createServices({
+      db: database.db,
+      store,
+      settings: new SettingsStore(paths.settings),
+      paths,
+      runner: runner.port,
+      secrets: new MemorySecretStore(),
+      usage: { enforceBudgets: true },
+    });
+    cleanupServices = restarted;
+    restarted.lifecycle.start();
+    restarted.usage.start();
+    restarted.usage.raiseBudget("b-factory", 20, restarted.usage.settings().revision);
+    await restarted.budgetRelease.drain();
+    expect(restarted.sessionRepo.get(first.sessionId).status).toBe("queued");
+    expect(runner.calls.some((cmd) => cmd.name === "session.start")).toBe(false);
+
+    const admitted = await restarted.sessions.start(
+      { ...request, input: textInput("current brief") },
+      { factoryAdmission: true },
+    );
+    expect(admitted).toEqual({ status: "started", sessionId: first.sessionId });
+    await restarted.sessions.launching.get(first.sessionId);
+    expect(restarted.sessionRepo.get(first.sessionId).status).toBe("running");
+    expect(runner.calls.filter((cmd) => cmd.name === "session.start")).toMatchObject([
+      { sessionId: first.sessionId, input: { text: "current brief" } },
+    ]);
+  });
+
   it("reroutes an Auto start whose connection stops during workspace preparation", async () => {
     const { services, runner, settings } = setupEnv(true);
     const seed = createAgentSession(services, { id: "s-late-route", provider: "claude" });

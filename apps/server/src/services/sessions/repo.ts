@@ -71,6 +71,8 @@ export interface PendingStart {
   operationId?: string;
   heldBy?: BudgetHold[];
   routable?: RoutableStart;
+  /** Only a new admission by the factory may launch this pending start. */
+  factoryOwned?: { provider: string | null; model: string | null };
   /** True when the start is also waiting on conflicting work (§8.4 `wait`). */
   conflictWait?: boolean;
   /** True when a runner restarted mid-start and the journal couldn't tell whether it ran. */

@@ -102,7 +102,9 @@ export class BudgetRelease {
 
     for (const { session, meta } of this.deps.repo.queuedWithMeta()) {
       const pending = meta?.pending;
-      if (pending?.uncertain || this.deps.sessions.isClaimed(session.id)) continue;
+      if (pending?.factoryOwned || pending?.uncertain || this.deps.sessions.isClaimed(session.id)) {
+        continue;
+      }
       if (inArchivedProject(this.deps.projects, session)) continue;
       const pureConflictWait =
         !pending?.heldBy?.length &&
