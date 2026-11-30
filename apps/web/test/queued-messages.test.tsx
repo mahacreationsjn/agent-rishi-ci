@@ -217,4 +217,44 @@ describe("queue with the mock client", () => {
       stop();
     }
   });
+
+  it("shows held-by-budget notes, compaction rows without edit/steer, and uncertain state", async () => {
+    const heldCompact: QueuedMessage = {
+      ...queued("c1", ""),
+      kind: "compact",
+      heldBy: [
+        {
+          budgetId: "b1",
+          sessionId: null,
+          periodStart: "2026-11-08",
+          spentUsd: 6,
+          limitUsd: 5,
+          reason: "Daily budget for Shop: $6.00 of $5.00",
+        },
+      ],
+    };
+    const uncertainMsg: QueuedMessage = {
+      ...queued("u1", "Maybe ran"),
+      uncertain: true,
+    };
+    renderWithClient(
+      <QueuedMessages session={session()} running />,
+      withQueue({ list: async () => [heldCompact, uncertainMsg] }),
+    );
+    const rows = await screen.findAllByTestId("queued-message");
+    const [compactRow, uncertainRow] = rows;
+    if (!compactRow || !uncertainRow) throw new Error("expected 2 queued rows");
+    expect(within(compactRow).getByText("Compaction")).toBeTruthy();
+    expect(within(compactRow).getByTestId("queued-hold").textContent).toContain(
+      "Compaction held by budget",
+    );
+    expect(within(compactRow).queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(within(compactRow).queryByRole("button", { name: "Send now" })).toBeNull();
+    expect(within(compactRow).getByRole("button", { name: "Delete" })).toBeTruthy();
+
+    expect(within(uncertainRow).getByTestId("queued-hold").textContent).toBe(
+      "Couldn't tell whether it ran",
+    );
+    expect(within(uncertainRow).queryByRole("button", { name: "Send now" })).toBeNull();
+  });
 });

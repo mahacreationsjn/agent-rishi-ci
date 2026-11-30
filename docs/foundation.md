@@ -426,7 +426,7 @@ F8 lands in two parts:
   - A switch compares where a session runs in full (CLI, connection, model), so a move to another connection or model on the same CLI is told too.
 - **The factory's agents:** a build, integration, revert or scout left to Auto, with an agent routing list and no usable project default, starts on Auto so routing chooses. When no choice can be used, the work waits with the reasons, instead of starting on a provider the list doesn't name. A provider set in the factory's settings is used as before.
 - **Known limits:**
-  - A start that waits in the queue keeps the choice made when it was asked for.
+  - A start that waits in the queue keeps the choice made when it was asked for (except a routable start held by a budget or stopped by a budget while queued, which routes again when released).
   - An agent session that hits a usage limit mid-session waits for the reset (the owner's decision).
   - As with the provider switch (§8.1), a limit met while a message is still being delivered doesn't switch the role.
   - The factory's own back-off after a failed start isn't part of routing's readiness.
@@ -678,6 +678,21 @@ F10b must cover, so nothing is left behind:
   - Budgets saved before F10b only alert, and nothing changes while the switch is off.
   - A running turn finishes and takes live answers while its next message and a checks repair wait.
   - For F10b2–4, each caller above neither loses work nor spends attempts while held.
+
+**Built (F10b1b: held work, dispatch gate, operation ids, routing, release, and UI).** Still behind the enforcement switch (`budgets.enforce`, off until F10b4).
+
+- **Operation ids, runner receipts and claims:**
+  - `RunnerWelcome` and `runner.status` carry a runner process `instanceId`; `session.start`, `session.send`, `session.steer`, `session.compact` and `provider.fork` carry an `operationId` stored in the runner's bounded `OperationReceipts` right before provider dispatch (not retried locally on `turn_running` / `steer_thread_lost`), queried via `operation.status`.
+  - When a command loses its reply or a runner reconnects (`RecoveryService.recover`), `reconcileOperation` settles known runner receipts (`running`, `succeeded`, `failed`), clears receipts from an unchanged runner instance, judges restarted runners from the replayed journal, or keeps the work marked `uncertain` ("Couldn't tell whether it ran") so it is never re-sent automatically.
+  - Shared `DispatchClaims` and persisted `OperationOrder` (`queued_messages.order_key` via Drizzle migration `20261130092540_queue_holds`) serialize per-session and per-operation dispatch and preserve FIFO order across starts, messages and compactions.
+- **Dispatch boundary and held work:**
+  - `BudgetGate` is checked synchronously after all awaits right before runner dispatch across `SessionLauncher.open`, `SessionService` (`start`, `fork`, `handoff`, `review`, `send`, `steer`, `compact`, `flushOutbox`, `continueAfterRestart`, `startQueued`), `startCompaction`, `planFork`, and F6c tool-call checks (`ConnectionService.ensureToolCheck` / `runToolCheck`, returning silently without failing when held). Late holds undo optimistic session status, checks round and pending token side effects.
+  - Held messages (`Send now` keeps its original row), held compactions (`queued_messages.kind = "compact"`, `CompactSessionResponse` `{ status: "held", heldBy }`), and held starts (`StartSessionResponse` `{ status: "queued", heldBy }`, deferred `fork` skeleton, post-fork/handoff/review queued start) keep `heldBy` without blocking unrelated conflict checks (`SessionRepo.conflictWork`).
+- **Routing and release:**
+  - `RoutingService` skips usable non-utility choices with `"budget"` (`RouteSkipReason`) and checks project defaults as well; when every usable choice is stopped by a budget (`RouteBudgetHeldError`), starts wait queued with `routable` metadata and re-route on release (non-connection budget stops still hold with an empty list).
+  - `BudgetRelease.sweep` releases eligible starts and outbox heads in persisted `orderKey` order on budget raises/allowances/edits, lower spend, local-midnight rollover, server startup, runner reconnect (after reconciliation), project unarchive, busy-session settle and withdrawn heads, and synchronizes held-work counts onto `BudgetStatus.held` (`BudgetRunStatus.held` for run budgets) and `InboxItem.budget.held` via `message.updated` and `inbox.updated`.
+- **Web UI:**
+  - Usage budgets show `"Stopped"` and `"Holding …"` counts (including per-run stopped sessions), `budget_stop` inbox entries show held counts, queued rows show `"Held by budget …"` / `"Compaction held by budget …"` / `"Couldn't tell whether it ran"`, and starts/forks/handoffs/reviews/Now cards surface budget holds cleanly.
 
 **Built (F10b1a: budgets, the gate, and the Inbox's question).** Behind the enforcement switch, which is off.
 

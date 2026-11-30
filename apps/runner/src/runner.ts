@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -36,6 +36,7 @@ import { LinkMcpUpstream } from "./mcp/link-upstream";
 import { HttpMcpUpstream, handleMcpRequest, type McpUpstream } from "./mcp/proxy";
 import { ProcessSupervisor } from "./process/supervisor";
 import { TerminalHost } from "./pty/terminal-host";
+import { OperationReceipts } from "./receipts";
 import { SessionHost } from "./session-host";
 import { CheckRunner } from "./workspace/checks";
 import { WorkspaceFsHost } from "./workspace/fs";
@@ -193,7 +194,8 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     if (!stopped) attached?.deliver({ type: "providers", providers: registry.info() });
   });
   const supervisor = new ProcessSupervisor();
-  const host = new SessionHost(registry, emit, { log });
+  const receipts = new OperationReceipts();
+  const host = new SessionHost(registry, emit, { log, receipts });
   const terminals = new TerminalHost({ supervisor, emit, stream });
   // Chromium launches lazily on the first `browser.*` command (§12.2).
   const browserManager = opts.browser ?? new BrowserManager({ stream, log });
@@ -226,6 +228,8 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
   const core: RunnerCore = {
     home: opts.home,
     backend: opts.backend ?? "local",
+    instanceId: randomUUID(),
+    receipts,
     version,
     journal,
     host,

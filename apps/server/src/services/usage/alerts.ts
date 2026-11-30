@@ -1,4 +1,9 @@
-import type { BudgetStatus, RateLimitWindow, UsageBudget } from "@agent-rishi/contracts";
+import {
+  type BudgetStatus,
+  type RateLimitWindow,
+  type UsageBudget,
+  ZERO_BUDGET_HELD,
+} from "@agent-rishi/contracts";
 import { budgetScopeLabel } from "./budgets";
 
 /** First local day of a budget's current period. */
@@ -30,6 +35,7 @@ export function budgetStatus(budget: UsageBudget, spentUsd: number, start: strin
     state,
     stopping: false,
     allowed: false,
+    held: ZERO_BUDGET_HELD,
     runs: [],
   };
 }

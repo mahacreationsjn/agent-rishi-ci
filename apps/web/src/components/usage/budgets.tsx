@@ -1,4 +1,10 @@
-import type { BudgetCreate, BudgetStatus, Role, UsageBudget } from "@agent-rishi/contracts";
+import {
+  type BudgetCreate,
+  type BudgetStatus,
+  type Role,
+  totalBudgetHeld,
+  type UsageBudget,
+} from "@agent-rishi/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { BellRing, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
@@ -14,6 +20,7 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { useClient } from "@/lib/api";
+import { formatHeldCounts } from "@/lib/held-text";
 import { useSnapshot } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { useBudgetChange, useBudgets, useUsageSettings } from "./api";
@@ -75,11 +82,13 @@ function BudgetRow({
   onDelete: () => void;
 }) {
   const { budget, spentUsd, percent, state } = status;
-  const label = status.stopping
+  const heldSummary = totalBudgetHeld(status.held) > 0 ? formatHeldCounts(status.held) : null;
+  const baseLabel = status.stopping
     ? "Stopped"
     : enforced && status.allowed
       ? "Allowed for this period"
       : STATE_TEXT[state];
+  const label = heldSummary ? `${baseLabel} · ${heldSummary}` : baseLabel;
   return (
     <div className="space-y-1.5 py-3" data-testid="budget-row">
       <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -130,6 +139,28 @@ function BudgetRow({
           !enforced &&
           " · Stop takes effect once budgets that stop work are complete"}
       </div>
+      {budget.perRun &&
+        status.runs.some((r) => r.stopping || (r.held && totalBudgetHeld(r.held) > 0)) && (
+          <ul className="space-y-0.5 pt-0.5 text-2xs text-muted-foreground">
+            {status.runs
+              .filter((r) => r.stopping || (r.held && totalBudgetHeld(r.held) > 0))
+              .map((r) => {
+                const runHeld = formatHeldCounts(r.held);
+                return (
+                  <li
+                    key={r.sessionId}
+                    className="flex flex-wrap items-center gap-1.5 tabular-nums"
+                  >
+                    <span className="font-mono">{r.sessionId}</span>
+                    <span>
+                      · {money(r.spentUsd)} ({r.stopping ? "Stopped" : STATE_TEXT[r.state]})
+                    </span>
+                    {runHeld && <span>· {runHeld}</span>}
+                  </li>
+                );
+              })}
+          </ul>
+        )}
     </div>
   );
 }

@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
-import type { QueuedMessage, QueueSender, UserInput } from "@agent-rishi/contracts";
+import type {
+  BudgetHold,
+  QueuedMessage,
+  QueueItemKind,
+  QueueSender,
+  UserInput,
+} from "@agent-rishi/contracts";
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { events, queuedMessages } from "../../db/schema";
@@ -16,7 +22,20 @@ const toMessage = (r: Row): QueuedMessage => ({
   input: r.input,
   from: r.sender ?? "user",
   createdAt: r.createdAt,
+  ...(r.kind ? { kind: r.kind } : {}),
+  ...(r.orderKey !== null && r.orderKey !== undefined ? { orderKey: r.orderKey } : {}),
+  ...(r.heldBy?.length ? { heldBy: r.heldBy } : {}),
+  ...(r.uncertain ? { uncertain: true } : {}),
 });
+
+export interface OutboxPushOptions {
+  at?: string;
+  id?: string;
+  kind?: QueueItemKind;
+  orderKey?: number;
+  heldBy?: BudgetHold[];
+  uncertain?: boolean;
+}
 
 /**
  * Messages sent while a turn runs, delivered one at a time when the session goes idle.
@@ -49,24 +68,66 @@ export class Outbox {
   ) {}
 
   /**
-   * Queue a message. `at` puts it in a place taken earlier with `reserve` (a delivery that
-   * fell back to the queue), ahead of everything queued since.
+   * Queue a message (or held compaction). `atOrOpts` puts it in a place taken earlier with
+   * `reserve`, or attaches F10b ordering/hold metadata.
    */
   push(
     sessionId: string,
     input: UserInput,
     from: QueueSender = "user",
-    at?: string,
+    atOrOpts?: string | OutboxPushOptions,
   ): QueuedMessage {
+    const opts: OutboxPushOptions =
+      typeof atOrOpts === "string" ? { at: atOrOpts } : (atOrOpts ?? {});
     const message: QueuedMessage = {
-      id: randomUUID(),
+      id: opts.id ?? randomUUID(),
       sessionId,
       input,
       from,
-      createdAt: at ?? this.reserve(),
+      createdAt: opts.at ?? this.reserve(),
+      ...(opts.kind ? { kind: opts.kind } : {}),
+      ...(opts.orderKey !== undefined ? { orderKey: opts.orderKey } : {}),
+      ...(opts.heldBy?.length ? { heldBy: opts.heldBy } : {}),
+      ...(opts.uncertain ? { uncertain: true } : {}),
     };
     this.store.append([{ type: "message.queued", sessionId, payload: { message } }]);
     return message;
+  }
+
+  /** Update a queued item's budget hold or uncertain state in place (§8, F10b). */
+  setHold(
+    sessionId: string,
+    messageId: string,
+    change: { heldBy?: BudgetHold[] | null; uncertain?: boolean },
+  ): void {
+    const current = this.get(sessionId, messageId);
+    if (!current) return;
+    const nextHeld =
+      change.heldBy === undefined
+        ? current.heldBy
+        : change.heldBy?.length
+          ? change.heldBy
+          : undefined;
+    const nextUncertain =
+      change.uncertain === undefined ? current.uncertain : change.uncertain || undefined;
+    if (
+      JSON.stringify(nextHeld ?? null) === JSON.stringify(current.heldBy ?? null) &&
+      Boolean(nextUncertain) === Boolean(current.uncertain)
+    ) {
+      return;
+    }
+    this.store.append([
+      {
+        type: "message.updated",
+        sessionId,
+        payload: {
+          sessionId,
+          messageId,
+          ...(change.heldBy !== undefined ? { heldBy: nextHeld ?? null } : {}),
+          ...(change.uncertain !== undefined ? { uncertain: Boolean(change.uncertain) } : {}),
+        },
+      },
+    ]);
   }
 
   /**
@@ -80,13 +141,31 @@ export class Outbox {
     return new Date(this.lastAt).toISOString();
   }
 
-  /** A session's queued messages, next to be delivered first. */
+  /** A session's queued operations, next to be delivered first. */
   list(sessionId: string): QueuedMessage[] {
     return this.db
       .select()
       .from(queuedMessages)
       .where(eq(queuedMessages.sessionId, sessionId))
-      .orderBy(asc(queuedMessages.createdAt), asc(sql`rowid`))
+      .orderBy(
+        asc(sql`coalesce(${queuedMessages.orderKey}, 2147483647)`),
+        asc(queuedMessages.createdAt),
+        asc(sql`rowid`),
+      )
+      .all()
+      .map(toMessage);
+  }
+
+  /** Every queued operation across every session in the database, oldest first (§8, F10b). */
+  listAll(): QueuedMessage[] {
+    return this.db
+      .select()
+      .from(queuedMessages)
+      .orderBy(
+        asc(sql`coalesce(${queuedMessages.orderKey}, 2147483647)`),
+        asc(queuedMessages.createdAt),
+        asc(sql`rowid`),
+      )
       .all()
       .map(toMessage);
   }

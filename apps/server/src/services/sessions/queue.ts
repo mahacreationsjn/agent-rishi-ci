@@ -1,4 +1,9 @@
-import type { ProviderInfo, QueuedMessage, SendQueuedNowResponse } from "@agent-rishi/contracts";
+import {
+  type ProviderInfo,
+  type QueuedMessage,
+  queueItemKind,
+  type SendQueuedNowResponse,
+} from "@agent-rishi/contracts";
 import { badRequest, conflict, notFound } from "../errors";
 import { type ArtifactLookup, clientInput } from "./client-items";
 import type { Outbox } from "./outbox";
@@ -12,6 +17,8 @@ export interface QueueServiceDeps {
   artifacts: ArtifactLookup;
   /** The providers loaded by the runner that hosts this session. */
   providers: (sessionId: string) => ProviderInfo[];
+  /** Called after a queued item is deleted (may unblock items behind it or update held counts). */
+  onChanged?: () => void;
 }
 
 const BUSY = new Set(["running", "waiting"]);
@@ -31,6 +38,9 @@ export class QueueService {
 
   edit(sessionId: string, messageId: string, text: string): QueuedMessage {
     const message = this.require(sessionId, messageId);
+    if (queueItemKind(message) === "compact") {
+      throw badRequest("A held compaction has no text to edit", "cannot_edit_compaction");
+    }
     if (!text.trim() && message.input.attachments.length === 0) {
       throw badRequest("A queued message needs text or an attachment", "empty_message");
     }
@@ -39,6 +49,7 @@ export class QueueService {
 
   delete(sessionId: string, messageId: string): void {
     this.deps.outbox.remove(this.require(sessionId, messageId), "deleted");
+    this.deps.onChanged?.();
   }
 
   /**
@@ -48,6 +59,9 @@ export class QueueService {
    */
   async sendNow(sessionId: string, messageId: string): Promise<SendQueuedNowResponse> {
     const message = this.require(sessionId, messageId);
+    if (queueItemKind(message) === "compact") {
+      throw conflict("A compaction cannot steer a running turn", "compacting");
+    }
     const session = this.deps.repo.get(sessionId);
     if (!BUSY.has(session.status)) {
       // Nudge delivery so an idle session with a waiting queue sends its next message, in order.
@@ -57,6 +71,11 @@ export class QueueService {
     const canSteer = this.deps.providers(sessionId).find((p) => p.id === session.provider)
       ?.capabilities.steer;
     if (!canSteer) throw conflict("This provider cannot steer a running turn", "unsupported");
+    const hasClaims = typeof this.deps.sessions.tryClaim === "function";
+    const releaseClaim = hasClaims ? this.deps.sessions.tryClaim(sessionId, message.id) : () => {};
+    if (!releaseClaim) {
+      throw conflict("This message is being delivered", "delivery_in_progress");
+    }
     this.deps.outbox.claim(message);
     try {
       const result = await this.deps.sessions.steer(
@@ -65,14 +84,25 @@ export class QueueService {
         message.from,
         message,
       );
-      if (result.status === "queued") return { status: "queued" };
+      if (result.status === "queued") {
+        if (result.heldBy?.length) {
+          this.deps.outbox.setHold(sessionId, message.id, {
+            heldBy: result.heldBy,
+            uncertain: false,
+          });
+          this.deps.onChanged?.();
+        }
+        return { status: "queued", ...(result.heldBy ? { heldBy: result.heldBy } : {}) };
+      }
       if (this.deps.outbox.get(sessionId, message.id)) this.deps.outbox.remove(message, "sent");
+      this.deps.onChanged?.();
       return { status: "steered" };
     } catch (error) {
       if (!this.deps.outbox.get(sessionId, message.id)) return { status: "steered" };
       throw error;
     } finally {
       this.deps.outbox.release(message);
+      releaseClaim();
       void this.deps.sessions.flushOutbox(sessionId).catch(() => undefined);
     }
   }
@@ -81,7 +111,11 @@ export class QueueService {
   private require(sessionId: string, messageId: string): QueuedMessage {
     this.deps.repo.get(sessionId);
     const message = this.deps.outbox.get(sessionId, messageId);
-    if (message && this.deps.outbox.isInFlight(messageId)) {
+    if (
+      message &&
+      (this.deps.outbox.isInFlight(messageId) ||
+        this.deps.sessions.isClaimed?.(sessionId, messageId))
+    ) {
       throw conflict("This message is being delivered", "delivery_in_progress");
     }
     if (message) return message;

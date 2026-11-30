@@ -12,6 +12,7 @@ import { useUiStore } from "@/stores/ui";
 import { useClient } from "./api";
 import { copyWithFeedback, notifyCopyFailed } from "./copy";
 import { saveMarkdown } from "./download";
+import { formatBudgetHolds } from "./held-text";
 import { platform } from "./platform";
 import { useProject, useSnapshotData } from "./queries";
 import {
@@ -49,13 +50,18 @@ export function useHandoffSession(session: Session) {
   return useMutation({
     mutationFn: (req: HandoffSessionRequest) => client.handoffSession(session.id, req),
     onMutate: () => ({ toastId: toast.loading("Writing the handoff brief…") }),
-    onSuccess: ({ sessionId }, req, context) => {
+    onSuccess: ({ sessionId, status, heldBy }, req, context) => {
       const name = providers.find((p) => p.id === req.provider)?.displayName ?? req.provider;
-      toast.success(`Continued in a new ${name} session`, {
-        id: context?.toastId,
-        description:
-          "It has this session's code and a brief of the work. This session is unchanged.",
-      });
+      const heldText = status === "queued" ? (formatBudgetHolds(heldBy) ?? "Held by budget") : null;
+      toast.success(
+        heldText ? `Handed off to ${name} (queued)` : `Continued in a new ${name} session`,
+        {
+          id: context?.toastId,
+          description:
+            heldText ??
+            "It has this session's code and a brief of the work. This session is unchanged.",
+        },
+      );
       void navigate({ to: "/sessions/$sessionId", params: { sessionId } });
     },
     onError: (error, _vars, context) => toast.error(message(error), { id: context?.toastId }),
@@ -158,12 +164,15 @@ export function useForkSession(session: Session) {
     mutationFn: (turnId: string | undefined) =>
       turnId ? client.forkSession(session.id, { turnId }) : client.forkSession(session.id),
     onMutate: () => ({ toastId: toast.loading("Forking the session…") }),
-    onSuccess: ({ sessionId }, turnId, context) => {
-      toast.success("Forked into a new session", {
+    onSuccess: ({ sessionId, status, heldBy }, turnId, context) => {
+      const heldText = status === "queued" ? (formatBudgetHolds(heldBy) ?? "Held by budget") : null;
+      toast.success(heldText ? "Forked into a new session (queued)" : "Forked into a new session", {
         id: context?.toastId,
-        description: turnId
-          ? "It has the conversation and the code as they were after that turn. The original is unchanged."
-          : "It has the conversation and the code so far. The original is unchanged.",
+        description:
+          heldText ??
+          (turnId
+            ? "It has the conversation and the code as they were after that turn. The original is unchanged."
+            : "It has the conversation and the code so far. The original is unchanged."),
       });
       void navigate({ to: "/sessions/$sessionId", params: { sessionId } });
     },

@@ -1,9 +1,11 @@
 import type { ProviderInfo, Session } from "@agent-rishi/contracts";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useTranscriptsStore } from "@/stores/transcripts";
 import { useClient } from "./api";
+import { formatBudgetHolds } from "./held-text";
 import { useSnapshotData } from "./queries";
+import { queueKey } from "./queue";
 import { checksRunning } from "./transcript/checks";
 
 const NOT_STARTED = new Set<Session["status"]>(["created", "queued", "starting"]);
@@ -43,6 +45,7 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
  */
 export function useCompactSession(session: Session) {
   const client = useClient();
+  const queryClient = useQueryClient();
   const provider = useSnapshotData(
     (s) => s.runner.providers.find((p) => p.id === session.provider),
     undefined,
@@ -54,10 +57,19 @@ export function useCompactSession(session: Session) {
   });
   const compact = useMutation({
     mutationFn: () => client.compactSession(session.id),
-    onSuccess: () =>
+    onSuccess: (res) => {
+      if (res.status === "held") {
+        toast("Compaction held by budget", {
+          description:
+            formatBudgetHolds(res.heldBy) ?? "It runs automatically once the budget clears.",
+        });
+        void queryClient.invalidateQueries({ queryKey: queueKey(session.id) });
+        return;
+      }
       toast("Compacting the conversation", {
         description: "Messages you send meanwhile wait until it's done.",
-      }),
+      });
+    },
     onError: (error) =>
       toast.error("Couldn't compact the session", { description: message(error) }),
   });

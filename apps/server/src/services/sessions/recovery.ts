@@ -3,7 +3,9 @@ import { errorMessage } from "../errors";
 import { type RunnerDeps, type RunnerPort, runnerForSession } from "../runner-port";
 import { lastCompaction } from "./compact";
 import type { SessionLauncher } from "./launcher";
+import type { Outbox } from "./outbox";
 import { isTurnRunningError } from "./outbox-holds";
+import { reconcileOperation } from "./reconcile";
 import type { SessionRepo } from "./repo";
 import type { SessionService } from "./session-service";
 
@@ -15,6 +17,9 @@ export interface RecoveryDeps extends RunnerDeps {
   repo: SessionRepo;
   sessions: SessionService;
   launcher: SessionLauncher;
+  outbox?: Outbox;
+  /** Wakes `BudgetRelease` once reconnection reconciliation & outbox release finish. */
+  onReleaseDue?: () => void;
   /**
    * After recovery: hide the provider conversations a crash or kill left in a provider's own
    * apps, skipping sessions given to `skip` (`ProviderHistoryService.sweep`).
@@ -64,6 +69,16 @@ export class SessionRecovery {
     const runner =
       runnerId && this.deps.runners ? this.deps.runners.forRunnerId(runnerId) : this.deps.runner;
     const onThisRunner = (id: string) => runnerForSession(this.deps, id) === runner;
+    if (this.deps.outbox) {
+      for (const { session } of repo.sessionsWithDispatchedOp()) {
+        if (!onThisRunner(session.id) || sessions.launching.has(session.id)) continue;
+        await reconcileOperation(
+          { repo, outbox: this.deps.outbox, log: this.deps.log },
+          session.id,
+          runner,
+        ).catch(() => undefined);
+      }
+    }
     // Only sessions that were cut off before this runner was ready. A session started on it
     // meanwhile can turn `running` while `runner.status` is in flight (its first events can
     // arrive in the same read as the reply) and must not be mistaken for a cut-off one.
@@ -107,6 +122,7 @@ export class SessionRecovery {
     for (const id of sessions.sessionsWithQueuedMessages().filter(onThisRunner)) {
       await sessions.flushOutbox(id).catch(() => undefined);
     }
+    this.deps.onReleaseDue?.();
 
     // Sessions resumed above are mid-turn again (and hosted): the sweep leaves them alone.
     this.sweepAfterRecovery(runnerId ?? "", runner);

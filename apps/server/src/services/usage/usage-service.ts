@@ -25,6 +25,7 @@ import {
   type UsageSettingsInit,
   type UsageSettingsResponse,
   UsageSettingsUpdate,
+  ZERO_BUDGET_HELD,
 } from "@agent-rishi/contracts";
 import { and, eq, gte, inArray, lt } from "drizzle-orm";
 import type { Db } from "../../db/client";
@@ -47,6 +48,7 @@ import {
   addDays,
   dayKey,
   type LedgerRow,
+  msUntilNextMidnight,
   type PricedRow,
   priceRows,
   totalsOf,
@@ -64,6 +66,7 @@ import {
   budgetSpend,
   budgetStopsNow,
   evaluateBudget,
+  type HeldByBudget,
   liveAllowances,
 } from "./budgets";
 import { BUNDLED_PRICES } from "./prices";
@@ -98,7 +101,14 @@ export class UsageService {
   /** Usage events are being delivered: a reset notice waits until they are (event order). */
   private delivering = false;
   private dayTimer: ReturnType<typeof setInterval> | undefined;
+  private midnightTimer: ReturnType<typeof setTimeout> | undefined;
   private stopsTimer: ReturnType<typeof setImmediate> | undefined;
+  private releaseHook:
+    | {
+        onReleaseDue: () => void;
+        heldByBudget: () => Map<string, HeldByBudget>;
+      }
+    | undefined;
   private badZone: string | undefined;
   private lastDay: string | undefined;
   /** The month's priced turns, for budgets (§8, F10b). */
@@ -108,6 +118,14 @@ export class UsageService {
   );
 
   constructor(private readonly opts: UsageServiceOptions) {}
+
+  /** Connect `BudgetRelease` once wired (§8, F10b): triggers release sweeps and summarizes held work. */
+  setReleaseHook(hook: {
+    onReleaseDue: () => void;
+    heldByBudget: () => Map<string, HeldByBudget>;
+  }): void {
+    this.releaseHook = hook;
+  }
 
   /** Backfill turns from before the ledger, then watch usage for budgets and limits. */
   start(): void {
@@ -138,20 +156,23 @@ export class UsageService {
         }
       }
       this.scheduleStops();
+      if (this.enforced()) this.releaseHook?.onReleaseDue();
     });
     if (!this.enforced()) return;
-    // A new day or month starts new budget periods even when no usage arrives. Settings aren't
-    // read at start while budgets aren't enforced, as before.
+    // A new day or month starts new budget periods even when no usage arrives: schedule the exact
+    // local midnight in the usage timezone, plus a periodic fallback. Settings aren't read at
+    // start while budgets aren't enforced, as before.
+    this.lastDay = this.today();
+    this.scheduleMidnight();
     this.dayTimer = setInterval(() => {
       const day = this.today();
       if (day === this.lastDay) return;
-      this.lastDay = day;
-      this.scheduleAlerts();
-      this.scheduleStops();
+      this.onDayRolledOver(day);
     }, DAY_CHECK_MS);
     this.dayTimer.unref?.();
     // Stop episodes and their Inbox items are reconciled at start (an episode written before its
-    // item, a kept one whose item stayed open, a period that ended while the server was off).
+    // item, a kept one whose item stayed open, a period that ended while the server was off), and
+    // any eligible held work is released right after reconciliation.
     this.scheduleStops();
   }
 
@@ -161,9 +182,31 @@ export class UsageService {
     if (this.alertTimer) clearTimeout(this.alertTimer);
     if (this.stopsTimer) clearImmediate(this.stopsTimer);
     if (this.dayTimer) clearInterval(this.dayTimer);
+    if (this.midnightTimer) clearTimeout(this.midnightTimer);
     this.alertTimer = undefined;
     this.stopsTimer = undefined;
     this.dayTimer = undefined;
+    this.midnightTimer = undefined;
+  }
+
+  private scheduleMidnight(): void {
+    if (this.midnightTimer) clearTimeout(this.midnightTimer);
+    this.midnightTimer = undefined;
+    if (!this.enforced()) return;
+    const delay = msUntilNextMidnight(this.now(), this.timezone());
+    this.midnightTimer = setTimeout(() => {
+      this.midnightTimer = undefined;
+      this.onDayRolledOver(this.today());
+      this.scheduleMidnight();
+    }, delay);
+    this.midnightTimer.unref?.();
+  }
+
+  private onDayRolledOver(day: string): void {
+    this.lastDay = day;
+    this.scheduleAlerts();
+    this.scheduleStops();
+    this.releaseHook?.onReleaseDue();
   }
 
   // ---------------------------------------------------------------- settings
@@ -220,9 +263,14 @@ export class UsageService {
       revision: Math.max(fresh.revision, nextRevision(before.revision)),
     });
     this.writeSettings(next);
+    if ((before.timezone ?? null) !== (next.timezone ?? null)) {
+      this.lastDay = this.today();
+      this.scheduleMidnight();
+    }
     // Judged again on the edit, even if the request that saw it is refused.
     this.scheduleAlerts();
     this.scheduleStops();
+    if (this.enforced()) this.releaseHook?.onReleaseDue();
     return next;
   }
 
@@ -390,8 +438,13 @@ export class UsageService {
     if (JSON.stringify(same) === JSON.stringify(current)) return current;
     const next = UsageSettings.parse({ ...changed, revision: nextRevision(current.revision) });
     this.writeSettings(next);
+    if ((current.timezone ?? null) !== (next.timezone ?? null)) {
+      this.lastDay = this.today();
+      this.scheduleMidnight();
+    }
     this.scheduleAlerts();
     if (opts.reconcile !== false) this.reconcileQuietly();
+    if (this.enforced()) this.releaseHook?.onReleaseDue();
     return next;
   }
 
@@ -927,7 +980,54 @@ export class UsageService {
     ) {
       this.commitState({ ...after, episodes: kept, allowances: [...allowances] });
     }
+    this.syncHeldSummaries();
+    this.releaseHook?.onReleaseDue();
     return created;
+  }
+
+  /**
+   * Update `InboxItem.budget.held` in place on open `budget_stop` items whenever held work
+   * changes (§8, F10b). Only touches items whose held summary changed.
+   */
+  syncHeldSummaries(): void {
+    if (!this.enforced() || !this.releaseHook) return;
+    const heldMap = this.releaseHook.heldByBudget();
+    const open = this.openStopItems();
+    if (open.size === 0) return;
+    const now = new Date(this.now()).toISOString();
+    const updates: Array<{
+      type: "inbox.updated";
+      sessionId: string | null;
+      payload: { item: InboxItem };
+    }> = [];
+    for (const item of open.values()) {
+      const ref = item.budget;
+      if (!ref) continue;
+      const entry = heldMap.get(ref.budgetId);
+      const counts = ref.sessionId
+        ? (entry?.bySession.get(ref.sessionId) ?? ZERO_BUDGET_HELD)
+        : (entry?.total ?? ZERO_BUDGET_HELD);
+      const prev = ref.held ?? ZERO_BUDGET_HELD;
+      if (
+        prev.starts === counts.starts &&
+        prev.messages === counts.messages &&
+        prev.compactions === counts.compactions
+      ) {
+        continue;
+      }
+      updates.push({
+        type: "inbox.updated",
+        sessionId: item.sessionId,
+        payload: {
+          item: {
+            ...item,
+            budget: { ...ref, held: counts },
+            updatedAt: now,
+          },
+        },
+      });
+    }
+    if (updates.length > 0) this.opts.store.append(updates);
   }
 
   /** The Inbox item asking about a stop episode. */
@@ -940,6 +1040,8 @@ export class UsageService {
     const b = stop.status.budget;
     const period = b.period === "daily" ? "Daily" : "Monthly";
     const usd = (n: number) => `$${n.toFixed(2)}`;
+    const heldEntry = this.enforced() ? this.releaseHook?.heldByBudget().get(b.id) : undefined;
+    const held = e.sessionId ? heldEntry?.bySession.get(e.sessionId) : heldEntry?.total;
     return {
       id: e.inboxItemId,
       kind: "budget_stop",
@@ -964,6 +1066,7 @@ export class UsageService {
         sessionId: e.sessionId,
         spentUsd: stop.spentUsd,
         limitUsd: b.limitUsd,
+        ...(held ? { held } : {}),
       },
       createdAt: now,
       updatedAt: now,
@@ -1070,7 +1173,20 @@ export class UsageService {
     if (settings.budgets.length === 0) return [];
     const clock = this.clock(settings);
     const rows = [...this.monthRows(clock, settings)];
-    return settings.budgets.map((b) => evaluateBudget(b, rows, clock));
+    const heldMap = this.enforced() ? this.releaseHook?.heldByBudget() : undefined;
+    return settings.budgets.map((b) => {
+      const status = evaluateBudget(b, rows, clock);
+      const entry = heldMap?.get(b.id);
+      if (!entry) return status;
+      return {
+        ...status,
+        held: entry.total,
+        runs: status.runs.map((r) => {
+          const runHeld = entry.bySession.get(r.sessionId);
+          return runHeld ? { ...r, held: runHeld } : r;
+        }),
+      };
+    });
   }
 
   /** Project and connection names budgets are described with. */

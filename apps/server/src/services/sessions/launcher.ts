@@ -1,6 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
+  type BudgetHold,
+  type BudgetTarget,
   type McpServerConfig,
   type Project,
   type Session,
@@ -29,11 +32,21 @@ import {
   runnerForSession,
   runnerUnavailable,
 } from "../runner-port";
+import {
+  BudgetHoldError,
+  type OperationOrder,
+  OperationWithdrawnError,
+  sessionBudgetTarget,
+  UncertainOperationError,
+} from "./claims";
 import { type PreparedWorkspace, prepareCloneWorkspace } from "./clone-workspace";
 import { slugWords } from "./conflicts";
 import type { ForkStart } from "./fork";
 import { withHandoffBrief } from "./handoff";
+import type { Outbox } from "./outbox";
+import { isTransientRunnerError } from "./outbox-holds";
 import { ownBranch } from "./own-branch";
+import { clearDispatched, reconcileOperation, recordDispatched } from "./reconcile";
 import { clearHostedModel } from "./reconfigure";
 import type { SessionRepo } from "./repo";
 import { withSetupNote } from "./setup-failure";
@@ -84,6 +97,10 @@ export interface LauncherDeps extends RunnerDeps {
    * changed since the session was made refuses it from then on. Absent: allow all.
    */
   models?: Pick<ModelService, "assertAllowed">;
+  budgetGate?: (target: BudgetTarget) => BudgetHold[];
+  outbox?: Outbox;
+  order?: OperationOrder;
+  onHeldChanged?: () => void;
 }
 
 /**
@@ -101,8 +118,11 @@ export interface LaunchFork {
 /** What a start needs: the first input, the workspace to prepare and, for a fork, its plan. */
 export interface LaunchOptions {
   input?: UserInput;
+  /** Externalized copy of `input` kept in `pending` if a late hold defers the start. */
+  storedInput?: UserInput;
   workspace: WorkspaceRequest;
   fork?: LaunchFork;
+  operationId?: string;
 }
 
 const PREPARE_TIMEOUT_MS = 10 * 60_000;
@@ -120,21 +140,81 @@ const NOTHING_RUNS = new Set(["open_failed", "unknown_provider"]);
  * instead of throwing, since starts run in the background.
  */
 export class SessionLauncher {
-  constructor(private readonly deps: LauncherDeps) {}
+  private budgetGateFn: ((target: BudgetTarget) => BudgetHold[]) | undefined;
+  private heldChangedFn: (() => void) | undefined;
+
+  constructor(private readonly deps: LauncherDeps) {
+    this.budgetGateFn = deps.budgetGate;
+    this.heldChangedFn = deps.onHeldChanged;
+  }
+
+  /** Wire the budget gate and held-work notifier once `UsageService` is built (§8, F10b). */
+  setBudgetGate(gate: (target: BudgetTarget) => BudgetHold[], onHeldChanged?: () => void): void {
+    this.budgetGateFn = gate;
+    this.heldChangedFn = onHeldChanged;
+  }
+
+  private checkBudget(session: Session): void {
+    if (!this.budgetGateFn) return;
+    const holds = this.budgetGateFn(sessionBudgetTarget(session));
+    if (holds.length > 0) throw new BudgetHoldError(holds);
+  }
 
   /**
    * Start a new session in the background: failures mark it failed (see `start`). A start the
    * runner didn't answer is recorded as such (`unanswered-start.ts`): the session may still open.
+   * A budget hold keeps the start queued with its pending record rather than failing it.
    */
   async launch(sessionId: string, opts: LaunchOptions): Promise<void> {
-    this.checkToolUse(sessionId);
+    const opId =
+      opts.operationId ??
+      this.deps.repo.find(sessionId)?.startMeta?.pending?.operationId ??
+      randomUUID();
+    const withOp: LaunchOptions = { ...opts, operationId: opId };
     try {
-      await this.start(sessionId, opts);
+      await this.start(sessionId, withOp);
     } catch (error) {
+      if (error instanceof OperationWithdrawnError || error instanceof UncertainOperationError)
+        return;
+      if (error instanceof BudgetHoldError) {
+        this.holdStart(sessionId, withOp, error.holds);
+        return;
+      }
       const code = unansweredCode(error);
       if (code) setUnanswered(this.deps.repo, sessionId, { code, at: new Date().toISOString() });
       this.fail(sessionId, "start", error);
     }
+  }
+
+  /** Keep a launch that hit a budget hold queued with its pending record (§8, F10b). */
+  private holdStart(sessionId: string, opts: LaunchOptions, holds: BudgetHold[]): void {
+    const found = this.deps.repo.find(sessionId);
+    if (!found || found.session.status === "stopped" || found.session.status === "completed") {
+      return;
+    }
+    const prevPending = found.startMeta?.pending;
+    const orderKey = prevPending?.orderKey ?? this.deps.order?.next();
+    this.deps.repo.setStartMeta(sessionId, (m) => ({
+      ...(m ?? defaultMeta(opts.workspace)),
+      pending: {
+        workspace: opts.workspace,
+        ...(opts.storedInput
+          ? { input: opts.storedInput }
+          : prevPending?.input
+            ? { input: prevPending.input }
+            : {}),
+        ...(opts.fork ? { fork: opts.fork } : {}),
+        ...(orderKey !== undefined ? { orderKey } : {}),
+        ...(opts.operationId ? { operationId: opts.operationId } : {}),
+        ...(prevPending?.routable ? { routable: prevPending.routable } : {}),
+        ...(prevPending?.conflictWait ? { conflictWait: true } : {}),
+        heldBy: holds,
+      },
+    }));
+    this.deps.repo.update(sessionId, (s) =>
+      s.status === "stopped" || s.status === "completed" ? s : { ...s, status: "queued" },
+    );
+    this.heldChangedFn?.();
   }
 
   /**
@@ -171,6 +251,11 @@ export class SessionLauncher {
   private async start(sessionId: string, opts: LaunchOptions): Promise<void> {
     this.keepWorkspaceStart(sessionId, opts);
     const session = this.deps.repo.get(sessionId);
+    if (session.status === "stopped" || session.status === "completed") {
+      throw new OperationWithdrawnError();
+    }
+    this.checkBudget(session);
+    this.checkToolUse(sessionId);
     const project = session.projectId ? this.deps.projects.get(session.projectId) : null;
     const sandboxes = this.deps.sandboxes;
     if (!project || !sandboxes?.wants(session, project, { fork: opts.fork !== undefined })) {
@@ -225,6 +310,7 @@ export class SessionLauncher {
         baseBranch: ws.baseBranch,
       },
       withSetupNote(input, ws.setupNote),
+      opts.operationId,
     );
     if (brief) this.briefDelivered(sessionId);
     repo.update(sessionId, (s) => ({
@@ -243,10 +329,15 @@ export class SessionLauncher {
    * the project folder in its place. A handoff whose brief no start delivered yet (§9) sends it
    * now, ahead of `input`.
    */
-  async resume(session: Session, input?: UserInput): Promise<void> {
+  async resume(session: Session, input?: UserInput, operationId?: string): Promise<void> {
+    const opId = operationId ?? input?.deliveryId ?? randomUUID();
     const unprepared = this.pendingForkStart(session) ?? this.pendingWorkspaceStart(session);
     if (unprepared) {
-      await this.start(session.id, { ...unprepared, ...(input ? { input } : {}) });
+      await this.start(session.id, {
+        ...unprepared,
+        ...(input ? { input } : {}),
+        operationId: opId,
+      });
       return;
     }
     // A container session whose start failed has none: it gets one now, never runs elsewhere.
@@ -255,6 +346,7 @@ export class SessionLauncher {
       await this.start(session.id, {
         workspace: { mode: "worktree", ...pinnedReviewWorkspace(session) },
         ...(input ? { input } : {}),
+        operationId: opId,
       });
       return;
     }
@@ -263,7 +355,7 @@ export class SessionLauncher {
     const { session: current, setupNote } = await this.restoreWorktree(session);
     const brief = this.pendingBrief(session.id);
     const first = brief ? withHandoffBrief(brief, input) : input;
-    const result = await this.open(runner, current, withSetupNote(first, setupNote));
+    const result = await this.open(runner, current, withSetupNote(first, setupNote), opId);
     if (brief) this.briefDelivered(session.id);
     this.deps.repo.update(session.id, (s) => ({
       ...s,
@@ -347,16 +439,25 @@ export class SessionLauncher {
    * (its events came first), did open it: it counts as opened, with the resume token its events
    * carry, rather than failing a session that is working.
    */
-  private async open(runner: RunnerPort, given: Session, input: UserInput | undefined) {
+  private async open(
+    runner: RunnerPort,
+    given: Session,
+    input: UserInput | undefined,
+    operationId: string = randomUUID(),
+  ) {
     // On the model as it is now (a change may have landed while the workspace was prepared),
     // and the same one is what the runner is asked to open.
     const stored = this.deps.repo.find(given.id)?.session ?? given;
+    if (stored.status === "stopped" || stored.status === "completed") {
+      throw new OperationWithdrawnError();
+    }
     const session: Session = {
       ...given,
       model: stored.model,
       effort: stored.effort,
       connectionId: stored.connectionId,
     };
+    this.checkBudget(session);
     this.deps.models?.assertAllowed({
       provider: session.provider,
       model: session.model,
@@ -373,10 +474,25 @@ export class SessionLauncher {
     const turnsBefore = this.deps.repo.turnCount(session.id);
     try {
       const options = this.sessionOptions(session, token);
-      const start = (toolKindsDigest: string | undefined) =>
-        runner.request(
+      const start = (toolKindsDigest: string | undefined) => {
+        const latest = this.deps.repo.find(session.id)?.session ?? session;
+        if (latest.status === "stopped" || latest.status === "completed") {
+          throw new OperationWithdrawnError();
+        }
+        this.checkBudget({ ...session, model: latest.model, connectionId: latest.connectionId });
+        recordDispatched(this.deps.repo, session.id, {
+          operationId,
+          kind: "start",
+          runnerInstanceId: runner.instanceId?.() ?? null,
+          dispatchedAt: new Date().toISOString(),
+          turnsBefore,
+          hasInput: Boolean(input),
+          hadResumeToken: Boolean(session.resumeToken),
+        });
+        return runner.request(
           {
             name: "session.start",
+            operationId,
             sessionId: session.id,
             providerId: session.provider,
             options,
@@ -385,9 +501,11 @@ export class SessionLauncher {
           },
           START_TIMEOUT_MS,
         );
+      };
       const result = this.deps.toolKinds
         ? await this.deps.toolKinds.run(runner, start)
         : await start(undefined);
+      clearDispatched(this.deps.repo, session.id, operationId);
       if (token) this.deps.tokens.revokeSession(session.id, token);
       setUnanswered(this.deps.repo, session.id, null);
       // Opened on the session's model: no older one is still running.
@@ -395,9 +513,33 @@ export class SessionLauncher {
       return result;
     } catch (error) {
       const code = runnerErrorCode(error);
+      if (error instanceof BudgetHoldError || error instanceof OperationWithdrawnError) {
+        clearDispatched(this.deps.repo, session.id, operationId);
+        if (token) this.deps.tokens.revoke(token);
+        throw error;
+      }
       if (token && code === "session_exists") this.deps.tokens.revoke(token);
       if (token && NOTHING_RUNS.has(code ?? "")) this.deps.tokens.revokeSession(session.id);
+      if (this.deps.outbox && isTransientRunnerError(error) && runner.isConnected()) {
+        const reconciled = await reconcileOperation(
+          { repo: this.deps.repo, outbox: this.deps.outbox },
+          session.id,
+          runner,
+        );
+        if (reconciled.resolved && reconciled.outcome === "succeeded") {
+          if (token) this.deps.tokens.revokeSession(session.id, token);
+          setUnanswered(this.deps.repo, session.id, null);
+          clearHostedModel(this.deps.repo, session.id);
+          return { resumeToken: reconciled.resumeToken ?? null };
+        }
+        if (reconciled.resolved && reconciled.outcome === "uncertain") {
+          throw new UncertainOperationError();
+        }
+      } else if (!isTransientRunnerError(error)) {
+        clearDispatched(this.deps.repo, session.id, operationId);
+      }
       if (unansweredCode(error) && this.deps.repo.turnCount(session.id) > turnsBefore) {
+        clearDispatched(this.deps.repo, session.id, operationId);
         this.deps.log?.(`session ${session.id}: ${errorMessage(error)}, but its turn started`);
         setUnanswered(this.deps.repo, session.id, null);
         return { resumeToken: null };

@@ -9,6 +9,7 @@ import { useClient } from "@/lib/api";
 import { automationKeys, useUpcomingRuns } from "@/lib/automations";
 import { formatAt } from "@/lib/cron";
 import { ageShort, until } from "@/lib/format";
+import { formatBudgetHolds } from "@/lib/held-text";
 import { cn } from "@/lib/utils";
 
 const starterIcon = { user: User, orchestrator: Bot, pm: Bot, automation: Workflow };
@@ -20,10 +21,12 @@ const starterLabel = {
 };
 
 /** Body text while the work has not reported progress yet. */
-function idleText(status: string): string {
-  if (status === "queued") return "Queued behind running work";
-  if (status === "waiting") return "Waiting for your answer in the inbox";
-  if (status === "starting" || status === "created") return "Starting…";
+function idleText(work: Pick<WorkSummary, "status" | "heldBy">): string {
+  if (work.status === "queued") {
+    return formatBudgetHolds(work.heldBy) ?? "Queued behind running work";
+  }
+  if (work.status === "waiting") return "Waiting for your answer in the inbox";
+  if (work.status === "starting" || work.status === "created") return "Starting…";
   return "Working…";
 }
 
@@ -31,6 +34,7 @@ function NowCard({ work, title }: { work: WorkSummary; title?: string | null }) 
   const Icon = starterIcon[work.startedBy.kind];
   const waiting = work.status === "waiting";
   const queued = work.status === "queued";
+  const held = queued && Boolean(work.heldBy?.length);
   const body = (
     <>
       <div className="flex items-center gap-2">
@@ -38,7 +42,7 @@ function NowCard({ work, title }: { work: WorkSummary; title?: string | null }) 
         <span className="truncate text-[13px] font-medium">{title ?? work.purpose}</span>
       </div>
       <p className="line-clamp-2 min-h-8 text-2xs leading-4 text-muted-foreground">
-        {work.progress?.text ?? idleText(work.status)}
+        {work.progress?.text ?? idleText(work)}
       </p>
       <div className="flex items-center gap-1.5 text-3xs text-muted-foreground/80">
         <Icon className="size-3" aria-label={`Started by ${starterLabel[work.startedBy.kind]}`} />
@@ -46,10 +50,20 @@ function NowCard({ work, title }: { work: WorkSummary; title?: string | null }) 
           {work.workKey}
         </code>
         <span
-          className={cn("ml-auto shrink-0", waiting && "font-medium text-status-waiting")}
-          title={`Started ${new Date(work.startedAt).toLocaleString()}`}
+          className={cn("ml-auto shrink-0", (waiting || held) && "font-medium text-status-waiting")}
+          title={
+            held
+              ? (formatBudgetHolds(work.heldBy) ?? "Held by budget")
+              : `Started ${new Date(work.startedAt).toLocaleString()}`
+          }
         >
-          {waiting ? "Waiting on you" : queued ? "Queued" : ageShort(work.startedAt)}
+          {waiting
+            ? "Waiting on you"
+            : held
+              ? "Held by budget"
+              : queued
+                ? "Queued"
+                : ageShort(work.startedAt)}
         </span>
       </div>
     </>

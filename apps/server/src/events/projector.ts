@@ -103,6 +103,7 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
     case "message.queued":
     case "message.dequeued":
     case "message.edited":
+    case "message.updated":
       applyWorkbenchProjection(tx, e);
       return [];
     case "notice.created":

@@ -12,6 +12,7 @@ import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { canSendDraft, draftInput } from "@/components/composer/composer-box";
 import { type AgentRishiClient, useClient } from "@/lib/api";
+import { formatBudgetHolds } from "@/lib/held-text";
 import {
   buildStartRequest,
   draftPurpose,
@@ -114,7 +115,11 @@ export function useStartDraft(projectId: string, resolved: ResolvedDraft, workKe
           toProject();
           return;
         case "queued":
-          toast("Queued behind running work");
+          toast(
+            result.heldBy?.length
+              ? (formatBudgetHolds(result.heldBy) ?? "Held by budget")
+              : "Queued behind running work",
+          );
           becomeSession(result.sessionId, request.input, true);
           return;
         case "started":

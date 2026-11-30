@@ -75,6 +75,7 @@ export class ServerConnection implements McpLinkChannel {
           type: "welcome",
           protocolVersion: RUNNER_PROTOCOL_VERSION,
           runnerId: this.core.journal.runnerId,
+          instanceId: this.core.instanceId,
           runnerVersion: this.core.version,
           pid: process.pid,
           startedAt: this.core.startedAt,

@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type {
+  BudgetHold,
+  BudgetTarget,
   ForkSessionRequest,
   Project,
   ProviderInfo,
@@ -10,9 +12,11 @@ import { badRequest, conflict, type ServiceError } from "../errors";
 import type { ProjectService } from "../projects/project-service";
 import { type RunnerPort, toServiceError } from "../runner-port";
 import { freezeChecks } from "./checks";
+import { BudgetHoldError, sessionConnectionKey } from "./claims";
 import { confirmedCheckpoint, forkPointMissing, forkTurn } from "./fork-turn";
 import type { LaunchFork } from "./launcher";
 import { inheritedStarter } from "./origin";
+import { isTransientRunnerError } from "./outbox-holds";
 import type { SessionRepo, StoredStartMeta } from "./repo";
 import { requireGitRepo } from "./start-workspace";
 import type { ToolKindsSync } from "./tool-kinds-sync";
@@ -106,6 +110,9 @@ export async function planFork(
     runner: RunnerPort;
     /** Runs the fork under the owner's tool kinds (§7). */
     toolKinds?: Pick<ToolKindsSync, "run">;
+    budgetGate?: (target: BudgetTarget) => BudgetHold[];
+    sessionId?: string;
+    operationId?: string;
   },
   sourceId: string,
   req: ForkSessionRequest,
@@ -114,6 +121,18 @@ export async function planFork(
   const source = repo.get(sourceId);
   const provider = runner.providers().find((p) => p.id === source.provider);
   const project = forkProject(deps.projects, source, provider);
+  const sessionId = deps.sessionId ?? randomUUID();
+  const checkBudget = () => {
+    const holds =
+      deps.budgetGate?.({
+        projectId: project.id,
+        role: "agent",
+        connection: sessionConnectionKey(source),
+        sessionId,
+      }) ?? [];
+    if (holds.length > 0) throw new BudgetHoldError(holds);
+  };
+  checkBudget();
   const at = req.turnId ? forkTurn(repo, source, req.turnId) : null;
   const earlier = at && !at.latest ? at : null;
   const turns = repo.turnCount(source.id);
@@ -129,10 +148,13 @@ export async function planFork(
         checkpoints.map((c) => c.index),
       )
     : (checkpoints.at(-1)?.index ?? null);
-  const fork = (toolKindsDigest: string | undefined) =>
-    runner.request(
+  const forkOpId = deps.operationId ?? randomUUID();
+  const fork = (toolKindsDigest: string | undefined) => {
+    checkBudget();
+    return runner.request(
       {
         name: "provider.fork",
+        operationId: forkOpId,
         providerId: source.provider,
         resumeToken: source.resumeToken as string,
         cwd: project.path,
@@ -141,10 +163,20 @@ export async function planFork(
       },
       FORK_TIMEOUT_MS,
     );
+  };
   const { resumeToken } = await (deps.toolKinds
     ? deps.toolKinds.run(runner, fork)
     : fork(undefined)
-  ).catch((error: unknown) => {
+  ).catch(async (error: unknown) => {
+    if (error instanceof BudgetHoldError) throw error;
+    if (isTransientRunnerError(error) && runner.isConnected()) {
+      const receipt = await runner
+        .request({ name: "operation.status", operationId: forkOpId }, 10_000)
+        .catch(() => null);
+      if (receipt?.found && receipt.state === "succeeded" && receipt.resumeToken) {
+        return { resumeToken: receipt.resumeToken };
+      }
+    }
     throw forkPointMissing(error) ?? toServiceError(error);
   });
   if (!earlier) {
@@ -152,7 +184,7 @@ export async function planFork(
     if (late) throw late;
   }
   const origin = { checkpoint, resumeToken, turnId: at?.turnId, turnNumber: at?.turnNumber };
-  return forkPlan(source, project, origin, req);
+  return forkPlan(source, project, origin, req, sessionId);
 }
 
 /**
@@ -212,11 +244,12 @@ export function forkPlan(
     turnNumber?: number;
   },
   req: ForkSessionRequest,
+  sessionId: string = randomUUID(),
 ): ForkPlan {
   const { checkpoint, turnId, turnNumber } = origin;
   const now = new Date().toISOString();
   const session: Session = {
-    id: randomUUID(),
+    id: sessionId,
     projectId: project.id,
     role: "agent",
     parentSessionId: null,
@@ -283,6 +316,26 @@ export function forkPlan(
       queuedBehind: [],
       forkStart: start,
     },
+  };
+}
+
+/**
+ * A fork session row created while held before `provider.fork` could run (§8, F10b): keeps the
+ * source's settings and will run `planFork` once the budget clears.
+ */
+export function forkSessionSkeleton(
+  deps: { repo: SessionRepo; projects: ProjectService; runner: RunnerPort },
+  sourceId: string,
+  req: ForkSessionRequest,
+  sessionId = randomUUID(),
+): { session: Session; meta: StoredStartMeta } {
+  const source = deps.repo.get(sourceId);
+  const provider = deps.runner.providers().find((p) => p.id === source.provider);
+  const project = forkProject(deps.projects, source, provider);
+  const plan = forkPlan(source, project, { checkpoint: null, resumeToken: "" }, req, sessionId);
+  return {
+    session: { ...plan.session, resumeToken: null, status: "queued" },
+    meta: { ...plan.meta, forkStart: null },
   };
 }
 

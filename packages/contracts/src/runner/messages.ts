@@ -94,6 +94,8 @@ export const RunnerWelcome = z.object({
   protocolVersion: z.int().positive(),
   /** Stable id persisted in `<home>/runner/`; survives runner restarts. */
   runnerId: z.string().min(1),
+  /** Ephemeral id of this runner process instance; changes on every restart (§8, F10b). */
+  instanceId: z.string().min(1).optional(),
   runnerVersion: z.string(),
   pid: z.int().positive(),
   startedAt: Timestamp,

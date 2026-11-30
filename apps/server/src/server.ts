@@ -163,6 +163,8 @@ export interface StartServerOptions {
   worktreeCleanup?: ServicesOptions["worktreeCleanup"];
   /** Automatic retry waits (tests). */
   autoRetry?: ServicesOptions["autoRetry"];
+  /** Usage clock and budget enforcement switch (tests). */
+  usage?: ServicesOptions["usage"];
   /** Clone URLs and brokered git credentials for sandbox runners (tests inject one). */
   gitBroker?: ServicesOptions["gitBroker"];
   /**
@@ -311,6 +313,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
     updates: opts.updates,
     worktreeCleanup: opts.worktreeCleanup,
     autoRetry: opts.autoRetry,
+    usage: opts.usage,
     gitBroker: opts.gitBroker,
     log,
   });
@@ -322,6 +325,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
   // A folder may have gained a git checkout or a GitHub remote while Agent Rishi was away.
   services.redetector.start();
   services.usage.start();
+  services.budgetRelease.wake();
   services.automations.start();
   services.factory.start();
   services.worktreeCleanup.start();

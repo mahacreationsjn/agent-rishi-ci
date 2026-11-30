@@ -1,12 +1,15 @@
 import { randomUUID } from "node:crypto";
 import type {
   AutonomyLevel,
+  BudgetHold,
+  BudgetTarget,
   CompactSessionResponse,
   ForkSessionRequest,
   ForkSessionResponse,
   HandoffSessionRequest,
   HandoffSessionResponse,
   JsonValue,
+  ModelSource,
   ProviderInfo,
   QueuedMessage,
   QueueSender,
@@ -33,7 +36,12 @@ import type { ConnectionService } from "../connections/connection-service";
 import { badRequest, conflict, errorMessage, ServiceError } from "../errors";
 import type { InboxService } from "../inbox-service";
 import type { ModelService } from "../models/model-service";
-import type { RouteCheck, Routed, RoutingService } from "../models/routing";
+import {
+  RouteBudgetHeldError,
+  type RouteCheck,
+  type Routed,
+  type RoutingService,
+} from "../models/routing";
 import { projectDefaultProvider } from "../projects/project-config";
 import type { ProjectService } from "../projects/project-service";
 import type { ProjectRedetector } from "../projects/redetector";
@@ -48,9 +56,17 @@ import type { UtilityService } from "../utility";
 import { assertProjectActive, inArchivedProject } from "./archived-project";
 import { archivedRoleRefusal, isArchivedRoleSession } from "./archived-role";
 import { freezeChecks, roundAfter, withRound } from "./checks";
+import {
+  BudgetHoldError,
+  DispatchClaims,
+  type OperationOrder,
+  OperationWithdrawnError,
+  sessionBudgetTarget,
+  UncertainOperationError,
+} from "./claims";
 import { compactingRefusal, compactionRunning, compactRefusal, startCompaction } from "./compact";
 import { derivePurpose, deriveWorkKey, findConflicts } from "./conflicts";
-import { planFork } from "./fork";
+import { forkSessionSkeleton, planFork } from "./fork";
 import { planHandoff } from "./handoff";
 import type { InputDecorator } from "./input-decorator";
 import type { LaunchFork, SessionLauncher } from "./launcher";
@@ -59,8 +75,9 @@ import { isTransientRunnerError, isTurnRunningError, OutboxHolds } from "./outbo
 import { planModeUnsupported, readOnlyUnsupported } from "./permissions";
 import { autoOrder } from "./provider-order";
 import type { Answerer, QuestionBroker } from "./questions";
+import { clearDispatched, reconcileOperation, recordDispatched } from "./reconcile";
 import { applyPendingConfig, hostedModel, updateSession } from "./reconfigure";
-import type { SessionRepo, StoredStartMeta } from "./repo";
+import type { PendingStart, RoutableStart, SessionRepo, StoredStartMeta } from "./repo";
 import { planReview } from "./review";
 import { startWorkspace } from "./start-workspace";
 import type { ToolKindsSync } from "./tool-kinds-sync";
@@ -102,6 +119,16 @@ export interface SessionServiceDeps extends RunnerDeps {
   routing?: Pick<RoutingService, "route" | "ready">;
   /** The owner's tool kinds (`docs/foundation.md` §7): each turn carries them. */
   toolKinds?: Pick<ToolKindsSync, "run" | "rules">;
+  /** Shared per-session and per-operation dispatch claims (§8, F10b). */
+  claims?: DispatchClaims;
+  /** Monotonic persisted order across starts, messages, and compactions (§8, F10b). */
+  order?: OperationOrder;
+  /** Synchronous dispatch-boundary budget check (§8, F10b). */
+  budgetGate?: (target: BudgetTarget) => BudgetHold[];
+  /** Called whenever held work is added, updated, or cleared so summaries stay current. */
+  onHeldChanged?: () => void;
+  /** Called when a session becomes settled or drops a held head so due work can release. */
+  onReleaseDue?: (sessionId?: string) => void;
 }
 
 /** What the session service needs from the checks loop (`ChecksLoop`). */
@@ -115,7 +142,7 @@ export interface CheckRuns {
 const BUSY = new Set(["running", "waiting"]);
 const NOT_STARTED = new Set(["created", "queued", "starting"]);
 /** Statuses in which the next queued message is delivered. */
-const FLUSHABLE = new Set(["idle", "interrupted", "failed"]);
+const FLUSHABLE = new Set(["idle", "interrupted", "failed", "stopped", "completed"]);
 /** Final outcomes a stop never rewrites: the session's status keeps saying what happened. */
 const FINISHED = new Set(["completed", "failed", "stopped"]);
 
@@ -131,6 +158,10 @@ export class SessionService {
   private inputDecorator: InputDecorator | undefined;
   private checkRuns: CheckRuns | undefined;
   private readonly holds: OutboxHolds;
+  private readonly claims: DispatchClaims;
+  private budgetGateFn: ((target: BudgetTarget) => BudgetHold[]) | undefined;
+  private heldChangedFn: (() => void) | undefined;
+  private releaseDueFn: ((sessionId?: string) => void) | undefined;
   /**
    * Sessions with a turn on its way to the runner (between the status check and the runner's
    * answer). Another message for one of them waits in the queue instead of racing it into a
@@ -144,10 +175,40 @@ export class SessionService {
   private readonly retiring = new Set<string>();
 
   constructor(private readonly deps: SessionServiceDeps) {
+    this.claims = deps.claims ?? new DispatchClaims();
+    this.budgetGateFn = deps.budgetGate;
+    this.heldChangedFn = deps.onHeldChanged;
+    this.releaseDueFn = deps.onReleaseDue;
     this.holds = new OutboxHolds({
       retryMs: deps.outboxRetryMs,
       onRetry: (id) => void this.flushOutbox(id).catch(() => undefined),
     });
+  }
+
+  /** Wire the budget gate and release notifications once `UsageService` & `BudgetRelease` exist. */
+  setBudgetGate(
+    gate: (target: BudgetTarget) => BudgetHold[],
+    onHeldChanged?: () => void,
+    onReleaseDue?: (sessionId?: string) => void,
+  ): void {
+    this.budgetGateFn = gate;
+    this.heldChangedFn = onHeldChanged;
+    this.releaseDueFn = onReleaseDue;
+  }
+
+  /** Try to claim `sessionId` (and optionally `operationId`) for dispatch (§8, F10b). */
+  tryClaim(sessionId: string, operationId?: string): (() => void) | null {
+    return this.claims.tryClaim(sessionId, operationId);
+  }
+
+  /** True when `sessionId` (or specific `operationId`) is currently claimed for dispatch. */
+  isClaimed(sessionId: string, operationId?: string): boolean {
+    return operationId ? this.claims.hasOperation(operationId) : this.claims.hasSession(sessionId);
+  }
+
+  /** Synchronous budget check at a dispatch boundary (§8, F10b). */
+  budgetHolds(target: BudgetTarget): BudgetHold[] {
+    return this.budgetGateFn?.(target) ?? [];
   }
 
   setInputDecorator(fn: InputDecorator): void {
@@ -288,7 +349,7 @@ export class SessionService {
     });
     const scope = { projectId: req.projectId, ...req.scope };
 
-    const conflicts = findConflicts({ workKey, scope }, repo.activeWork(req.projectId));
+    const conflicts = findConflicts({ workKey, scope }, repo.conflictWork(req.projectId));
     let queuedBehind: string[] = [];
     let forced: StoredStartMeta["forced"] = null;
     if (conflicts.length > 0) {
@@ -302,10 +363,20 @@ export class SessionService {
           if (target.projectId !== req.projectId) {
             throw badRequest("Can only join a session in the same project", "join_mismatch");
           }
+          let heldBy: BudgetHold[] | undefined;
           if (req.input) {
-            await this.send(target.id, { input: req.input, whenBusy: "queue" }, req.startedBy.kind);
+            const res = await this.send(
+              target.id,
+              { input: req.input, whenBusy: "queue" },
+              req.startedBy.kind,
+            );
+            heldBy = res.heldBy;
           }
-          return { status: "joined", sessionId: target.id };
+          return {
+            status: "joined",
+            sessionId: target.id,
+            ...(heldBy?.length ? { heldBy } : {}),
+          };
         }
         case "wait":
           queuedBehind = decision.behindId ? [decision.behindId] : conflicts.map((c) => c.id);
@@ -316,10 +387,40 @@ export class SessionService {
       }
     }
 
-    const queued = queuedBehind.length > 0;
-    const routed = this.routeStart(req, project);
-    const session = this.buildSession(req, project, { purpose, workKey, scope, queued }, routed);
-    this.assertModelAllowed(session);
+    const conflictWait = queuedBehind.length > 0;
+    const routable = this.routableSpec(req);
+    let routed: Routed | null = null;
+    let heldBy: BudgetHold[] | undefined;
+    let routeWasBudgetHeld = false;
+    try {
+      routed = this.routeStart(req, project);
+    } catch (error) {
+      if (!(error instanceof RouteBudgetHeldError)) throw error;
+      heldBy = error.holds;
+      routeWasBudgetHeld = true;
+    }
+
+    let session = this.buildSession(
+      req,
+      project,
+      { purpose, workKey, scope, queued: conflictWait || Boolean(heldBy?.length) },
+      routed,
+      routeWasBudgetHeld,
+    );
+    if (!routeWasBudgetHeld) {
+      this.assertModelAllowed(session);
+      const directHolds = this.budgetHolds(sessionBudgetTarget(session, null));
+      if (directHolds.length > 0) {
+        heldBy = directHolds;
+        session = { ...session, status: "queued" };
+      }
+    }
+
+    const queued = conflictWait || Boolean(heldBy?.length);
+    const operationId = randomUUID();
+    const orderKey = this.nextOrder();
+    const storedInput = req.input && this.externalize(session, req.input);
+    const pendingRoutable = routable && (routeWasBudgetHeld || (this.deps.routing && !routed));
     const meta: StoredStartMeta = {
       workspaceMode: workspace.mode,
       workspaceFallback: null,
@@ -327,7 +428,15 @@ export class SessionService {
       queuedBehind,
       // A pending start keeps its pasted images and files as artifacts, like a queued message.
       pending: queued
-        ? { input: req.input && this.externalize(session, req.input), workspace }
+        ? {
+            ...(storedInput ? { input: storedInput } : {}),
+            workspace,
+            ...(orderKey !== undefined ? { orderKey } : {}),
+            operationId,
+            ...(heldBy?.length ? { heldBy } : {}),
+            ...(pendingRoutable ? { routable } : {}),
+            ...(conflictWait ? { conflictWait: true } : {}),
+          }
         : null,
       ...(routed ? { routing: routed.route } : {}),
       // What a role session is compared with when its role's provider setting changes.
@@ -337,9 +446,18 @@ export class SessionService {
     };
     repo.create(session, meta);
     if (queued) {
-      return { status: "queued", sessionId: session.id, behind: queuedBehind };
+      if (heldBy?.length && !conflictWait) this.notifyHeldChanged();
+      return {
+        status: "queued",
+        sessionId: session.id,
+        behind: queuedBehind,
+        ...(heldBy?.length ? { heldBy } : {}),
+      };
     }
-    this.launchInBackground(session.id, req.input, workspace);
+    this.launchInBackground(session.id, req.input, workspace, undefined, {
+      storedInput,
+      operationId,
+    });
     return { status: "started", sessionId: session.id };
   }
 
@@ -351,14 +469,70 @@ export class SessionService {
   async fork(id: string, req: ForkSessionRequest): Promise<ForkSessionResponse> {
     const { repo, projects } = this.deps;
     await this.sourceProjectChecked(id);
-    const plan = await planFork(
-      { repo, projects, runner: this.runnerOf(id), toolKinds: this.deps.toolKinds },
-      id,
-      req,
-    );
+    const sessionId = randomUUID();
+    const operationId = randomUUID();
+    let plan: Awaited<ReturnType<typeof planFork>>;
+    try {
+      plan = await planFork(
+        {
+          repo,
+          projects,
+          runner: this.runnerOf(id),
+          toolKinds: this.deps.toolKinds,
+          budgetGate: this.budgetGateFn,
+          sessionId,
+          operationId,
+        },
+        id,
+        req,
+      );
+    } catch (error) {
+      if (!(error instanceof BudgetHoldError)) throw error;
+      const skeleton = forkSessionSkeleton(
+        { repo, projects, runner: this.runnerOf(id) },
+        id,
+        req,
+        sessionId,
+      );
+      this.assertModelAllowed(skeleton.session);
+      const orderKey = this.nextOrder();
+      repo.create(skeleton.session, {
+        ...skeleton.meta,
+        pending: {
+          workspace: { mode: "worktree" },
+          ...(orderKey !== undefined ? { orderKey } : {}),
+          operationId,
+          heldBy: error.holds,
+          forkRequest: { sourceId: id, req },
+        },
+      });
+      this.notifyHeldChanged();
+      return { sessionId: skeleton.session.id, status: "queued", heldBy: error.holds };
+    }
     this.assertModelAllowed(plan.session);
+    const holds = this.budgetHolds(sessionBudgetTarget(plan.session, plan.session.id));
+    if (holds.length > 0) {
+      const orderKey = this.nextOrder();
+      repo.create(
+        { ...plan.session, status: "queued" },
+        {
+          ...plan.meta,
+          pending: {
+            workspace: plan.start.workspace,
+            fork: plan.start.fork,
+            ...(orderKey !== undefined ? { orderKey } : {}),
+            operationId,
+            heldBy: holds,
+          },
+        },
+      );
+      this.notifyHeldChanged();
+      return { sessionId: plan.session.id, status: "queued", heldBy: holds };
+    }
     repo.create(plan.session, plan.meta);
-    this.launchInBackground(plan.session.id, undefined, plan.start.workspace, plan.start.fork);
+    this.launchInBackground(plan.session.id, undefined, plan.start.workspace, plan.start.fork, {
+      operationId,
+    });
     return { sessionId: plan.session.id };
   }
 
@@ -373,8 +547,30 @@ export class SessionService {
     await this.sourceProjectChecked(id);
     const plan = await planHandoff({ repo, projects, runner: this.runnerOf(id), utility }, id, req);
     this.assertModelAllowed(plan.session);
+    const operationId = randomUUID();
+    const holds = this.budgetHolds(sessionBudgetTarget(plan.session, plan.session.id));
+    if (holds.length > 0) {
+      const orderKey = this.nextOrder();
+      repo.create(
+        { ...plan.session, status: "queued" },
+        {
+          ...plan.meta,
+          pending: {
+            workspace: plan.start.workspace,
+            fork: plan.start.fork,
+            ...(orderKey !== undefined ? { orderKey } : {}),
+            operationId,
+            heldBy: holds,
+          },
+        },
+      );
+      this.notifyHeldChanged();
+      return { sessionId: plan.session.id, status: "queued", heldBy: holds };
+    }
     repo.create(plan.session, plan.meta);
-    this.launchInBackground(plan.session.id, undefined, plan.start.workspace, plan.start.fork);
+    this.launchInBackground(plan.session.id, undefined, plan.start.workspace, plan.start.fork, {
+      operationId,
+    });
     return { sessionId: plan.session.id };
   }
 
@@ -389,8 +585,30 @@ export class SessionService {
     await this.sourceProjectChecked(id);
     const plan = await planReview({ repo, projects, runner: this.runnerOf(id) }, id, req);
     this.assertModelAllowed(plan.session);
+    const operationId = randomUUID();
+    const holds = this.budgetHolds(sessionBudgetTarget(plan.session, plan.session.id));
+    if (holds.length > 0) {
+      const orderKey = this.nextOrder();
+      repo.create(
+        { ...plan.session, status: "queued" },
+        {
+          ...plan.meta,
+          pending: {
+            workspace: plan.start.workspace,
+            fork: plan.start.fork,
+            ...(orderKey !== undefined ? { orderKey } : {}),
+            operationId,
+            heldBy: holds,
+          },
+        },
+      );
+      this.notifyHeldChanged();
+      return { sessionId: plan.session.id, status: "queued", heldBy: holds };
+    }
     repo.create(plan.session, plan.meta);
-    this.launchInBackground(plan.session.id, undefined, plan.start.workspace, plan.start.fork);
+    this.launchInBackground(plan.session.id, undefined, plan.start.workspace, plan.start.fork, {
+      operationId,
+    });
     return { sessionId: plan.session.id };
   }
 
@@ -402,16 +620,163 @@ export class SessionService {
 
   /** Start a queued session whose blockers finished (called by the queue). */
   startQueued(session: Session): void {
-    const meta = this.deps.repo.find(session.id)?.startMeta;
-    const pending = meta?.pending ?? { workspace: { mode: "worktree" as const } };
-    this.deps.repo.setStartMeta(session.id, (m) => ({
-      ...(m ?? meta ?? fallbackMeta()),
-      pending: null,
-    }));
-    this.deps.repo.update(session.id, (s) =>
-      s.status === "queued" ? { ...s, status: "starting" } : s,
-    );
-    this.launchInBackground(session.id, pending.input, pending.workspace);
+    void this.releaseHeldStart(session);
+  }
+
+  /**
+   * Attempt to release and launch a queued start under `DispatchClaims`, re-routing when
+   * `routable`, running deferred `forkRequest`, re-checking conflicts and `budgetGate`
+   * synchronously right before launching (§8, F10b). Returns true when launched.
+   */
+  async releaseHeldStart(session: Session): Promise<boolean> {
+    const initial = this.deps.repo.find(session.id);
+    if (!initial || initial.session.status !== "queued") return false;
+    const initialPending = initial.startMeta?.pending;
+    if (initialPending?.uncertain) return false;
+    const opId = initialPending?.operationId ?? randomUUID();
+    const releaseClaim = this.claims.tryClaim(session.id, opId);
+    if (!releaseClaim) return false;
+    let handoffToBackground = false;
+    try {
+      const found = this.deps.repo.find(session.id);
+      if (!found || found.session.status !== "queued") return false;
+      const current = found.session;
+      const meta = found.startMeta ?? fallbackMeta();
+      const pending = meta.pending;
+      if (pending?.uncertain || inArchivedProject(this.deps.projects, current)) return false;
+
+      if (pending?.conflictWait || meta.queuedBehind.length > 0) {
+        const remaining = findConflicts(
+          { workKey: current.workKey, scope: current.scope },
+          this.deps.repo.conflictWork(current.projectId),
+        ).filter((c) => c.id !== current.id);
+        if (remaining.length > 0) return false;
+      }
+
+      if (pending?.routable) {
+        const rerouted = this.reRoutePendingStart(current, meta, pending);
+        if (rerouted === "held") return false;
+        if (rerouted === "failed") return false;
+      }
+
+      const fresh = this.deps.repo.find(session.id);
+      if (!fresh || fresh.session.status !== "queued") return false;
+      const targetSession = fresh.session;
+      const freshMeta = fresh.startMeta ?? meta;
+      const freshPending = freshMeta.pending ?? pending;
+
+      if (freshPending?.forkRequest) {
+        const holds = this.budgetHolds(sessionBudgetTarget(targetSession, targetSession.id));
+        if (holds.length > 0) {
+          this.updatePendingHold(session.id, freshMeta, freshPending, holds);
+          return false;
+        }
+        const { sourceId, req } = freshPending.forkRequest;
+        let plan: Awaited<ReturnType<typeof planFork>>;
+        try {
+          plan = await planFork(
+            {
+              repo: this.deps.repo,
+              projects: this.deps.projects,
+              runner: this.runnerOf(sourceId),
+              toolKinds: this.deps.toolKinds,
+              budgetGate: this.budgetGateFn,
+              sessionId: targetSession.id,
+              operationId: opId,
+            },
+            sourceId,
+            req,
+          );
+        } catch (error) {
+          if (error instanceof BudgetHoldError) {
+            this.updatePendingHold(session.id, freshMeta, freshPending, error.holds);
+            return false;
+          }
+          this.clearPendingOnFailure(session.id, freshMeta);
+          this.deps.launcher.fail(session.id, "start", error);
+          return false;
+        }
+        const check = this.deps.repo.find(session.id);
+        if (
+          !check ||
+          check.session.status !== "queued" ||
+          inArchivedProject(this.deps.projects, check.session)
+        ) {
+          return false;
+        }
+        const postHolds = this.budgetHolds(sessionBudgetTarget(plan.session, plan.session.id));
+        if (postHolds.length > 0) {
+          this.deps.repo.update(session.id, (s) => ({
+            ...s,
+            resumeToken: plan.session.resumeToken,
+            forkedFrom: plan.session.forkedFrom,
+          }));
+          this.deps.repo.setStartMeta(session.id, (m) => ({
+            ...(m ?? freshMeta),
+            queuedBehind: [],
+            forkStart: plan.start,
+            pending: {
+              workspace: plan.start.workspace,
+              fork: plan.start.fork,
+              ...(freshPending.orderKey !== undefined ? { orderKey: freshPending.orderKey } : {}),
+              operationId: opId,
+              heldBy: postHolds,
+            },
+          }));
+          this.notifyHeldChanged();
+          return false;
+        }
+        this.deps.repo.setStartMeta(session.id, (m) => ({
+          ...(m ?? freshMeta),
+          queuedBehind: [],
+          forkStart: plan.start,
+          pending: null,
+        }));
+        this.deps.repo.update(session.id, (s) =>
+          s.status === "queued"
+            ? {
+                ...s,
+                resumeToken: plan.session.resumeToken,
+                forkedFrom: plan.session.forkedFrom,
+                status: "starting",
+              }
+            : s,
+        );
+        if (freshPending.heldBy?.length) this.notifyHeldChanged();
+        handoffToBackground = true;
+        this.launchInBackground(session.id, undefined, plan.start.workspace, plan.start.fork, {
+          operationId: opId,
+        }).finally(releaseClaim);
+        return true;
+      }
+
+      const holds = this.budgetHolds(sessionBudgetTarget(targetSession, targetSession.id));
+      if (holds.length > 0) {
+        this.updatePendingHold(session.id, freshMeta, freshPending, holds);
+        return false;
+      }
+
+      this.deps.repo.setStartMeta(session.id, (m) => ({
+        ...(m ?? freshMeta),
+        queuedBehind: [],
+        pending: null,
+      }));
+      this.deps.repo.update(session.id, (s) =>
+        s.status === "queued" ? { ...s, status: "starting" } : s,
+      );
+      if (freshPending?.heldBy?.length) this.notifyHeldChanged();
+      handoffToBackground = true;
+      this.launchInBackground(
+        session.id,
+        freshPending?.input,
+        freshPending?.workspace ?? { mode: freshMeta.workspaceMode },
+        freshPending?.fork ?? freshMeta.forkStart?.fork ?? undefined,
+        { storedInput: freshPending?.input, operationId: opId },
+      ).finally(releaseClaim);
+      return true;
+    } finally {
+      if (!handoffToBackground) releaseClaim();
+    }
   }
 
   /** Send now, steer or queue (`whenBusy`); `from` labels the message if it is queued. */
@@ -427,7 +792,8 @@ export class SessionService {
     if (NOT_STARTED.has(session.status)) return this.enqueue(id, req.input, from);
     // A turn on its way to the runner counts as running, though there is nothing to steer yet.
     // So does a session being retired: the message moves on with its queue (`stopKeepingQueue`).
-    const delivering = this.delivering.has(id) || this.retiring.has(id);
+    const delivering =
+      this.delivering.has(id) || this.retiring.has(id) || this.claims.hasSession(id);
     if (BUSY.has(session.status) || delivering) {
       if (req.whenBusy === "reject") throw conflict("A turn is running", "turn_running");
       if (req.whenBusy === "steer" && !delivering) {
@@ -440,11 +806,42 @@ export class SessionService {
       }
       return this.enqueue(id, req.input, from);
     }
+    // Never overtake a held/uncertain item or held compaction waiting at the head of the outbox.
+    const existingHead = this.deps.outbox.peek(id);
+    if (
+      existingHead &&
+      (existingHead.heldBy?.length || existingHead.uncertain || existingHead.kind === "compact")
+    ) {
+      if (req.whenBusy === "reject")
+        throw conflict("Messages are waiting to be sent", "turn_running");
+      return this.enqueue(id, req.input, from);
+    }
     // Its place in the queue, should it end up there: ahead of messages that arrive meanwhile.
     const place = this.deps.outbox.reserve();
+    const opId = randomUUID();
+    const releaseClaim = this.claims.tryClaim(id, opId);
+    if (!releaseClaim) {
+      if (req.whenBusy === "reject") throw conflict("A turn is running", "turn_running");
+      return this.enqueue(id, req.input, from, place);
+    }
     try {
-      await this.sendNow(session, req.input, from);
+      await this.sendNow(session, req.input, from, { operationId: opId });
     } catch (error) {
+      if (error instanceof BudgetHoldError) {
+        if (req.whenBusy === "reject") {
+          throw conflict(error.holds[0]?.reason ?? "Held by budget", "budget_held");
+        }
+        const queued = this.enqueue(id, req.input, from, place, {
+          id: opId,
+          heldBy: error.holds,
+        });
+        this.notifyHeldChanged();
+        return queued;
+      }
+      if (error instanceof UncertainOperationError) {
+        this.enqueue(id, req.input, from, place, { id: opId, uncertain: true });
+        return { status: "queued" };
+      }
       // The provider is still running a turn the server had not seen: the message waits for it.
       if (isTurnRunningError(error)) {
         if (req.whenBusy === "reject") throw conflict("A turn is running", "turn_running");
@@ -459,6 +856,8 @@ export class SessionService {
       }
       this.holds.hold(id, true);
       return this.enqueue(id, req.input, from, place);
+    } finally {
+      releaseClaim();
     }
     this.holds.release(id);
     return { status: "sent" };
@@ -478,31 +877,96 @@ export class SessionService {
     }
     if (compactionRunning(this.deps.repo, session)) throw compactingRefusal();
     this.assertModelAllowed({ ...session, model: hostedModel(this.deps.repo, session) });
-    const input = { ...this.forRunner(session, raw), deliveryId: original?.id };
+    const initialHolds = this.budgetHolds(sessionBudgetTarget(session));
     const place = original?.createdAt ?? this.deps.outbox.reserve();
+    if (initialHolds.length > 0) {
+      if (!original) {
+        const queued = this.enqueue(id, raw, from, place, { heldBy: initialHolds });
+        this.notifyHeldChanged();
+        return queued;
+      }
+      return { status: "queued", heldBy: initialHolds };
+    }
+    const opId = original?.id ?? randomUUID();
+    const releaseClaim = original ? () => {} : this.claims.tryClaim(id, opId);
+    if (!releaseClaim) {
+      return this.enqueue(id, raw, from, place);
+    }
+    const input = { ...this.forRunner(session, raw), deliveryId: original?.id };
     try {
       const runner = this.runnerOf(id);
-      const steer = (toolKindsDigest: string | undefined) =>
-        runner.request({
+      const steer = (toolKindsDigest: string | undefined) => {
+        if (original && !this.deps.outbox.get(id, original.id)) {
+          throw new OperationWithdrawnError();
+        }
+        const current = this.deps.repo.get(id);
+        const holds = this.budgetHolds(sessionBudgetTarget(current));
+        if (holds.length > 0) throw new BudgetHoldError(holds);
+        return runner.request({
           name: "session.steer",
+          operationId: opId,
           sessionId: id,
           input,
           ...(toolKindsDigest ? { toolKindsDigest } : {}),
         });
+      };
       if (this.deps.toolKinds) await this.deps.toolKinds.run(runner, steer);
       else await steer(undefined);
+      if (original?.heldBy?.length) this.notifyHeldChanged();
       return { status: "steered" };
     } catch (error) {
+      if (error instanceof OperationWithdrawnError) {
+        if (original?.heldBy?.length) this.notifyHeldChanged();
+        return { status: "queued" };
+      }
+      if (error instanceof BudgetHoldError) {
+        if (!original) {
+          const queued = this.enqueue(id, raw, from, place, { id: opId, heldBy: error.holds });
+          this.notifyHeldChanged();
+          return queued;
+        }
+        return { status: "queued", heldBy: error.holds };
+      }
+      if (isTransientRunnerError(error)) {
+        const runner = this.runnerOf(id);
+        if (runner.isConnected?.()) {
+          const receipt = await runner
+            .request({ name: "operation.status", operationId: opId }, 10_000)
+            .catch(() => null);
+          if (receipt?.found && receipt.state === "succeeded") {
+            if (original?.heldBy?.length) this.notifyHeldChanged();
+            return { status: "steered" };
+          }
+          if (
+            receipt &&
+            !receipt.found &&
+            receipt.instanceId &&
+            receipt.instanceId !== runner.instanceId?.()
+          ) {
+            // Unreachable branch, kept safe.
+          }
+        }
+      }
       if (runnerErrorCode(error) !== "steer_thread_lost") throw toServiceError(error);
-      if (!original) this.enqueue(id, raw, from, place);
+      if (!original) {
+        this.enqueue(id, raw, from, place);
+      } else if (original.heldBy?.length) {
+        this.deps.outbox.setHold(id, original.id, { heldBy: null, uncertain: false });
+        this.notifyHeldChanged();
+      }
       this.flushIfSettled(id);
       return { status: "queued" };
+    } finally {
+      releaseClaim();
     }
   }
 
   async interrupt(id: string): Promise<void> {
     const session = this.deps.repo.get(id);
-    if (session.role === "agent") this.deps.outbox.clear(id);
+    if (session.role === "agent") {
+      const removed = this.deps.outbox.clear(id);
+      if (removed.some((m) => (m.heldBy?.length ?? 0) > 0)) this.notifyHeldChanged();
+    }
     // Between turns, Stop ends the session's check run: no turn is running to interrupt.
     if (await this.checkRuns?.cancel(id, "stopped")) return;
     await this.runnerOf(id)
@@ -522,12 +986,17 @@ export class SessionService {
     const session = this.deps.repo.get(id);
     assertProjectActive(this.deps.projects, session);
     const refusal = compactRefusal(session, this.provider(session.provider, id), {
-      delivering: this.delivering.has(id),
+      delivering: this.delivering.has(id) || this.claims.hasSession(id),
       queued: this.deps.outbox.count(id),
       checking: this.checkRuns?.isRunning(id) ?? false,
     });
     if (refusal) throw refusal;
     this.assertModelAllowed({ ...session, model: hostedModel(this.deps.repo, session) });
+    const opId = randomUUID();
+    const releaseClaim = this.claims.tryClaim(id, opId);
+    if (!releaseClaim) {
+      throw conflict("A turn is running: compact once it ends.", "turn_running");
+    }
     this.delivering.add(id);
     try {
       await startCompaction(
@@ -536,15 +1005,47 @@ export class SessionService {
           launcher: this.deps.launcher,
           runnerOf: (s) => this.runnerOf(s),
           toolKinds: this.deps.toolKinds,
+          budgetGate: this.budgetGateFn,
+          outbox: this.deps.outbox,
+          operationId: opId,
+          stillExists: () => {
+            const current = this.deps.repo.find(id)?.session;
+            return Boolean(
+              current && !current.archivedAt && !inArchivedProject(this.deps.projects, current),
+            );
+          },
         },
         session,
       );
+      return { status: "compacting" };
+    } catch (error) {
+      if (error instanceof BudgetHoldError) {
+        this.deps.outbox.push(id, { text: "", attachments: [], from: "user" }, "user", {
+          id: opId,
+          kind: "compact",
+          orderKey: this.nextOrder(),
+          heldBy: error.holds,
+        });
+        this.notifyHeldChanged();
+        return { status: "held", heldBy: error.holds };
+      }
+      if (error instanceof UncertainOperationError) {
+        this.deps.outbox.push(id, { text: "", attachments: [], from: "user" }, "user", {
+          id: opId,
+          kind: "compact",
+          orderKey: this.nextOrder(),
+          uncertain: true,
+        });
+        return { status: "compacting" };
+      }
+      throw error;
     } finally {
       this.delivering.delete(id);
+      releaseClaim();
       // Messages that arrived meanwhile go once the compaction is over (or didn't start).
-      if (this.deps.outbox.count(id) > 0) this.flushIfSettled(id);
+      const head = this.deps.outbox.peek?.(id);
+      if (head && !head.heldBy?.length && !head.uncertain) this.flushIfSettled(id);
     }
-    return { status: "compacting" };
   }
 
   /** Answer a question or approval; `by` is who answered a question (the user or the PM). */
@@ -577,8 +1078,13 @@ export class SessionService {
    * its status.
    */
   async stop(id: string): Promise<Session> {
-    const session = this.deps.repo.get(id);
-    this.deps.outbox.clear(id);
+    const found = this.deps.repo.find(id);
+    if (!found) this.missing(id);
+    const session = found.session;
+    const cleared = this.deps.outbox.clear(id);
+    const hadHeld =
+      cleared.some((m) => (m.heldBy?.length ?? 0) > 0) ||
+      Boolean(found.startMeta?.pending?.heldBy?.length);
     this.holds.release(id);
     if (session.status !== "queued" && session.status !== "created") {
       try {
@@ -589,13 +1095,20 @@ export class SessionService {
           throw toServiceError(error);
       }
     }
+    if (session.status === "queued") {
+      this.deps.repo.setStartMeta(id, (m) =>
+        m ? { ...m, queuedBehind: [], pending: null } : fallbackMeta(),
+      );
+    }
     // The provider process is gone, so its tokens go too (§8.3), whatever status the session
     // keeps: a failed session isn't revoked by the lifecycle. Resuming mints a new token.
     this.deps.tokens.revokeSession(id);
     this.deps.inbox.dismissRequestsForSession(id, "session stopped");
-    return this.deps.repo.update(id, (s) =>
+    const updated = this.deps.repo.update(id, (s) =>
       FINISHED.has(s.status) ? s : { ...s, status: "stopped", endedAt: new Date().toISOString() },
     );
+    if (hadHeld) this.notifyHeldChanged();
+    return updated;
   }
 
   /**
@@ -631,7 +1144,11 @@ export class SessionService {
    * order and each with its sender. They are delivered like any queued message.
    */
   adoptQueued(id: string, messages: Pick<QueuedMessage, "input" | "from">[]): void {
-    for (const message of messages) this.deps.outbox.push(id, message.input, message.from);
+    for (const message of messages) {
+      this.deps.outbox.push(id, message.input, message.from, {
+        orderKey: this.nextOrder(),
+      });
+    }
     if (messages.length > 0) this.flushIfSettled(id);
   }
 
@@ -644,16 +1161,52 @@ export class SessionService {
   async flushOutbox(id: string): Promise<void> {
     if (this.holds.isHeld(id) || this.delivering.has(id) || this.retiring.has(id)) return;
     const next = this.deps.outbox.peek(id);
-    if (!next || this.deps.outbox.isInFlight(next.id)) return;
+    if (!next || this.deps.outbox.isInFlight(next.id) || next.uncertain) return;
     const session = this.deps.repo.get(id);
     if (!FLUSHABLE.has(session.status) || isArchivedRoleSession(session)) return;
     // Its project was archived while the message waited: it stays queued, undelivered.
     if (inArchivedProject(this.deps.projects, session)) return;
+    const holds = this.budgetHolds(sessionBudgetTarget(session));
+    if (holds.length > 0) {
+      this.deps.outbox.setHold(id, next.id, { heldBy: holds, uncertain: false });
+      this.notifyHeldChanged();
+      return;
+    }
+    const releaseClaim = this.claims.tryClaim(id, next.id);
+    if (!releaseClaim) return;
+    const wasHeld = Boolean(next.heldBy?.length);
+    if (wasHeld) {
+      this.deps.outbox.setHold(id, next.id, { heldBy: null, uncertain: false });
+      this.notifyHeldChanged();
+    }
     this.deps.outbox.claim(next);
     try {
-      await this.sendNow(session, { ...next.input, deliveryId: next.id }, next.from);
+      if (next.kind === "compact") {
+        const ran = await this.deliverQueuedCompaction(session, next);
+        if (!ran) return;
+      } else {
+        await this.sendNow(session, { ...next.input, deliveryId: next.id }, next.from, {
+          operationId: next.id,
+          messageId: next.id,
+          stillExists: () => Boolean(this.deps.outbox.get(id, next.id)),
+        });
+      }
       if (this.deps.outbox.get(id, next.id)) this.deps.outbox.remove(next, "sent");
     } catch (error) {
+      if (error instanceof OperationWithdrawnError) return;
+      if (error instanceof BudgetHoldError) {
+        if (this.deps.outbox.get(id, next.id)) {
+          this.deps.outbox.setHold(id, next.id, { heldBy: error.holds, uncertain: false });
+          this.notifyHeldChanged();
+        }
+        return;
+      }
+      if (error instanceof UncertainOperationError) {
+        if (this.deps.outbox.get(id, next.id)) {
+          this.deps.outbox.setHold(id, next.id, { heldBy: null, uncertain: true });
+        }
+        return;
+      }
       // An accepted delivery can be journaled even if its command response was lost.
       if (!this.deps.outbox.get(id, next.id)) return;
       if (isTurnRunningError(error)) {
@@ -667,6 +1220,8 @@ export class SessionService {
       }
     } finally {
       this.deps.outbox.release(next);
+      releaseClaim();
+      if (this.deps.outbox.count(id) > 0) this.notifyReleaseDue(id);
     }
   }
 
@@ -687,10 +1242,29 @@ export class SessionService {
    * would open the conversation twice.
    */
   async continueAfterRestart(id: string, text: string): Promise<void> {
-    if (this.delivering.has(id)) return;
+    if (this.delivering.has(id) || this.claims.hasSession(id)) return;
     const session = this.deps.repo.get(id);
     if (inArchivedProject(this.deps.projects, session) || isArchivedRoleSession(session)) return;
-    await this.sendNow(session, { text, attachments: [], from: "agent-rishi" }, "agent-rishi");
+    const opId = randomUUID();
+    const releaseClaim = this.claims.tryClaim(id, opId);
+    if (!releaseClaim) return;
+    const input: UserInput = { text, attachments: [], from: "agent-rishi" };
+    try {
+      await this.sendNow(session, input, "agent-rishi", { operationId: opId });
+    } catch (error) {
+      if (error instanceof BudgetHoldError) {
+        this.enqueue(id, input, "agent-rishi", undefined, { id: opId, heldBy: error.holds });
+        this.notifyHeldChanged();
+        return;
+      }
+      if (error instanceof UncertainOperationError) {
+        this.enqueue(id, input, "agent-rishi", undefined, { id: opId, uncertain: true });
+        return;
+      }
+      throw error;
+    } finally {
+      releaseClaim();
+    }
   }
 
   sessionsWithQueuedMessages(): string[] {
@@ -727,6 +1301,10 @@ export class SessionService {
       .list(id)
       .filter((m) => m.from === from && !this.deps.outbox.isInFlight(m.id));
     for (const m of mine) this.deps.outbox.remove(m, "dropped");
+    if (mine.length > 0) {
+      if (mine.some((m) => (m.heldBy?.length ?? 0) > 0)) this.notifyHeldChanged();
+      this.notifyReleaseDue(id);
+    }
     return mine.length;
   }
 
@@ -736,25 +1314,43 @@ export class SessionService {
    * Start a turn. Marks the session `delivering` before anything is awaited; messages queued
    * meanwhile are delivered once it is settled again (`flushIfSettled`).
    */
-  private async sendNow(session: Session, raw: UserInput, from: QueueSender): Promise<void> {
+  private async sendNow(
+    session: Session,
+    raw: UserInput,
+    from: QueueSender,
+    opts?: { operationId?: string; messageId?: string; stillExists?: () => boolean },
+  ): Promise<void> {
+    const initialHolds = this.budgetHolds(sessionBudgetTarget(session));
+    if (initialHolds.length > 0) throw new BudgetHoldError(initialHolds);
     this.delivering.add(session.id);
+    const previousChecks = session.checks;
     try {
       // A new message takes over from a check run; the loop's own message comes after its run.
       await this.checkRuns?.cancel(session.id, "superseded");
       this.countChecksRound(session.id, raw, from);
       const decorated = this.inputDecorator?.(session, raw, from) ?? { input: raw };
       try {
-        await this.deliver(session, this.forRunner(session, decorated.input));
+        await this.deliver(session, this.forRunner(session, decorated.input), opts);
       } catch (error) {
         decorated.failed?.(error);
         throw error;
       }
       decorated.delivered?.();
+    } catch (error) {
+      if (error instanceof BudgetHoldError || error instanceof OperationWithdrawnError) {
+        if (previousChecks !== undefined) {
+          this.deps.repo.update(session.id, (s) =>
+            s.checks !== previousChecks ? { ...s, checks: previousChecks } : s,
+          );
+        }
+      }
+      throw error;
     } finally {
       this.delivering.delete(session.id);
       // The turn may have ended before the runner's answer: the flush its end triggered found
       // this delivery in flight and skipped, so nothing else would send what queued up.
-      if (this.deps.outbox.count(session.id) > 0) this.flushIfSettled(session.id);
+      const head = this.deps.outbox.peek(session.id);
+      if (head && !head.heldBy?.length && !head.uncertain) this.flushIfSettled(session.id);
     }
   }
 
@@ -782,7 +1378,11 @@ export class SessionService {
   }
 
   /** Hand a turn's input to the runner, resuming the session when it no longer hosts it. */
-  private async deliver(session: Session, input: UserInput): Promise<void> {
+  private async deliver(
+    session: Session,
+    input: UserInput,
+    opts?: { operationId?: string; messageId?: string; stillExists?: () => boolean },
+  ): Promise<void> {
     // The profile may have changed since the session started: no new turn on a model it refuses.
     this.assertModelAllowed(this.deps.repo.get(session.id));
     const runner = this.runnerOf(session.id);
@@ -792,7 +1392,13 @@ export class SessionService {
       const current = this.deps.repo.get(session.id);
       this.assertModelAllowed({ ...current, model: hostedModel(this.deps.repo, current) });
     }
+    if (opts?.stillExists && !opts.stillExists()) throw new OperationWithdrawnError();
+    const preHolds = this.budgetHolds(sessionBudgetTarget(this.deps.repo.get(session.id)));
+    if (preHolds.length > 0) throw new BudgetHoldError(preHolds);
     const previous = session.status;
+    const previousEndedAt = session.endedAt;
+    const previousArchivedAt = session.archivedAt ?? null;
+    const operationId = opts?.operationId ?? randomUUID();
     // Messaging an archived agent session brings it back; an archived role session never gets
     // here (`send` refuses it) and would stay archived.
     this.deps.repo.update(session.id, (s) => ({
@@ -801,35 +1407,98 @@ export class SessionService {
       endedAt: null,
       archivedAt: s.role === "agent" ? null : (s.archivedAt ?? null),
     }));
+    const restorePrevious = () => {
+      this.deps.repo.update(session.id, (s) =>
+        s.status === "running"
+          ? {
+              ...s,
+              status: previous,
+              endedAt: previousEndedAt,
+              archivedAt: previousArchivedAt,
+            }
+          : s,
+      );
+    };
     try {
       // Cleanup removed the worktree (§9), or a container session's start failed and took its
       // container with it: make it again, then resume through the provider.
       if (session.worktreeRemovedAt || this.needsSandbox(session)) {
-        await this.deps.launcher.resume(this.deps.repo.get(session.id), input);
+        await this.deps.launcher.resume(this.deps.repo.get(session.id), input, operationId);
         return;
       }
       try {
-        const send = (toolKindsDigest: string | undefined) =>
-          runner.request({
+        const send = (toolKindsDigest: string | undefined) => {
+          if (opts?.stillExists && !opts.stillExists()) throw new OperationWithdrawnError();
+          const current = this.deps.repo.get(session.id);
+          const lateHolds = this.budgetHolds(sessionBudgetTarget(current));
+          if (lateHolds.length > 0) throw new BudgetHoldError(lateHolds);
+          recordDispatched(this.deps.repo, session.id, {
+            operationId,
+            kind: "message",
+            ...(opts?.messageId ? { messageId: opts.messageId } : {}),
+            runnerInstanceId: runner.instanceId?.() ?? null,
+            dispatchedAt: new Date().toISOString(),
+            turnsBefore: this.deps.repo.turnCount(session.id),
+            previousStatus: previous,
+          });
+          return runner.request({
             name: "session.send",
+            operationId,
             sessionId: session.id,
             input,
             ...(toolKindsDigest ? { toolKindsDigest } : {}),
           });
+        };
         if (this.deps.toolKinds) await this.deps.toolKinds.run(runner, send);
         else await send(undefined);
+        clearDispatched(this.deps.repo, session.id, operationId);
       } catch (error) {
-        // The runner no longer hosts it (restart, stopped): resume through the provider.
-        if (runnerErrorCode(error) !== "unknown_session") throw error;
-        await this.deps.launcher.resume(this.deps.repo.get(session.id), input);
+        if (
+          error instanceof BudgetHoldError ||
+          error instanceof OperationWithdrawnError ||
+          error instanceof UncertainOperationError
+        ) {
+          clearDispatched(this.deps.repo, session.id, operationId);
+          throw error;
+        }
+        if (runnerErrorCode(error) === "unknown_session") {
+          clearDispatched(this.deps.repo, session.id, operationId);
+          await this.deps.launcher.resume(this.deps.repo.get(session.id), input, operationId);
+          return;
+        }
+        if (isTransientRunnerError(error) && runner.isConnected?.()) {
+          const reconciled = await reconcileOperation(
+            { repo: this.deps.repo, outbox: this.deps.outbox },
+            session.id,
+            runner,
+          );
+          if (
+            reconciled.resolved &&
+            (reconciled.outcome === "succeeded" || reconciled.outcome === "running")
+          ) {
+            return;
+          }
+          if (reconciled.resolved && reconciled.outcome === "uncertain") {
+            throw new UncertainOperationError();
+          }
+        } else if (!isTransientRunnerError(error)) {
+          clearDispatched(this.deps.repo, session.id, operationId);
+        }
+        throw error;
       }
     } catch (error) {
+      if (
+        error instanceof BudgetHoldError ||
+        error instanceof OperationWithdrawnError ||
+        error instanceof UncertainOperationError
+      ) {
+        restorePrevious();
+        throw error;
+      }
       // Refused because the provider is running a turn: the session is running, so it stays so
       // and that turn's end delivers what waits. Anything else: back to how it was.
       if (!isTurnRunningError(error)) {
-        this.deps.repo.update(session.id, (s) =>
-          s.status === "running" ? { ...s, status: previous } : s,
-        );
+        restorePrevious();
       }
       throw toServiceError(error);
     }
@@ -841,10 +1510,17 @@ export class SessionService {
     input: UserInput,
     from: QueueSender,
     at?: string,
+    opts?: { id?: string; heldBy?: BudgetHold[]; uncertain?: boolean },
   ): SendMessageResponse {
     const session = this.deps.repo.get(id);
-    this.deps.outbox.push(id, this.externalize(session, input), from, at);
-    return { status: "queued" };
+    this.deps.outbox.push(id, this.externalize(session, input), from, {
+      ...(at ? { at } : {}),
+      ...(opts?.id ? { id: opts.id } : {}),
+      orderKey: this.nextOrder(),
+      ...(opts?.heldBy ? { heldBy: opts.heldBy } : {}),
+      ...(opts?.uncertain !== undefined ? { uncertain: opts.uncertain } : {}),
+    });
+    return { status: "queued", ...(opts?.heldBy?.length ? { heldBy: opts.heldBy } : {}) };
   }
 
   /** Pasted images and files saved as artifacts: the form Agent Rishi stores (queued messages). */
@@ -871,13 +1547,21 @@ export class SessionService {
     input: UserInput | undefined,
     workspace: WorkspaceRequest,
     fork?: LaunchFork,
-  ) {
+    extra?: { storedInput?: UserInput; operationId?: string },
+  ): Promise<void> {
     const session = this.deps.repo.get(id);
     const prepared = input ? this.forRunner(session, input) : undefined;
     const promise = this.deps.launcher
-      .launch(id, { input: prepared, workspace, ...(fork ? { fork } : {}) })
+      .launch(id, {
+        input: prepared,
+        ...(extra?.storedInput ? { storedInput: extra.storedInput } : {}),
+        workspace,
+        ...(fork ? { fork } : {}),
+        ...(extra?.operationId ? { operationId: extra.operationId } : {}),
+      })
       .finally(() => this.launching.delete(id));
     this.launching.set(id, promise);
+    return promise;
   }
 
   /** A session of a `docker` project that has no container (its start failed). */
@@ -1020,41 +1704,57 @@ export class SessionService {
     if (!this.deps.routing) return null;
     if (req.provider && req.provider !== "auto") return null;
     if (req.connectionId || req.model !== undefined) return null;
+    const budget = (source: ModelSource): BudgetHold[] =>
+      this.budgetHolds({
+        projectId: project?.id ?? null,
+        role: req.role,
+        connection: source,
+        sessionId: null,
+      });
     // The project's default comes first, but only when it can take the work now: one at its
-    // usage limit (or signed out) is passed over to the list, as the PM's tools do.
+    // usage limit (or signed out, or stopped by a budget) is passed over to the list.
     const projectDefault = project ? projectDefaultProvider(project) : null;
     if (
       projectDefault &&
       this.configuredProvider(req.role, projectDefault) === projectDefault &&
-      this.deps.routing.ready(projectDefault)
+      this.deps.routing.ready(projectDefault) &&
+      budget(`sign-in:${projectDefault}`).length === 0
     ) {
       return null;
     }
     const settings = this.deps.settings.get();
     const autonomy = req.autonomy ?? project?.autonomy ?? settings.autonomy.default;
-    return this.deps.routing.route(req.role, (t) => {
-      // A provider that can't enforce the owner's tool kinds runs nothing while any are declared.
-      const info = this.provider(t.provider);
-      if ((this.deps.toolKinds?.rules().length ?? 0) > 0 && info && !info.capabilities.toolKinds) {
-        return "It can't make the MCP tools you declared kinds for ask you first";
-      }
-      try {
-        this.deps.sandboxes?.assertStartable(req.role, project, this.provider(t.provider));
-        this.assertReadOnlySupported(req.role, t.provider, autonomy);
-        if (req.planMode) this.assertPlanModeSupported(req.role, t.provider);
-        // A connection runs only on a runner that can open one (the launcher refuses it there).
+    return this.deps.routing.route(
+      req.role,
+      (t) => {
+        // A provider that can't enforce the owner's tool kinds runs nothing while any are declared.
+        const info = this.provider(t.provider);
         if (
-          t.connectionId &&
-          this.deps.runner.isConnected() &&
-          this.deps.runner.apiConnections?.() !== true
+          (this.deps.toolKinds?.rules().length ?? 0) > 0 &&
+          info &&
+          !info.capabilities.toolKinds
         ) {
-          return "The runner is too old to run a session on an API-key connection";
+          return "It can't make the MCP tools you declared kinds for ask you first";
         }
-        return null;
-      } catch (error) {
-        return errorMessage(error);
-      }
-    });
+        try {
+          this.deps.sandboxes?.assertStartable(req.role, project, this.provider(t.provider));
+          this.assertReadOnlySupported(req.role, t.provider, autonomy);
+          if (req.planMode) this.assertPlanModeSupported(req.role, t.provider);
+          // A connection runs only on a runner that can open one (the launcher refuses it there).
+          if (
+            t.connectionId &&
+            this.deps.runner.isConnected() &&
+            this.deps.runner.apiConnections?.() !== true
+          ) {
+            return "The runner is too old to run a session on an API-key connection";
+          }
+          return null;
+        } catch (error) {
+          return errorMessage(error);
+        }
+      },
+      budget,
+    );
   }
 
   private buildSession(
@@ -1062,6 +1762,7 @@ export class SessionService {
     project: ReturnType<ProjectService["get"]> | null,
     work: { purpose: string; workKey: string; scope: Session["scope"]; queued: boolean },
     routed: Routed | null = null,
+    placeholderRoute = false,
   ): Session {
     const settings = this.deps.settings.get();
     const now = new Date().toISOString();
@@ -1076,7 +1777,9 @@ export class SessionService {
             model: target.model ?? "",
           }
         : null
-      : this.connectionStart(req);
+      : placeholderRoute
+        ? null
+        : this.connectionStart(req);
     const provider =
       target?.provider ??
       connection?.provider ??
@@ -1086,13 +1789,17 @@ export class SessionService {
       ? { model: target.model, effort: null }
       : connection
         ? { model: connection.model, effort: null }
-        : roleModelDefaults(settings.providers[req.role], provider, this.provider(provider));
+        : placeholderRoute
+          ? { model: null, effort: null }
+          : roleModelDefaults(settings.providers[req.role], provider, this.provider(provider));
     const autonomy = req.autonomy ?? project?.autonomy ?? settings.autonomy.default;
-    // A `docker` project's sessions run in containers, which no provider credentials reach yet.
-    this.deps.sandboxes?.assertStartable(req.role, project, this.provider(provider));
-    this.assertReadOnlySupported(req.role, provider, autonomy);
-    // Either value is refused where plan mode doesn't exist, as for PATCH.
-    if (req.planMode !== undefined) this.assertPlanModeSupported(req.role, provider);
+    if (!placeholderRoute) {
+      // A `docker` project's sessions run in containers, which no provider credentials reach yet.
+      this.deps.sandboxes?.assertStartable(req.role, project, this.provider(provider));
+      this.assertReadOnlySupported(req.role, provider, autonomy);
+      // Either value is refused where plan mode doesn't exist, as for PATCH.
+      if (req.planMode !== undefined) this.assertPlanModeSupported(req.role, provider);
+    }
     return {
       id: randomUUID(),
       projectId: req.projectId,
@@ -1131,6 +1838,173 @@ export class SessionService {
       updatedAt: now,
       endedAt: null,
     };
+  }
+
+  private routableSpec(req: StartSessionRequest): RoutableStart | undefined {
+    if (req.connectionId || req.model !== undefined) return undefined;
+    if (req.provider && req.provider !== "auto") return undefined;
+    return {
+      role: req.role,
+      ...(req.provider ? { provider: req.provider } : {}),
+      ...(req.autonomy ? { autonomy: req.autonomy } : {}),
+      ...(req.planMode !== undefined ? { planMode: req.planMode } : {}),
+    };
+  }
+
+  private reRoutePendingStart(
+    session: Session,
+    meta: StoredStartMeta,
+    pending: PendingStart,
+  ): "ok" | "held" | "failed" {
+    const routable = pending.routable;
+    if (!routable) return "ok";
+    const project = session.projectId ? this.deps.projects.get(session.projectId) : null;
+    let routed: Routed | null = null;
+    try {
+      routed = this.routeStart(
+        {
+          role: routable.role,
+          provider: routable.provider,
+          autonomy: routable.autonomy,
+          planMode: routable.planMode,
+        },
+        project,
+      );
+    } catch (error) {
+      if (error instanceof RouteBudgetHeldError) {
+        this.updatePendingHold(session.id, meta, pending, error.holds);
+        return "held";
+      }
+      this.clearPendingOnFailure(session.id, meta);
+      this.deps.launcher.fail(session.id, "start", error);
+      return "failed";
+    }
+    try {
+      const settings = this.deps.settings.get();
+      const target = routed?.target ?? null;
+      const provider =
+        target?.provider ??
+        this.resolveProvider(
+          {
+            role: routable.role,
+            provider: routable.provider,
+            startedBy: session.startedBy,
+            workspace: pending.workspace,
+          } as StartSessionRequest,
+          project ? projectDefaultProvider(project) : null,
+        );
+      const connectionId = target?.connectionId ?? null;
+      const model = target
+        ? target.model
+        : roleModelDefaults(settings.providers[routable.role], provider, this.provider(provider))
+            .model;
+      const effort = target
+        ? null
+        : roleModelDefaults(settings.providers[routable.role], provider, this.provider(provider))
+            .effort;
+      this.deps.sandboxes?.assertStartable(routable.role, project, this.provider(provider));
+      this.assertReadOnlySupported(routable.role, provider, session.autonomy);
+      if (session.planMode) this.assertPlanModeSupported(routable.role, provider);
+      this.assertModelAllowed({ provider, model, connectionId });
+      this.deps.repo.update(session.id, (s) => ({
+        ...s,
+        provider,
+        connectionId,
+        model,
+        effort,
+      }));
+      if (routed) {
+        this.deps.repo.setStartMeta(session.id, (m) => ({
+          ...(m ?? meta),
+          routing: routed.route,
+        }));
+      }
+      return "ok";
+    } catch (error) {
+      this.clearPendingOnFailure(session.id, meta);
+      this.deps.launcher.fail(session.id, "start", error);
+      return "failed";
+    }
+  }
+
+  private updatePendingHold(
+    sessionId: string,
+    meta: StoredStartMeta,
+    pending: PendingStart | null | undefined,
+    holds: BudgetHold[],
+  ): void {
+    const orderKey = pending?.orderKey ?? this.nextOrder();
+    this.deps.repo.setStartMeta(sessionId, (m) => {
+      const base = m ?? meta;
+      const prev = base.pending ?? pending;
+      return {
+        ...base,
+        queuedBehind: [],
+        pending: {
+          workspace: prev?.workspace ?? { mode: base.workspaceMode },
+          ...(prev?.input ? { input: prev.input } : {}),
+          ...(prev?.fork ? { fork: prev.fork } : {}),
+          ...(prev?.forkRequest ? { forkRequest: prev.forkRequest } : {}),
+          ...(prev?.operationId ? { operationId: prev.operationId } : {}),
+          ...(prev?.routable ? { routable: prev.routable } : {}),
+          ...(orderKey !== undefined ? { orderKey } : {}),
+          heldBy: holds,
+        },
+      };
+    });
+    this.notifyHeldChanged();
+  }
+
+  private clearPendingOnFailure(sessionId: string, meta: StoredStartMeta): void {
+    const hadHeld = Boolean(meta.pending?.heldBy?.length);
+    this.deps.repo.setStartMeta(sessionId, (m) => ({
+      ...(m ?? meta),
+      queuedBehind: [],
+      pending: null,
+    }));
+    if (hadHeld) this.notifyHeldChanged();
+  }
+
+  private async deliverQueuedCompaction(session: Session, next: QueuedMessage): Promise<boolean> {
+    const refusal = compactRefusal(session, this.provider(session.provider, session.id), {
+      delivering: this.delivering.has(session.id),
+      queued: 0,
+      checking: this.checkRuns?.isRunning(session.id) ?? false,
+    });
+    if (refusal) return false;
+    this.assertModelAllowed({ ...session, model: hostedModel(this.deps.repo, session) });
+    this.delivering.add(session.id);
+    try {
+      await startCompaction(
+        {
+          repo: this.deps.repo,
+          launcher: this.deps.launcher,
+          runnerOf: (s) => this.runnerOf(s),
+          toolKinds: this.deps.toolKinds,
+          budgetGate: this.budgetGateFn,
+          outbox: this.deps.outbox,
+          operationId: next.id,
+          messageId: next.id,
+          stillExists: () => Boolean(this.deps.outbox.get(session.id, next.id)),
+        },
+        session,
+      );
+      return true;
+    } finally {
+      this.delivering.delete(session.id);
+    }
+  }
+
+  private nextOrder(): number | undefined {
+    return this.deps.order?.next();
+  }
+
+  private notifyHeldChanged(): void {
+    this.heldChangedFn?.();
+  }
+
+  private notifyReleaseDue(sessionId?: string): void {
+    this.releaseDueFn?.(sessionId);
   }
 
   private missing(id: string): never {

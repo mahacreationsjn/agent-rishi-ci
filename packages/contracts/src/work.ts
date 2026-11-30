@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Id, Timestamp } from "./common";
+import { BudgetHold } from "./usage";
 
 /**
  * Situational awareness and conflict handling (§8.4). Every unit of work (a session or an
@@ -68,6 +69,8 @@ export const WorkSummary = z.object({
   /** Session status or automation run status. */
   status: z.string(),
   startedAt: Timestamp,
+  /** Budgets holding this work, when queued behind a budget (§8, F10b). */
+  heldBy: z.array(BudgetHold).optional(),
 });
 export type WorkSummary = z.infer<typeof WorkSummary>;
 

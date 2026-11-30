@@ -29,6 +29,7 @@ import {
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useClient } from "@/lib/api";
+import { formatBudgetHolds } from "@/lib/held-text";
 import { useRecheckSetup, useSession, useSetupStatus, useSnapshotData } from "@/lib/queries";
 import { useReviewBlocked } from "@/lib/session-actions";
 import { useUiStore } from "@/stores/ui";
@@ -78,12 +79,17 @@ function useReviewSession(session: Session) {
   return useMutation({
     mutationFn: (req: ReviewSessionRequest) => client.reviewSession(session.id, req),
     onMutate: () => ({ toastId: toast.loading("Starting the review…") }),
-    onSuccess: ({ sessionId }, req, context) => {
+    onSuccess: ({ sessionId, status, heldBy }, req, context) => {
       const name = providers.find((p) => p.id === req.provider)?.displayName ?? req.provider;
-      toast.success(`${name} is reviewing this session's changes`, {
-        id: context?.toastId,
-        description: "It works read-only on a copy of the code. This session is unchanged.",
-      });
+      const heldText = status === "queued" ? (formatBudgetHolds(heldBy) ?? "Held by budget") : null;
+      toast.success(
+        heldText ? `${name} review queued` : `${name} is reviewing this session's changes`,
+        {
+          id: context?.toastId,
+          description:
+            heldText ?? "It works read-only on a copy of the code. This session is unchanged.",
+        },
+      );
       void navigate({ to: "/sessions/$sessionId", params: { sessionId } });
     },
     onError: (error, _vars, context) =>

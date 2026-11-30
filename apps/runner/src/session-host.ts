@@ -22,6 +22,7 @@ import {
 import { CommandError } from "./errors";
 import { createCheckpoint, nextCheckpointIndex } from "./git/checkpoints";
 import { cwdMissing, isWorkTree } from "./git/exec";
+import type { OperationReceipts } from "./receipts";
 import { agentSessionOptions } from "./session-env";
 
 export { CommandError };
@@ -55,6 +56,7 @@ const COMPACTING =
 
 export interface SessionHostOptions {
   log?: (message: string) => void;
+  receipts?: OperationReceipts;
 }
 
 /**
@@ -259,8 +261,10 @@ export class SessionHost {
     let hosted: Hosted;
     // Opened with the runner's own tool kinds; ones that arrive while it opens follow below.
     const kinds = this.toolKinds;
+    const receipts = this.opts.receipts;
     try {
       this.emit({ kind: "session.process", sessionId: cmd.sessionId, state: "starting" });
+      receipts?.recordRunning(cmd.operationId);
       let opened: ProviderSession;
       try {
         opened = await adapter.openSession(
@@ -275,6 +279,7 @@ export class SessionHost {
         // How the provider classified it (a CLI too old, not signed in): the server keeps new
         // work off the provider instead of trying it again.
         const kind = error instanceof ProviderSessionError ? error.kind : undefined;
+        receipts?.recordFailed(cmd.operationId, { code: "open_failed", message });
         this.emit({
           kind: "session.process",
           sessionId: cmd.sessionId,
@@ -291,6 +296,10 @@ export class SessionHost {
       } catch (error) {
         await opened.close().catch(() => undefined);
         this.secrets.delete(cmd.sessionId);
+        receipts?.recordFailed(cmd.operationId, {
+          code: "tool_kinds_unenforced",
+          message: (error as Error).message,
+        });
         this.emit({
           kind: "session.process",
           sessionId: cmd.sessionId,
@@ -330,12 +339,26 @@ export class SessionHost {
         this.assertEnforced(cmd.providerId);
       } catch (error) {
         await this.stop(cmd.sessionId).catch(() => undefined);
+        receipts?.recordFailed(cmd.operationId, {
+          code: error instanceof CommandError ? error.code : "command_failed",
+          message: (error as Error).message,
+        });
         throw error;
       }
-      await session.send(cmd.input);
-      this.acknowledgeDelivery(cmd.sessionId, cmd.input);
+      try {
+        await session.send(cmd.input);
+        this.acknowledgeDelivery(cmd.sessionId, cmd.input);
+      } catch (error) {
+        receipts?.recordFailed(cmd.operationId, {
+          code: error instanceof CommandError ? error.code : "command_failed",
+          message: (error as Error).message,
+        });
+        throw error;
+      }
     }
-    return { resumeToken: session.resumeToken() ?? null };
+    const resumeToken = session.resumeToken() ?? null;
+    receipts?.recordSucceeded(cmd.operationId, resumeToken);
+    return { resumeToken };
   }
 
   async send(cmd: RunnerCommandOf<"session.send">): Promise<void> {
@@ -348,15 +371,23 @@ export class SessionHost {
     hosted.compactPending = false;
     // Declared while it waited for its checkpoint.
     this.assertEnforced(hosted.providerId);
+    const receipts = this.opts.receipts;
+    receipts?.recordRunning(cmd.operationId);
     try {
       await hosted.session.send(cmd.input);
       this.acknowledgeDelivery(cmd.sessionId, cmd.input);
+      receipts?.recordSucceeded(cmd.operationId);
     } catch (error) {
       // The server queues the message behind the running turn instead of failing the session.
       if (error instanceof ProviderSessionError && error.code === "turn_running") {
         hosted.compactPending = compactPending;
+        receipts?.clear(cmd.operationId);
         throw new CommandError("turn_running", error.message);
       }
+      receipts?.recordFailed(cmd.operationId, {
+        code: error instanceof CommandError ? error.code : "command_failed",
+        message: (error as Error).message,
+      });
       throw error;
     }
   }
@@ -379,13 +410,21 @@ export class SessionHost {
     if (hosted.compactPending || hosted.compactTurnId) {
       throw new CommandError("compacting", COMPACTING);
     }
+    const receipts = this.opts.receipts;
+    receipts?.recordRunning(cmd.operationId);
     try {
       await session.steer(cmd.input);
       this.acknowledgeDelivery(cmd.sessionId, cmd.input);
+      receipts?.recordSucceeded(cmd.operationId);
     } catch (error) {
       if (error instanceof ProviderSessionError && error.code === "steer_thread_lost") {
+        receipts?.clear(cmd.operationId);
         throw new CommandError(error.code, error.message);
       }
+      receipts?.recordFailed(cmd.operationId, {
+        code: error instanceof CommandError ? error.code : "command_failed",
+        message: (error as Error).message,
+      });
       throw error;
     }
   }
@@ -398,7 +437,7 @@ export class SessionHost {
    * Compact the conversation now, as a turn of its own (`capabilities.compact`). The turn it
    * starts goes out marked `kind: "compact"`, whichever provider runs it.
    */
-  async compact(sessionId: string, toolKindsDigest?: string): Promise<void> {
+  async compact(sessionId: string, toolKindsDigest?: string, operationId?: string): Promise<void> {
     const hosted = this.get(sessionId);
     this.assertToolKinds(toolKindsDigest);
     if (!hosted.session.compact) {
@@ -408,13 +447,17 @@ export class SessionHost {
     await hosted.checkpointChain;
     this.assertEnforced(hosted.providerId);
     hosted.compactPending = true;
+    const receipts = this.opts.receipts;
+    receipts?.recordRunning(operationId);
     try {
       await hosted.session.compact();
+      receipts?.recordSucceeded(operationId);
     } catch (error) {
       // As for a message: the server tells the user a turn is running. Refused before it
       // started, so the next turn isn't the compaction.
       if (error instanceof ProviderSessionError && error.code === "turn_running") {
         hosted.compactPending = false;
+        receipts?.clear(operationId);
         throw new CommandError("turn_running", error.message);
       }
       // After any other failure the provider may have started (and ended) its turn already:
@@ -422,6 +465,10 @@ export class SessionHost {
       // coming, so a turn the provider starts on its own later is work, and can be steered.
       await pumped();
       hosted.compactPending = false;
+      receipts?.recordFailed(operationId, {
+        code: error instanceof CommandError ? error.code : "command_failed",
+        message: (error as Error).message,
+      });
       throw error;
     }
   }

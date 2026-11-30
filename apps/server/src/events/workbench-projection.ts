@@ -8,7 +8,12 @@ import type { Tx } from "./projection-db";
 export const SETUP_OUTPUT_LIMIT = 16_000;
 
 type WorkbenchEvent = EventOf<
-  "session.setup" | "checkpoint.created" | "message.queued" | "message.dequeued" | "message.edited"
+  | "session.setup"
+  | "checkpoint.created"
+  | "message.queued"
+  | "message.dequeued"
+  | "message.edited"
+  | "message.updated"
 >;
 
 /** Projections for workbench domain events: setup output, checkpoints, queued messages. */
@@ -56,6 +61,10 @@ export function applyWorkbenchProjection(tx: Tx, e: WorkbenchEvent): void {
           input: m.input,
           sender: m.from,
           createdAt: m.createdAt,
+          kind: m.kind ?? null,
+          orderKey: m.orderKey ?? null,
+          heldBy: m.heldBy ?? null,
+          uncertain: m.uncertain ?? false,
         })
         .onConflictDoNothing()
         .run();
@@ -81,6 +90,22 @@ export function applyWorkbenchProjection(tx: Tx, e: WorkbenchEvent): void {
       tx.update(queuedMessages)
         .set({ input: { ...row.input, text: e.payload.text } })
         .where(eq(queuedMessages.id, e.payload.messageId))
+        .run();
+      return;
+    }
+    case "message.updated": {
+      const patch: Partial<typeof queuedMessages.$inferInsert> = {};
+      if (e.payload.heldBy !== undefined) patch.heldBy = e.payload.heldBy;
+      if (e.payload.uncertain !== undefined) patch.uncertain = e.payload.uncertain;
+      if (Object.keys(patch).length === 0) return;
+      tx.update(queuedMessages)
+        .set(patch)
+        .where(
+          and(
+            eq(queuedMessages.id, e.payload.messageId),
+            eq(queuedMessages.sessionId, e.payload.sessionId),
+          ),
+        )
         .run();
       return;
     }

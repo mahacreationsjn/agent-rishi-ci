@@ -68,6 +68,8 @@ export const RouteSkipReason = z.enum([
   "not_allowed",
   /** It can't run this session (read-only, plan mode, a container, a utility job). */
   "unsupported",
+  /** Stopped by a budget (§8, F10b). */
+  "budget",
 ]);
 export type RouteSkipReason = z.infer<typeof RouteSkipReason>;
 
