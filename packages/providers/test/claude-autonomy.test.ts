@@ -105,10 +105,31 @@ function open(sdk: ReturnType<typeof stubSdk>, opts: Partial<SessionOptions> = {
   };
   const approvals = () =>
     events.filter((e) => e.type === "item.started" && e.item.kind === "approval_request");
-  return { session, preToolUse, permission, approvals };
+  return { session, preToolUse, permission, approvals, events };
 }
 
 const settle = () => new Promise((r) => setTimeout(r, 20));
+
+describe("Claude: a card open when its tool is declared (§7)", () => {
+  it("is shown again with the kind, offering only what is taken", async () => {
+    const sdk = stubSdk();
+    const { session, permission, approvals, events } = open(sdk, { autonomy: "supervised" });
+    await session.send({ text: "go", attachments: [] });
+    void permission("mcp__stripe__refund", { id: 1 });
+    await settle();
+    expect(approvals()[0]).toMatchObject({
+      item: { options: ["allow_once", "allow_session", "deny"] },
+    });
+    session.setToolKinds([{ server: "stripe", tool: "*", kind: "money" }]);
+    await settle();
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: "item.updated",
+        item: expect.objectContaining({ actionKind: "money", options: ["allow_once", "deny"] }),
+      }),
+    );
+  });
+});
 
 describe("Claude: a tool the owner declared (§7)", () => {
   it("reaches the owner at Full, past an allow-list, and runs only on the owner's one-time approval", async () => {

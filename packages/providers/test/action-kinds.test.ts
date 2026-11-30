@@ -1,4 +1,5 @@
 import {
+  changeToolKinds,
   type ItemOf,
   qualifiedToolKind,
   type ToolKindRule,
@@ -70,6 +71,33 @@ describe("tool kind rules", () => {
     expect(toolKindsDigest(RULES)).not.toBe(
       toolKindsDigest([{ ...RULES[0], kind: "publish" } as ToolKindRule, ...RULES.slice(1)]),
     );
+  });
+
+  it("change one at a time on the stored list, keeping what the loose reading leaves out", () => {
+    const stored: unknown[] = [RULES[0], { server: "x" }, RULES[2]];
+    expect(changeToolKinds(stored, { add: RULES[1] as ToolKindRule })).toEqual([
+      ...stored,
+      RULES[1],
+    ]);
+    expect(() => changeToolKinds(stored, { add: RULES[0] as ToolKindRule })).toThrow(
+      expect.objectContaining({ code: "tool_kind_exists" }),
+    );
+    expect(changeToolKinds(stored, { remove: { server: "stripe", tool: "*" } })).toEqual([
+      { server: "x" },
+      RULES[2],
+    ]);
+    // Past the 500 the editor shows, a removal keeps the rest.
+    const many = Array.from({ length: 501 }, (_, i) => ({
+      server: `s${i}`,
+      tool: "*",
+      kind: "money",
+    }));
+    const left = changeToolKinds(many, { remove: { server: "s0", tool: "*" } });
+    expect(left).toHaveLength(500);
+    expect(left.at(-1)).toEqual(many[500]);
+    expect(() =>
+      changeToolKinds(many, { add: { server: "new", tool: "*", kind: "money" } }),
+    ).toThrow(expect.objectContaining({ code: "invalid_tool_kinds" }));
   });
 
   it("are read loosely from the file but checked strictly when saved", () => {

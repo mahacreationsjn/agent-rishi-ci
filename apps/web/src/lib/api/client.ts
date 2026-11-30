@@ -56,6 +56,7 @@ import type {
   SpeechSummaryResponse,
   StartSessionRequestInit,
   StartSessionResponse,
+  ToolKindChange,
   ToolOutputResponse,
   TranscriptMessage,
   TranscriptSearchResponse,
@@ -265,6 +266,8 @@ export interface AgentRishiClient {
 
   // Settings.
   updateSettings(patch: SettingsPatch): Promise<Settings>;
+  /** One change to the owner's tool kinds (`docs/foundation.md` §7), made on the stored list. */
+  changeToolKinds(change: ToolKindChange): Promise<Settings>;
   /** OS keychain secrets (API keys). Values are never echoed back. */
   readonly secrets: SecretsApi;
   /** The Vault (`docs/foundation.md` §3): items, grants and audit. Values are never echoed back. */
