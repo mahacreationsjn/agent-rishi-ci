@@ -272,10 +272,15 @@ export async function advanceSpec(
     return loop;
   }
   try {
-    await ctx.sessions.startTurn(
+    const result = await ctx.sessions.startTurn(
       builder.id,
       approved ? implementStep(item) : specRevisionStep(item),
     );
+    if (result.status === "held") {
+      ctx.slots.releaseWake(item.projectId, builder.id);
+      note(ctx, item, result.reason);
+      return loop;
+    }
   } catch (error) {
     note(ctx, item, `Could not send the spec decision to its builder: ${errorMessage(error)}`);
     return loop;
