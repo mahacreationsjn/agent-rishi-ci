@@ -210,7 +210,12 @@ async function resumeBuilder(
     [TOLD_PREFIX + failure.id]: at,
   });
   try {
-    await ctx.sessions.startTurn(s.id, builderResume(item));
+    const result = await ctx.sessions.startTurn(s.id, builderResume(item));
+    if (result.status === "held") {
+      ctx.slots.releaseWake(item.projectId, s.id);
+      ctx.store.updateItem(item.id, (i) => ({ ...i, note: result.reason }), { touch: false });
+      return "retry";
+    }
   } catch (error) {
     const why = errorMessage(error);
     ctx.log?.(`factory: ${item.id}: could not tell the builder to carry on: ${why}`);

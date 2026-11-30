@@ -795,6 +795,53 @@ describe("F10b1b budget holds & release", () => {
     ).toBe(true);
   });
 
+  it("reroutes an Auto start whose connection stops during workspace preparation", async () => {
+    const { services, runner, settings } = setupEnv(true);
+    const seed = createAgentSession(services, { id: "s-late-route", provider: "claude" });
+    settings.update({
+      routing: {
+        agent: [
+          { source: "sign-in:claude", model: null },
+          { source: "sign-in:codex", model: null },
+        ],
+      },
+    });
+    services.usage.saveSettings({
+      ...services.usage.settings(),
+      budgets: [budget({ id: "b-late-route", connection: "sign-in:claude", limitUsd: 1 })],
+    });
+    runner.onRequest((cmd) => {
+      if (cmd.name === "workspace.prepare") recordSpend(seed, "t-late-route", 5);
+      return undefined;
+    });
+
+    const result = await services.sessions.start({
+      projectId: "p1",
+      role: "agent",
+      startedBy: { kind: "user" },
+      purpose: "Late routable start",
+      workspace: { mode: "worktree" },
+      input: textInput("route this work"),
+    });
+    if (result.status !== "started") throw new Error("expected started");
+    await services.sessions.launching.get(result.sessionId);
+    expect(services.sessionRepo.find(result.sessionId)?.startMeta?.pending).toMatchObject({
+      heldBy: [{ budgetId: "b-late-route" }],
+      routable: { role: "agent" },
+    });
+
+    runner.onRequest(() => undefined);
+    await services.budgetRelease.drain();
+    await services.sessions.launching.get(result.sessionId);
+    expect(services.sessionRepo.get(result.sessionId)).toMatchObject({
+      provider: "codex",
+      status: "running",
+    });
+    expect(
+      runner.calls.filter((c) => c.name === "session.start" && c.sessionId === result.sessionId),
+    ).toHaveLength(1);
+  });
+
   it("releases held work on midnight rollover and project unarchive", async () => {
     let clock = Date.parse("2026-11-07T23:59:59.000Z");
     const { services, runner, project } = setupEnv(true, () => clock);

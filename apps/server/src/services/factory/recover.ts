@@ -290,7 +290,31 @@ async function resumeBuilder(
     nudges: freshNudges(i.nudges, at),
   }));
   try {
-    await ctx.sessions.startTurn(builder.id, continuePrompt(item));
+    const result = await ctx.sessions.startTurn(builder.id, continuePrompt(item));
+    if (result.status === "held") {
+      ctx.slots.releaseWake(item.projectId, builder.id);
+      ctx.store.updateItem(
+        item.id,
+        (i) => {
+          if (i.stage !== "building" || i.builderSessionId !== builder.id) return i;
+          const attempt = `${RECOVERED}${recoveries(item) + 1}`;
+          const nudges = { ...item.nudges, ...i.nudges };
+          if (nudges[attempt] === at) delete nudges[attempt];
+          return {
+            ...i,
+            stage: item.stage,
+            reason: item.reason,
+            failureKind: item.failureKind,
+            finishedAt: item.finishedAt,
+            sessionsArchivedAt: item.sessionsArchivedAt,
+            note: result.reason,
+            nudges,
+          };
+        },
+        { touch: false },
+      );
+      return loop;
+    }
   } catch (error) {
     const passing = isTransientRunnerError(error) || isTurnRunningError(error);
     ctx.store.updateItem(item.id, (i) =>

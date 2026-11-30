@@ -1,6 +1,7 @@
 import type { FactoryAnalysisReport, FactoryItem } from "@agent-rishi/contracts";
 import { pipelineStep } from "@agent-rishi/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { conflict } from "../src/services/errors";
 import { createFactoryEnv, type FactoryEnv } from "./support/factory-env";
 
 /** Issue #363: with spec approval on, a person approves a feature's spec before it is built. */
@@ -128,6 +129,33 @@ describe("spec approval before building (#363)", () => {
     await expect(
       env.factory.decideSpec(env.project.id, id, { decision: "approve" }),
     ).rejects.toMatchObject({ code: "spec_not_pending" });
+  });
+
+  it("keeps the approved decision pending while Usage holds its builder turn", async () => {
+    env = createFactoryEnv();
+    enable();
+    const id = await feature();
+    await submit(id);
+    await env.factory.decideSpec(env.project.id, id, { decision: "approve" });
+
+    const send = env.sessions.send.bind(env.sessions);
+    env.sessions.send = async () => {
+      throw conflict("Held by the project budget", "budget_held");
+    };
+    await tick();
+    await tick();
+    expect(item(id)).toMatchObject({
+      stage: "building",
+      note: "Held by the project budget",
+      specApproval: { state: "approved", rounds: 0, sentAt: null },
+    });
+    expect(toBuilder(id)).toHaveLength(0);
+
+    env.sessions.send = send;
+    await tick();
+    await tick();
+    expect(item(id).specApproval?.sentAt).not.toBeNull();
+    expect(toBuilder(id)).toHaveLength(1);
   });
 
   it("sends a request for changes to the builder, whose revised spec waits again", async () => {

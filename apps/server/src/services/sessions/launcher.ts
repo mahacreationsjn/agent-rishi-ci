@@ -48,7 +48,7 @@ import { isTransientRunnerError } from "./outbox-holds";
 import { ownBranch } from "./own-branch";
 import { clearDispatched, reconcileOperation, recordDispatched } from "./reconcile";
 import { clearHostedModel } from "./reconfigure";
-import type { SessionRepo } from "./repo";
+import type { RoutableStart, SessionRepo } from "./repo";
 import { withSetupNote } from "./setup-failure";
 import { seenSetups, settleSetup } from "./setup-gate";
 import { tokenSaverNote } from "./token-saver";
@@ -123,6 +123,8 @@ export interface LaunchOptions {
   workspace: WorkspaceRequest;
   fork?: LaunchFork;
   operationId?: string;
+  orderKey?: number;
+  routable?: RoutableStart;
 }
 
 const PREPARE_TIMEOUT_MS = 10 * 60_000;
@@ -193,7 +195,8 @@ export class SessionLauncher {
       return;
     }
     const prevPending = found.startMeta?.pending;
-    const orderKey = prevPending?.orderKey ?? this.deps.order?.next();
+    const orderKey = prevPending?.orderKey ?? opts.orderKey ?? this.deps.order?.next();
+    const routable = prevPending?.routable ?? opts.routable;
     this.deps.repo.setStartMeta(sessionId, (m) => ({
       ...(m ?? defaultMeta(opts.workspace)),
       pending: {
@@ -206,7 +209,7 @@ export class SessionLauncher {
         ...(opts.fork ? { fork: opts.fork } : {}),
         ...(orderKey !== undefined ? { orderKey } : {}),
         ...(opts.operationId ? { operationId: opts.operationId } : {}),
-        ...(prevPending?.routable ? { routable: prevPending.routable } : {}),
+        ...(routable ? { routable } : {}),
         ...(prevPending?.conflictWait ? { conflictWait: true } : {}),
         heldBy: holds,
       },

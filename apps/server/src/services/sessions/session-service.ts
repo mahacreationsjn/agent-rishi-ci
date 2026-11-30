@@ -457,6 +457,8 @@ export class SessionService {
     this.launchInBackground(session.id, req.input, workspace, undefined, {
       storedInput,
       operationId,
+      orderKey,
+      routable,
     });
     return { status: "started", sessionId: session.id };
   }
@@ -771,7 +773,12 @@ export class SessionService {
         freshPending?.input,
         freshPending?.workspace ?? { mode: freshMeta.workspaceMode },
         freshPending?.fork ?? freshMeta.forkStart?.fork ?? undefined,
-        { storedInput: freshPending?.input, operationId: opId },
+        {
+          storedInput: freshPending?.input,
+          operationId: opId,
+          orderKey: freshPending?.orderKey,
+          routable: freshPending?.routable,
+        },
       ).finally(releaseClaim);
       return true;
     } finally {
@@ -1547,7 +1554,12 @@ export class SessionService {
     input: UserInput | undefined,
     workspace: WorkspaceRequest,
     fork?: LaunchFork,
-    extra?: { storedInput?: UserInput; operationId?: string },
+    extra?: {
+      storedInput?: UserInput;
+      operationId?: string;
+      orderKey?: number;
+      routable?: RoutableStart;
+    },
   ): Promise<void> {
     const session = this.deps.repo.get(id);
     const prepared = input ? this.forRunner(session, input) : undefined;
@@ -1558,6 +1570,8 @@ export class SessionService {
         workspace,
         ...(fork ? { fork } : {}),
         ...(extra?.operationId ? { operationId: extra.operationId } : {}),
+        ...(extra?.orderKey !== undefined ? { orderKey: extra.orderKey } : {}),
+        ...(extra?.routable ? { routable: extra.routable } : {}),
       })
       .finally(() => this.launching.delete(id));
     this.launching.set(id, promise);

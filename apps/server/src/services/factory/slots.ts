@@ -122,6 +122,11 @@ export class SlotBoard {
     this.board(projectId).woken.add(sessionId);
   }
 
+  /** The budget gate held a turn before it reached the runner. */
+  releaseWake(projectId: string, sessionId: string): void {
+    this.board(projectId).woken.delete(sessionId);
+  }
+
   /** Sessions woken on this tick. */
   wokenThisTick(projectId: string): ReadonlySet<string> {
     return this.board(projectId).woken;

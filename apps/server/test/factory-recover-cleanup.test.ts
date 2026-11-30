@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { conflict } from "../src/services/errors";
 import { CLEAN_REVIEW } from "../src/services/factory/review-environment";
 import { createFactoryEnv, type FactoryEnv } from "./support/factory-env";
 import { factorySteps } from "./support/factory-steps";
@@ -23,6 +24,44 @@ const tick = async () => {
 const session = (id: string) => env.repo.get(id);
 
 describe("recovery back to the queue after the builder is gone (#480)", () => {
+  it("preserves a concurrent item edit when Usage holds an infrastructure recovery", async () => {
+    env = createFactoryEnv();
+    enable();
+    const created = backlogItem();
+    await tick();
+    const builderId = item(created.id).builderSessionId as string;
+    env.ranTurn(builderId);
+    await env.setStatus(builderId, "failed");
+    env.factory.data.updateItem(created.id, (i) => ({
+      ...i,
+      stage: "failed",
+      failureKind: "infrastructure",
+      reason: "The builder session failed",
+      finishedAt: new Date().toISOString(),
+    }));
+
+    const send = env.sessions.send.bind(env.sessions);
+    env.sessions.send = async () => {
+      env.factory.data.updateItem(created.id, (i) => ({ ...i, summary: "Updated while sending" }));
+      throw conflict("Held by the project budget", "budget_held");
+    };
+    await tick();
+    expect(item(created.id)).toMatchObject({
+      stage: "failed",
+      note: "Held by the project budget",
+      summary: "Updated while sending",
+    });
+    expect(item(created.id).nudges.infra_1).toBeUndefined();
+
+    env.sessions.send = send;
+    await tick();
+    expect(item(created.id)).toMatchObject({
+      stage: "building",
+      summary: "Updated while sending",
+      nudges: { infra_1: expect.any(String) },
+    });
+  });
+
   it("records the let-go reviewer as an earlier session, so it is archived", async () => {
     env = createFactoryEnv();
     enable();
