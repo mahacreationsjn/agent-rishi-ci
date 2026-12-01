@@ -4,6 +4,7 @@ import { listAutomations, reportTriage, runAutomation } from "./automations";
 import { createIssue, getIssue, listIssues, triageIssue } from "./github";
 import { listProjectInbox, resolveInboxItem } from "./inbox";
 import { messageOrchestrator, readProjectNotes, updateProjectNotes } from "./notes";
+import { getPlanningRun, startPlanningRun } from "./planning";
 import { answerQuestion } from "./questions";
 import { getSession } from "./session-detail";
 import { listSessions, messageSession, startSession, stopSession } from "./sessions";
@@ -22,6 +23,8 @@ import {
  */
 export const pmTools: AnyServerTool[] = [
   getProjectStatus,
+  startPlanningRun,
+  getPlanningRun,
   listSessions,
   getSession,
   startSession,

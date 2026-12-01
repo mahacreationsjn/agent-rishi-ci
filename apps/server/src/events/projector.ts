@@ -6,6 +6,7 @@ import {
   automationRuns,
   automations,
   inboxItems,
+  planningRuns,
   projects,
   sessions,
 } from "../db/schema";
@@ -73,6 +74,21 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
       tx.insert(inboxItems)
         .values(row)
         .onConflictDoUpdate({ target: inboxItems.id, set: row })
+        .run();
+      return [];
+    }
+    case "planning_run.updated": {
+      const { run } = e.payload;
+      const row = {
+        id: run.id,
+        projectId: run.projectId,
+        status: run.status,
+        updatedAt: run.updatedAt,
+        run,
+      };
+      tx.insert(planningRuns)
+        .values(row)
+        .onConflictDoUpdate({ target: planningRuns.id, set: row })
         .run();
       return [];
     }

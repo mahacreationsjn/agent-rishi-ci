@@ -81,6 +81,7 @@ import type {
   VoiceApi,
 } from "./feature-apis";
 import type { AuthApi, NetworkApi } from "./network-api";
+import type { PlanningApi } from "./planning-api";
 import type { QueueApi } from "./queue-api";
 import type { MentionCandidate, OpenTerminalOptions, TerminalChannel } from "./types";
 import type { UpdatesApi } from "./updates-api";
@@ -263,6 +264,7 @@ export interface AgentRishiClient {
   readonly automations: AutomationsApi;
   /** Autonomy modes, the vision, the factory panel and kill switches (§10.1, experimental). */
   readonly factory: FactoryApi;
+  readonly planning: PlanningApi;
 
   // Settings.
   updateSettings(patch: SettingsPatch): Promise<Settings>;

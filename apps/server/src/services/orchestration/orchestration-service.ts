@@ -94,6 +94,7 @@ export interface OrchestrationDeps {
   modelAllowed?: (providerId: string, role: Session["role"]) => boolean;
   /** The factory loop of a project, for the status digest (null outside the factory modes). */
   factoryLoop?: (projectId: string) => ProjectStatus["factory"];
+  planningRuns?: (projectId: string) => ProjectStatus["planning"];
   options?: OrchestrationOptions;
   log?: (message: string) => void;
 }
@@ -250,6 +251,7 @@ export class OrchestrationService {
       inbox: this.deps.inbox.list({ projectId }),
       outcomes: this.notices.recent(projectId, ["session.finished", "session.failed"], dayAgo()),
       factory: this.deps.factoryLoop?.(projectId) ?? null,
+      planning: this.deps.planningRuns?.(projectId),
     });
   }
 

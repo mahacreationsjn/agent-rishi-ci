@@ -111,6 +111,8 @@ describe("Agent Rishi MCP endpoint", () => {
       "ask_user",
       "share_to_chat",
       "get_project_status",
+      "start_planning_run",
+      "get_planning_run",
       "list_sessions",
       "get_session",
       "start_session",

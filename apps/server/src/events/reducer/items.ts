@@ -6,6 +6,7 @@ import {
   type ItemOf,
   type ItemRecord,
   inboxAttempts,
+  isPlanningStep,
   type JsonValue,
   type Session,
   STREAMED_OUTPUT_CHARS,
@@ -140,12 +141,13 @@ export function runFailedInbox(
   ts: string,
 ): InboxItem {
   const factory = isFactorySession(session);
+  const planning = isPlanningStep(session.workKey);
   return {
     id,
     kind: "run_failed",
-    status: factory ? "resolved" : "open",
+    status: factory || planning ? "resolved" : "open",
     priority: "normal",
-    notify: factory ? "factory" : "failure",
+    notify: factory ? "factory" : planning ? "automation" : "failure",
     title: `Run failed: ${session.title ?? session.purpose}`,
     body: message,
     projectId: session.projectId,
@@ -159,8 +161,12 @@ export function runFailedInbox(
     attempts: 1,
     createdAt: ts,
     updatedAt: ts,
-    resolvedAt: factory ? ts : null,
-    resolution: factory ? { by: "factory", note: FACTORY_HANDLES_FAILURE } : null,
+    resolvedAt: factory || planning ? ts : null,
+    resolution: factory
+      ? { by: "factory", note: FACTORY_HANDLES_FAILURE }
+      : planning
+        ? { by: "agent-rishi", note: "The Planning Team handles this step." }
+        : null,
   };
 }
 

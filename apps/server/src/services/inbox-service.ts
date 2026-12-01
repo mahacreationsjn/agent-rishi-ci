@@ -57,7 +57,7 @@ export class InboxService {
     this.budgetStops = stops;
   }
 
-  list(query: ListInboxQuery = {}): InboxItem[] {
+  list(query: ListInboxQuery & { kinds?: readonly InboxItemKind[] } = {}): InboxItem[] {
     return this.newest(this.listed(matching(query), query.status), 1000);
   }
 
@@ -139,6 +139,9 @@ export class InboxService {
         );
       }
       return this.budgetStops ? this.budgetStops.keep(item) : this.close(item, "dismissed", null);
+    }
+    if (item.kind === "planning_approval") {
+      throw badRequest("Answer the current planning approval card", "planning_answer_required");
     }
     const answerable = (item.kind === "approval" || item.kind === "question") && item.requestId;
     if (answerable && req.status === "resolved") {

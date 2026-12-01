@@ -64,6 +64,8 @@ import { ClaudeSdkService } from "./setup/claude-sdk";
 import { type DetectProviders, runnerProviderDetection } from "./setup/provider-detection";
 import { SetupService } from "./setup/setup-service";
 import { execLocate, type Locate } from "./setup/tool-lookup";
+import { SessionPlanningModels } from "./teams/planning-models";
+import { PlanningService } from "./teams/planning-service";
 import { RoleTemplateCatalog } from "./teams/role-catalog";
 import { DesktopUpdateService } from "./updates/desktop";
 import { notesSources, updateRegistry } from "./updates/registry";
@@ -176,6 +178,7 @@ export interface AppServices {
   /** Capabilities and model profiles (`docs/foundation.md` §5). */
   models: ModelService;
   roleTemplates: RoleTemplateCatalog;
+  planning: PlanningService;
   utility: UtilityService;
   projects: ProjectService;
   /** Re-detects projects' git checkout and GitHub remote (§9): on demand, on start, after turns. */
@@ -529,6 +532,23 @@ export function createServices(opts: ServicesOptions): AppServices {
     keep: (item) => usage.keepBudgetStop(item),
     enforced: () => usage.enforced(),
   });
+  const planning = new PlanningService({
+    db: opts.db,
+    store: opts.store,
+    projects,
+    inbox,
+    github,
+    log: opts.log,
+    models: new SessionPlanningModels({
+      db: opts.db,
+      repo: sessionRepo,
+      runner: opts.runner,
+      sessions,
+      routing,
+      models,
+      toolKindsRequired: () => toolKinds.rules().length > 0,
+    }),
+  });
   const orchestration = new OrchestrationService({
     db: opts.db,
     store: opts.store,
@@ -554,6 +574,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       return models.refusal({ provider, model }, "code-agent") === null;
     },
     factoryLoop: (projectId) => factory.loopSummary(projectId),
+    planningRuns: (projectId) => planning.summary(projectId),
     options: opts.orchestration,
     log: opts.log,
   });
@@ -748,6 +769,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     orchestration,
     automations,
     roleTemplates: new RoleTemplateCatalog(opts.paths.home, owner, projects),
+    planning,
     userHome,
     questions,
     mcpTokens,

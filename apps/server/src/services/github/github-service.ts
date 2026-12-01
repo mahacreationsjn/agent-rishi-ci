@@ -203,6 +203,28 @@ export class GithubService {
     return all.filter((i) => wanted.every((l) => i.labels.includes(l))).slice(0, opts.limit ?? 100);
   }
 
+  /** Reconcile an uncertain write against the authoritative repository, including closed issues. */
+  async findIssueByMarker(
+    projectId: string,
+    marker: string,
+  ): Promise<Pick<GithubIssue, "number" | "url"> | null> {
+    const repo = this.githubRepo(projectId);
+    return this.client.run(async (octokit) => {
+      for await (const { data } of octokit.paginate.iterator(octokit.rest.issues.listForRepo, {
+        owner: repo.owner,
+        repo: repo.repo,
+        state: "all",
+        per_page: 100,
+      })) {
+        const issue = data.find(
+          (entry) => !entry.pull_request && entry.body?.trimEnd().split("\n").at(-1) === marker,
+        );
+        if (issue) return { number: issue.number, url: issue.html_url };
+      }
+      return null;
+    });
+  }
+
   /** One issue, fresh from GitHub, with its latest comments. */
   getIssue(projectId: string, number: number): Promise<GithubIssueDetails> {
     return issues.getIssueDetails(this.issueDeps(), projectId, this.githubRepo(projectId), number);

@@ -444,6 +444,21 @@ export function createMockClient(opts: MockClientOptions = {}): AgentRishiClient
     ...mockProjectApi(world),
     automations: mockAutomationsApi(world),
     factory: mockFactoryApi(world),
+    planning: {
+      list: async () => [],
+      get: async () => {
+        throw new Error("Planning run not found");
+      },
+      start: async () => {
+        throw new Error("Planning requires a connected server");
+      },
+      approve: async () => {
+        throw new Error("Planning requires a connected server");
+      },
+      resume: async () => {
+        throw new Error("Planning requires a connected server");
+      },
+    },
 
     async changeToolKinds(change: ToolKindChange) {
       const toolKinds = changeToolKinds(world.snapshot.settings.policy.toolKinds, change);

@@ -1,0 +1,119 @@
+import {
+  type InboxItem,
+  type NewEvent,
+  type PlanningRun,
+  planningApprovalInboxId,
+  planningApprovalRevisionKey,
+} from "@agent-rishi/contracts";
+import type { InboxService } from "../inbox-service";
+import { latest, modelStage, planningReports } from "./planning-state";
+
+const WAIT_PREFIX = "planning-wait:";
+
+export function planningApprovalNotice(inbox: InboxService, run: PlanningRun): NewEvent[] {
+  const id = planningApprovalInboxId(run.id);
+  const existing = inbox.find(id);
+  if (run.status !== "awaiting_approval") {
+    return existing?.status === "open" ? [inbox.closeEvent(existing, "resolved", null)] : [];
+  }
+  const plan = latest(run, "plan")?.report;
+  const estimate = latest(run, "estimate")?.report;
+  if (!plan || !estimate) return [];
+  const body = [
+    plan.goal,
+    `Plan v${plan.planVersion} · Estimate v${estimate.estimateVersion}`,
+    `Estimated USD ${estimate.estimatedRangeUsd.low}–${estimate.estimatedRangeUsd.high}. Requested cap USD ${estimate.requestedCapUsd}.`,
+    ...plan.tasks.map(({ title }) => `- ${title}`),
+    ...plan.risks.map((risk) => `Risk: ${risk}`),
+    ...estimate.assumptions.map((text) => `Assumption: ${text}`),
+  ].join("\n");
+  const item = notice(id, "planning_approval", "Approve planning work", body, run.projectId);
+  item.requestId = planningApprovalRevisionKey(plan.planVersion, estimate.estimateVersion);
+  return [
+    { type: existing ? "inbox.updated" : "inbox.created", sessionId: null, payload: { item } },
+  ];
+}
+
+export function syncPlanningWaitNotices(inbox: InboxService, runs: PlanningRun[]): void {
+  const groups = new Map<string, { title: string; reason: string; count: number }>();
+  for (const run of runs) {
+    const stage = modelStage(run);
+    if (!stage || run.status !== "waiting_model") continue;
+    const { role } = planningReports[stage];
+    const reason = run.reason ?? "no_eligible_model";
+    const id = `${WAIT_PREFIX}${role}:${reason}:${stage === "review" ? (run.planProvider ?? "") : ""}`;
+    const group = groups.get(id) ?? {
+      title: `Planning Team waiting for ${role}`,
+      reason,
+      count: 0,
+    };
+    groups.set(id, { ...group, count: group.count + 1 });
+  }
+  const kinds = ["planning_model_wait"] as const;
+  for (const item of [...inbox.list({ kinds }), ...inbox.list({ kinds, status: "dismissed" })]) {
+    if (item.id.startsWith(WAIT_PREFIX) && !groups.has(item.id)) {
+      inbox.put({
+        ...item,
+        status: "resolved",
+        updatedAt: new Date().toISOString(),
+        resolvedAt: new Date().toISOString(),
+      });
+    }
+  }
+  for (const [id, { title, reason, count }] of groups) {
+    const existing = inbox.find(id);
+    if (existing?.status === "dismissed") continue;
+    const body = [
+      `${count} planning run${count === 1 ? "" : "s"} queued.`,
+      reason === "runner_disconnected"
+        ? "The runner is disconnected."
+        : reason === "different_provider_required"
+          ? "Reviewer needs an eligible provider other than Planner's."
+          : "There is no eligible read-only model for this step.",
+      "Work resumes when an eligible model is ready.",
+    ].join(" ");
+    if (existing?.status === "open" && existing.body === body) continue;
+    inbox.put(
+      notice(
+        id,
+        "planning_model_wait",
+        title,
+        body,
+        null,
+        existing?.status === "open" ? existing.createdAt : undefined,
+      ),
+    );
+  }
+}
+
+function notice(
+  id: string,
+  kind: InboxItem["kind"],
+  title: string,
+  body: string,
+  projectId: string | null,
+  createdAt?: string,
+): InboxItem {
+  const now = new Date().toISOString();
+  return {
+    id,
+    kind,
+    status: "open",
+    priority: "normal",
+    notify: "needs_you",
+    title,
+    body,
+    projectId,
+    sessionId: null,
+    threadId: null,
+    itemId: null,
+    requestId: null,
+    issue: null,
+    pr: null,
+    automationRunId: null,
+    createdAt: createdAt ?? now,
+    updatedAt: now,
+    resolvedAt: null,
+    resolution: null,
+  };
+}

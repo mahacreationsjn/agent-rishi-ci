@@ -1,7 +1,6 @@
 import {
   type ActivitySummary,
   AGENT_RISHI_VERSION,
-  BUILT_IN_PLANNING_TEAM,
   changeToolKinds,
   type HealthResponse,
   type Session,
@@ -33,6 +32,7 @@ import { inboxRoutes } from "./inbox";
 import { modelRoutes } from "./models";
 import { authRoutes, type NetworkRouteContext, networkRoutes } from "./network";
 import { conflictRoutes, orchestrationRoutes } from "./orchestration";
+import { planningRoutes, projectPlanningRoutes } from "./planning";
 import { projectRoutes } from "./projects";
 import { remoteImageRoutes } from "./remote-image";
 import { roleTemplateRoutes } from "./role-templates";
@@ -120,7 +120,8 @@ export function createApi(ctx: ApiContext) {
       .route("/connections", connectionRoutes(s))
       .route("/models", modelRoutes(s))
       .route("/role-templates", roleTemplateRoutes(s))
-      .get("/teams/planning", (c) => c.json(BUILT_IN_PLANNING_TEAM))
+      .route("/projects", projectPlanningRoutes(s))
+      .route("/teams", planningRoutes(s))
       .route("/network", networkRoutes(ctx.network))
       .route("/auth", authRoutes(ctx.network))
       .route("/", fileRoutes(s))

@@ -817,7 +817,7 @@ Templates and teams are files (`.agent-rishi/teams/<name>.yaml` in a repository,
 
 The PM leads the Planning Team. It moves through Researcher → Planner ⇄ Reviewer → Budget Estimator → owner approval → Task Manager. The approved plan becomes GitHub issues for the project's PM and agents.
 
-The built-in flow and review policy are available at `GET /api/teams/planning`.
+The built-in flow and review policy are available at `GET /api/teams/planning`. Start a run from the project's Planning tab or ask its PM. The Planning tab shows queued runs and report history. The Inbox carries the owner's approval card. The four report-producing steps use configured agent model routes in read-only sessions. The server runs Task Manager's GitHub writes after approval.
 
 #### Review cycles and queued work
 

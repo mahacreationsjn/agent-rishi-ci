@@ -1,4 +1,4 @@
-import type { McpTokenClaims } from "@agent-rishi/contracts";
+import { isPlanningStep, type McpTokenClaims } from "@agent-rishi/contracts";
 import { z } from "zod";
 import type { AppServices } from "../services/container";
 import { errorMessage, ServiceError } from "../services/errors";
@@ -52,6 +52,8 @@ export class ToolRegistry {
 
   /** Tools visible to a role (and caller, when known), in registration order. */
   forRole(role: McpTokenClaims["role"], caller?: ToolAvailabilityContext): AnyServerTool[] {
+    const session = caller?.sessionId && this.services.sessionRepo.find(caller.sessionId)?.session;
+    if (session && isPlanningStep(session.workKey)) return [];
     return [...this.byName.values()].filter(
       (t) => t.roles.includes(role) && (t.isAvailable?.(this.services, caller) ?? true),
     );

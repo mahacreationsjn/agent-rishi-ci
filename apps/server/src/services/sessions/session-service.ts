@@ -375,6 +375,7 @@ export class SessionService {
     options?: {
       factoryAdmission?: boolean;
       roleAdmission?: boolean;
+      reservedSessionId?: string;
       rolePredecessorId?: string;
       automationRunId?: string;
       triageItemId?: string;
@@ -515,6 +516,7 @@ export class SessionService {
       }
     }
 
+    if (options?.reservedSessionId) session = { ...session, id: options.reservedSessionId };
     if (options?.automationRunId)
       session = { ...session, automationRunId: options.automationRunId };
     const queued = conflictWait || Boolean(heldBy?.length);

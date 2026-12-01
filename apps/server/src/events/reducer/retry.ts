@@ -1,4 +1,4 @@
-import type { ErrorInfo, Session } from "@agent-rishi/contracts";
+import { type ErrorInfo, isPlanningStep, type Session } from "@agent-rishi/contracts";
 
 /**
  * Whether a failed root turn is left for automatic retry to decide (`AutoRetry`): an agent
@@ -8,5 +8,9 @@ import type { ErrorInfo, Session } from "@agent-rishi/contracts";
  * every other failure, fail at once. Pure.
  */
 export function awaitsRetryDecision(session: Session, error: ErrorInfo): boolean {
-  return session.role === "agent" && (error.kind === "transient" || error.kind === "usage_limit");
+  return (
+    session.role === "agent" &&
+    !isPlanningStep(session.workKey) &&
+    (error.kind === "transient" || error.kind === "usage_limit")
+  );
 }
