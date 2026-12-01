@@ -14,9 +14,9 @@ import { notFound } from "../errors";
 import { localDay } from "./cron";
 
 /** Run statuses that are still in progress. */
-export const ACTIVE_RUN: readonly AutomationRunStatus[] = ["queued", "running"];
+export const ACTIVE_RUN: readonly AutomationRunStatus[] = ["held", "queued", "running"];
 /** Run statuses that count against the daily cap. */
-const COUNTED: readonly AutomationRunStatus[] = ["queued", "running", "completed", "failed"];
+const COUNTED: readonly AutomationRunStatus[] = [...ACTIVE_RUN, "completed", "failed"];
 
 /** Status of a session's latest root-thread turn (how an idle session's run ended). */
 export function lastTurnStatus(db: Db, session: Session): TurnStatus | null {
@@ -145,6 +145,22 @@ export class RunStore {
           lt(automationRuns.startedAt, before),
         ),
       )
+      .all()
+      .map(toRun);
+  }
+
+  /** Owner-managed operations in submission order, including work with no session yet. */
+  pendingAdmission(): AutomationRun[] {
+    return this.db
+      .select()
+      .from(automationRuns)
+      .where(
+        and(
+          inArray(automationRuns.status, ["held", "queued", "running"]),
+          isNotNull(automationRuns.intent),
+        ),
+      )
+      .orderBy(automationRuns.startedAt, automationRuns.id)
       .all()
       .map(toRun);
   }

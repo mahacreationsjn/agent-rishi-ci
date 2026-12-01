@@ -1,4 +1,6 @@
+import { randomUUID } from "node:crypto";
 import {
+  type BudgetHold,
   isActiveSession,
   type QueuedMessage,
   type RoleSessionsRef,
@@ -14,7 +16,7 @@ import type { InboxService } from "../inbox-service";
 import { projectDefaultProvider } from "../projects/project-config";
 import type { ProjectService } from "../projects/project-service";
 import type { RunnerPort } from "../runner-port";
-import { assertProjectActive } from "../sessions/archived-project";
+import { assertProjectActive, inArchivedProject } from "../sessions/archived-project";
 import type { SessionRepo, StoredStartMeta } from "../sessions/repo";
 import type { SessionService } from "../sessions/session-service";
 import { limitReset, type RoleFallback } from "./role-fallback";
@@ -39,6 +41,20 @@ export interface FallbackPlan {
 
 /** How a role's session is replaced: why, and where the new one starts when not as settings say. */
 type Replacement = { why: ReplaceReason } & Partial<FallbackPlan>;
+
+export interface PendingRoleReplacement {
+  plan: Replacement;
+  always: boolean;
+  phase?: "retiring";
+  heldBy?: BudgetHold[];
+  replayId?: string;
+}
+
+class RoleReplacementHold extends ServiceError {
+  constructor(readonly holds: BudgetHold[]) {
+    super(409, "budget_held", holds[0]?.reason ?? "Held by Usage");
+  }
+}
 
 const MOVED: Replacement = { why: "moved" };
 
@@ -111,6 +127,93 @@ export class RoleSessions {
   /** Ids of every orchestrator and PM session (to keep them out of work digests). */
   roleSessionIds(): Set<string> {
     return allRoleSessionIds(this.deps.db);
+  }
+
+  /** Readmit the first session only while it still belongs to the current role. */
+  async releaseHeldStart(session: Session): Promise<void> {
+    if (session.role === "agent") return;
+    const key = keyOf(session.role, session.projectId);
+    if (this.changing.has(key) || this.find(session.role, session.projectId)?.id !== session.id)
+      return;
+    await this.deps.sessions.releaseHeldStart(session, "role");
+  }
+
+  /** Retry parked replacements through the role's exclusive admission. */
+  async releaseHeldReplacements(): Promise<void> {
+    await this.recoverRoleMoves();
+    for (const session of this.current()) {
+      if (session.role === "agent" || inArchivedProject(this.deps.projects, session)) continue;
+      const key = keyOf(session.role, session.projectId);
+      if (
+        this.changing.has(key) ||
+        isActiveSession(session) ||
+        this.deps.sessions.isDelivering(session.id)
+      )
+        continue;
+      const pending = this.deps.repo.find(session.id)?.startMeta?.roleReplacement;
+      if (!pending) continue;
+      const role = session.role;
+      try {
+        await this.exclusive(key, () =>
+          this.replace(session, role, session.projectId, pending.always, pending.plan),
+        );
+      } catch (error) {
+        if (!(error instanceof ServiceError && error.code === "budget_held")) {
+          this.deps.log?.(`role replacement ${key}: ${String(error)}`);
+        }
+      }
+    }
+  }
+
+  private async recoverRoleMoves(): Promise<void> {
+    for (const previous of this.deps.repo.interruptedRoleReplacements()) {
+      if (previous.role === "agent" || inArchivedProject(this.deps.projects, previous)) continue;
+      const key = keyOf(previous.role, previous.projectId);
+      if (this.changing.has(key)) continue;
+      await this.exclusive(key, async () => {
+        const pending = this.deps.repo.find(previous.id)?.startMeta?.roleReplacement;
+        if (!pending) return undefined;
+        const successor = this.deps.repo.roleSuccessor(previous.id);
+        if (
+          successor &&
+          successor.status !== "queued" &&
+          successor.status !== "failed" &&
+          successor.status !== "stopped"
+        ) {
+          this.finishRoleMove(previous, successor, pending);
+          return successor;
+        }
+        if (successor) await this.discardSuccessor(successor);
+        this.deps.repo.update(previous.id, (session) =>
+          session.archivedAt ? { ...session, archivedAt: null } : session,
+        );
+        this.holdReplacement(previous.id, { ...pending, phase: undefined });
+        return previous;
+      });
+    }
+  }
+
+  private async discardSuccessor(session: Session): Promise<void> {
+    await this.deps.sessions.stop(session.id);
+    this.deps.repo.update(session.id, (s) => ({ ...s, archivedAt: new Date().toISOString() }));
+  }
+
+  private finishRoleMove(previous: Session, next: Session, pending: PendingRoleReplacement): void {
+    const replay =
+      pending.plan.first && pending.replayId
+        ? { ...pending.plan.first, id: pending.replayId }
+        : undefined;
+    this.deps.sessions.adoptRoleQueue(previous.id, next.id, replay);
+    this.holdReplacement(previous.id, null);
+    this.retired.delete(keyOf(previous.role as OrchestrationRole, previous.projectId));
+    this.deps.onMoved?.(previous, next, pending.plan.why);
+  }
+
+  private holdReplacement(sessionId: string, replacement: PendingRoleReplacement | null): void {
+    this.deps.repo.setStartMeta(sessionId, (meta) => ({
+      ...(meta ?? EMPTY_META),
+      roleReplacement: replacement,
+    }));
   }
 
   /** Current role sessions, for the snapshot. */
@@ -199,8 +302,15 @@ export class RoleSessions {
    * and questions are dismissed, as stopping any session does. Its open failed runs are
    * dismissed too: their Retry would message the retired conversation, which stays archived.
    */
-  private async retire(session: Session, why: ReplaceReason): Promise<QueuedMessage[]> {
-    const queued = await this.deps.sessions.stopKeepingQueue(session.id);
+  private async retire(
+    session: Session,
+    why: ReplaceReason,
+    journaled = false,
+  ): Promise<QueuedMessage[]> {
+    if (journaled) await this.deps.sessions.stop(session.id, { preserveRoleQueue: true });
+    const queued = journaled
+      ? this.deps.sessions.roleQueue(session.id)
+      : await this.deps.sessions.stopKeepingQueue(session.id);
     const reason = why === "fresh" ? "started fresh" : "moved to another provider";
     for (const item of this.deps.inbox.list({ sessionId: session.id })) {
       if (item.kind !== "run_failed") continue;
@@ -231,24 +341,86 @@ export class RoleSessions {
     given: Replacement = MOVED,
   ): Promise<Session | undefined> {
     const key = keyOf(role, projectId);
-    const queued = existing ? await this.retire(existing, given.why) : [];
+    const previousPlan = existing && this.deps.repo.find(existing.id)?.startMeta?.roleReplacement;
+    const journaled = Boolean(
+      existing && (this.deps.sessions.factoryBudgetAdmissionEnabled?.() || previousPlan),
+    );
+    const pending: PendingRoleReplacement = {
+      plan: given,
+      always,
+      ...(given.first ? { replayId: previousPlan?.replayId ?? randomUUID() } : {}),
+    };
+    if (existing) {
+      const holds = this.deps.sessions.startBudgetHolds?.(
+        this.startRequest(role, projectId, given),
+        given.first ? existing : undefined,
+      );
+      if (holds?.length) {
+        this.holdReplacement(existing.id, { ...pending, heldBy: holds });
+        throw new RoleReplacementHold(holds);
+      }
+    }
+    if (existing && journaled) this.holdReplacement(existing.id, { ...pending, phase: "retiring" });
+    const queued = existing ? await this.retire(existing, given.why, journaled) : [];
     if (existing) this.retired.set(key, { session: existing, plan: given });
-    if (!always && queued.length === 0) return undefined;
+    if (!always && queued.length === 0 && !given.first) {
+      if (existing) this.holdReplacement(existing.id, null);
+      return undefined;
+    }
     // A role retired earlier with nothing to hand over is created as that change planned it.
     const replaced = this.retired.get(key);
     const plan = existing ? given : (replaced?.plan ?? given);
     let created: Session;
     try {
-      created = await this.create(role, projectId, plan);
+      if (existing && given.first) {
+        const holds = this.deps.sessions.startBudgetHolds?.(
+          this.startRequest(role, projectId, given),
+          existing,
+        );
+        if (holds?.length) throw new RoleReplacementHold(holds);
+      }
+      created = await this.create(
+        role,
+        projectId,
+        plan,
+        !existing && !replaced,
+        journaled ? existing?.id : undefined,
+      );
+      if (existing && given.first) {
+        const holds = this.deps.sessions.startBudgetHolds?.(
+          this.startRequest(role, projectId, given),
+          existing,
+        );
+        if (holds?.length) {
+          await this.discardSuccessor(created);
+          throw new RoleReplacementHold(holds);
+        }
+      }
     } catch (error) {
-      if (existing && (queued.length > 0 || given.why === "fresh" || given.why === "limit")) {
+      if (
+        existing &&
+        (journaled ||
+          queued.length > 0 ||
+          given.why === "fresh" ||
+          given.why === "limit" ||
+          (error instanceof ServiceError && error.code === "budget_held"))
+      ) {
         this.deps.repo.update(existing.id, (s) => ({ ...s, archivedAt: null }));
-        this.deps.sessions.restoreQueued(queued);
+        if (!journaled) this.deps.sessions.restoreQueued(queued);
         this.retired.delete(key);
+        this.holdReplacement(
+          existing.id,
+          error instanceof RoleReplacementHold ? { ...pending, heldBy: error.holds } : null,
+        );
       }
       throw error;
     }
+    if (existing && journaled) {
+      this.finishRoleMove(existing, created, pending);
+      return created;
+    }
     this.deps.sessions.adoptQueued(created.id, [...(plan.first ? [plan.first] : []), ...queued]);
+    if (existing) this.holdReplacement(existing.id, null);
     this.retired.delete(key);
     if (replaced) this.deps.onMoved?.(replaced.session, created, plan.why);
     return created;
@@ -322,17 +494,38 @@ export class RoleSessions {
       const pending = this.changing.get(key);
       if (pending) {
         // A retirement that started no session leaves the role to be created here.
-        const session = await pending;
+        const session = await this.acceptHeldReplacement(pending, role, projectId);
         if (session) return session;
         continue;
       }
       const existing = this.find(role, projectId);
-      const plan = existing && this.retirement(existing);
-      if (existing && !plan) return existing;
-      const session = await this.exclusive(key, () =>
-        this.replace(existing, role, projectId, true, plan ?? MOVED),
+      const replacement = existing && this.deps.repo.find(existing.id)?.startMeta?.roleReplacement;
+      const plan = replacement?.plan ?? (existing && this.retirement(existing));
+      if (
+        existing &&
+        (!plan || isActiveSession(existing) || this.deps.sessions.isDelivering(existing.id))
+      )
+        return existing;
+      const session = await this.acceptHeldReplacement(
+        this.exclusive(key, () => this.replace(existing, role, projectId, true, plan ?? MOVED)),
+        role,
+        projectId,
       );
       if (session) return session;
+    }
+  }
+
+  private async acceptHeldReplacement(
+    replacement: Promise<Session | undefined>,
+    role: OrchestrationRole,
+    projectId: string | null,
+  ): Promise<Session | undefined> {
+    try {
+      return await replacement;
+    } catch (error) {
+      const previous = error instanceof RoleReplacementHold && this.find(role, projectId);
+      if (previous) return previous;
+      throw error;
     }
   }
 
@@ -413,17 +606,16 @@ export class RoleSessions {
     return { session, archived: this.deps.repo.get(existing.id) };
   }
 
-  /** Start the role's session: as settings say, or on the plan's provider while it is loaded. */
-  private async create(
+  private startRequest(
     role: OrchestrationRole,
     projectId: string | null,
-    plan: Replacement = MOVED,
-  ): Promise<Session> {
+    plan: Replacement,
+  ): StartSessionRequest {
     const project = role === "pm" && projectId ? this.deps.projects.get(projectId) : null;
     if (role === "pm" && !project) {
       throw new ServiceError(400, "project_required", "A PM needs a project");
     }
-    const request = StartSessionRequest.parse({
+    return StartSessionRequest.parse({
       projectId: role === "pm" ? (projectId as string) : null,
       role,
       workspace: { mode: "repo_root" },
@@ -434,8 +626,31 @@ export class RoleSessions {
       autonomy: "auto",
       ...(plan.provider && this.loaded(plan.provider) && { provider: plan.provider }),
     });
-    const result = await this.deps.sessions.start(request);
-    if (result.status !== "started") {
+  }
+
+  /** Start the role's session: as settings say, or on the plan's provider while it is loaded. */
+  private async create(
+    role: OrchestrationRole,
+    projectId: string | null,
+    plan: Replacement = MOVED,
+    allowHeldStart = false,
+    rolePredecessorId?: string,
+  ): Promise<Session> {
+    const request = this.startRequest(role, projectId, plan);
+    const result = await this.deps.sessions.start(request, {
+      roleAdmission: true,
+      rolePredecessorId,
+    });
+    const heldStart = result.status === "queued" && Boolean(result.heldBy?.length);
+    if (result.status === "queued" && result.heldBy?.length && !allowHeldStart) {
+      await this.deps.sessions.stop(result.sessionId);
+      this.deps.repo.update(result.sessionId, (s) => ({
+        ...s,
+        archivedAt: new Date().toISOString(),
+      }));
+      throw new RoleReplacementHold(result.heldBy);
+    }
+    if (result.status !== "started" && !(allowHeldStart && heldStart)) {
       throw new ServiceError(409, "role_session_conflict", `Could not start the ${role} session`);
     }
     const session = this.find(role, projectId);

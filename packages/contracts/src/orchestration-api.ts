@@ -7,6 +7,7 @@ import { Session } from "./entities/session";
 import { UnpushedWork } from "./execution";
 import { UserInput } from "./input";
 import { ConflictRecord, NoticeTarget } from "./orchestration";
+import { BudgetHold } from "./usage";
 import { ConflictDecision } from "./work";
 
 /** HTTP shapes for the orchestrator and PM chats, notices and conflicts (`/api/orchestration`). */
@@ -26,6 +27,8 @@ export type RoleMessageRequestInit = z.input<typeof RoleMessageRequest>;
 export const RoleMessageResponse = z.object({
   sessionId: Id,
   status: z.enum(["sent", "queued", "steered"]),
+  /** Usage stops holding the role's start or the queued message. */
+  heldBy: z.array(BudgetHold).optional(),
 });
 export type RoleMessageResponse = z.infer<typeof RoleMessageResponse>;
 

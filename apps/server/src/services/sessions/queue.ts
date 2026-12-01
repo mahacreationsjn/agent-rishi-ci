@@ -62,6 +62,9 @@ export class QueueService {
     if (message.from === "factory" && message.input.factoryIntent) {
       throw conflict("The factory will readmit this message", "factory_admission");
     }
+    if (message.from === "automation" && message.input.automationIntent) {
+      throw conflict("The automation will readmit this message", "automation_admission");
+    }
     if (queueItemKind(message) === "compact") {
       throw conflict("A compaction cannot steer a running turn", "compacting");
     }

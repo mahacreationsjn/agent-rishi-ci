@@ -86,7 +86,7 @@ function RunRow({
         {took && <span className="block text-3xs">{took}</span>}
       </span>
       <span className="flex justify-end">
-        {run.status === "queued" ? (
+        {run.status === "queued" || run.status === "held" ? (
           <Button size="xs" variant="ghost" className="text-muted-foreground" onClick={onCancel}>
             <X /> Cancel
           </Button>

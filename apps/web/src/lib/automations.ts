@@ -117,6 +117,7 @@ export type RunResultToast =
   | { kind: "error"; title: string; description: string; sessionId: string | null };
 
 const RESULT_TITLE: Record<RunResult["status"], string> = {
+  held: "Held by Usage",
   started: "Run started",
   queued: "Queued behind running work",
   skipped: "Skipped",

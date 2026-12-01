@@ -195,6 +195,7 @@ export type RunAutomationRequest = z.infer<typeof RunAutomationRequest>;
 
 /** Result of a manual, scheduled or event run. On `conflict` nothing was recorded. */
 export const RunAutomationResponse = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("held"), run: AutomationRun, sessionId: Id.nullable() }),
   z.object({ status: z.literal("started"), run: AutomationRun, sessionId: Id.nullable() }),
   z.object({
     status: z.literal("queued"),

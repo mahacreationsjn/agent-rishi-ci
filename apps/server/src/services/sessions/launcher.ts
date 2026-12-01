@@ -126,6 +126,9 @@ export interface LaunchOptions {
   orderKey?: number;
   routable?: RoutableStart;
   factoryOwned?: PendingStart["factoryOwned"];
+  roleOwned?: PendingStart["roleOwned"];
+  automationOwned?: true;
+  triageItemId?: string;
   beforeDispatch?: (session: Session) => void;
 }
 
@@ -213,6 +216,9 @@ export class SessionLauncher {
         ...(opts.operationId ? { operationId: opts.operationId } : {}),
         ...(routable ? { routable } : {}),
         ...(opts.factoryOwned ? { factoryOwned: opts.factoryOwned } : {}),
+        ...(opts.roleOwned ? { roleOwned: opts.roleOwned } : {}),
+        ...(opts.automationOwned ? { automationOwned: opts.automationOwned } : {}),
+        ...(opts.triageItemId ? { triageItemId: opts.triageItemId } : {}),
         ...(prevPending?.conflictWait ? { conflictWait: true } : {}),
         heldBy: holds,
       },

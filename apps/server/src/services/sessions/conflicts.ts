@@ -4,7 +4,7 @@ import { ACTIVE_SESSION_STATUSES, type WorkScope, type WorkSummary } from "@agen
 export { ACTIVE_SESSION_STATUSES };
 
 /** Automation run statuses that count as running or queued work. */
-export const ACTIVE_RUN_STATUSES = ["queued", "running"] as const;
+export const ACTIVE_RUN_STATUSES = ["held", "queued", "running"] as const;
 
 /** The work being started, as compared against existing work. */
 export interface WorkCandidate {

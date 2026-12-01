@@ -13,6 +13,7 @@ import {
   ProviderCapabilities,
   ProviderSwitchData,
   RoleMessageRequest,
+  RoleMessageResponse,
   RunnerCommand,
   Session,
   SessionOptions,
@@ -357,4 +358,22 @@ describe("session archive and worktree cleanup (§9)", () => {
     expect(s.worktrees).toEqual({ cleanup: true, afterDays: 7 });
     expect(() => Settings.parse({ worktrees: { afterDays: 0 } })).toThrow();
   });
+});
+
+it("round-trips Usage hold details on a role message", () => {
+  const response = {
+    sessionId: "pm1",
+    status: "queued",
+    heldBy: [
+      {
+        budgetId: "b1",
+        periodStart: "2026-11-07",
+        sessionId: null,
+        spentUsd: 2,
+        limitUsd: 1,
+        reason: "Held by Usage",
+      },
+    ],
+  };
+  expect(RoleMessageResponse.parse(JSON.parse(JSON.stringify(response)))).toEqual(response);
 });

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   agentEventToNewEvent,
   type Connection,
+  CreateAutomationRequest,
   Project,
   ProviderInfo,
   type RunnerCommand,
@@ -28,6 +29,7 @@ import { Outbox } from "../src/services/sessions/outbox";
 import { reconcileOperation, recordDispatched } from "../src/services/sessions/reconcile";
 import { VaultService } from "../src/services/vault/vault-service";
 import { SettingsStore } from "../src/settings-store";
+import { FakeFactoryGithub } from "./support/fake-factory-github";
 import { removeTree } from "./support/remove-tree";
 
 /** F10b1b: held work, dispatch gate, operation ids, reconciliation, routing and release. */
@@ -184,6 +186,7 @@ function setupEnv(enforceBudgets = true, clockMs = () => Date.now()) {
   store = new EventStore(database.db);
   const settings = new SettingsStore(paths.settings);
   const runner = createScriptedRunner();
+  const github = new FakeFactoryGithub();
   const services = createServices({
     db: database.db,
     store,
@@ -192,6 +195,7 @@ function setupEnv(enforceBudgets = true, clockMs = () => Date.now()) {
     runner: runner.port,
     secrets: new MemorySecretStore(),
     usage: { enforceBudgets, now: clockMs },
+    factory: { github },
   });
   cleanupServices = services;
   services.lifecycle.start();
@@ -219,6 +223,7 @@ function setupEnv(enforceBudgets = true, clockMs = () => Date.now()) {
     project,
     settings,
     runner,
+    github,
     services,
     outbox: new Outbox(database.db, store),
   };
@@ -302,6 +307,405 @@ afterEach(async () => {
 });
 
 describe("F10b1b budget holds & release", () => {
+  it("rearms a held PM relay once after Usage releases its budget", async () => {
+    const { services, runner } = setupEnv(true);
+    vi.useFakeTimers({ now: NOW, toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const pm = createAgentSession(services, { id: "held-pm", role: "pm", status: "idle" });
+    runner.hosted.add(pm.id);
+    services.usage.saveSettings({
+      ...services.usage.settings(),
+      budgets: [budget({ id: "b-pm", role: "pm", limitUsd: 1 })],
+    });
+    recordSpend(pm, "pm-spend", 5);
+
+    const orchestration = services.orchestration;
+    try {
+      orchestration.loops.hold("p1", null, "Check the issue");
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(orchestration.loops.relays.isPending("pm:p1")).toBe(true);
+      expect(orchestration.notices.undelivered("pm", "p1")).toHaveLength(1);
+      expect(runner.calls.filter((cmd) => cmd.name === "session.send")).toHaveLength(0);
+
+      services.usage.raiseBudget("b-pm", 20, services.usage.settings().revision);
+      await services.budgetRelease.drain();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(runner.calls.filter((cmd) => cmd.name === "session.send")).toHaveLength(1);
+      expect(orchestration.loops.relays.isPending("pm:p1")).toBe(false);
+    } finally {
+      orchestration.stop();
+    }
+  });
+
+  it("queues messages durably against a held first PM start", async () => {
+    const { services, runner, outbox } = setupEnv(true);
+    const seed = createAgentSession(services, { id: "project-spend", provider: "claude" });
+    services.usage.saveSettings({
+      ...services.usage.settings(),
+      budgets: [budget({ id: "b-project", projectId: "p1", limitUsd: 1 })],
+    });
+    recordSpend(seed, "project-spend", 5);
+
+    const send = (text: string) => services.orchestration.sendToRole("pm", "p1", textInput(text));
+    const first = await send("First");
+    expect(first).toMatchObject({ status: "queued", heldBy: [{ budgetId: "b-project" }] });
+    expect(await send("Second")).toMatchObject({ status: "queued", sessionId: first.sessionId });
+    expect(services.sessionRepo.queuedWithMeta().map(({ session }) => session.id)).toEqual([
+      first.sessionId,
+    ]);
+    expect(outbox.list(first.sessionId).map((message) => message.input.text)).toEqual([
+      "First",
+      "Second",
+    ]);
+    expect(runner.sentTexts).toEqual([]);
+
+    services.usage.raiseBudget("b-project", 20, services.usage.settings().revision);
+    await services.budgetRelease.drain();
+    await Promise.all([...services.sessions.launching.values()]);
+    await services.budgetRelease.drain();
+    expect(runner.sentTexts).toEqual(["First"]);
+
+    services.sessionRepo.update(first.sessionId, (session) => ({ ...session, status: "idle" }));
+    await services.budgetRelease.drain();
+    expect(runner.sentTexts).toEqual(["First", "Second"]);
+    expect(outbox.list(first.sessionId)).toEqual([]);
+  });
+
+  it("reports a hold reached while opening the first PM session before waiting for a reply", async () => {
+    const { services, runner, outbox } = setupEnv(true);
+    const seed = createAgentSession(services, { id: "opening-pm-spend", provider: "claude" });
+    services.usage.saveSettings({
+      ...services.usage.settings(),
+      budgets: [budget({ id: "pm-opening", projectId: "p1", limitUsd: 1 })],
+    });
+    vi.spyOn(runner.port, "waitForConnection").mockImplementationOnce(async () => {
+      recordSpend(seed, "pm-opening-spend", 5);
+      return true;
+    });
+
+    const response = await services.orchestration.askPm("p1", "How is the project?", {
+      origin: { caller: "mcp", sessionId: null },
+      timeoutMs: 60_000,
+    });
+
+    expect(response).toMatchObject({ status: "budget_held" });
+    if (response.status !== "budget_held") throw new Error("expected a held ask");
+    expect(outbox.peek(response.pmSessionId)).toMatchObject({
+      heldBy: [{ budgetId: "pm-opening" }],
+      input: { text: expect.stringContaining("How is the project?") },
+    });
+    expect(runner.calls.some((cmd) => cmd.name === "session.start")).toBe(false);
+  });
+
+  it("reports a held PM status probe immediately and keeps only one queued ask", async () => {
+    const { services, runner, outbox } = setupEnv(true);
+    const pm = createAgentSession(services, { id: "held-ask-pm", role: "pm", status: "running" });
+    runner.hosted.add(pm.id);
+    services.usage.saveSettings({
+      ...services.usage.settings(),
+      budgets: [budget({ id: "b-pm-ask", role: "pm", limitUsd: 1 })],
+    });
+    recordSpend(pm, "pm-ask-spend", 5);
+    services.sessionRepo.update(pm.id, (session) => ({ ...session, status: "running" }));
+    const ask = () =>
+      services.orchestration.askPm("p1", "What is the status?", {
+        origin: { caller: "mcp", sessionId: null },
+        statusProbe: true,
+        timeoutMs: 60_000,
+      });
+    expect(await ask()).toMatchObject({ status: "budget_held", pmSessionId: pm.id });
+    expect(await ask()).toEqual({ status: "pending", pmSessionId: pm.id });
+    expect(outbox.list(pm.id)).toHaveLength(1);
+    expect(outbox.peek(pm.id)?.input.text).toMatch(/Status probe .*\(ask [0-9a-f]{8}\)/);
+    expect(runner.sentTexts).toEqual([]);
+  });
+
+  it("checks Usage before stopping a PM for Start fresh", async () => {
+    const { services, runner, outbox } = setupEnv(true);
+    const pm = createAgentSession(services, { id: "fresh-pm", role: "pm", status: "idle" });
+    runner.hosted.add(pm.id);
+    services.usage.saveSettings({
+      ...services.usage.settings(),
+      budgets: [budget({ id: "b-pm-fresh", role: "pm", limitUsd: 1 })],
+    });
+    recordSpend(pm, "fresh-pm-spend", 5);
+
+    await expect(services.orchestration.roles.startFresh("pm", "p1", pm.id)).rejects.toMatchObject({
+      code: "budget_held",
+    });
+    expect(services.orchestration.roles.find("pm", "p1")?.id).toBe(pm.id);
+    expect(services.sessionRepo.get(pm.id).archivedAt ?? null).toBeNull();
+    expect(runner.calls.some((cmd) => cmd.name === "session.stop")).toBe(false);
+    expect(services.sessionRepo.find(pm.id)?.startMeta?.roleReplacement).toMatchObject({
+      plan: { why: "fresh" },
+    });
+
+    const message = await services.orchestration.sendToRole("pm", "p1", textInput("Follow up"));
+    expect(message).toMatchObject({
+      status: "queued",
+      sessionId: pm.id,
+      heldBy: expect.any(Array),
+    });
+    expect(outbox.list(pm.id)).toHaveLength(1);
+    expect(runner.sentTexts).toEqual([]);
+
+    services.usage.raiseBudget("b-pm-fresh", 20, services.usage.settings().revision);
+    await services.budgetRelease.drain();
+    await Promise.all([...services.sessions.launching.values()]);
+    expect(services.orchestration.roles.find("pm", "p1")?.id).not.toBe(pm.id);
+    expect(services.sessionRepo.find(pm.id)?.startMeta?.roleReplacement).toBeNull();
+    expect(runner.calls.filter((cmd) => cmd.name === "session.stop")).toHaveLength(1);
+    await services.budgetRelease.drain();
+    expect(outbox.list(pm.id)).toEqual([]);
+    expect(runner.sentTexts).toEqual(["Follow up"]);
+  });
+
+  it("keeps a held automation occurrence across restart and releases the same session once", async () => {
+    const { services, runner, settings, project, paths } = setupEnv(true);
+    settings.update({ automations: { enabled: true } });
+    const automation = services.automations.definitions.create(
+      CreateAutomationRequest.parse({
+        projectId: project.id,
+        enabled: true,
+        name: "Audit",
+        trigger: { type: "cron", expression: "0 * * * *" },
+        action: { type: "start_session", prompt: "Audit the project" },
+      }),
+    );
+    const seed = createAgentSession(services, { id: "automation-spend", provider: "claude" });
+    services.usage.saveSettings({
+      ...services.usage.settings(),
+      budgets: [budget({ id: "run-stop", projectId: project.id, limitUsd: 1 })],
+    });
+    recordSpend(seed, "run-spend", 5);
+    const fire = () =>
+      services.automations.executor.fire({
+        automation,
+        project,
+        triggeredBy: "cron",
+        timezone: "UTC",
+        vars: {},
+        autonomy: undefined,
+        occurrence: "cron:2026-11-07T15:00:00.000Z",
+      });
+    const held = await fire();
+    if (held.status !== "held" || !held.sessionId) throw new Error("expected a held start");
+    expect(await fire()).toMatchObject({ status: "held", run: { id: held.run.id } });
+    expect(services.automations.runs.activeCount(automation.id, project.id)).toBe(1);
+    expect(services.automations.runs.countToday(automation.id, project.id, new Date(), "UTC")).toBe(
+      1,
+    );
+    expect(runner.sentTexts).toEqual([]);
+
+    services.usage.stop();
+    services.lifecycle.stop();
+    await services.budgetRelease.stop();
+    await new Promise((resolve) => setImmediate(resolve));
+    database.close();
+    database = openDatabase(paths.db);
+    store = new EventStore(database.db);
+    const restarted = createServices({
+      db: database.db,
+      store,
+      settings: new SettingsStore(paths.settings),
+      paths,
+      runner: runner.port,
+      secrets: new MemorySecretStore(),
+      usage: { enforceBudgets: true },
+    });
+    cleanupServices = restarted;
+    restarted.lifecycle.start();
+    restarted.usage.start();
+    restarted.usage.raiseBudget("run-stop", 20, restarted.usage.settings().revision);
+    await restarted.budgetRelease.drain();
+
+    expect(restarted.automations.runs.get(held.run.id)).toMatchObject({
+      status: "running",
+      sessionId: held.sessionId,
+      intent: null,
+    });
+    expect(runner.calls.filter((cmd) => cmd.name === "session.start")).toHaveLength(1);
+    expect(runner.sentTexts).toHaveLength(1);
+    expect(runner.sentTexts[0]).toContain("Audit the project");
+  });
+
+  it("waits for a held Join to be sent and cancels a disabled PM-message run", async () => {
+    const { services, runner, settings, project } = setupEnv(true);
+    settings.update({ automations: { enabled: true } });
+    const create = (name: string, action: unknown, workKey?: string) =>
+      services.automations.definitions.create(
+        CreateAutomationRequest.parse({
+          projectId: project.id,
+          enabled: true,
+          name,
+          workKey,
+          action,
+          trigger: { type: "cron", expression: "0 * * * *" },
+        }),
+      );
+    const target = createAgentSession(services, { id: "join-target", status: "running" });
+    runner.hosted.add(target.id);
+    services.usage.saveSettings({
+      ...services.usage.settings(),
+      budgets: [budget({ id: "join-stop", projectId: project.id, limitUsd: 1 })],
+    });
+    recordSpend(target, "join-spend", 5);
+    services.sessionRepo.update(target.id, (session) => ({ ...session, status: "running" }));
+
+    const automation = create(
+      "Join",
+      { type: "start_session", prompt: "Join payload" },
+      target.workKey,
+    );
+    const joined = await services.automations.run(automation.id, {
+      projectId: project.id,
+      conflict: { resolution: "join", sessionId: target.id },
+    });
+    if (joined.status !== "held") throw new Error("expected a held Join");
+    expect(services.queue.list(target.id)[0]?.id).toBe(joined.run.id);
+    expect(runner.sentTexts).toEqual([]);
+
+    const notify = create("PM reminder", { type: "message_pm", message: "PM payload" });
+    const waiting = await services.automations.run(notify.id, { projectId: project.id });
+    if (waiting.status !== "held" || !waiting.sessionId)
+      throw new Error("expected a held PM message");
+    services.automations.definitions.setEnabled(notify.id, false);
+    services.usage.raiseBudget("join-stop", 20, services.usage.settings().revision);
+    await services.budgetRelease.drain();
+    expect(services.automations.runs.get(waiting.run.id).status).toBe("cancelled");
+    expect(services.queue.list(waiting.sessionId)).toEqual([]);
+    expect(services.automations.runs.get(joined.run.id).status).not.toBe("completed");
+
+    services.sessionRepo.update(target.id, (session) => ({ ...session, status: "idle" }));
+    await services.budgetRelease.drain();
+    expect(services.automations.runs.get(joined.run.id)).toMatchObject({
+      status: "completed",
+      intent: null,
+    });
+    expect(runner.sentTexts).toHaveLength(1);
+    expect(runner.sentTexts[0]).toContain("Join payload");
+  });
+
+  it("replays a journaled role queue once after restart", async () => {
+    const { services, runner, paths, outbox } = setupEnv(true);
+    const old = createAgentSession(services, { id: "old-pm", role: "pm", status: "stopped" });
+    outbox.push(old.id, textInput("Original queue"), "user");
+    services.sessionRepo.setStartMeta(old.id, (meta) => ({
+      workspaceMode: "repo_root",
+      workspaceFallback: null,
+      queuedBehind: [],
+      forced: null,
+      ...meta,
+      roleReplacement: {
+        phase: "retiring",
+        replayId: "6dd8c52e-e6b4-4a80-8be1-7fa06c37ee53",
+        always: true,
+        plan: { why: "limit", first: { input: textInput("Replay first"), from: "user" } },
+      },
+    }));
+    services.sessionRepo.update(old.id, (session) => ({
+      ...session,
+      archivedAt: new Date().toISOString(),
+    }));
+    const next = createAgentSession(services, { id: "replacement-pm", role: "pm" });
+    services.sessionRepo.setStartMeta(next.id, (meta) => ({
+      workspaceMode: "repo_root",
+      workspaceFallback: null,
+      queuedBehind: [],
+      forced: null,
+      ...meta,
+      rolePredecessorId: old.id,
+    }));
+    runner.hosted.add(next.id);
+
+    services.usage.stop();
+    services.lifecycle.stop();
+    await services.budgetRelease.stop();
+    await new Promise((resolve) => setImmediate(resolve));
+    database.close();
+    database = openDatabase(paths.db);
+    store = new EventStore(database.db);
+    const restarted = createServices({
+      db: database.db,
+      store,
+      settings: new SettingsStore(paths.settings),
+      paths,
+      runner: runner.port,
+      secrets: new MemorySecretStore(),
+      usage: { enforceBudgets: true },
+    });
+    cleanupServices = restarted;
+    restarted.lifecycle.start();
+    restarted.usage.start();
+    await restarted.budgetRelease.drain();
+    expect(restarted.orchestration.roles.find("pm", "p1")?.id).toBe(next.id);
+    expect(restarted.sessionRepo.find(old.id)?.startMeta?.roleReplacement).toBeNull();
+    expect(restarted.queue.list(old.id)).toEqual([]);
+    expect(runner.sentTexts).toEqual(["Replay first"]);
+
+    restarted.sessionRepo.update(next.id, (session) => ({ ...session, status: "idle" }));
+    await restarted.budgetRelease.drain();
+    expect(runner.sentTexts).toEqual(["Replay first", "Original queue"]);
+  });
+
+  it("links a held trusted triage start to its issue item", async () => {
+    const { services, runner, settings, project, github } = setupEnv(true);
+    settings.update({ automations: { enabled: true } });
+    const repoProject = Project.parse({
+      ...project,
+      kind: "github",
+      autonomyMode: "assisted",
+      github: {
+        owner: "acme",
+        repo: "widgets",
+        remoteUrl: "https://github.com/acme/widgets.git",
+        defaultBranch: "main",
+      },
+      factoryLimits: { trustedAuthors: ["dev"] },
+    });
+    store.append([{ type: "project.updated", sessionId: null, payload: { project: repoProject } }]);
+    services.automations.definitions.create(
+      CreateAutomationRequest.parse({
+        projectId: project.id,
+        enabled: true,
+        name: "Trusted intake",
+        trigger: { type: "event", event: "issue.opened" },
+        action: { type: "triage", policy: { autoStart: true, provider: "claude" } },
+      }),
+    );
+    const issue = github.openIssue({
+      projectId: project.id,
+      title: "Add pagination",
+      author: "dev",
+    });
+    store.append([
+      { type: "issue.updated", sessionId: null, payload: { issue, changes: ["imported"] } },
+    ]);
+    const seed = createAgentSession(services, { id: "triage-spend" });
+    services.usage.saveSettings({
+      ...services.usage.settings(),
+      budgets: [budget({ id: "triage-stop", projectId: project.id, limitUsd: 1 })],
+    });
+    recordSpend(seed, "triage-spend", 5);
+
+    const report = {
+      decision: "ready" as const,
+      issueNumber: issue.number,
+      summary: "Add pagination",
+    };
+    const first = await services.automations.triage.report(repoProject, report);
+    if (first.status !== "started" || first.start.status !== "queued")
+      throw new Error("expected a held triage start");
+    expect(await services.automations.triage.report(repoProject, report)).toEqual(first);
+    expect(services.inbox.find(`triage:${project.id}:${issue.number}`)?.sessionId).toBe(
+      first.start.sessionId,
+    );
+    expect(runner.sentTexts).toEqual([]);
+    services.usage.raiseBudget("triage-stop", 20, services.usage.settings().revision);
+    await services.budgetRelease.drain();
+    expect(runner.calls.filter((cmd) => cmd.name === "session.start")).toHaveLength(1);
+    expect(services.sessionRepo.get(first.start.sessionId).status).toBe("running");
+  });
+
   it("never holds anything while enforceBudgets is off", async () => {
     const { services, runner } = setupEnv(false);
     const seed = createAgentSession(services, { id: "s0", status: "idle" });

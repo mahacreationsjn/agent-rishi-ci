@@ -79,6 +79,19 @@ describe("automations API (§10)", () => {
         status: "skipped",
         run: { ...run, status: "skipped", skipReason: "overlap", sessionId: null },
       },
+      {
+        status: "held",
+        sessionId: "s1",
+        run: {
+          ...run,
+          status: "held",
+          intent: {
+            kind: "message",
+            input: { text: "Join payload", attachments: [] },
+            targetSessionId: "s1",
+          },
+        },
+      },
       { status: "joined", sessionId: "s1" },
     ]) {
       expect(RunAutomationResponse.parse(JSON.parse(JSON.stringify(value)))).toEqual(value);

@@ -14,6 +14,7 @@ import { issueVars, prVars, sessionVars, type TemplateVars } from "./prompt";
 
 /** A domain event an automation trigger can match. */
 export interface TriggerEvent {
+  occurrenceSeq: number;
   event: AutomationEventName;
   projectId: string;
   vars: TemplateVars;
@@ -50,6 +51,7 @@ export function triggerEvents(
     if (e.type === "issue.opened" || e.type === "issue.labeled") {
       const { issue, added } = e.payload as { issue: GithubIssue; added?: string[] };
       out.push({
+        occurrenceSeq: e.seq,
         event: e.type,
         projectId: issue.projectId,
         vars: issueVars(issue),
@@ -66,6 +68,7 @@ export function triggerEvents(
       const latest = human.at(-1);
       if (!latest) continue;
       out.push({
+        occurrenceSeq: e.seq,
         event: "issue.commented",
         projectId: issue.projectId,
         vars: {
@@ -83,6 +86,7 @@ export function triggerEvents(
     } else if (e.type === "pr.review_requested") {
       const { pr, reviewers } = e.payload as { pr: GithubPr; reviewers: string[] };
       out.push({
+        occurrenceSeq: e.seq,
         event: "pr.review_requested",
         projectId: pr.projectId,
         vars: { ...prVars(pr), "pr.reviewers": reviewers.join(", ") },
@@ -94,6 +98,7 @@ export function triggerEvents(
     } else if (PR_EVENTS.has(e.type)) {
       const { pr } = e.payload as { pr: GithubPr };
       out.push({
+        occurrenceSeq: e.seq,
         event: e.type as AutomationEventName,
         projectId: pr.projectId,
         vars: prVars(pr),
@@ -109,6 +114,7 @@ export function triggerEvents(
       const s = session(notice.sessionId);
       if (!s) continue;
       out.push({
+        occurrenceSeq: e.seq,
         event,
         projectId: notice.projectId,
         vars: sessionVars(s),

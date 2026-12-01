@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { askMarker } from "../src/services/orchestration/asks";
 import { deferred, withRoles } from "./support/role-env";
 
@@ -6,6 +6,30 @@ const text = (value: string) => ({
   input: { text: value, attachments: [] },
   whenBusy: "queue" as const,
 });
+
+it(
+  "starts a queued PM ask timeout only after delivery",
+  withRoles(async ({ asks, roles }) => {
+    const pm = await roles.ensure("pm", "p1");
+    vi.useFakeTimers();
+    try {
+      asks.register("abcd9876", { pmSessionId: pm.id, projectId: "p1", fromSessionId: null });
+      const answer = asks.wait("abcd9876", 100, undefined, true);
+      const settled = vi.fn();
+      void answer.then(settled);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(settled).not.toHaveBeenCalled();
+
+      asks.delivered("abcd9876");
+      await vi.advanceTimersByTimeAsync(99);
+      expect(settled).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await answer).toEqual({ status: "pending" });
+    } finally {
+      vi.useRealTimers();
+    }
+  }),
+);
 
 describe("role sessions: concurrent use just after the provider setting changed (§8.1)", () => {
   // The first caller's new session has either settled or is still starting when the second

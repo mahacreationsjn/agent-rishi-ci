@@ -122,7 +122,7 @@ export function rowToAutomation(r: AutomationRow): Automation {
 }
 
 export function runToRow(run: AutomationRun): RunRow {
-  return { ...run, issueNumber: run.issueNumber ?? null };
+  return { ...run, issueNumber: run.issueNumber ?? null, intent: run.intent ?? null };
 }
 
 export function rowToThread(r: typeof threads.$inferSelect): Thread {

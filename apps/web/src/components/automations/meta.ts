@@ -108,6 +108,7 @@ export const SOURCE_LABEL: Record<Automation["source"], string> = {
 };
 
 export const RUN_STATUS: Record<AutomationRunStatus, { label: string; tone: Tone }> = {
+  held: { label: "Held by Usage", tone: "waiting" },
   queued: { label: "Queued", tone: "idle" },
   running: { label: "Running", tone: "running" },
   completed: { label: "Completed", tone: "done" },
