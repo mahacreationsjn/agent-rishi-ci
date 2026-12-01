@@ -58,6 +58,7 @@ export * from "./provider";
 export * from "./provider-history";
 export * from "./redact";
 export * from "./redact-values";
+export * from "./role-templates";
 export * from "./routing";
 export * from "./runner/browser";
 export * from "./runner/browser-forms";

@@ -64,6 +64,7 @@ import { ClaudeSdkService } from "./setup/claude-sdk";
 import { type DetectProviders, runnerProviderDetection } from "./setup/provider-detection";
 import { SetupService } from "./setup/setup-service";
 import { execLocate, type Locate } from "./setup/tool-lookup";
+import { RoleTemplateCatalog } from "./teams/role-catalog";
 import { DesktopUpdateService } from "./updates/desktop";
 import { notesSources, updateRegistry } from "./updates/registry";
 import { type SelfUpdateHost, UpdateService, type Updates } from "./updates/service";
@@ -174,6 +175,7 @@ export interface AppServices {
   connections: ConnectionService;
   /** Capabilities and model profiles (`docs/foundation.md` §5). */
   models: ModelService;
+  roleTemplates: RoleTemplateCatalog;
   utility: UtilityService;
   projects: ProjectService;
   /** Re-detects projects' git checkout and GitHub remote (§9): on demand, on start, after turns. */
@@ -745,6 +747,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     github,
     orchestration,
     automations,
+    roleTemplates: new RoleTemplateCatalog(opts.paths.home, owner, projects),
     userHome,
     questions,
     mcpTokens,

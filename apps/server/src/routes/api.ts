@@ -34,6 +34,7 @@ import { authRoutes, type NetworkRouteContext, networkRoutes } from "./network";
 import { conflictRoutes, orchestrationRoutes } from "./orchestration";
 import { projectRoutes } from "./projects";
 import { remoteImageRoutes } from "./remote-image";
+import { roleTemplateRoutes } from "./role-templates";
 import { searchRoutes } from "./search";
 import { sessionFileRoutes } from "./session-files";
 import { sessionRoutes } from "./sessions";
@@ -117,6 +118,7 @@ export function createApi(ctx: ApiContext) {
       .route("/vault", vaultRoutes(s))
       .route("/connections", connectionRoutes(s))
       .route("/models", modelRoutes(s))
+      .route("/role-templates", roleTemplateRoutes(s))
       .route("/network", networkRoutes(ctx.network))
       .route("/auth", authRoutes(ctx.network))
       .route("/", fileRoutes(s))

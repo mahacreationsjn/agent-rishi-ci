@@ -792,6 +792,14 @@ A role template defines one virtual teammate:
 
 Today's fixed roles (orchestrator, project manager, agent, and the factory's roles) become **built-in templates** on the same engine, so they keep their behaviour and tools while new roles are added alongside them. MCP tokens stay role-scoped; the role now names a template.
 
+The role catalog is available at `GET /api/role-templates`. Add `?projectId=<id>` to read a
+project's files alongside the data-folder templates and built-in roles. Role files live in
+`teams/` in the data folder or `.agent-rishi/teams/` in the repository. A declaration uses
+`kind: role_template`, `version: 1`, a stable `id`, `name`, `instructions` and a
+`model.capability`. It may also declare `model.preference`, `rights`, Vault item IDs in
+`vaultGrants`, a `budget.limitUsd` and named `report` fields. The catalog reports conflicting
+IDs and applies ownership from the install. Entries describe templates for later execution.
+
 ### 9.2 Teams
 
 A team is a set of roles and a flow:
