@@ -355,7 +355,7 @@ async function reviseAfterRevert(
   const prNumber = item.pr?.number ?? 0;
   const revertPr = revert?.pr ? ` #${revert.pr.number}` : "";
   // Told first: a message that fails is sent again on the next tick, with the item unchanged.
-  await ctx.sessions.message(
+  const result = await ctx.sessions.message(
     builder.id,
     revertedPrompt({
       branch,
@@ -365,7 +365,12 @@ async function reviseAfterRevert(
       revertPr: revert?.pr?.number ?? null,
       revertSha: revert?.mergeSha ?? null,
     }),
+    `${item.id}:reverted:${n}`,
   );
+  if (result.heldBy?.length || result.awaitingFactoryAdmission) {
+    ctx.slots.releaseWake(project.id, builder.id);
+    return;
+  }
   ctx.store.updateItem(item.id, (i) => ({
     ...i,
     stage: "building",

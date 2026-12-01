@@ -124,7 +124,14 @@ export class BudgetRelease {
       if (seenSessions.has(msg.sessionId)) continue;
       seenSessions.add(msg.sessionId);
       const head = this.deps.outbox.peek(msg.sessionId);
-      if (!head || this.deps.outbox.isInFlight(head.id) || head.uncertain) continue;
+      if (
+        !head ||
+        (head.from === "factory" && head.input.factoryIntent) ||
+        this.deps.outbox.isInFlight(head.id) ||
+        head.uncertain
+      ) {
+        continue;
+      }
       const session = this.deps.repo.find(msg.sessionId)?.session;
       if (!session || isArchivedRoleSession(session)) continue;
       if (inArchivedProject(this.deps.projects, session)) continue;

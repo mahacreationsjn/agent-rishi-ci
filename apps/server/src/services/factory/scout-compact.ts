@@ -1,5 +1,4 @@
 import type { Session, Usage } from "@agent-rishi/contracts";
-import { errorMessage } from "../errors";
 import type { FactoryContext } from "./context";
 import { isBusy } from "./sessions";
 
@@ -41,27 +40,22 @@ export async function wakeForRound(
   session: Session,
   text: string,
   who: string,
-): Promise<void> {
+  intent: string,
+): Promise<"admitted" | "held"> {
   const usage = ctx.repo.find(session.id)?.usage;
-  if (!isBusy(session) && compactBeforeRound(usage)) {
-    if (await ctx.sessions.compact(session.id)) {
+  const compactIntent = `${intent}:compact`;
+  const heldBrief = ctx.sessions.factoryOutboxPending(session.id, intent);
+  if (
+    !heldBrief &&
+    (ctx.sessions.factoryOutboxPending(session.id, compactIntent) ||
+      (!isBusy(session) && compactBeforeRound(usage)))
+  ) {
+    const result = await ctx.sessions.compact(session.id, compactIntent);
+    if (result === "held") return "held";
+    if (result === "compacting") {
       ctx.log?.(`factory: ${who}: compacting its context (${usage?.contextTokens} tokens) first`);
     }
   }
-  await ctx.sessions.message(session.id, text);
-}
-
-/**
- * `wakeForRound` without waiting for it: waking may resume the session on the runner (recreating
- * its worktree first), which can take minutes under load. Failures are only logged.
- */
-export function wakeForRoundInBackground(
-  ctx: FactoryContext,
-  session: Session,
-  text: string,
-  who: string,
-): void {
-  void wakeForRound(ctx, session, text, who).catch((error: unknown) =>
-    ctx.log?.(`factory: waking ${who}: ${errorMessage(error)}`),
-  );
+  const result = await ctx.sessions.message(session.id, text, intent);
+  return result.heldBy?.length || result.awaitingFactoryAdmission ? "held" : "admitted";
 }

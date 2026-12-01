@@ -245,7 +245,15 @@ async function askToRebase(
   if (prGone(ctx, item)) return;
   const ask = rebaseAsks(item) + 1;
   const at = ctx.now().toISOString();
-  await ctx.sessions.message(agent.id, rebasePrompt(item, baseBranchOf(project), why, ask));
+  const result = await ctx.sessions.message(
+    agent.id,
+    rebasePrompt(item, baseBranchOf(project), why, ask),
+    `${item.id}:rebase`,
+  );
+  if (result.heldBy?.length || result.awaitingFactoryAdmission) {
+    ctx.slots.releaseWake(project.id, agent.id);
+    return;
+  }
   const marks = Object.fromEntries([`${REBASE}${ask}`, ...also].map((k) => [k, at]));
   ctx.store.updateItem(item.id, (i) => ({
     ...i,

@@ -185,12 +185,20 @@ export class SessionService {
     });
   }
 
+  private factoryAdmissionEnforced: () => boolean = () => false;
+
+  factoryBudgetAdmissionEnabled(): boolean {
+    return this.factoryAdmissionEnforced();
+  }
+
   /** Wire the budget gate and release notifications once `UsageService` & `BudgetRelease` exist. */
   setBudgetGate(
     gate: (target: BudgetTarget) => BudgetHold[],
     onHeldChanged?: () => void,
     onReleaseDue?: (sessionId?: string) => void,
+    factoryAdmissionEnforced?: () => boolean,
   ): void {
+    this.factoryAdmissionEnforced = factoryAdmissionEnforced ?? (() => false);
     this.budgetGateFn = gate;
     this.heldChangedFn = onHeldChanged;
     this.releaseDueFn = onReleaseDue;
@@ -869,9 +877,49 @@ export class SessionService {
     id: string,
     req: SendMessageRequest,
     from: QueueSender = "user",
-  ): Promise<SendMessageResponse> {
+  ): Promise<SendMessageResponse & { awaitingFactoryAdmission?: boolean }> {
     const session = this.deps.repo.get(id);
     assertProjectActive(this.deps.projects, session);
+    if (from === "factory" && req.input.factoryIntent) {
+      const previous = await this.readmitFactoryOutbox(
+        id,
+        "message",
+        req.input.factoryIntent,
+        req.input.text,
+      );
+      if (previous) return previous;
+      const holds = this.budgetHolds(sessionBudgetTarget(session));
+      if (holds.length) {
+        const queued = this.enqueue(id, req.input, from, undefined, { heldBy: holds });
+        this.notifyHeldChanged();
+        return queued;
+      }
+      const { factoryIntent, ...input } = req.input;
+      if (
+        this.factoryAdmissionEnforced() &&
+        (BUSY.has(session.status) ||
+          NOT_STARTED.has(session.status) ||
+          this.claims.hasSession(id) ||
+          this.delivering.has(id) ||
+          this.retiring.has(id) ||
+          this.deps.outbox.peek(id))
+      ) {
+        return this.parkFactoryFollowup(id, req.input);
+      }
+      req = { ...req, input };
+      return this.sendFollowup(id, req, from, factoryIntent);
+    }
+    const { factoryIntent: _intent, ...input } = req.input;
+    return this.sendFollowup(id, { ...req, input }, from);
+  }
+
+  private async sendFollowup(
+    id: string,
+    req: SendMessageRequest,
+    from: QueueSender,
+    factoryIntent?: string,
+  ): Promise<SendMessageResponse & { awaitingFactoryAdmission?: boolean }> {
+    const session = this.deps.repo.get(id);
     // A newer session holds the role: this one stays archived (§8.1).
     if (isArchivedRoleSession(session)) throw archivedRoleRefusal(session);
     if (NOT_STARTED.has(session.status)) return this.enqueue(id, req.input, from);
@@ -916,7 +964,8 @@ export class SessionService {
         if (req.whenBusy === "reject") {
           throw conflict(error.holds[0]?.reason ?? "Held by budget", "budget_held");
         }
-        const queued = this.enqueue(id, req.input, from, place, {
+        const input = factoryIntent ? { ...req.input, factoryIntent } : req.input;
+        const queued = this.enqueue(id, input, from, place, {
           id: opId,
           heldBy: error.holds,
         });
@@ -930,6 +979,9 @@ export class SessionService {
       // The provider is still running a turn the server had not seen: the message waits for it.
       if (isTurnRunningError(error)) {
         if (req.whenBusy === "reject") throw conflict("A turn is running", "turn_running");
+        if (factoryIntent && this.factoryAdmissionEnforced()) {
+          return this.parkFactoryFollowup(id, { ...req.input, factoryIntent }, place);
+        }
         const queued = this.enqueue(id, req.input, from, place);
         this.flushIfSettled(id);
         return queued;
@@ -940,12 +992,19 @@ export class SessionService {
         throw error;
       }
       this.holds.hold(id, true);
+      if (factoryIntent && this.factoryAdmissionEnforced()) {
+        return this.parkFactoryFollowup(id, { ...req.input, factoryIntent }, place);
+      }
       return this.enqueue(id, req.input, from, place);
     } finally {
       releaseClaim();
     }
     this.holds.release(id);
     return { status: "sent" };
+  }
+
+  private parkFactoryFollowup(id: string, input: UserInput, at?: string) {
+    return { ...this.enqueue(id, input, "factory", at), awaitingFactoryAdmission: true };
   }
 
   async steer(
@@ -1067,9 +1126,22 @@ export class SessionService {
    * `capabilities.compact`, and for sessions with no conversation yet or archived. Messages sent
    * meanwhile queue behind it.
    */
-  async compact(id: string): Promise<CompactSessionResponse> {
+  async compact(id: string, factoryIntent?: string): Promise<CompactSessionResponse> {
     const session = this.deps.repo.get(id);
     assertProjectActive(this.deps.projects, session);
+    if (factoryIntent) {
+      const previous = await this.readmitFactoryOutbox(id, "compact", factoryIntent);
+      if (previous) {
+        if (previous.heldBy?.length) return { status: "held", heldBy: previous.heldBy };
+        if (previous.awaitingFactoryAdmission) {
+          throw conflict(
+            "The compaction is still waiting for factory admission",
+            "factory_admission",
+          );
+        }
+        return { status: "compacting" };
+      }
+    }
     const refusal = compactRefusal(session, this.provider(session.provider, id), {
       delivering: this.delivering.has(id) || this.claims.hasSession(id),
       queued: this.deps.outbox.count(id),
@@ -1105,12 +1177,13 @@ export class SessionService {
       return { status: "compacting" };
     } catch (error) {
       if (error instanceof BudgetHoldError) {
-        this.deps.outbox.push(id, { text: "", attachments: [], from: "user" }, "user", {
-          id: opId,
-          kind: "compact",
-          orderKey: this.nextOrder(),
-          heldBy: error.holds,
-        });
+        const from = factoryIntent ? "factory" : "user";
+        this.deps.outbox.push(
+          id,
+          { text: "", attachments: [], from, ...(factoryIntent ? { factoryIntent } : {}) },
+          from,
+          { id: opId, kind: "compact", orderKey: this.nextOrder(), heldBy: error.holds },
+        );
         this.notifyHeldChanged();
         return { status: "held", heldBy: error.holds };
       }
@@ -1243,10 +1316,79 @@ export class SessionService {
    * pauses (`OutboxHolds`); only an error that is not a runner restart fails the session. A
    * turn still running on the runner is no error: the message waits for its end.
    */
-  async flushOutbox(id: string): Promise<void> {
+  factoryOutboxHead(id: string): QueuedMessage | undefined {
+    const op = this.deps.outbox.peek(id);
+    return op?.from === "factory" && op.input.factoryIntent ? op : undefined;
+  }
+
+  pruneFactoryOutbox(id: string, keep: (intent: string) => boolean): void {
+    let removed = false;
+    for (const op of this.deps.outbox.list(id)) {
+      const intent = op.input.factoryIntent;
+      if (op.from !== "factory" || !intent || keep(intent) || this.deps.outbox.isInFlight(op.id)) {
+        continue;
+      }
+      this.deps.outbox.remove(op, "dropped");
+      removed = true;
+    }
+    if (removed) {
+      this.notifyHeldChanged();
+      this.notifyReleaseDue(id);
+    }
+  }
+
+  factoryOutboxPending(id: string, intent: string, prefix = false): boolean {
+    return this.deps.outbox
+      .list(id)
+      .some(
+        (op) =>
+          op.from === "factory" &&
+          Boolean(op.input.factoryIntent) &&
+          (prefix ? op.input.factoryIntent?.startsWith(intent) : op.input.factoryIntent === intent),
+      );
+  }
+
+  private async readmitFactoryOutbox(
+    id: string,
+    kind: "message" | "compact",
+    intent: string,
+    text?: string,
+  ): Promise<(SendMessageResponse & { awaitingFactoryAdmission?: boolean }) | undefined> {
+    const parked = this.deps.outbox
+      .list(id)
+      .find(
+        (op) =>
+          op.from === "factory" &&
+          op.input.factoryIntent === intent &&
+          (op.kind ?? "message") === kind,
+      );
+    if (!parked) return undefined;
+    if (
+      text !== undefined &&
+      text !== parked.input.text &&
+      !this.deps.outbox.isInFlight(parked.id) &&
+      !parked.uncertain &&
+      !this.claims.hasSession(id)
+    ) {
+      this.deps.outbox.edit(parked, text);
+    }
+    await this.flushOutbox(id, parked.id);
+    const current = this.deps.outbox.get(id, parked.id);
+    return current
+      ? {
+          status: "queued",
+          heldBy: current.heldBy ?? parked.heldBy,
+          awaitingFactoryAdmission: true,
+        }
+      : { status: "sent" };
+  }
+
+  async flushOutbox(id: string, admittedFactoryOp?: string): Promise<void> {
     if (this.holds.isHeld(id) || this.delivering.has(id) || this.retiring.has(id)) return;
     const next = this.deps.outbox.peek(id);
     if (!next || this.deps.outbox.isInFlight(next.id) || next.uncertain) return;
+    const factoryOwned = next.from === "factory" && Boolean(next.input.factoryIntent);
+    if (admittedFactoryOp ? next.id !== admittedFactoryOp : factoryOwned) return;
     const session = this.deps.repo.get(id);
     if (!FLUSHABLE.has(session.status) || isArchivedRoleSession(session)) return;
     // Its project was archived while the message waited: it stays queued, undelivered.
@@ -1260,7 +1402,7 @@ export class SessionService {
     const releaseClaim = this.claims.tryClaim(id, next.id);
     if (!releaseClaim) return;
     const wasHeld = Boolean(next.heldBy?.length);
-    if (wasHeld) {
+    if (wasHeld && !factoryOwned) {
       this.deps.outbox.setHold(id, next.id, { heldBy: null, uncertain: false });
       this.notifyHeldChanged();
     }
@@ -1270,13 +1412,15 @@ export class SessionService {
         const ran = await this.deliverQueuedCompaction(session, next);
         if (!ran) return;
       } else {
-        await this.sendNow(session, { ...next.input, deliveryId: next.id }, next.from, {
+        const { factoryIntent: _intent, ...input } = next.input;
+        await this.sendNow(session, { ...input, deliveryId: next.id }, next.from, {
           operationId: next.id,
           messageId: next.id,
           stillExists: () => Boolean(this.deps.outbox.get(id, next.id)),
         });
       }
       if (this.deps.outbox.get(id, next.id)) this.deps.outbox.remove(next, "sent");
+      if (wasHeld && factoryOwned) this.notifyHeldChanged();
     } catch (error) {
       if (error instanceof OperationWithdrawnError) return;
       if (error instanceof BudgetHoldError) {

@@ -421,8 +421,19 @@ export class FactorySessions {
   }
 
   /** Send a follow-up and report whether the session service sent, queued, or held it. */
-  message(sessionId: string, text: string): Promise<SendMessageResponse> {
-    return this.deps.sessions.send(sessionId, { input: brief(text), whenBusy: "queue" }, "factory");
+  message(
+    sessionId: string,
+    text: string,
+    intent: string | null = text,
+  ): Promise<SendMessageResponse & { awaitingFactoryAdmission?: boolean }> {
+    return this.deps.sessions.send(
+      sessionId,
+      {
+        input: { ...brief(text), ...(intent ? { factoryIntent: intent } : {}) },
+        whenBusy: "queue",
+      },
+      "factory",
+    );
   }
 
   /**
@@ -430,16 +441,17 @@ export class FactorySessions {
    * message queues behind the compaction. False when it can't now (a provider that can't compact
    * on demand, a turn running, the runner away); never throws.
    */
-  async compact(sessionId: string): Promise<boolean> {
+  async compact(sessionId: string, intent: string): Promise<"compacting" | "held" | "unavailable"> {
     try {
-      await this.deps.sessions.compact(sessionId);
-      return true;
+      const result = await this.deps.sessions.compact(sessionId, intent);
+      return result.status;
     } catch (error) {
+      if (error instanceof ServiceError && error.code === "factory_admission") return "held";
       // A provider that can't compact on demand is no news: its own compaction still runs.
       if (!(error instanceof ServiceError && error.code === "unsupported")) {
         this.deps.log?.(`factory: compact ${sessionId}: ${errorMessage(error)}`);
       }
-      return false;
+      return "unavailable";
     }
   }
 
@@ -461,6 +473,22 @@ export class FactorySessions {
    * Whether a message to the session waits in its queue or is on its way to the runner: the
    * session hasn't started that turn yet, though it may look idle (a compaction just ended).
    */
+  budgetAdmissionEnabled(): boolean {
+    return this.deps.sessions.factoryBudgetAdmissionEnabled?.() ?? false;
+  }
+
+  factoryOutboxHead(sessionId: string) {
+    return this.deps.sessions.factoryOutboxHead?.(sessionId);
+  }
+
+  pruneFactoryOutbox(sessionId: string, keep: (intent: string) => boolean): void {
+    this.deps.sessions.pruneFactoryOutbox?.(sessionId, keep);
+  }
+
+  factoryOutboxPending(sessionId: string, intent: string, prefix = false): boolean {
+    return this.deps.sessions.factoryOutboxPending?.(sessionId, intent, prefix) ?? false;
+  }
+
   hasPendingMessage(sessionId: string): boolean {
     return this.deps.sessions.hasOutbox(sessionId) || this.deps.sessions.isDelivering(sessionId);
   }

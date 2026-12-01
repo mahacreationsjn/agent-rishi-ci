@@ -250,7 +250,11 @@ async function startRound(
   let sessionId: string;
   if (reuse) {
     // Compacted first when its context has grown over earlier rounds (`scout-compact.ts`).
-    await wakeForRound(ctx, reuse, text, "scout");
+    const result = await wakeForRound(ctx, reuse, text, "scout", `scout-plan:${scout.rounds + 1}`);
+    if (result === "held") {
+      ctx.slots.releaseWake(project.id, reuse.id);
+      return scout;
+    }
     sessionId = reuse.id;
   } else {
     if ("waiting" in agent.choice) {
@@ -310,6 +314,11 @@ async function advanceRound(
   ) {
     return { ...scout, round: holdRound(round, now) };
   }
+  const parked = [scout.sessionId, ...Object.values(scout.lensSessions)].some(
+    (id) => id && ctx.sessions.factoryOutboxPending(id, `${round?.id}:`, true),
+  );
+  round = parked ? holdRound(round, now) : releaseRound(round, now);
+  scout = { ...scout, round };
   if (roundRunMs(round, now) > ROUND_TIMEOUT_MS) {
     return endRound(scout, now, "Closed after 3 hours without finishing.");
   }
@@ -339,7 +348,9 @@ async function advanceRound(
   }
 
   if (round.phase === "planning" || round.phase === "filing") {
-    if (!turnEnded(ctx, s, round.sentAt)) return scout;
+    const intent = `${round.id}:scout-nudge`;
+    const parkedNudge = ctx.sessions.factoryOutboxPending(s.id, intent);
+    if (!parkedNudge && !turnEnded(ctx, s, round.sentAt)) return scout;
     // Filing done, or the scout filed by itself without planning lenses.
     if (round.phase === "filing" || round.filed > 0) return endRound(scout, now);
     if (round.nudgedAt) {
@@ -347,11 +358,13 @@ async function advanceRound(
     }
     // Its turn ended long ago and the round still has no plan: the loop couldn't act on it (a
     // plan call that never answered, then a restart). It closes rather than wake the scout.
-    if (now.getTime() - Date.parse(s.updatedAt) > LENS_START_TIMEOUT_MS) {
+    if (!parkedNudge && now.getTime() - Date.parse(s.updatedAt) > LENS_START_TIMEOUT_MS) {
       return endRound(scout, now, "Closed: the scout ended its turn without planning the round.");
     }
-    await ctx.sessions.message(s.id, SCOUT_PLAN_NUDGE);
-    return { ...scout, round: { ...round, nudgedAt: at, sentAt: at } };
+    const result = await ctx.sessions.message(s.id, SCOUT_PLAN_NUDGE, intent);
+    if (result.heldBy?.length || result.awaitingFactoryAdmission)
+      return { ...scout, round: holdRound(round, now) };
+    return { ...scout, round: { ...releaseRound(round, now), nudgedAt: at, sentAt: at } };
   }
 
   // Reviewing: wait for every lens; remind one that ends its turn without reporting, once.
@@ -367,13 +380,25 @@ async function advanceRound(
     } else if (awaitingStart(ctx, ls)) {
       // The runner didn't answer its start: the round waits to see whether it started.
       lenses.push(lens);
-    } else if (!turnEnded(ctx, ls, lens.sentAt)) {
+    } else if (
+      !ctx.sessions.factoryOutboxPending(ls.id, `${round.id}:lens-nudge:${lens.area}`) &&
+      !turnEnded(ctx, ls, lens.sentAt)
+    ) {
       // Idle long after it was woken without a turn since: the wake never reached it.
       const lost = !isBusy(ls) && now.getTime() - Date.parse(lens.sentAt) > LENS_START_TIMEOUT_MS;
       lenses.push(lost ? { ...lens, reported: true } : lens);
     } else if (!lens.nudgedAt) {
-      await ctx.sessions.message(ls.id, LENS_NUDGE);
-      lenses.push({ ...lens, nudgedAt: at, sentAt: at });
+      const result = await ctx.sessions.message(
+        ls.id,
+        LENS_NUDGE,
+        `${round.id}:lens-nudge:${lens.area}`,
+      );
+      if (result.heldBy?.length || result.awaitingFactoryAdmission) {
+        round = holdRound(round, now);
+        lenses.push(lens);
+      } else {
+        lenses.push({ ...lens, nudgedAt: at, sentAt: at });
+      }
     } else {
       lenses.push({ ...lens, reported: true });
     }
@@ -391,12 +416,17 @@ async function advanceRound(
   // Review follow-ups held for the scout compete with the findings for the round's issues.
   const followUps = heldFollowUps(ctx, project.id);
   // A round planned without area reviewers while the limit held: the scout reviews by itself now.
-  await ctx.sessions.message(
+  const result = await ctx.sessions.message(
     s.id,
     lenses.length === 0
       ? scoutSelfReviewPrompt({ maxIssues, known, followUps })
       : scoutFilePrompt({ findings: round.findings, maxIssues, known, followUps }),
+    `${round.id}:file`,
   );
+  if (result.heldBy?.length || result.awaitingFactoryAdmission) {
+    ctx.slots.releaseWake(project.id, s.id);
+    return { ...scout, round: holdRound({ ...round, lenses }, now) };
+  }
   const released = releaseRound({ ...round, lenses }, now);
   return { ...scout, round: { ...released, phase: "filing", sentAt: at } };
 }

@@ -512,7 +512,7 @@ export function createServices(opts: ServicesOptions): AppServices {
   const onReleaseDue = () => budgetRelease.wake();
   connections.setBudgetGate(budgetGate);
   launcher.setBudgetGate(budgetGate, onHeldChanged);
-  sessions.setBudgetGate(budgetGate, onHeldChanged, onReleaseDue);
+  sessions.setBudgetGate(budgetGate, onHeldChanged, onReleaseDue, () => usage.enforced());
   // Dismissing a budget's stop keeps it stopped (§8, F10b).
   inbox.setBudgetStops({
     keep: (item) => usage.keepBudgetStop(item),
@@ -583,6 +583,11 @@ export function createServices(opts: ServicesOptions): AppServices {
       onReleaseDue();
       for (const { session, meta } of sessionRepo.queuedWithMeta()) {
         if (session.projectId && meta?.pending?.factoryOwned) factory.soon(session.projectId);
+      }
+      for (const op of outbox.listAll()) {
+        if (op.from !== "factory" || !op.input.factoryIntent) continue;
+        const projectId = sessionRepo.find(op.sessionId)?.session.projectId;
+        if (projectId) factory.soon(projectId);
       }
     },
     heldByBudget: () => budgetRelease.heldByBudget(),

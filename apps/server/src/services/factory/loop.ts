@@ -12,6 +12,7 @@ import { closedIssueOf, settleClosedIssues } from "./closed-issues";
 import { budgetSpend, type FactoryContext, visionOf } from "./context";
 import { advanceDrain } from "./drain";
 import { fileDueFollowUps } from "./follow-ups";
+import { pruneHeldFollowups } from "./held-followups";
 import { itemHeld, settleHolds } from "./hold";
 import { classifyPending, intakeFailedChecks, intakeIssues } from "./intake";
 import { enforceItemBudgets } from "./item-budget";
@@ -216,6 +217,7 @@ async function step(
 
 /** Ticks that change nothing append nothing (the status shows the tick time from memory). */
 function save(ctx: FactoryContext, loop: FactoryLoop, now: Date): FactoryLoop {
+  pruneHeldFollowups(ctx, loop);
   return ctx.store.saveTick(loop, now.toISOString());
 }
 
