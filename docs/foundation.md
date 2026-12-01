@@ -678,7 +678,7 @@ F10b must cover, so nothing is left behind:
   - A running turn finishes and takes live answers while its next message and a checks repair wait.
   - For F10b2–4, each caller above neither loses work nor spends attempts while held.
 
-**Built (F10b4: enforcement and queued continuations).** Startup reconciles existing spend, alerts and stop items before releasing queued dispatch. Restart continuations, timed and Inbox retries, and failed-check repairs each retain their own durable operation. An answer that arrives after `ask_user` returns and the queue message carrying it are stored in one transaction. Native in-turn responses still go directly to the runner.
+**Built (F10b4: enforcement and queued continuations).** Startup reconciles existing spend and stop items, schedules alert evaluation, and checks whether queued dispatch can resume. Restart continuations, timed and Inbox retries, and failed-check repairs each retain their own durable operation. An answer that arrives after `ask_user` returns and the queue message carrying it are stored in one transaction. Native in-turn responses still go directly to the runner.
 
 **Built (F10b1b: held work, dispatch gate, operation ids, routing, release, and UI).** Stop enforcement is enabled by default as of F10b4.
 

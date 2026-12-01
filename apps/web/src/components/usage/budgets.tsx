@@ -165,8 +165,8 @@ function BudgetRow({
 
 /**
  * Daily and monthly budgets (§8): over everything, a project, a role, a connection or each
- * session. Each alerts in the inbox; with Stop, reaching its limit stops new work in its scope
- * once budgets that stop work are complete (F10b).
+ * session. Each alerts in the inbox. With Stop enabled, reaching the limit holds new work in
+ * that budget's scope while server enforcement is on (F10b).
  */
 export function BudgetsPanel() {
   const client = useClient();
@@ -283,7 +283,7 @@ export function BudgetsPanel() {
                     ? "This budget only alerts"
                     : enforced
                       ? "This budget stops work at its limit"
-                      : "Saved: it stops work at its limit once budgets that stop work are complete",
+                      : "Saved. Stop enforcement is disabled for this server.",
                 )
               }
               onDelete={() =>

@@ -45,7 +45,7 @@ describe("a budget's scope", () => {
 });
 
 describe("the budget editor", () => {
-  it("adds a budget that stops work, says Stop isn't in effect yet, and turns it off", async () => {
+  it("adds a budget with Stop active and lets the owner turn it off", async () => {
     const user = userEvent.setup();
     renderWithClient(<BudgetsPanel />, createMockClient(), { withRouter: true });
     const add = await screen.findByRole("button", { name: /Add budget/ });
@@ -56,8 +56,10 @@ describe("the budget editor", () => {
     ).toBe("true");
     await user.click(screen.getByRole("button", { name: "Save" }));
     const row = await screen.findByTestId("budget-row", undefined, SLOW);
-    expect(row.textContent).toContain("Stop takes effect once budgets that stop work are complete");
+    expect(row.textContent).not.toContain("Stop enforcement is disabled");
+    expect(screen.getByText(/With Stop, reaching the limit holds new sessions/)).toBeTruthy();
     const settings = await mockUsageApi.settings();
+    expect(settings.enforced).toBe(true);
     expect(settings.settings.budgets.at(-1)).toMatchObject({
       stop: true,
       role: null,
