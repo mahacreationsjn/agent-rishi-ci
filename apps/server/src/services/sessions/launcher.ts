@@ -336,7 +336,12 @@ export class SessionLauncher {
    * the project folder in its place. A handoff whose brief no start delivered yet (§9) sends it
    * now, ahead of `input`.
    */
-  async resume(session: Session, input?: UserInput, operationId?: string): Promise<void> {
+  async resume(
+    session: Session,
+    input?: UserInput,
+    operationId?: string,
+    beforeDispatch?: () => void,
+  ): Promise<void> {
     const opId = operationId ?? input?.deliveryId ?? randomUUID();
     const unprepared = this.pendingForkStart(session) ?? this.pendingWorkspaceStart(session);
     if (unprepared) {
@@ -344,6 +349,7 @@ export class SessionLauncher {
         ...unprepared,
         ...(input ? { input } : {}),
         operationId: opId,
+        beforeDispatch,
       });
       return;
     }
@@ -354,6 +360,7 @@ export class SessionLauncher {
         workspace: { mode: "worktree", ...pinnedReviewWorkspace(session) },
         ...(input ? { input } : {}),
         operationId: opId,
+        beforeDispatch,
       });
       return;
     }
@@ -362,7 +369,13 @@ export class SessionLauncher {
     const { session: current, setupNote } = await this.restoreWorktree(session);
     const brief = this.pendingBrief(session.id);
     const first = brief ? withHandoffBrief(brief, input) : input;
-    const result = await this.open(runner, current, withSetupNote(first, setupNote), opId);
+    const result = await this.open(
+      runner,
+      current,
+      withSetupNote(first, setupNote),
+      opId,
+      beforeDispatch,
+    );
     if (brief) this.briefDelivered(session.id);
     this.deps.repo.update(session.id, (s) => ({
       ...s,

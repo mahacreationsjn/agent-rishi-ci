@@ -94,6 +94,19 @@ describe("Run scout now (§10.1)", () => {
     let status = await env.factory.status(env.project.id);
     expect(status.scout).toMatchObject({ phase: "idle", nextRoundAt: null, runNowBlockedBy: null });
 
+    const start = env.sessions.start.bind(env.sessions);
+    env.sessions.start = async (req, options) => {
+      const result = await start(req);
+      if (result.status !== "started") return result;
+      options?.beforeDispatch?.(env.repo.get(result.sessionId));
+      if (req.workKey === "factory:scout") {
+        expect(loop().scout).toMatchObject({
+          sessionId: result.sessionId,
+          round: { phase: "planning" },
+        });
+      }
+      return result;
+    };
     await env.factory.runScout(env.project.id);
     expect(env.starts.map((s) => s.workKey)).toEqual(["factory:scout"]);
     expect(loop().scout.round?.phase).toBe("planning");
@@ -111,15 +124,91 @@ describe("Run scout now (§10.1)", () => {
     await env.setStatus(scout.id, "idle");
     await tick();
     expect(loop().scout).toMatchObject({ round: null, rounds: 1 });
+    const send = env.sessions.send.bind(env.sessions);
+    let heldAfterDispatch = true;
+    env.sessions.send = async (id, req, from, beforeDispatch) => {
+      beforeDispatch?.();
+      expect(loop().scout).toMatchObject({
+        sessionId: id,
+        rounds: 2,
+        round: { phase: "planning" },
+      });
+      if (heldAfterDispatch) return { status: "queued", awaitingFactoryAdmission: true };
+      return send(id, req, from);
+    };
+
     await env.factory.runScout(env.project.id);
+    expect(loop().scout).toMatchObject({
+      rounds: 1,
+      round: null,
+      pendingManualRoundAt: expect.any(String),
+    });
+    heldAfterDispatch = false;
+    await tick();
     expect(loop().scout).toMatchObject({ rounds: 2, round: { phase: "planning" } });
     expect(env.messages.at(-1)).toMatchObject({ sessionId: scout.id });
     expect(env.messages.at(-1)?.text).toMatch(/Round 2/);
   });
 
-  it("is refused while the kill switch is on", async () => {
+  it("readmits a held manual round once even when scheduled rounds are disabled", async () => {
     await onDemandScout();
+    const start = env.sessions.start.bind(env.sessions);
+    let held = true;
+    let admissions = 0;
+    env.sessions.start = async (req) => {
+      admissions++;
+      if (!held) return start(req);
+      return {
+        status: "queued",
+        sessionId: "parked-scout",
+        behind: [],
+        heldBy: [
+          {
+            budgetId: "project",
+            periodStart: "2026-11-12",
+            sessionId: null,
+            spentUsd: 6,
+            limitUsd: 5,
+            reason: "Held by Usage",
+          },
+        ],
+      };
+    };
+
+    await env.factory.runScout(env.project.id);
+    const accepted = loop().scout;
+    expect(accepted).toMatchObject({
+      round: null,
+      rounds: 0,
+      pendingManualRoundAt: expect.any(String),
+    });
+    expect(ScoutState.parse(JSON.parse(JSON.stringify(accepted)))).toEqual(accepted);
+    expect(await failure(() => env.factory.runScout(env.project.id))).toMatchObject({
+      code: "scout_unavailable",
+      message: "A requested scout round is waiting for admission.",
+    });
+    await tick();
+    expect(admissions).toBe(2);
+    expect(loop().scout).toEqual(accepted);
+
+    held = false;
+    await tick();
+    await tick();
+    expect(loop().scout).toMatchObject({ rounds: 1, round: { phase: "planning" } });
+    expect(loop().scout.pendingManualRoundAt).toBeUndefined();
+    expect(env.starts).toHaveLength(1);
+    expect(admissions).toBe(3);
+  });
+
+  it("is refused while the kill switch is on and cancels a pending manual request", async () => {
+    await onDemandScout();
+    const current = loop();
+    env.factory.data.saveLoop({
+      ...current,
+      scout: { ...current.scout, pendingManualRoundAt: new Date().toISOString() },
+    });
     await env.factory.setKillSwitch(env.project.id, true);
+    expect(loop().scout.pendingManualRoundAt).toBeUndefined();
     expect((await env.factory.status(env.project.id)).scout?.runNowBlockedBy).toBe(
       "The kill switch is on.",
     );

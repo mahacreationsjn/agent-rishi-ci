@@ -152,7 +152,10 @@ export async function startDrain(
     itemIds: workInFlight(ctx, projectId).map((i) => i.id),
     deadline,
   };
-  const scout = loop.scout.round ? { ...loop.scout, round: null, lastRoundAt: at } : loop.scout;
+  const { pendingManualRoundAt: _pending, ...previousScout } = loop.scout;
+  const scout = previousScout.round
+    ? { ...previousScout, round: null, lastRoundAt: at }
+    : previousScout;
   ctx.log?.(`factory: ${projectId}: draining ${drain.itemIds.length} items in flight`);
   return {
     loop: { ...loop, drain, scout, state: loop.state === "paused" ? "paused" : "draining" },

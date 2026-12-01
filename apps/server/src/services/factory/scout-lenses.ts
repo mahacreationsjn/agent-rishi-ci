@@ -63,6 +63,35 @@ export async function startPlannedLenses(
     retireScoutSession(ctx, replaces);
     const text = brief(lens, !reuse);
     const intent = `${round.id}:lens:${lens.area}`;
+    let sentAt = at;
+    let attachedId: string | undefined;
+    const attach = (session: Session) => {
+      if (attachedId) return;
+      sentAt = ctx.now().toISOString();
+      const stored = ctx.store.loop(project.id);
+      const active = stored?.scout.round;
+      if (!stored || !active?.plan || active.id !== round.id) return;
+      attachedId = session.id;
+      ctx.store.saveLoop({
+        ...stored,
+        scout: {
+          ...stored.scout,
+          lensSessions: { ...stored.scout.lensSessions, [lens.area]: session.id },
+          round: {
+            ...active,
+            phase: "reviewing",
+            lenses: [
+              ...active.lenses,
+              { ...lens, sessionId: session.id, sentAt, reported: false, nudgedAt: null },
+            ],
+            plan: {
+              ...active.plan,
+              pending: active.plan.pending.filter((area) => area !== lens.area),
+            },
+          },
+        },
+      });
+    };
     const sessionId = await startLens(
       ctx,
       project.id,
@@ -71,7 +100,30 @@ export async function startPlannedLenses(
       reuse,
       agent.choice,
       intent,
+      attach,
     );
+    if (attachedId && (sessionId === HELD_LENS || sessionId === null)) {
+      const stored = ctx.store.loop(project.id);
+      const active = stored?.scout.round;
+      if (stored && active?.plan && active.id === round.id) {
+        ctx.store.saveLoop({
+          ...stored,
+          scout: {
+            ...stored.scout,
+            lensSessions: {
+              ...stored.scout.lensSessions,
+              [lens.area]: scout.lensSessions[lens.area],
+            },
+            round: {
+              ...active,
+              phase: active.lenses.length === 1 ? round.phase : active.phase,
+              lenses: active.lenses.filter((entry) => entry.sessionId !== attachedId),
+              plan: { ...active.plan, pending: [...active.plan.pending, lens.area] },
+            },
+          },
+        });
+      }
+    }
     if (sessionId === HELD_LENS) {
       if (reuse) ctx.slots.releaseWake(project.id, reuse.id);
       held.push(lens.area);
@@ -82,7 +134,7 @@ export async function startPlannedLenses(
       continue;
     }
     lensSessions[lens.area] = sessionId;
-    lenses.push({ ...lens, sessionId, sentAt: at, reported: false, nudgedAt: null });
+    lenses.push({ ...lens, sessionId, sentAt, reported: false, nudgedAt: null });
   }
   const heldMs = round.heldMs + (round.heldSince ? now.getTime() - Date.parse(round.heldSince) : 0);
   const late = now.getTime() - Date.parse(plan.at) - heldMs > LENS_START_TIMEOUT_MS;
@@ -154,12 +206,21 @@ async function startLens(
   reuse: Session | undefined,
   choice: ScoutAgent["choice"],
   intent: string,
+  attach: (session: Session) => void,
 ): Promise<string | typeof HELD_LENS | null> {
   try {
     if (reuse) {
-      const wake = wakeForRound(ctx, reuse, text, `area reviewer ${area}`, intent);
+      const enforce = ctx.sessions.budgetAdmissionEnabled();
+      const wake = wakeForRound(
+        ctx,
+        reuse,
+        text,
+        `area reviewer ${area}`,
+        intent,
+        enforce ? () => attach(reuse) : undefined,
+      );
       // With enforcement off, the usual background wake never stalls the project's tick.
-      if (!ctx.sessions.budgetAdmissionEnabled()) {
+      if (!enforce) {
         void wake.catch((error: unknown) =>
           ctx.log?.(`factory: waking area reviewer ${area}: ${errorMessage(error)}`),
         );
@@ -171,7 +232,7 @@ async function startLens(
       ctx.log?.(`factory: area reviewer ${area}: ${choice.waiting}`);
       return null;
     }
-    const res = await ctx.sessions.startLens(projectId, area, text, choice);
+    const res = await ctx.sessions.startLens(projectId, area, text, choice, attach);
     if (res.status === "queued" && res.heldBy?.length) return HELD_LENS;
     return res.status === "started" || res.status === "queued" ? res.sessionId : null;
   } catch (error) {

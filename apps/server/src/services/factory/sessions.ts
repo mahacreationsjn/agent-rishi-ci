@@ -257,16 +257,24 @@ export class FactorySessions {
    * Start the dark factory's scout with its first round's brief, on `agent`'s provider and model
    * (`scoutProvider`/`scoutModel`, `agent-choice.ts`; `auto`: the project's or role's default).
    */
-  startScout(projectId: string, text: string, agent: AgentChoice): Promise<StartSessionResponse> {
-    return this.start({
-      projectId,
-      ...on(agent),
-      purpose: "Factory scout: review the app against the vision and file the work",
-      workKey: SCOUT_WORK_KEY,
-      scope: { area: "factory-scout" },
-      title: "Factory scout",
-      input: brief(text),
-    });
+  startScout(
+    projectId: string,
+    text: string,
+    agent: AgentChoice,
+    attach?: (session: Session) => void,
+  ): Promise<StartSessionResponse> {
+    return this.start(
+      {
+        projectId,
+        ...on(agent),
+        purpose: "Factory scout: review the app against the vision and file the work",
+        workKey: SCOUT_WORK_KEY,
+        scope: { area: "factory-scout" },
+        title: "Factory scout",
+        input: brief(text),
+      },
+      attach,
+    );
   }
 
   /** Start one of the scout's area reviewers (long-lived, one per review area), as the scout. */
@@ -275,17 +283,21 @@ export class FactorySessions {
     area: DiscoveryArea,
     text: string,
     agent: AgentChoice,
+    attach?: (session: Session) => void,
   ): Promise<StartSessionResponse> {
     const name = area.replace("_", " ");
-    return this.start({
-      projectId,
-      ...on(agent),
-      purpose: `Factory area reviewer: review ${name}`,
-      workKey: `${LENS_WORK_KEY_PREFIX}${area}`,
-      scope: { area: `factory-lens-${area}` },
-      title: `Factory area reviewer: ${name}`,
-      input: brief(text),
-    });
+    return this.start(
+      {
+        projectId,
+        ...on(agent),
+        purpose: `Factory area reviewer: review ${name}`,
+        workKey: `${LENS_WORK_KEY_PREFIX}${area}`,
+        scope: { area: `factory-lens-${area}` },
+        title: `Factory area reviewer: ${name}`,
+        input: brief(text),
+      },
+      attach,
+    );
   }
 
   startBuilder(
@@ -425,6 +437,7 @@ export class FactorySessions {
     sessionId: string,
     text: string,
     intent: string | null = text,
+    beforeDispatch?: () => void,
   ): Promise<SendMessageResponse & { awaitingFactoryAdmission?: boolean }> {
     return this.deps.sessions.send(
       sessionId,
@@ -433,6 +446,7 @@ export class FactorySessions {
         whenBusy: "queue",
       },
       "factory",
+      beforeDispatch,
     );
   }
 
@@ -571,6 +585,7 @@ export class FactorySessions {
         beforeDispatch:
           attach &&
           ((session) => {
+            if (attached) return;
             attach(session);
             attached = true;
           }),

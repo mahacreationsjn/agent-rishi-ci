@@ -877,6 +877,7 @@ export class SessionService {
     id: string,
     req: SendMessageRequest,
     from: QueueSender = "user",
+    beforeDispatch?: () => void,
   ): Promise<SendMessageResponse & { awaitingFactoryAdmission?: boolean }> {
     const session = this.deps.repo.get(id);
     assertProjectActive(this.deps.projects, session);
@@ -886,6 +887,7 @@ export class SessionService {
         "message",
         req.input.factoryIntent,
         req.input.text,
+        beforeDispatch,
       );
       if (previous) return previous;
       const holds = this.budgetHolds(sessionBudgetTarget(session));
@@ -907,7 +909,7 @@ export class SessionService {
         return this.parkFactoryFollowup(id, req.input);
       }
       req = { ...req, input };
-      return this.sendFollowup(id, req, from, factoryIntent);
+      return this.sendFollowup(id, req, from, factoryIntent, beforeDispatch);
     }
     const { factoryIntent: _intent, ...input } = req.input;
     return this.sendFollowup(id, { ...req, input }, from);
@@ -918,6 +920,7 @@ export class SessionService {
     req: SendMessageRequest,
     from: QueueSender,
     factoryIntent?: string,
+    beforeDispatch?: () => void,
   ): Promise<SendMessageResponse & { awaitingFactoryAdmission?: boolean }> {
     const session = this.deps.repo.get(id);
     // A newer session holds the role: this one stays archived (§8.1).
@@ -958,7 +961,7 @@ export class SessionService {
       return this.enqueue(id, req.input, from, place);
     }
     try {
-      await this.sendNow(session, req.input, from, { operationId: opId });
+      await this.sendNow(session, req.input, from, { operationId: opId, beforeDispatch });
     } catch (error) {
       if (error instanceof BudgetHoldError) {
         if (req.whenBusy === "reject") {
@@ -1353,6 +1356,7 @@ export class SessionService {
     kind: "message" | "compact",
     intent: string,
     text?: string,
+    beforeDispatch?: () => void,
   ): Promise<(SendMessageResponse & { awaitingFactoryAdmission?: boolean }) | undefined> {
     const parked = this.deps.outbox
       .list(id)
@@ -1372,7 +1376,7 @@ export class SessionService {
     ) {
       this.deps.outbox.edit(parked, text);
     }
-    await this.flushOutbox(id, parked.id);
+    await this.flushOutbox(id, parked.id, beforeDispatch);
     const current = this.deps.outbox.get(id, parked.id);
     return current
       ? {
@@ -1383,7 +1387,11 @@ export class SessionService {
       : { status: "sent" };
   }
 
-  async flushOutbox(id: string, admittedFactoryOp?: string): Promise<void> {
+  async flushOutbox(
+    id: string,
+    admittedFactoryOp?: string,
+    beforeDispatch?: () => void,
+  ): Promise<void> {
     if (this.holds.isHeld(id) || this.delivering.has(id) || this.retiring.has(id)) return;
     const next = this.deps.outbox.peek(id);
     if (!next || this.deps.outbox.isInFlight(next.id) || next.uncertain) return;
@@ -1416,6 +1424,7 @@ export class SessionService {
         await this.sendNow(session, { ...input, deliveryId: next.id }, next.from, {
           operationId: next.id,
           messageId: next.id,
+          beforeDispatch,
           stillExists: () => Boolean(this.deps.outbox.get(id, next.id)),
         });
       }
@@ -1547,7 +1556,12 @@ export class SessionService {
     session: Session,
     raw: UserInput,
     from: QueueSender,
-    opts?: { operationId?: string; messageId?: string; stillExists?: () => boolean },
+    opts?: {
+      operationId?: string;
+      messageId?: string;
+      stillExists?: () => boolean;
+      beforeDispatch?: () => void;
+    },
   ): Promise<void> {
     const initialHolds = this.budgetHolds(sessionBudgetTarget(session));
     if (initialHolds.length > 0) throw new BudgetHoldError(initialHolds);
@@ -1610,7 +1624,12 @@ export class SessionService {
   private async deliver(
     session: Session,
     input: UserInput,
-    opts?: { operationId?: string; messageId?: string; stillExists?: () => boolean },
+    opts?: {
+      operationId?: string;
+      messageId?: string;
+      stillExists?: () => boolean;
+      beforeDispatch?: () => void;
+    },
   ): Promise<void> {
     // The profile may have changed since the session started: no new turn on a model it refuses.
     this.assertModelAllowed(this.deps.repo.get(session.id));
@@ -1652,7 +1671,12 @@ export class SessionService {
       // Cleanup removed the worktree (§9), or a container session's start failed and took its
       // container with it: make it again, then resume through the provider.
       if (session.worktreeRemovedAt || this.needsSandbox(session)) {
-        await this.deps.launcher.resume(this.deps.repo.get(session.id), input, operationId);
+        await this.deps.launcher.resume(
+          this.deps.repo.get(session.id),
+          input,
+          operationId,
+          opts?.beforeDispatch,
+        );
         return;
       }
       try {
@@ -1661,6 +1685,7 @@ export class SessionService {
           const current = this.deps.repo.get(session.id);
           const lateHolds = this.budgetHolds(sessionBudgetTarget(current));
           if (lateHolds.length > 0) throw new BudgetHoldError(lateHolds);
+          opts?.beforeDispatch?.();
           recordDispatched(this.deps.repo, session.id, {
             operationId,
             kind: "message",
@@ -1692,7 +1717,12 @@ export class SessionService {
         }
         if (runnerErrorCode(error) === "unknown_session") {
           clearDispatched(this.deps.repo, session.id, operationId);
-          await this.deps.launcher.resume(this.deps.repo.get(session.id), input, operationId);
+          await this.deps.launcher.resume(
+            this.deps.repo.get(session.id),
+            input,
+            operationId,
+            opts?.beforeDispatch,
+          );
           return;
         }
         if (isTransientRunnerError(error) && runner.isConnected?.()) {

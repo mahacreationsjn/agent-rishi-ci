@@ -377,8 +377,14 @@ export async function reviewerStalled(
   }
   const nudged = item.nudges.reviewer;
   if (!nudged) {
-    const result = await ctx.sessions.message(s.id, REVIEWER_NUDGE, `${item.id}:reviewer-nudge`);
-    if (result.heldBy?.length || result.awaitingFactoryAdmission) return loop;
+    const intent = `${item.id}:reviewer-nudge`;
+    const parked = ctx.sessions.factoryOutboxPending(s.id, intent);
+    if (parked && !reviewSlot(ctx, project, item, s)) return loop;
+    const result = await ctx.sessions.message(s.id, REVIEWER_NUDGE, intent);
+    if (result.heldBy?.length || result.awaitingFactoryAdmission) {
+      if (parked) ctx.slots.releaseWake(project.id, s.id);
+      return loop;
+    }
     const at = ctx.now().toISOString();
     ctx.store.updateItem(item.id, (i) => ({ ...i, nudges: { ...i.nudges, reviewer: at } }));
     return loop;

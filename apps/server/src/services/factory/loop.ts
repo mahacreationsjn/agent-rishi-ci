@@ -217,6 +217,10 @@ async function step(
 
 /** Ticks that change nothing append nothing (the status shows the tick time from memory). */
 function save(ctx: FactoryContext, loop: FactoryLoop, now: Date): FactoryLoop {
+  if (loop.state === "stopped" && loop.scout.pendingManualRoundAt) {
+    const { pendingManualRoundAt: _pending, ...scout } = loop.scout;
+    loop = { ...loop, scout };
+  }
   pruneHeldFollowups(ctx, loop);
   return ctx.store.saveTick(loop, now.toISOString());
 }
