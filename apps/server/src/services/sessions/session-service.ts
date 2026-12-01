@@ -557,8 +557,7 @@ export class SessionService {
       };
     }
     const dispatch = factoryOwner ? Promise.withResolvers<void>() : undefined;
-    const awaitAcceptance =
-      automationOwned || (options?.roleAdmission && this.budgetEnforced());
+    const awaitAcceptance = automationOwned || (options?.roleAdmission && this.budgetEnforced());
     const launch = this.launchInBackground(session.id, req.input, workspace, undefined, {
       storedInput,
       operationId,
