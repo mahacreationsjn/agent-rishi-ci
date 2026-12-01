@@ -327,6 +327,7 @@ export class FactorySessions {
     text?: string,
     /** The project's lessons for the whole review's brief (`lessons.ts`). */
     lessons: BriefLessons = NO_LESSONS,
+    attach?: (session: Session) => void,
   ): Promise<StartSessionResponse> {
     const builder = item.builderSessionId
       ? this.deps.repo.find(item.builderSessionId)?.session
@@ -347,17 +348,20 @@ export class FactorySessions {
       workspace = { mode: "existing", path: worktree };
       localBase = builder?.baseBranch ?? "main";
     }
-    return this.start({
-      projectId: item.projectId,
-      provider: reviewer.provider,
-      ...(reviewer.model ? { model: reviewer.model } : {}),
-      purpose: `Factory review: ${item.title}`.slice(0, 300),
-      workKey: `${REVIEW_WORK_KEY_PREFIX}${item.pr?.number ?? item.id}`,
-      title: `Review: ${item.title}`.slice(0, 200),
-      issue: item.issue ?? undefined,
-      workspace,
-      input: brief(text ?? reviewerPrompt(item, vision, note, localBase, autoMerge, lessons)),
-    });
+    return this.start(
+      {
+        projectId: item.projectId,
+        provider: reviewer.provider,
+        ...(reviewer.model ? { model: reviewer.model } : {}),
+        purpose: `Factory review: ${item.title}`.slice(0, 300),
+        workKey: `${REVIEW_WORK_KEY_PREFIX}${item.pr?.number ?? item.id}`,
+        title: `Review: ${item.title}`.slice(0, 200),
+        issue: item.issue ?? undefined,
+        workspace,
+        input: brief(text ?? reviewerPrompt(item, vision, note, localBase, autoMerge, lessons)),
+      },
+      attach,
+    );
   }
 
   /**
@@ -371,22 +375,26 @@ export class FactorySessions {
     pr: { number: number; headBranch: string },
     text: string,
     agent: AgentChoice,
+    attach?: (session: Session) => void,
   ): Promise<StartSessionResponse> {
-    return this.start({
-      projectId: item.projectId,
-      ...on(agent),
-      purpose: `Factory integration: resolve the conflicts of #${pr.number}`,
-      workKey: `factory:integrate:${pr.number}`,
-      title: `Integrate #${pr.number}: ${item.title}`.slice(0, 200),
-      issue: item.issue ?? undefined,
-      workspace: {
-        mode: "worktree",
-        branch: pr.headBranch,
-        baseRef: `origin/${pr.headBranch}`,
-        fetch: true,
+    return this.start(
+      {
+        projectId: item.projectId,
+        ...on(agent),
+        purpose: `Factory integration: resolve the conflicts of #${pr.number}`,
+        workKey: `factory:integrate:${pr.number}`,
+        title: `Integrate #${pr.number}: ${item.title}`.slice(0, 200),
+        issue: item.issue ?? undefined,
+        workspace: {
+          mode: "worktree",
+          branch: pr.headBranch,
+          baseRef: `origin/${pr.headBranch}`,
+          fetch: true,
+        },
+        input: brief(text),
       },
-      input: brief(text),
-    });
+      attach,
+    );
   }
 
   /**
@@ -397,15 +405,19 @@ export class FactorySessions {
     projectId: string,
     merge: { sha: string; prNumber: number; title: string },
     agent: AgentChoice,
+    attach?: (session: Session) => void,
   ): Promise<StartSessionResponse> {
-    return this.start({
-      projectId,
-      ...on(agent),
-      purpose: `Factory: revert #${merge.prNumber} after a CI regression`,
-      workKey: `factory:revert:${merge.sha.slice(0, 7)}`,
-      title: `Revert #${merge.prNumber}`,
-      input: brief(revertPrompt(merge)),
-    });
+    return this.start(
+      {
+        projectId,
+        ...on(agent),
+        purpose: `Factory: revert #${merge.prNumber} after a CI regression`,
+        workKey: `factory:revert:${merge.sha.slice(0, 7)}`,
+        title: `Revert #${merge.prNumber}`,
+        input: brief(revertPrompt(merge)),
+      },
+      attach,
+    );
   }
 
   /** Send a follow-up and report whether the session service sent, queued, or held it. */
@@ -514,15 +526,32 @@ export class FactorySessions {
    * another workspace: in a project folder that isn't a git repository they are refused
    * (`not_a_repo`), never run in the folder in place.
    */
-  private start(req: StartSessionRequestInit): Promise<StartSessionResponse> {
-    return this.deps.sessions.start(
+  private async start(
+    req: StartSessionRequestInit,
+    attach?: (session: Session) => void,
+  ): Promise<StartSessionResponse> {
+    let attached = false;
+    const result = await this.deps.sessions.start(
       StartSessionRequest.parse({
         role: "agent",
         startedBy: FACTORY_STARTER,
         workspace: { mode: "worktree" },
         ...req,
       }),
-      { factoryAdmission: true },
+      {
+        factoryAdmission: true,
+        beforeDispatch:
+          attach &&
+          ((session) => {
+            attach(session);
+            attached = true;
+          }),
+      },
     );
+    if (attach && !attached && result.status === "started") {
+      const session = this.deps.repo.find(result.sessionId)?.session;
+      if (session) attach(session);
+    }
+    return result;
   }
 }

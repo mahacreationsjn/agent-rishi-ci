@@ -332,7 +332,7 @@ export class SessionService {
 
   async start(
     req: StartSessionRequest,
-    options?: { factoryAdmission?: boolean },
+    options?: { factoryAdmission?: boolean; beforeDispatch?: (session: Session) => void },
   ): Promise<StartSessionResponse> {
     const { repo, projects } = this.deps;
     // The workspace follows `isGitRepo`: read it once the folder has been checked since start.
@@ -419,10 +419,12 @@ export class SessionService {
           if (!current?.pending) return current ?? fallbackMeta();
           return { ...current, pending: { ...current.pending, input: storedInput, workspace } };
         });
-        if (await this.releaseHeldStart(existing.session, true)) {
+        if (await this.releaseHeldStart(existing.session, true, options?.beforeDispatch)) {
           return { status: "started", sessionId };
         }
-        const heldBy = repo.find(sessionId)?.startMeta?.pending?.heldBy;
+        const current = repo.find(sessionId);
+        if (current?.session.status === "stopped") return { status: "skipped" };
+        const heldBy = current?.startMeta?.pending?.heldBy;
         return { status: "queued", sessionId, behind: [], ...(heldBy?.length ? { heldBy } : {}) };
       }
     }
@@ -492,12 +494,29 @@ export class SessionService {
         ...(heldBy?.length ? { heldBy } : {}),
       };
     }
-    this.launchInBackground(session.id, req.input, workspace, undefined, {
+    const dispatch = factoryOwner ? Promise.withResolvers<void>() : undefined;
+    const launch = this.launchInBackground(session.id, req.input, workspace, undefined, {
       storedInput,
       operationId,
       orderKey,
       routable,
+      factoryOwned: factoryOwner ?? undefined,
+      beforeDispatch: dispatch
+        ? (latest) => {
+            options?.beforeDispatch?.(latest);
+            dispatch.resolve();
+          }
+        : undefined,
     });
+    if (dispatch) {
+      await Promise.race([dispatch.promise, launch]);
+      const current = repo.find(session.id);
+      if (current?.session.status === "stopped") return { status: "skipped" };
+      const parked = current?.startMeta?.pending;
+      if (parked?.factoryOwned && parked.heldBy?.length) {
+        return { status: "queued", sessionId: session.id, behind: [], heldBy: parked.heldBy };
+      }
+    }
     return { status: "started", sessionId: session.id };
   }
 
@@ -668,7 +687,11 @@ export class SessionService {
    * `routable`, running deferred `forkRequest`, re-checking conflicts and `budgetGate`
    * synchronously right before launching (§8, F10b). Returns true when launched.
    */
-  async releaseHeldStart(session: Session, factoryAdmission = false): Promise<boolean> {
+  async releaseHeldStart(
+    session: Session,
+    factoryAdmission = false,
+    beforeDispatch?: (session: Session) => void,
+  ): Promise<boolean> {
     const initial = this.deps.repo.find(session.id);
     if (!initial || initial.session.status !== "queued") return false;
     const initialPending = initial.startMeta?.pending;
@@ -808,7 +831,8 @@ export class SessionService {
       );
       if (freshPending?.heldBy?.length) this.notifyHeldChanged();
       handoffToBackground = true;
-      this.launchInBackground(
+      const dispatch = factoryAdmission ? Promise.withResolvers<void>() : undefined;
+      const launch = this.launchInBackground(
         session.id,
         freshPending?.input,
         freshPending?.workspace ?? { mode: freshMeta.workspaceMode },
@@ -818,8 +842,22 @@ export class SessionService {
           operationId: opId,
           orderKey: freshPending?.orderKey,
           routable: freshPending?.routable,
+          factoryOwned: freshPending?.factoryOwned,
+          beforeDispatch: dispatch
+            ? (latest) => {
+                beforeDispatch?.(latest);
+                dispatch.resolve();
+              }
+            : undefined,
         },
       ).finally(releaseClaim);
+      if (dispatch) {
+        await Promise.race([dispatch.promise, launch]);
+        const current = this.deps.repo.find(session.id);
+        if (current?.session.status === "stopped" || current?.startMeta?.pending?.factoryOwned) {
+          return false;
+        }
+      }
       return true;
     } finally {
       if (!handoffToBackground) releaseClaim();
@@ -1599,6 +1637,8 @@ export class SessionService {
       operationId?: string;
       orderKey?: number;
       routable?: RoutableStart;
+      factoryOwned?: PendingStart["factoryOwned"];
+      beforeDispatch?: (session: Session) => void;
     },
   ): Promise<void> {
     const session = this.deps.repo.get(id);
@@ -1612,6 +1652,8 @@ export class SessionService {
         ...(extra?.operationId ? { operationId: extra.operationId } : {}),
         ...(extra?.orderKey !== undefined ? { orderKey: extra.orderKey } : {}),
         ...(extra?.routable ? { routable: extra.routable } : {}),
+        ...(extra?.factoryOwned ? { factoryOwned: extra.factoryOwned } : {}),
+        ...(extra?.beforeDispatch ? { beforeDispatch: extra.beforeDispatch } : {}),
       })
       .finally(() => this.launching.delete(id));
     this.launching.set(id, promise);

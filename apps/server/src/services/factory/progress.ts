@@ -289,20 +289,13 @@ async function regression(
     // none available it waits in the queue, which starts it once one is: no failed start counts.
     const agent = revertAgent(ctx, project, loop);
     const merge = { sha, prNumber, title: item.title };
+    const revert = ctx.store.createItem({ ...base, stage: "backlog" });
     const started =
-      "waiting" in agent ? agent : await startRevertAgent(ctx, project.id, merge, agent);
+      "waiting" in agent ? agent : await startRevertAgent(ctx, project.id, merge, agent, revert.id);
     const sessionId = "sessionId" in started ? started.sessionId : null;
-    const revert = ctx.store.createItem({
-      ...base,
-      stage: sessionId ? "building" : "backlog",
-      builderSessionId: sessionId,
-      builderProvider: "sessionId" in started ? started.provider : null,
-      note: sessionId
-        ? "An agent is writing the revert"
-        : "waiting" in started
-          ? started.waiting
-          : null,
-    });
+    if ("waiting" in started) {
+      ctx.store.updateItem(revert.id, (i) => ({ ...i, note: started.waiting }), { touch: false });
+    }
     if ("why" in started) unstarted = { revert, why: started.why };
     revertNote = sessionId
       ? "an agent is writing the revert PR"
