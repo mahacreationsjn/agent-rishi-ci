@@ -813,7 +813,46 @@ Each project can run teams. Its project manager leads them. Every step's report 
 
 Templates and teams are files (`.agent-rishi/teams/<name>.yaml` in a repository, or in the data folder), so they can be versioned, reviewed and copied.
 
-The first built-in team is a planning team: Researcher → Planner ⇄ Reviewer (on a different provider, at most three rounds) → Budget estimator → owner's approval → Task manager, which turns the plan into GitHub issues for the existing project manager and agents.
+### 9.3 The built-in planning team
+
+The PM leads the Planning Team. It moves through Researcher → Planner ⇄ Reviewer → Budget Estimator → owner approval → Task Manager. The approved plan becomes GitHub issues for the project's PM and agents.
+
+The built-in flow and review policy are available at `GET /api/teams/planning`.
+
+#### Review cycles and queued work
+
+- A review cycle has at most three dispatched reviews. After three reviews without approval, keep the run queued with its latest plan, unresolved findings and review history. Each blocking finding has a stable ID. Only dispatch a new review for a revision that addresses an open finding with a meaningful change to the plan or new evidence. When a finding needs evidence, the PM can send that question back to Researcher.
+- By default one additional automatic review cycle is available. After two cycles, the run stays queued until new evidence, an authorized change of scope or an explicit resume can move it forward. Provider availability alone doesn't reset the review counter. Show routine revisions and waits in the digest. Notify the owner once when their decision can clear a blocker.
+- On every dispatch, including after a wait or fallback, Reviewer uses an eligible provider different from the provider that produced the plan version. If the required role has no eligible model, pause that stage in the queue and report the role, reason and resume condition in the Inbox. Group runs affected by the same outage in one notice and update it in place. Resume from the saved stage when an eligible model is stable again. Waiting for a model spends no review attempt. Other runs continue.
+
+#### Owner approval
+
+Show a single card per run with a short plan, proposed tasks, estimated range, requested cap and material risks. Comments are optional.
+
+| Action | Where it goes |
+|---|---|
+| Approve | Record approval of this plan version, estimate version and spending cap. Then admit Task Manager. |
+| Revise plan | Return to Planner, with an optional lower budget target. Send specific gaps in evidence back to Researcher. Review and estimate the new plan. |
+| Reduce budget | Return to Budget Estimator for alternatives that preserve the approved scope and acceptance criteria. Changes to tasks, dependencies, execution order or scope go through Planner and Reviewer before estimation. |
+| Cancel | End the run at the owner's request and retain its history. |
+
+When the active plan or estimate version changes, supersede its previous card and invalidate the previous approval immediately. Task Manager checks the current approval and claims each task before issuing a GitHub write. Progress updates within the approved versions and spending cap don't create another card.
+
+#### Reports and handoffs
+
+The server records the project, run, step, role, report ID, schema version and input report IDs with each report. Reports point to the exact plan or estimate version they use. Their required fields for the Planning Team are:
+
+| Role | Required report fields | Consumer |
+|---|---|---|
+| Researcher | `problem`, `findings` with evidence references, `constraints`, `openQuestions` with stable IDs and a blocking flag | Planner reads the findings, constraints and questions. |
+| Planner | `planVersion`, `goal`, `inScope`, `outOfScope`, `tasks` with stable `taskKey`, title, description, acceptance criteria and dependencies, `risks`, `questionResolutions`, and any addressed review finding IDs | Reviewer reads the plan and checks open blockers. Estimator reads the entire approved plan, including scope, criteria, dependencies and risks. |
+| Reviewer | `planVersion`, `verdict`, `summary`, `blockingFindings` with a stable ID, reason, affected task or plan scope and required change | Planner reads the blockers on a request for changes. Estimator receives the plan version when approved. A plan with unresolved blocking research questions can't proceed to owner approval. |
+| Budget Estimator | `planVersion`, `estimateVersion`, `costByTaskUsd`, `estimatedRangeUsd`, `requestedCapUsd`, `assumptions`, `modelPlan` | The approval card reads the estimate and material assumptions. Task Manager receives the approved plan and model choices. |
+| Task Manager | `approvalId`, `planVersion`, `issues` with `taskKey`, issue number and URL, and `pendingTasks` with a reason for waiting | PM sees created issues and work that remains. |
+
+Every created issue carries a durable marker derived from `runId` and `taskKey`. After a restart or an uncertain GitHub response, reconcile the marker against existing issues, including closed issues, before trying to create anything. Keep uncertain tasks queued until their earlier outcome can be checked. Reuse matching issues and record their URLs so a partial run resumes without duplicates. Apply dependency links when the necessary issues exist.
+
+Queue transitions and progress go to project history and the digest. Model outages and decisions that need the owner update the Inbox without repeating the same request.
 
 ## 10. Workspaces without code
 

@@ -1,7 +1,11 @@
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Project, RoleTemplateCatalogResponse } from "@agent-rishi/contracts";
+import {
+  PlanningTeamDefinition,
+  Project,
+  RoleTemplateCatalogResponse,
+} from "@agent-rishi/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type RunningServer, startServer } from "../src";
 import { removeTree } from "./support/remove-tree";
@@ -148,5 +152,23 @@ report: *items`,
     expect(result.errors).toMatchObject([
       { origin: { source: "project_file", projectId: "p1", file: ".agent-rishi/teams" } },
     ]);
+  });
+});
+
+describe("GET /api/teams/planning", () => {
+  it("requires authentication and serves the approved review limits and owner gate", async () => {
+    const url = `${server.url}/api/teams/planning`;
+    expect((await fetch(url)).status).toBe(401);
+    const response = await fetch(url, { headers: { authorization: `Bearer ${token}` } });
+    expect(response.status).toBe(200);
+    const team = PlanningTeamDefinition.parse(await response.json());
+    expect(team.steps[1]).toMatchObject({
+      roundsPerCycle: 3,
+      additionalAutomaticCycles: 1,
+      onExhausted: "queue",
+      differentProvider: true,
+    });
+    expect(team.steps[3].actions).toEqual(["approve", "revise_plan", "reduce_budget", "cancel"]);
+    expect(team.steps[4].role).toBe("task-manager");
   });
 });

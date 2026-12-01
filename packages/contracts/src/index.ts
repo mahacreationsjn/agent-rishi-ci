@@ -52,6 +52,8 @@ export * from "./network";
 export * from "./orchestration";
 export * from "./orchestration-api";
 export * from "./ownership";
+export * from "./planning-reports";
+export * from "./planning-team";
 export * from "./project-config";
 export * from "./projects-api";
 export * from "./provider";

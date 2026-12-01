@@ -1,6 +1,7 @@
 import {
   type ActivitySummary,
   AGENT_RISHI_VERSION,
+  BUILT_IN_PLANNING_TEAM,
   changeToolKinds,
   type HealthResponse,
   type Session,
@@ -119,6 +120,7 @@ export function createApi(ctx: ApiContext) {
       .route("/connections", connectionRoutes(s))
       .route("/models", modelRoutes(s))
       .route("/role-templates", roleTemplateRoutes(s))
+      .get("/teams/planning", (c) => c.json(BUILT_IN_PLANNING_TEAM))
       .route("/network", networkRoutes(ctx.network))
       .route("/auth", authRoutes(ctx.network))
       .route("/", fileRoutes(s))
