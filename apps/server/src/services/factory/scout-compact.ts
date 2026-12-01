@@ -41,6 +41,7 @@ export async function wakeForRound(
   text: string,
   who: string,
   intent: string,
+  beforeDispatch?: () => void,
 ): Promise<"admitted" | "held"> {
   const usage = ctx.repo.find(session.id)?.usage;
   const compactIntent = `${intent}:compact`;
@@ -56,6 +57,6 @@ export async function wakeForRound(
       ctx.log?.(`factory: ${who}: compacting its context (${usage?.contextTokens} tokens) first`);
     }
   }
-  const result = await ctx.sessions.message(session.id, text, intent);
+  const result = await ctx.sessions.message(session.id, text, intent, beforeDispatch);
   return result.heldBy?.length || result.awaitingFactoryAdmission ? "held" : "admitted";
 }

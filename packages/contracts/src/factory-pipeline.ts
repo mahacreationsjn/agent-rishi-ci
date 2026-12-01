@@ -402,6 +402,8 @@ export const ScoutState = z.object({
   /** One long-lived area reviewer session per area, reused round after round. */
   lensSessions: z.partialRecord(DiscoveryArea, Id).default({}),
   round: ScoutRound.nullable().default(null),
+  /** A manual round accepted while Usage held its first operation. */
+  pendingManualRoundAt: Timestamp.optional(),
   lastRoundAt: Timestamp.nullable().default(null),
   /**
    * Why the last round closed before it ran its course, in plain words ("Couldn't start area

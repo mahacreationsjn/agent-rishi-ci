@@ -55,7 +55,8 @@ export async function stopWork(ctx: FactoryContext, projectId: string): Promise<
 
 /** A stopped loop: the scout's round closed and any drain over. */
 export function stoppedLoop(loop: FactoryLoop): FactoryLoop {
-  return { ...loop, state: "stopped", drain: null, scout: { ...loop.scout, round: null } };
+  const { pendingManualRoundAt: _pending, ...scout } = loop.scout;
+  return { ...loop, state: "stopped", drain: null, scout: { ...scout, round: null } };
 }
 
 /**

@@ -372,8 +372,11 @@ export class FactoryService {
     ]);
     const saved = this.serialize(projectId, "set mode", () => {
       const loop = this.data.loopOrNew(projectId, this.ctx.now());
+      const scout = { ...loop.scout };
+      if (req.mode !== undefined && req.mode !== "dark_factory") delete scout.pendingManualRoundAt;
       this.data.saveLoop({
         ...loop,
+        scout,
         tuning: { ...loop.tuning, ...req.tuning },
         ...(entering && !wasFactory
           ? {
@@ -384,7 +387,7 @@ export class FactoryService {
             }
           : {}),
         ...(!entering
-          ? { state: "idle" as const, drain: null, scout: { ...loop.scout, round: null } }
+          ? { state: "idle" as const, drain: null, scout: { ...scout, round: null } }
           : {}),
       });
     });
