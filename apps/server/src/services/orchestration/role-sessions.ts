@@ -142,7 +142,12 @@ export class RoleSessions {
   async releaseHeldReplacements(): Promise<void> {
     await this.recoverRoleMoves();
     for (const session of this.current()) {
-      if (session.role === "agent" || inArchivedProject(this.deps.projects, session)) continue;
+      if (
+        session.role === "agent" ||
+        inArchivedProject(this.deps.projects, session) ||
+        this.deps.sessions.isRecovering?.(session.id)
+      )
+        continue;
       const key = keyOf(session.role, session.projectId);
       if (
         this.changing.has(key) ||

@@ -249,10 +249,11 @@ describe("automations (§10): scheduler, guards, runs, PM tools, files", () => {
       (await h.api("POST", `/automations/${fileId}/run`, { projectId: h.projectId })).body,
     );
     const pm = h.server.services.orchestration.roles.find("pm", h.projectId);
-    expect(sent).toMatchObject({
-      status: "started",
-      run: { status: "completed", sessionId: pm?.id },
-    });
+    expect(sent).toMatchObject({ run: { sessionId: pm?.id } });
+    expect(["started", "queued"]).toContain(sent.status);
+    await waitUntil(async () =>
+      (await runs(fileId))[0]?.status === "completed" ? true : undefined,
+    );
   });
 
   it("reloads project files, keeping the enabled switch, and protects them from edits", async () => {
@@ -324,7 +325,10 @@ describe("automations (§10): scheduler, guards, runs, PM tools, files", () => {
     expect(await runs(onFinish)).toEqual([]);
     // ...but a manual run still does.
     const ran = await h.api("POST", `/automations/${onFinish}/run`, { projectId: h.projectId });
-    expect((ran.body as { status: string }).status).toBe("started");
+    expect(["started", "queued"]).toContain(RunAutomationResponse.parse(ran.body).status);
+    await waitUntil(async () =>
+      (await runs(onFinish))[0]?.status === "completed" ? true : undefined,
+    );
     const back = await h.api("PUT", `/projects/${h.projectId}/autonomy`, { mode: "assisted" });
     expect(back.status).toBe(200);
     await waitUntil(async () => ((await upcoming()).length > 0 ? true : undefined));

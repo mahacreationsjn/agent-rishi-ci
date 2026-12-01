@@ -181,6 +181,7 @@ export class AutomationExecutor {
       this.deps.runs.save({
         ...run,
         status: "completed",
+        intent: null,
         finishedAt: now,
         progress: { text: `Triaged as ${decision}`, at: now },
       }),

@@ -230,7 +230,7 @@ function turn(sessionId: string, turnId: string, report: Usage) {
   );
 }
 
-function service(enforceBudgets: boolean): UsageService {
+function service(enforceBudgets?: boolean): UsageService {
   return new UsageService({
     db: database.db,
     store,
@@ -282,6 +282,31 @@ afterEach(async () => {
 });
 
 describe("budget settings", () => {
+  it("enforces saved Stop budgets on startup and keeps older alert-only budgets", () => {
+    writeFileSync(
+      join(dir, "usage-settings.json"),
+      JSON.stringify({
+        timezone: "UTC",
+        budgets: [
+          { id: "old", projectId: null, period: "daily", limitUsd: 1 },
+          budget({ id: "saved-stop", limitUsd: 1 }),
+        ],
+      }),
+    );
+    turn("s1", "spent-before-startup", { inputTokens: 10, costUsd: 2 });
+    const usage = service();
+    usage.start();
+    try {
+      expect(usage.settingsResponse().enforced).toBe(true);
+      expect(usage.budgetGate(target).map((hold) => hold.budgetId)).toEqual(["saved-stop"]);
+      expect(items().filter((item) => item.kind === "budget_stop")).toMatchObject([
+        { status: "open", budget: { budgetId: "saved-stop" } },
+      ]);
+    } finally {
+      usage.stop();
+    }
+  });
+
   it("adds a budget with Stop on, reads an older one as alert only, and refuses a stale save", () => {
     writeFileSync(
       join(dir, "usage-settings.json"),

@@ -135,9 +135,7 @@ function BudgetRow({
       <div className="text-2xs text-muted-foreground tabular-nums">
         {budget.perRun ? "Most by one session: " : ""}
         {money(spentUsd)} of {money(budget.limitUsd)} ({Math.round(percent)}%)
-        {budget.stop &&
-          !enforced &&
-          " · Stop takes effect once budgets that stop work are complete"}
+        {budget.stop && !enforced && " · Stop enforcement is disabled"}
       </div>
       {budget.perRun &&
         status.runs.some((r) => r.stopping || (r.held && totalBudgetHeld(r.held) > 0)) && (
@@ -167,8 +165,8 @@ function BudgetRow({
 
 /**
  * Daily and monthly budgets (§8): over everything, a project, a role, a connection or each
- * session. Each alerts in the inbox; with Stop, reaching its limit stops new work in its scope
- * once budgets that stop work are complete (F10b).
+ * session. Each alerts in the inbox. With Stop enabled, reaching the limit holds new work in
+ * that budget's scope while server enforcement is on (F10b).
  */
 export function BudgetsPanel() {
   const client = useClient();
@@ -261,7 +259,7 @@ export function BudgetsPanel() {
         Crossing the alert level or the limit puts an item in your inbox and sends a notification.
         {enforced
           ? " With Stop, reaching the limit holds new sessions and messages in its scope until you raise it, allow the rest of the period, or the next period begins."
-          : " Stop is saved with a budget and takes effect once budgets that stop work are complete."}{" "}
+          : " Stop enforcement is disabled for this server."}{" "}
         Factory limits enforce the same figures.
       </p>
       {budgets.data && list.length === 0 && !adding && (
@@ -285,7 +283,7 @@ export function BudgetsPanel() {
                     ? "This budget only alerts"
                     : enforced
                       ? "This budget stops work at its limit"
-                      : "Saved: it stops work at its limit once budgets that stop work are complete",
+                      : "Saved. Stop enforcement is disabled for this server.",
                 )
               }
               onDelete={() =>

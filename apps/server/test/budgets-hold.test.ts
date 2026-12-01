@@ -3,8 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   agentEventToNewEvent,
+  CheckRunData,
   type Connection,
   CreateAutomationRequest,
+  checkRunItemId,
   Project,
   ProviderInfo,
   type RunnerCommand,
@@ -22,6 +24,7 @@ import { EventStore } from "../src/events/store";
 import { ensureHome } from "../src/paths";
 import { RunnerCommandError } from "../src/runner/client";
 import { createServices } from "../src/services/container";
+import { retryRunFailed } from "../src/services/inbox-retry";
 import { RoutingService } from "../src/services/models/routing";
 import type { RunnerPort } from "../src/services/runner-port";
 import { MemorySecretStore } from "../src/services/secrets";
@@ -304,6 +307,259 @@ afterEach(async () => {
   cleanupServices = undefined;
   database?.close();
   if (dir) await removeTree(dir);
+});
+
+describe("F10b4 budget-held continuations", () => {
+  function stopProject(services: ReturnType<typeof setupEnv>["services"]) {
+    const seed = createAgentSession(services, { id: "f10b4-spend" });
+    services.usage.saveSettings({
+      ...services.usage.settings(),
+      budgets: [budget({ id: "f10b4-stop", projectId: "p1", limitUsd: 1 })],
+    });
+    recordSpend(seed, "f10b4-spend-turn", 5);
+    return () => services.usage.raiseBudget("f10b4-stop", 20, services.usage.settings().revision);
+  }
+
+  it("keeps one restart continuation and waits for reconnect reconciliation before handing it over", async () => {
+    const { services, runner, outbox } = setupEnv();
+    const release = stopProject(services);
+    const session = createAgentSession(services, { id: "recovery-hold" });
+    store.append([
+      agentEventToNewEvent(session.id, {
+        type: "turn.started",
+        threadId: "th1",
+        turnId: "cut-off",
+      }),
+    ]);
+    await services.recovery.onRunnerReady();
+    await services.recovery.onRunnerReady();
+    expect(services.sessionRepo.get(session.id).status).toBe("interrupted");
+    expect(outbox.list(session.id)).toMatchObject([
+      {
+        input: { continuation: { kind: "restart", turnId: "cut-off" } },
+        heldBy: [{ budgetId: "f10b4-stop" }],
+      },
+    ]);
+
+    const status = Promise.withResolvers<void>();
+    runner.onRequest(async (cmd) => {
+      if (cmd.name === "runner.status") await status.promise;
+      return undefined;
+    });
+    const reconnect = services.recovery.onRunnerReady();
+    release();
+    await services.budgetRelease.drain();
+    expect(runner.sentTexts).toEqual([]);
+    status.resolve();
+    await reconnect;
+    await services.budgetRelease.drain();
+    expect(runner.sentTexts).toEqual([
+      "You were interrupted by an Agent Rishi restart; continue where you left off.",
+    ]);
+    expect(outbox.list(session.id)).toEqual([]);
+  });
+
+  it("deduplicates the timed retry and Inbox retry and resolves the item on acceptance", async () => {
+    const { services, runner, outbox } = setupEnv();
+    const release = stopProject(services);
+    const session = createAgentSession(services, { id: "retry-hold" });
+    runner.hosted.add(session.id);
+    store.append([
+      agentEventToNewEvent(session.id, {
+        type: "turn.started",
+        threadId: "th1",
+        turnId: "needs-retry",
+      }),
+      agentEventToNewEvent(session.id, {
+        type: "turn.failed",
+        threadId: "th1",
+        turnId: "needs-retry",
+        error: {
+          message: "Usage limit",
+          kind: "usage_limit",
+          retryAt: new Date(NOW - 120_000).toISOString(),
+        },
+      }),
+    ]);
+    const item = services.inbox.raiseRunFailed(session, "needs-retry", "Usage limit");
+    services.autoRetry.start();
+    try {
+      await vi.waitFor(() => expect(outbox.list(session.id)).toHaveLength(1));
+      const retry = () =>
+        retryRunFailed(
+          {
+            inbox: services.inbox,
+            repo: services.sessionRepo,
+            sessions: services.sessions,
+            runnable: () => ({
+              runnable: true,
+              reason: null,
+              until: null,
+              detail: null,
+              fix: null,
+              message: null,
+            }),
+          },
+          item.id,
+        );
+      await Promise.all([retry(), retry(), services.recovery.onRunnerReady()]);
+      expect(outbox.list(session.id)).toMatchObject([
+        {
+          input: {
+            continuation: { kind: "retry", turnId: "needs-retry", itemId: item.id, manual: true },
+          },
+        },
+      ]);
+      expect(services.inbox.get(item.id)).toMatchObject({
+        status: "open",
+        attempts: item.attempts,
+      });
+      expect(runner.sentTexts).toEqual([]);
+
+      release();
+      await services.budgetRelease.drain();
+      expect(runner.sentTexts).toHaveLength(1);
+      expect(services.inbox.get(item.id)).toMatchObject({ status: "resolved" });
+    } finally {
+      services.autoRetry.stop();
+    }
+  });
+
+  it("keeps the Inbox open when a retried turn fails before its delivery acknowledgement", async () => {
+    const { services, runner } = setupEnv();
+    const session = createAgentSession(services, { id: "retry-fails-fast", status: "failed" });
+    runner.hosted.add(session.id);
+    const item = services.inbox.raiseRunFailed(session, "initial", "Initial failure");
+    runner.onRequest((cmd) => {
+      if (cmd.name === "session.send")
+        services.inbox.raiseRunFailed(session, "next", "Retry failed");
+      return undefined;
+    });
+    await services.sessions.retryContinuation(session.id, textInput("Retry"), undefined, item.id);
+    expect(services.inbox.get(item.id)).toMatchObject({
+      status: "open",
+      body: "Retry failed",
+      attempts: 2,
+    });
+  });
+
+  it.each([false, true])(
+    "runs checks during a stop with held owner message = %s",
+    async (ownerQueued) => {
+      const { services, runner, outbox } = setupEnv();
+      const release = stopProject(services);
+      const session = createAgentSession(services, {
+        id: "checks-hold",
+        checks: { commands: [{ command: "pnpm test" }], untilPass: true, maxRounds: 1 },
+      });
+      runner.hosted.add(session.id);
+      runner.onRequest((cmd) =>
+        cmd.name === "check.run"
+          ? { exitCode: 1, timedOut: false, cancelled: false, durationMs: 0, output: "Failed spec" }
+          : undefined,
+      );
+      services.checksLoop.start();
+      try {
+        if (ownerQueued) {
+          await services.sessions.send(session.id, {
+            input: textInput("Owner's follow-up"),
+            whenBusy: "queue",
+          });
+        }
+        recordSpend(session, "checked", 0);
+        const card = () => {
+          const item = services.sessionRepo
+            .rootItems(session, ["notice"])
+            .find((entry) => entry.id === checkRunItemId("checked"));
+          return item?.kind === "notice" ? CheckRunData.parse(item.data) : undefined;
+        };
+        await vi.waitFor(() => expect(card()?.outcome).toBe(ownerQueued ? "superseded" : "held"));
+        expect(runner.calls.filter((cmd) => cmd.name === "check.run")).toHaveLength(1);
+        expect(services.sessionRepo.get(session.id).checks?.round ?? 0).toBe(0);
+        expect(runner.sentTexts).toEqual([]);
+        expect(outbox.list(session.id)).toHaveLength(1);
+        release();
+        await services.budgetRelease.drain();
+        expect(runner.sentTexts).toHaveLength(1);
+        if (ownerQueued) {
+          expect(runner.sentTexts).toEqual(["Owner's follow-up"]);
+          expect(card()?.outcome).toBe("superseded");
+        } else {
+          expect(runner.sentTexts[0]).toContain("Failed spec");
+          expect(card()?.outcome).toBe("continuing");
+          expect(services.sessionRepo.get(session.id).checks?.round).toBe(1);
+        }
+      } finally {
+        services.checksLoop.stop();
+      }
+    },
+  );
+
+  it("commits a late answer and its held message together while a native response goes through", async () => {
+    const { services, runner, outbox } = setupEnv();
+    const release = stopProject(services);
+    const session = createAgentSession(services, { id: "deferred-answer" });
+    runner.hosted.add(session.id);
+    store.append([
+      agentEventToNewEvent(session.id, {
+        type: "turn.started",
+        threadId: "th1",
+        turnId: "ask-turn",
+      }),
+    ]);
+    const signal = new AbortController();
+    const pending = services.questions.ask(
+      session.id,
+      { threadId: "th1", turnId: "ask-turn" },
+      {
+        question: "Which option?",
+        options: [],
+        multiSelect: false,
+        allowFreeText: true,
+      },
+      signal.signal,
+    );
+    signal.abort();
+    const ask = await pending;
+    if (ask.status !== "pending") throw new Error("expected a deferred question");
+    const batches: string[][] = [];
+    const unsubscribe = store.subscribe((events) =>
+      batches.push(events.map((event) => event.type)),
+    );
+    try {
+      await services.sessions.respond(session.id, {
+        requestId: ask.requestId,
+        response: { kind: "answer", answers: { q1: ["First"] } },
+      });
+      expect(batches).toContainEqual(
+        expect.arrayContaining(["agent.item.completed", "message.queued"]),
+      );
+      expect(outbox.list(session.id)).toMatchObject([
+        {
+          input: { text: expect.stringContaining("A: First") },
+          heldBy: [{ budgetId: "f10b4-stop" }],
+        },
+      ]);
+      await services.sessions.respond(session.id, {
+        requestId: "native-approval",
+        response: { kind: "approval", decision: "allow_once" },
+      });
+      expect(runner.calls.some((cmd) => cmd.name === "session.respond")).toBe(true);
+      expect(runner.sentTexts).toEqual([]);
+      store.append([
+        agentEventToNewEvent(session.id, {
+          type: "turn.completed",
+          threadId: "th1",
+          turnId: "ask-turn",
+        }),
+      ]);
+      release();
+      await services.budgetRelease.drain();
+      expect(runner.sentTexts).toEqual([expect.stringContaining("A: First")]);
+    } finally {
+      unsubscribe();
+    }
+  });
 });
 
 describe("F10b1b budget holds & release", () => {

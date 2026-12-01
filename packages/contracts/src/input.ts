@@ -74,6 +74,20 @@ export const MessageSender = z.enum([
 ]);
 export type MessageSender = z.infer<typeof MessageSender>;
 
+/** Durable ownership of a queued recovery, retry, or checks continuation. */
+export const Continuation = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("restart"), turnId: Id.nullable() }),
+  z.object({
+    kind: z.literal("retry"),
+    turnId: Id.nullable(),
+    itemId: Id.optional(),
+    itemAttempts: z.int().nonnegative().optional(),
+    manual: z.boolean().optional(),
+  }),
+  z.object({ kind: z.literal("checks"), turnId: Id, threadId: Id }),
+]);
+export type Continuation = z.infer<typeof Continuation>;
+
 /** Input that starts or steers a turn: text plus optional image/file attachments. */
 export const UserInput = z.object({
   text: z.string(),
@@ -84,6 +98,8 @@ export const UserInput = z.object({
   factoryIntent: z.string().optional(),
   /** Internal durable owner of a queued automation message. */
   automationIntent: z.string().optional(),
+  /** Internal queue owner, removed before the input is handed to the runner. */
+  continuation: Continuation.optional(),
   /** Internal source of a replayed role turn's per-run Usage check. */
   budgetSourceSessionId: z.string().optional(),
   /**

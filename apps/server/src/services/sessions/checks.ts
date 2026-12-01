@@ -164,6 +164,8 @@ export function cardMessage(data: CheckRunData, outcome?: CheckRunOutcome): stri
       return total === 1 ? "The check passed" : `All ${total} checks passed`;
     case "continuing":
       return `${failed} of ${total} ${noun} failed; sent to the agent (round ${data.round + 1} of ${data.maxRounds})`;
+    case "held":
+      return `${failed} of ${total} ${noun} failed; repair waiting to be sent`;
     case "cap_reached":
       return `${failed} of ${total} ${noun} still fail after ${data.maxRounds} ${data.maxRounds === 1 ? "round" : "rounds"}; Agent Rishi stopped`;
     case "stopped":

@@ -1,13 +1,11 @@
 import {
   type AgentEventOf,
-  agentEventToNewEvent,
   CHECK_RUN_NOTICE,
   type CheckResult,
   CheckRunData,
   type CheckRunOutcome,
-  checkRunItemId,
   checkTimeoutMs,
-  type Item,
+  type NewEvent,
   type Project,
   type RawEventEnvelope,
   type Session,
@@ -19,7 +17,8 @@ import { items } from "../../db/schema";
 import type { EventStore } from "../../events/store";
 import { errorMessage } from "../errors";
 import type { RunnerPort } from "../runner-port";
-import { cardMessage, checksMessage, failingChecks, loopSkipReason } from "./checks";
+import { checksMessage, failingChecks, loopSkipReason } from "./checks";
+import { checkCardEvent } from "./continuations";
 import type { SessionRepo } from "./repo";
 
 /** Added to a check's own timeout before Agent Rishi stops waiting for the runner's answer. */
@@ -37,6 +36,15 @@ export interface ChecksLoopDeps {
   send: (sessionId: string, input: UserInput) => Promise<unknown>;
   /** A message waits for the session or is on its way to it: it takes over from the loop. */
   hasPendingMessage: (sessionId: string) => boolean;
+  hasHeldOwnerMessage?: (sessionId: string) => boolean;
+  /** Park the repair and its check card before trying to dispatch it. */
+  queueRepair?: (
+    sessionId: string,
+    input: UserInput,
+    turnId: string,
+    threadId: string,
+    event: NewEvent,
+  ) => void;
   log?: (message: string) => void;
 }
 
@@ -133,7 +141,9 @@ export class ChecksLoop {
     if (!session || !checks || session.rootThreadId !== event.threadId) return;
     // A compaction changes no files and finishes no work: nothing to check, no round to start.
     if (this.deps.repo.turn(sessionId, event.turnId)?.kind === "compact") return;
-    if (loopSkipReason(session) || this.deps.hasPendingMessage(sessionId)) return;
+    if (loopSkipReason(session)) return;
+    if (this.deps.hasPendingMessage(sessionId) && !this.deps.hasHeldOwnerMessage?.(sessionId))
+      return;
     if (checks.capReached) return;
     const run: ActiveRun = {
       threadId: event.threadId,
@@ -212,6 +222,7 @@ export class ChecksLoop {
     if (failingChecks(run.data).length === 0) return this.end(sessionId, run, "passed");
     const session = this.deps.repo.find(sessionId)?.session;
     // Switched off, or another message got there first while the last check ran.
+    if (this.deps.hasHeldOwnerMessage?.(sessionId)) return this.end(sessionId, run, "superseded");
     if (!session || loopSkipReason(session) || this.deps.hasPendingMessage(sessionId)) {
       return this.end(sessionId, run, "stopped");
     }
@@ -225,15 +236,27 @@ export class ChecksLoop {
       return this.end(sessionId, run, "cap_reached");
     }
     const round = run.data.round + 1;
-    const text = checksMessage(run.data, round);
+    const input: UserInput = {
+      text: checksMessage(run.data, round),
+      attachments: [],
+      from: "agent-rishi",
+      checksRound: round,
+    };
+    if (this.deps.queueRepair) {
+      this.deps.queueRepair(
+        sessionId,
+        input,
+        run.turnId,
+        run.threadId,
+        checkCardEvent(sessionId, run.threadId, run.turnId, run.data, "held"),
+      );
+      run.outcome = "held";
+      this.runs.delete(sessionId);
+      return;
+    }
     this.end(sessionId, run, "continuing");
     try {
-      await this.deps.send(sessionId, {
-        text,
-        attachments: [],
-        from: "agent-rishi",
-        checksRound: round,
-      });
+      await this.deps.send(sessionId, input);
     } catch (error) {
       this.deps.log?.(`checks for ${sessionId}: send: ${errorMessage(error)}`);
     }
@@ -267,28 +290,9 @@ export class ChecksLoop {
   /** Write the run's card into the turn it follows: running, or ended with its outcome. */
   private card(sessionId: string, run: ActiveRun): void {
     if (this.stopped && !run.outcome) return;
-    const data: CheckRunData = {
-      ...run.data,
-      checks: run.data.checks.map((c) => ({ ...c })),
-      ...(run.outcome ? { outcome: run.outcome } : {}),
-    };
-    const item: Item = {
-      id: checkRunItemId(run.turnId),
-      kind: "notice",
-      status: run.outcome ? "completed" : "in_progress",
-      level: run.outcome && run.outcome !== "passed" ? "warning" : "info",
-      code: CHECK_RUN_NOTICE,
-      message: cardMessage(data, run.outcome),
-      data,
-    };
     try {
       this.deps.store.append([
-        agentEventToNewEvent(sessionId, {
-          type: run.outcome ? "item.completed" : "item.updated",
-          threadId: run.threadId,
-          turnId: run.turnId,
-          item,
-        }),
+        checkCardEvent(sessionId, run.threadId, run.turnId, run.data, run.outcome),
       ]);
     } catch (error) {
       this.deps.log?.(`checks for ${sessionId}: card: ${errorMessage(error)}`);

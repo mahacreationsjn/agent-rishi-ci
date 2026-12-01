@@ -319,16 +319,22 @@ export class AutomationService implements AutomationPort {
   /** Budget, reconnect and queue wakes re-admit pending runs through the current definition. */
   async releaseHeld(): Promise<void> {
     for (const run of this.runs.pendingAdmission()) {
-      if (this.executor.managed.isAdmitting(run.id)) continue;
+      if (
+        this.executor.managed.isAdmitting(run.id) ||
+        this.deps.sessions.isRecovering(run.sessionId ?? undefined)
+      )
+        continue;
       const project = this.deps.projects.list().find((p) => p.id === run.projectId);
       if (project?.archivedAt) continue;
       const automation = this.definitions.find(run.automationId);
+      const manualQueue = run.triggeredBy === "manual" && run.status === "queued";
       if (
         !project ||
         !automation ||
         !this.targets(automation).some((target) => target.id === project.id) ||
-        !this.isEnabled(automation, project) ||
-        this.schedules.get(automation.id, project.id)?.paused
+        (!manualQueue &&
+          (!this.isEnabled(automation, project) ||
+            this.schedules.get(automation.id, project.id)?.paused))
       ) {
         await this.cancelPending(run);
         continue;

@@ -65,6 +65,9 @@ export class QueueService {
     if (message.from === "automation" && message.input.automationIntent) {
       throw conflict("The automation will readmit this message", "automation_admission");
     }
+    if (message.input.continuation) {
+      throw conflict("This continuation needs a new turn", "continuation_admission");
+    }
     if (queueItemKind(message) === "compact") {
       throw conflict("A compaction cannot steer a running turn", "compacting");
     }

@@ -58,16 +58,20 @@ export class SessionRecovery {
     const key = runnerId ?? "";
     let running = this.running.get(key);
     if (!running) {
-      running = this.recover(runnerId).finally(() => this.running.delete(key));
+      const runner =
+        runnerId && this.deps.runners ? this.deps.runners.forRunnerId(runnerId) : this.deps.runner;
+      const ready = this.deps.sessions.beginRecovery?.(runner) ?? (() => {});
+      running = this.recover(runner, key, ready).finally(() => {
+        ready();
+        this.running.delete(key);
+      });
       this.running.set(key, running);
     }
     return running;
   }
 
-  private async recover(runnerId: string | undefined): Promise<void> {
+  private async recover(runner: RunnerPort, key: string, ready: () => void): Promise<void> {
     const { repo, sessions } = this.deps;
-    const runner =
-      runnerId && this.deps.runners ? this.deps.runners.forRunnerId(runnerId) : this.deps.runner;
     const onThisRunner = (id: string) => runnerForSession(this.deps, id) === runner;
     if (this.deps.outbox) {
       for (const { session } of repo.sessionsWithDispatchedOp()) {
@@ -118,6 +122,7 @@ export class SessionRecovery {
       hosted = undefined;
     }
 
+    ready();
     sessions.releaseOutboxes(onThisRunner);
     for (const id of sessions.sessionsWithQueuedMessages().filter(onThisRunner)) {
       await sessions.flushOutbox(id).catch(() => undefined);
@@ -125,7 +130,7 @@ export class SessionRecovery {
     this.deps.onReleaseDue?.();
 
     // Sessions resumed above are mid-turn again (and hosted): the sweep leaves them alone.
-    this.sweepAfterRecovery(runnerId ?? "", runner);
+    this.sweepAfterRecovery(key, runner);
   }
 
   /**

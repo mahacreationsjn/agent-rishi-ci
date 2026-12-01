@@ -114,7 +114,7 @@ describe("issue triage (§10)", () => {
       const runs = AutomationRun.array().parse(
         (await h.api("GET", `/automations/runs?automationId=${triageId}`)).body,
       );
-      return runs[0];
+      return runs[0]?.status === "running" && runs[0].sessionId ? runs[0] : undefined;
     });
     const pm = h.server.services.orchestration.roles.find("pm", GH);
     // Handing the issue to the PM is not the end of the run: it waits for report_triage.

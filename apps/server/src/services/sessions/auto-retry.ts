@@ -112,6 +112,7 @@ export interface AutoRetryDeps {
   settings: () => Settings;
   /** Send a message from Agent Rishi to an idle session. */
   send: (sessionId: string, input: UserInput) => Promise<unknown>;
+  retry?: (sessionId: string, input: UserInput, turnId: string) => Promise<void>;
   now?: () => number;
   delaysMs?: readonly number[];
   usageMarginMs?: number;
@@ -241,10 +242,14 @@ export class AutoRetry {
     if (decision.action !== "retry" || decision.turn.id !== turnId) return;
     // A very long wait (a weekly limit) re-arms until it is due.
     if (decision.at > this.now()) return this.schedule(sessionId, decision);
-    this.deps.log?.(`auto-retry: continuing session ${sessionId} (attempt ${decision.attempt})`);
     try {
-      const text = continueMessage(decision.error);
-      await this.deps.send(sessionId, { text, attachments: [], from: "agent-rishi" });
+      const input: UserInput = {
+        text: continueMessage(decision.error),
+        attachments: [],
+        from: "agent-rishi",
+      };
+      if (this.deps.retry) await this.deps.retry(sessionId, input, turnId);
+      else await this.deps.send(sessionId, input);
     } catch (error) {
       this.deps.log?.(`auto-retry for ${sessionId}: ${errorMessage(error)}`);
       this.giveUp(sessionId, { ...decision, action: "give_up", exhausted: false });

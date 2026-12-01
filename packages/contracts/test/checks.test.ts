@@ -81,6 +81,8 @@ describe("project checks contracts", () => {
   it("marks the loop's own message with its round", () => {
     const input = roundTrip(UserInput, { text: "fix", from: "agent-rishi", checksRound: 2 });
     expect(input.checksRound).toBe(2);
+    const continuation = { kind: "checks", turnId: "turn-1", threadId: "thread-1" };
+    expect(roundTrip(UserInput, { ...input, continuation }).continuation).toEqual(continuation);
     expect(UserInput.safeParse({ text: "x", checksRound: 0 }).success).toBe(false);
   });
 
@@ -102,6 +104,7 @@ describe("project checks contracts", () => {
       outcome: "continuing",
     };
     expect(roundTrip(CheckRunData, data)).toEqual(data);
+    expect(roundTrip(CheckRunData, { ...data, outcome: "held" }).outcome).toBe("held");
     const item = roundTrip(Item, {
       id: "checks-t1",
       kind: "notice",

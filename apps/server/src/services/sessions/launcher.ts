@@ -115,6 +115,11 @@ export interface LaunchFork {
   restoreCheckpoint?: { sessionId: string; index: number };
 }
 
+interface ResumedDelivery {
+  messageId: string;
+  previousStatus: Session["status"];
+}
+
 /** What a start needs: the first input, the workspace to prepare and, for a fork, its plan. */
 export interface LaunchOptions {
   input?: UserInput;
@@ -130,6 +135,7 @@ export interface LaunchOptions {
   automationOwned?: true;
   triageItemId?: string;
   beforeDispatch?: (session: Session) => void;
+  resumedDelivery?: ResumedDelivery;
 }
 
 const PREPARE_TIMEOUT_MS = 10 * 60_000;
@@ -324,6 +330,7 @@ export class SessionLauncher {
       withSetupNote(input, ws.setupNote),
       opts.operationId,
       opts.beforeDispatch,
+      opts.resumedDelivery,
     );
     if (brief) this.briefDelivered(sessionId);
     repo.update(sessionId, (s) => ({
@@ -347,6 +354,7 @@ export class SessionLauncher {
     input?: UserInput,
     operationId?: string,
     beforeDispatch?: () => void,
+    resumedDelivery?: ResumedDelivery,
   ): Promise<void> {
     const opId = operationId ?? input?.deliveryId ?? randomUUID();
     const unprepared = this.pendingForkStart(session) ?? this.pendingWorkspaceStart(session);
@@ -356,6 +364,7 @@ export class SessionLauncher {
         ...(input ? { input } : {}),
         operationId: opId,
         beforeDispatch,
+        resumedDelivery,
       });
       return;
     }
@@ -367,6 +376,7 @@ export class SessionLauncher {
         ...(input ? { input } : {}),
         operationId: opId,
         beforeDispatch,
+        resumedDelivery,
       });
       return;
     }
@@ -381,6 +391,7 @@ export class SessionLauncher {
       withSetupNote(first, setupNote),
       opId,
       beforeDispatch,
+      resumedDelivery,
     );
     if (brief) this.briefDelivered(session.id);
     this.deps.repo.update(session.id, (s) => ({
@@ -434,6 +445,11 @@ export class SessionLauncher {
     return { inbox: this.deps.inbox, runner, timeoutMs: PREPARE_TIMEOUT_MS };
   }
 
+  private acknowledgeResumedDelivery(sessionId: string, delivery?: ResumedDelivery): void {
+    const message = delivery && this.deps.outbox?.get(sessionId, delivery.messageId);
+    if (message) this.deps.outbox?.remove(message, "sent");
+  }
+
   /**
    * Mark a session failed with an inbox item explaining why. A provider that refused to open it
    * (`open_failed`) was reported by the runner first, as the process crash that raised the item
@@ -471,6 +487,7 @@ export class SessionLauncher {
     input: UserInput | undefined,
     operationId: string = randomUUID(),
     beforeDispatch?: (session: Session) => void,
+    resumedDelivery?: ResumedDelivery,
   ) {
     // On the model as it is now (a change may have landed while the workspace was prepared),
     // and the same one is what the runner is asked to open.
@@ -516,6 +533,7 @@ export class SessionLauncher {
           turnsBefore,
           hasInput: Boolean(input),
           hadResumeToken: Boolean(session.resumeToken),
+          ...resumedDelivery,
         });
         return runner.request(
           {
@@ -533,6 +551,7 @@ export class SessionLauncher {
       const result = this.deps.toolKinds
         ? await this.deps.toolKinds.run(runner, start)
         : await start(undefined);
+      this.acknowledgeResumedDelivery(session.id, resumedDelivery);
       clearDispatched(this.deps.repo, session.id, operationId);
       if (token) this.deps.tokens.revokeSession(session.id, token);
       setUnanswered(this.deps.repo, session.id, null);
@@ -554,11 +573,18 @@ export class SessionLauncher {
           session.id,
           runner,
         );
-        if (reconciled.resolved && reconciled.outcome === "succeeded") {
+        if (
+          reconciled.resolved &&
+          (reconciled.outcome === "succeeded" ||
+            (resumedDelivery && reconciled.outcome === "running"))
+        ) {
           if (token) this.deps.tokens.revokeSession(session.id, token);
           setUnanswered(this.deps.repo, session.id, null);
           clearHostedModel(this.deps.repo, session.id);
-          return { resumeToken: reconciled.resumeToken ?? null };
+          return {
+            resumeToken:
+              reconciled.outcome === "succeeded" ? (reconciled.resumeToken ?? null) : null,
+          };
         }
         if (reconciled.resolved && reconciled.outcome === "uncertain") {
           throw new UncertainOperationError();
@@ -567,6 +593,7 @@ export class SessionLauncher {
         clearDispatched(this.deps.repo, session.id, operationId);
       }
       if (unansweredCode(error) && this.deps.repo.turnCount(session.id) > turnsBefore) {
+        this.acknowledgeResumedDelivery(session.id, resumedDelivery);
         clearDispatched(this.deps.repo, session.id, operationId);
         this.deps.log?.(`session ${session.id}: ${errorMessage(error)}, but its turn started`);
         setUnanswered(this.deps.repo, session.id, null);

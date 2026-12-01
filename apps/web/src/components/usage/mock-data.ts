@@ -180,7 +180,7 @@ function changed(next: Partial<UsageSettings>) {
   if (JSON.stringify(merged) !== JSON.stringify(settings)) {
     settings = { ...merged, revision: settings.revision + 1 };
   }
-  return { settings, bundledPrices: [], enforced: false };
+  return { settings, bundledPrices: [], enforced: true };
 }
 
 export const mockUsageApi: UsageApi = {
@@ -280,7 +280,7 @@ export const mockUsageApi: UsageApi = {
     })),
     revision: settings.revision,
   }),
-  settings: async () => ({ settings, bundledPrices: [], enforced: false }),
+  settings: async () => ({ settings, bundledPrices: [], enforced: true }),
   // Checked as the server checks them: every owner field, unique budget ids, the revision.
   saveSettings: async (input) => {
     const { revision, ...next } = UsageSettingsUpdate.parse(input);

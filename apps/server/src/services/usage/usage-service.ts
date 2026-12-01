@@ -82,10 +82,7 @@ export interface UsageServiceOptions {
   billing?: () => Promise<Record<string, BillingMode>>;
   /** Delay before checking budgets and limits after usage arrives (default 1.5 s). */
   alertDelayMs?: number;
-  /**
-   * Whether budgets with Stop stop work (§8, F10b). Off until budgets that stop work are
-   * complete (F10b4): until then the gate holds nothing and no stop is asked about.
-   */
+  /** Whether budgets with Stop stop work (§8, F10b). Enabled by default. */
   enforceBudgets?: boolean;
   now?: () => number;
   log?: (message: string) => void;
@@ -173,7 +170,8 @@ export class UsageService {
     // Stop episodes and their Inbox items are reconciled at start (an episode written before its
     // item, a kept one whose item stayed open, a period that ended while the server was off), and
     // any eligible held work is released right after reconciliation.
-    this.scheduleStops();
+    this.reconcileQuietly(false);
+    this.scheduleAlerts();
   }
 
   stop(): void {
@@ -291,7 +289,7 @@ export class UsageService {
 
   /** Whether budgets with Stop stop work yet (§8, F10b). */
   enforced(): boolean {
-    return this.opts.enforceBudgets ?? false;
+    return this.opts.enforceBudgets ?? true;
   }
 
   /**
@@ -660,6 +658,7 @@ export class UsageService {
   budgetGate(target: BudgetTarget): BudgetHold[] {
     if (!this.enforced()) return [];
     const settings = this.reload(); // A hand edit is what holds are judged on.
+    if (!settings.budgets.some((budget) => budget.stop)) return [];
     const clock = this.clock(settings);
     return budgetHolds(
       settings.budgets,
@@ -829,9 +828,9 @@ export class UsageService {
   }
 
   /** Reconcile stops, logging a failure: what was written stands, and the next pass repairs it. */
-  private reconcileQuietly(): void {
+  private reconcileQuietly(release = true): void {
     try {
-      this.reconcileStops();
+      this.reconcileStops(release);
     } catch (error) {
       this.opts.log?.(`usage: budget stop check failed: ${String(error)}`);
     }
@@ -847,6 +846,8 @@ export class UsageService {
     const stopping = new Map<string, Stopping>();
     if (!this.enforced()) return stopping;
     const settings = this.reload();
+    if (!settings.budgets.some((budget) => budget.stop) && settings.episodes.length === 0)
+      return stopping;
     const clock = this.clock(settings);
     const rows = [...this.monthRows(clock, settings)];
     for (const s of settings.budgets.map((b) => evaluateBudget(b, rows, clock))) {
@@ -914,7 +915,7 @@ export class UsageService {
    *    allowances of past periods dropped.
    * A kept episode isn't asked again until it clears and stops again.
    */
-  private reconcileStops(): InboxItem[] {
+  private reconcileStops(release = true): InboxItem[] {
     if (!this.enforced()) return [];
     const stopping = this.observeStops();
     if (!stopping) return [];
@@ -981,7 +982,7 @@ export class UsageService {
       this.commitState({ ...after, episodes: kept, allowances: [...allowances] });
     }
     this.syncHeldSummaries();
-    this.releaseHook?.onReleaseDue();
+    if (release) this.releaseHook?.onReleaseDue();
     return created;
   }
 

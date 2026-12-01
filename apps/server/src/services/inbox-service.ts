@@ -13,6 +13,7 @@ import {
   inboxWaitsOnYou,
   type JsonValue,
   type ListInboxQuery,
+  type NewEvent,
   type ResolveInboxRequest,
   type RestoreInboxResponse,
   type RuntimeResponse,
@@ -152,11 +153,22 @@ export class InboxService {
   /** Close an open item now (eagerly, before the agent's confirmation arrives). */
   close(item: InboxItem, status: "resolved" | "dismissed", resolution: JsonValue): InboxItem {
     if (item.status !== "open") return item;
-    const next = closedItem(item, status, resolution);
-    this.store.append([
-      { type: "inbox.updated", sessionId: item.sessionId, payload: { item: next } },
-    ]);
-    return next;
+    const event = this.closeEvent(item, status, resolution);
+    this.store.append([event]);
+    return event.payload.item;
+  }
+
+  /** Combine an Inbox settlement with the event that makes it effective. */
+  closeEvent(
+    item: InboxItem,
+    status: "resolved" | "dismissed",
+    resolution: JsonValue,
+  ): Extract<NewEvent, { type: "inbox.updated" }> {
+    return {
+      type: "inbox.updated",
+      sessionId: item.sessionId,
+      payload: { item: closedItem(item, status, resolution) },
+    };
   }
 
   /** Close the open item mirroring a session's request, if there is one. */
