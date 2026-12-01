@@ -11,6 +11,7 @@ import { stoppedSinceNudge } from "./idle";
 import { awaitingStart, awaitingStartNote } from "./late-start";
 import { MERGED_AFTER } from "./merge";
 import { failItem } from "./outcomes";
+import { prGone } from "./pr-gone";
 import { ANALYZE_NUDGE, BUILDER_NUDGE, REPRODUCE_NUDGE } from "./prompts";
 import { providerFailure, providerWide } from "./provider-failure";
 import { baseBranchOf } from "./rebase";
@@ -24,6 +25,7 @@ import {
   startRevertAgent,
 } from "./revert-start";
 import { awaitRevertCi, revertStillRed } from "./revert-watch";
+import { claimSlot } from "./slots";
 import { advanceSpec } from "./spec-approval";
 import { builderOpenPr, holdEarlyPr } from "./spec-early-pr";
 import { REVERTED_AT, revertedAt } from "./stats";
@@ -65,6 +67,16 @@ export async function advanceBuilding(
   if (!s && revert) return revertStartFailed(ctx, project, loop, item, "its session is gone");
   if (!s) return failItem(ctx, loop, item, "The builder session is gone", infra);
   if (isActiveSession(s)) return loop;
+  const forward = ctx.sessions.factoryOutboxHead(s.id);
+  const intent = `${item.id}:late-review:${item.attempts}`;
+  if (forward?.input.factoryIntent === intent) {
+    if (item.pr && prGone(ctx, item)) return loop;
+    if (!claimSlot(ctx, project, "repair", intent, { wake: s.id })) return loop;
+    const result = await ctx.sessions.message(s.id, forward.input.text, intent);
+    if (result.heldBy?.length || result.awaitingFactoryAdmission)
+      ctx.slots.releaseWake(project.id, s.id);
+    return loop;
+  }
   // The runner didn't answer its start: it may have started all the same (`late-start.ts`).
   const until = awaitingStart(ctx, s);
   if (until) {
@@ -115,12 +127,17 @@ export async function advanceBuilding(
     const step = item.type === "bug" ? "reproduction" : "analysis";
     const asked = item.nudges.builder_investigate;
     if (!asked) {
+      const result = await ctx.sessions.message(
+        s.id,
+        item.type === "bug" ? REPRODUCE_NUDGE : ANALYZE_NUDGE,
+        `${item.id}:investigate`,
+      );
+      if (result.heldBy?.length || result.awaitingFactoryAdmission) return loop;
       const at = ctx.now().toISOString();
       ctx.store.updateItem(item.id, (i) => ({
         ...i,
         nudges: { ...i.nudges, builder_investigate: at },
       }));
-      await ctx.sessions.message(s.id, item.type === "bug" ? REPRODUCE_NUDGE : ANALYZE_NUDGE);
       return loop;
     }
     if (stoppedSinceNudge(s, asked, ctx.now(), loop.tuning)) {
@@ -130,9 +147,10 @@ export async function advanceBuilding(
   }
   const nudged = item.nudges.builder_no_pr;
   if (!nudged) {
+    const result = await ctx.sessions.message(s.id, BUILDER_NUDGE, `${item.id}:builder-nudge`);
+    if (result.heldBy?.length || result.awaitingFactoryAdmission) return loop;
     const at = ctx.now().toISOString();
     ctx.store.updateItem(item.id, (i) => ({ ...i, nudges: { ...i.nudges, builder_no_pr: at } }));
-    await ctx.sessions.message(s.id, BUILDER_NUDGE);
     return loop;
   }
   if (stoppedSinceNudge(s, nudged, ctx.now(), loop.tuning)) {

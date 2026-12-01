@@ -8,7 +8,7 @@ import type {
 import { errorMessage } from "../errors";
 import { needsFreshSession, type ScoutAgent } from "./agent-choice";
 import type { FactoryContext } from "./context";
-import { wakeForRoundInBackground } from "./scout-compact";
+import { wakeForRound } from "./scout-compact";
 import { isBusy } from "./sessions";
 import { claimSlot, SCOUT_SLOT } from "./slots";
 
@@ -62,8 +62,18 @@ export async function startPlannedLenses(
     }
     retireScoutSession(ctx, replaces);
     const text = brief(lens, !reuse);
-    const sessionId = await startLens(ctx, project.id, lens.area, text, reuse, agent.choice);
+    const intent = `${round.id}:lens:${lens.area}`;
+    const sessionId = await startLens(
+      ctx,
+      project.id,
+      lens.area,
+      text,
+      reuse,
+      agent.choice,
+      intent,
+    );
     if (sessionId === HELD_LENS) {
+      if (reuse) ctx.slots.releaseWake(project.id, reuse.id);
       held.push(lens.area);
       continue;
     }
@@ -74,7 +84,8 @@ export async function startPlannedLenses(
     lensSessions[lens.area] = sessionId;
     lenses.push({ ...lens, sessionId, sentAt: at, reported: false, nudgedAt: null });
   }
-  const late = now.getTime() - Date.parse(plan.at) > LENS_START_TIMEOUT_MS;
+  const heldMs = round.heldMs + (round.heldSince ? now.getTime() - Date.parse(round.heldSince) : 0);
+  const late = now.getTime() - Date.parse(plan.at) - heldMs > LENS_START_TIMEOUT_MS;
   const dropped = late ? waiting : [];
   if (dropped.length > 0) {
     ctx.log?.(`factory: area reviewers ${dropped.join(", ")}: no free agent within 15 minutes`);
@@ -142,11 +153,19 @@ async function startLens(
   text: string,
   reuse: Session | undefined,
   choice: ScoutAgent["choice"],
+  intent: string,
 ): Promise<string | typeof HELD_LENS | null> {
   try {
     if (reuse) {
-      wakeForRoundInBackground(ctx, reuse, text, `area reviewer ${area}`);
-      return reuse.id;
+      const wake = wakeForRound(ctx, reuse, text, `area reviewer ${area}`, intent);
+      // With enforcement off, the usual background wake never stalls the project's tick.
+      if (!ctx.sessions.budgetAdmissionEnabled()) {
+        void wake.catch((error: unknown) =>
+          ctx.log?.(`factory: waking area reviewer ${area}: ${errorMessage(error)}`),
+        );
+        return reuse.id;
+      }
+      return (await wake) === "held" ? HELD_LENS : reuse.id;
     }
     if ("waiting" in choice) {
       ctx.log?.(`factory: area reviewer ${area}: ${choice.waiting}`);

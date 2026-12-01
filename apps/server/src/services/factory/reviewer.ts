@@ -200,7 +200,15 @@ export async function ensureReviewer(
         { touch: false },
       );
     }
-    await ctx.sessions.message(item.reviewerSessionId, reReviewPrompt(item));
+    const result = await ctx.sessions.message(
+      item.reviewerSessionId,
+      reReviewPrompt(item),
+      `${item.id}:rereview`,
+    );
+    if (result.heldBy?.length || result.awaitingFactoryAdmission) {
+      ctx.slots.releaseWake(project.id, item.reviewerSessionId);
+      return item;
+    }
     return ctx.store.updateItem(item.id, (i) => {
       const { rereview_pending: _p, ...rest } = i.nudges;
       const at = ctx.now().toISOString();
@@ -271,7 +279,11 @@ async function requestRecheck(
       const note = `${why}: waiting for a free agent to ${job}`;
       return ctx.store.updateItem(item.id, (i) => ({ ...i, note }), { touch: false });
     }
-    await ctx.sessions.message(reviewer.id, prompt(false));
+    const result = await ctx.sessions.message(reviewer.id, prompt(false), `${item.id}:recheck`);
+    if (result.heldBy?.length || result.awaitingFactoryAdmission) {
+      ctx.slots.releaseWake(project.id, reviewer.id);
+      return item;
+    }
     return ctx.store.updateItem(item.id, (i) => {
       const { reviewer: _nudged, ...nudges } = i.nudges;
       return {
@@ -365,9 +377,10 @@ export async function reviewerStalled(
   }
   const nudged = item.nudges.reviewer;
   if (!nudged) {
+    const result = await ctx.sessions.message(s.id, REVIEWER_NUDGE, `${item.id}:reviewer-nudge`);
+    if (result.heldBy?.length || result.awaitingFactoryAdmission) return loop;
     const at = ctx.now().toISOString();
     ctx.store.updateItem(item.id, (i) => ({ ...i, nudges: { ...i.nudges, reviewer: at } }));
-    await ctx.sessions.message(s.id, REVIEWER_NUDGE);
     return loop;
   }
   if (stoppedSinceNudge(s, nudged, ctx.now(), loop.tuning)) {

@@ -59,6 +59,9 @@ export class QueueService {
    */
   async sendNow(sessionId: string, messageId: string): Promise<SendQueuedNowResponse> {
     const message = this.require(sessionId, messageId);
+    if (message.from === "factory" && message.input.factoryIntent) {
+      throw conflict("The factory will readmit this message", "factory_admission");
+    }
     if (queueItemKind(message) === "compact") {
       throw conflict("A compaction cannot steer a running turn", "compacting");
     }

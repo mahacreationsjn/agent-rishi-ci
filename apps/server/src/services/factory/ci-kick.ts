@@ -93,7 +93,12 @@ export async function kickCi(
     }
     // Nothing for a PR that merged or closed since the step read it (`pr-gone.ts`).
     if (prGone(ctx, item)) return true;
-    await ctx.sessions.message(agent.id, ciKickPrompt(item));
+    const result = await ctx.sessions.message(agent.id, ciKickPrompt(item), `${item.id}:ci`);
+    if (result.heldBy?.length || result.awaitingFactoryAdmission) {
+      ctx.slots.releaseWake(project.id, agent.id);
+      note(ctx, item, result.heldBy?.[0]?.reason ?? "Held by Usage");
+      return true;
+    }
     ctx.store.updateItem(item.id, (i) => {
       const { [KICK]: _kick, ...nudges } = i.nudges;
       return {

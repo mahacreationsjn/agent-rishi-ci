@@ -805,7 +805,7 @@ export class FactoryService {
     // A verdict that came after a revise round started: its findings go to the author.
     if (forward) {
       this.ctx.sessions
-        .message(forward.sessionId, forward.text)
+        .message(forward.sessionId, forward.text, `${item.id}:late-review:${item.attempts}`)
         .catch((error: unknown) =>
           this.deps.log?.(`factory: late review to ${forward.sessionId}: ${errorMessage(error)}`),
         );

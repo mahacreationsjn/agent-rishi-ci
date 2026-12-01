@@ -80,6 +80,8 @@ export const UserInput = z.object({
   attachments: z.array(Attachment).default([]),
   /** Queue-generated ID used to acknowledge one durable delivery. */
   deliveryId: z.uuid().optional(),
+  /** Internal stable key for a held operation owned by a factory stage or scout round. */
+  factoryIntent: z.string().optional(),
   /**
    * Who wrote the message, when it was not the user: recorded so the transcript can show the
    * sender without reading the text, a session's opening brief included. Absent on the user's

@@ -460,6 +460,108 @@ describe("F10b1b budget holds & release", () => {
     expect(services.queue.list("s1").map((m) => m.input.text)).toEqual(["after compact"]);
   });
 
+  it("parks factory messages behind an active turn and drops invalidated stage intents", async () => {
+    const { services, runner } = setupEnv(true);
+    const s = createAgentSession(services, { id: "factory-busy", status: "running" });
+    runner.hosted.add(s.id);
+    const send = (key: string) =>
+      services.sessions.send(
+        s.id,
+        {
+          input: { ...textInput(key), factoryIntent: key },
+          whenBusy: "queue",
+        },
+        "factory",
+      );
+    expect(await send("item:obsolete")).toMatchObject({ awaitingFactoryAdmission: true });
+    expect(await send("item:current")).toMatchObject({ awaitingFactoryAdmission: true });
+    services.sessionRepo.update(s.id, (session) => ({ ...session, status: "idle" }));
+    await services.budgetRelease.drain();
+    expect(runner.sentTexts).toEqual([]);
+
+    services.sessions.pruneFactoryOutbox(s.id, (intent) => intent === "item:current");
+    expect(services.queue.list(s.id).map((op) => op.input.text)).toEqual(["item:current"]);
+    expect(await send("item:current")).toEqual({ status: "sent" });
+    expect(runner.sentTexts).toEqual(["item:current"]);
+  });
+
+  it("keeps factory compaction and follow-up in order until their owner readmits them", async () => {
+    const { services, runner, paths } = setupEnv(true);
+    const s = createAgentSession(services, { id: "factory-round", status: "idle" });
+    runner.hosted.add(s.id);
+    services.usage.saveSettings({
+      ...services.usage.settings(),
+      budgets: [budget({ limitUsd: 2 })],
+    });
+    recordSpend(s, "factory-round-spend", 3);
+    const request = (text: string) => ({
+      input: { ...textInput(text), factoryIntent: "round:2:plan" },
+      whenBusy: "queue" as const,
+    });
+
+    expect(await services.sessions.compact(s.id, "round:2:compact")).toMatchObject({
+      status: "held",
+    });
+    expect(await services.sessions.send(s.id, request("old brief"), "factory")).toMatchObject({
+      status: "queued",
+      heldBy: [{ budgetId: "b1" }],
+    });
+    expect(await services.sessions.send(s.id, request("new brief"), "factory")).toMatchObject({
+      status: "queued",
+      heldBy: [{ budgetId: "b1" }],
+    });
+    expect(services.queue.list(s.id).map((op) => op.input.text)).toEqual(["", "new brief"]);
+    expect(await services.sessions.compact(s.id, "round:2:compact")).toMatchObject({
+      status: "held",
+    });
+    expect(
+      runner.calls.some((cmd) => cmd.name === "session.compact" || cmd.name === "session.send"),
+    ).toBe(false);
+
+    services.usage.stop();
+    services.lifecycle.stop();
+    await services.budgetRelease.stop();
+    await new Promise((resolve) => setImmediate(resolve));
+    database.close();
+    database = openDatabase(paths.db);
+    store = new EventStore(database.db);
+    const restarted = createServices({
+      db: database.db,
+      store,
+      settings: new SettingsStore(paths.settings),
+      paths,
+      runner: runner.port,
+      secrets: new MemorySecretStore(),
+      usage: { enforceBudgets: true },
+    });
+    cleanupServices = restarted;
+    restarted.lifecycle.start();
+    restarted.usage.start();
+    restarted.usage.raiseBudget("b1", 20, restarted.usage.settings().revision);
+    await restarted.budgetRelease.drain();
+
+    const operations = () =>
+      runner.calls.filter((cmd) => cmd.name === "session.compact" || cmd.name === "session.send");
+    expect(operations()).toEqual([]);
+    expect(await restarted.sessions.send(s.id, request("new brief"), "factory")).toMatchObject({
+      status: "queued",
+    });
+    expect(operations()).toEqual([]);
+    expect(await restarted.sessions.compact(s.id, "round:2:compact")).toEqual({
+      status: "compacting",
+    });
+    restarted.sessionRepo.update(s.id, (session) => ({ ...session, status: "idle" }));
+    await restarted.budgetRelease.drain();
+    expect(operations().map((cmd) => cmd.name)).toEqual(["session.compact"]);
+
+    expect(await restarted.sessions.send(s.id, request("new brief"), "factory")).toEqual({
+      status: "sent",
+    });
+    expect(operations().map((cmd) => cmd.name)).toEqual(["session.compact", "session.send"]);
+    expect(runner.sentTexts).toEqual(["new brief"]);
+    expect(restarted.queue.list(s.id)).toEqual([]);
+  });
+
   it("holds start, fork (before provider.fork), handoff, review, and keeps budget-held starts out of conflictWork", async () => {
     const { services, runner } = setupEnv(true);
     const src = createAgentSession(services, { id: "src", status: "idle", resumeToken: "rt-src" });

@@ -86,6 +86,15 @@ export async function handleFailure(
       );
       return loop;
     }
+    const result = await ctx.sessions.message(
+      builder.id,
+      fixPrompt(item, failed, conflictsWith),
+      `${item.id}:fix:${item.attempts + 1}`,
+    );
+    if (result.heldBy?.length || result.awaitingFactoryAdmission) {
+      ctx.slots.releaseWake(project.id, builder.id);
+      return loop;
+    }
     const at = ctx.now().toISOString();
     ctx.store.updateItem(item.id, (i) => {
       const { ready: _ready, [MERGE_QUEUED]: _queued, ...nudges } = i.nudges;
@@ -102,7 +111,6 @@ export async function handleFailure(
         },
       };
     });
-    await ctx.sessions.message(builder.id, fixPrompt(item, failed, conflictsWith));
     return loop;
   }
   if (failed.length > 0 && failed.every(notAuthorFixable)) return ciNeverStarted(ctx, loop, item);

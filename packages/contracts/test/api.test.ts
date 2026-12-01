@@ -535,3 +535,12 @@ describe("api schemas", () => {
     expect(defaultSettings().setup).toEqual({ completed: false, completedAt: null });
   });
 });
+
+it("round-trips the stable factory intent in queued message input", () => {
+  const request = SendMessageRequest.parse({
+    input: { text: "Review the current head", factoryIntent: "item-id:rereview", from: "factory" },
+  });
+  expect(SendMessageRequest.parse(JSON.parse(JSON.stringify(request))).input.factoryIntent).toBe(
+    "item-id:rereview",
+  );
+});
