@@ -67,6 +67,9 @@ import { execLocate, type Locate } from "./setup/tool-lookup";
 import { SessionPlanningModels } from "./teams/planning-models";
 import { PlanningService } from "./teams/planning-service";
 import { RoleTemplateCatalog } from "./teams/role-catalog";
+import { declaredTeamHolds } from "./teams/team-budgets";
+import { TeamCatalog } from "./teams/team-catalog";
+import { TeamService } from "./teams/team-service";
 import { DesktopUpdateService } from "./updates/desktop";
 import { notesSources, updateRegistry } from "./updates/registry";
 import { type SelfUpdateHost, UpdateService, type Updates } from "./updates/service";
@@ -178,6 +181,7 @@ export interface AppServices {
   /** Capabilities and model profiles (`docs/foundation.md` §5). */
   models: ModelService;
   roleTemplates: RoleTemplateCatalog;
+  teams: TeamService;
   planning: PlanningService;
   utility: UtilityService;
   projects: ProjectService;
@@ -521,7 +525,12 @@ export function createServices(opts: ServicesOptions): AppServices {
     releaseRoleReplacements: () => orchestration.roles.releaseHeldReplacements(),
     releaseAutomations: () => automations.releaseHeld(),
   });
-  const budgetGate = (target: BudgetTarget) => usage.budgetGate(target);
+  const teamLimits = (team: NonNullable<BudgetTarget["team"]>) =>
+    declaredTeamHolds(opts.db, team, { prices: usage.settings().prices, today: usage.today() });
+  const budgetGate = (target: BudgetTarget) => [
+    ...(target.team ? teamLimits(target.team) : []),
+    ...usage.budgetGate(target),
+  ];
   const onHeldChanged = () => usage.syncHeldSummaries();
   const onReleaseDue = () => budgetRelease.wake();
   connections.setBudgetGate(budgetGate);
@@ -532,6 +541,17 @@ export function createServices(opts: ServicesOptions): AppServices {
     keep: (item) => usage.keepBudgetStop(item),
     enforced: () => usage.enforced(),
   });
+  const roleTemplates = new RoleTemplateCatalog(opts.paths.home, owner, projects);
+  const teamModels = new SessionPlanningModels({
+    db: opts.db,
+    repo: sessionRepo,
+    runner: opts.runner,
+    sessions,
+    routing,
+    models,
+    toolKindsRequired: () => toolKinds.rules().length > 0,
+    prices: () => usage.settings().prices,
+  });
   const planning = new PlanningService({
     db: opts.db,
     store: opts.store,
@@ -539,15 +559,18 @@ export function createServices(opts: ServicesOptions): AppServices {
     inbox,
     github,
     log: opts.log,
-    models: new SessionPlanningModels({
-      db: opts.db,
-      repo: sessionRepo,
-      runner: opts.runner,
-      sessions,
-      routing,
-      models,
-      toolKindsRequired: () => toolKinds.rules().length > 0,
-    }),
+    models: teamModels,
+  });
+  const teams = new TeamService({
+    db: opts.db,
+    store: opts.store,
+    projects,
+    inbox,
+    log: opts.log,
+    models: teamModels,
+    limits: teamLimits,
+    catalog: new TeamCatalog(opts.paths.home, projects, roleTemplates),
+    release: onReleaseDue,
   });
   const orchestration = new OrchestrationService({
     db: opts.db,
@@ -575,6 +598,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     },
     factoryLoop: (projectId) => factory.loopSummary(projectId),
     planningRuns: (projectId) => planning.summary(projectId),
+    teamRuns: (projectId) => teams.summary(projectId),
     options: opts.orchestration,
     log: opts.log,
   });
@@ -768,7 +792,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     github,
     orchestration,
     automations,
-    roleTemplates: new RoleTemplateCatalog(opts.paths.home, owner, projects),
+    roleTemplates,
+    teams,
     planning,
     userHome,
     questions,

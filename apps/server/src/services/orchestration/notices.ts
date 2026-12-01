@@ -105,7 +105,9 @@ export function deriveNotices(events: RawEventEnvelope[], lookup: NoticeLookup):
   const out: DerivedNotice[] = [];
   const agentSession = (id: string | null | undefined) => {
     const s = id ? lookup.session(id) : undefined;
-    return s && s.role === "agent" && s.projectId && !isPlanningStep(s.workKey) ? s : undefined;
+    return s && s.role === "agent" && s.projectId && !s.team && !isPlanningStep(s.workKey)
+      ? s
+      : undefined;
   };
   for (const e of events) {
     if (e.type === "agent.turn.completed") {

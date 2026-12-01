@@ -12,6 +12,7 @@ import { useLayoutStore } from "@/stores/layout";
 import { BudgetStopActions } from "./budget-stop-actions";
 import { PlanningApprovalActions } from "./planning-approval-actions";
 import { RunFailedActions } from "./run-failed-actions";
+import { TeamApprovalActions } from "./team-approval-actions";
 
 const prIdOf = (item: InboxItem) =>
   item.projectId && item.pr ? githubPrId(item.projectId, item.pr.number) : null;
@@ -187,6 +188,8 @@ export function InboxActions({ item }: { item: InboxItem }) {
       );
     case "budget_stop":
       return <BudgetStopActions item={item} />;
+    case "team_approval":
+      return <TeamApprovalActions item={item} />;
     case "planning_approval":
       return <PlanningApprovalActions item={item} />;
     case "planning_model_wait":

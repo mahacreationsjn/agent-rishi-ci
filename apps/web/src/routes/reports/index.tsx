@@ -20,7 +20,7 @@ import { SpendCard } from "./spend-card";
 
 type Filters = Pick<
   UsageQuery,
-  "projectId" | "provider" | "connection" | "model" | "role" | "source"
+  "projectId" | "provider" | "connection" | "model" | "role" | "source" | "teamId" | "teamRoleId"
 >;
 type Filter = { field: keyof Filters; value: string; label: string };
 
@@ -29,6 +29,7 @@ const FIELD_OF: Record<UsageDimension, keyof Filters> = {
   connection: "connection",
   model: "model",
   project: "projectId",
+  team: "teamId",
   role: "role",
   source: "source",
 };
@@ -37,9 +38,17 @@ const FIELD_NAMES: Record<keyof Filters, string> = {
   connection: "Connection",
   model: "Model",
   projectId: "Project",
+  teamId: "Team",
+  teamRoleId: "Role template",
   role: "Role",
   source: "Started by",
 };
+
+function dimensionFilter(dimension: UsageDimension, key: string) {
+  return dimension === "role" && key.startsWith("team-role:")
+    ? { field: "teamRoleId" as const, value: key.slice("team-role:".length) }
+    : { field: FIELD_OF[dimension], value: key };
+}
 
 function toQuery(range: UsageRange, filters: Filter[]): UsageQuery {
   const q: Record<string, string> = { from: range.from, to: range.to };
@@ -77,7 +86,14 @@ export function ReportsPage({ projectId }: { projectId?: string }) {
         ...query,
         from: drill.day,
         to: drill.day,
-        ...(drill.key && drill.key !== "__other" ? { [FIELD_OF[drill.dimension]]: drill.key } : {}),
+        ...(drill.key && drill.key !== "__other"
+          ? Object.fromEntries([
+              [
+                dimensionFilter(drill.dimension, drill.key).field,
+                dimensionFilter(drill.dimension, drill.key).value,
+              ],
+            ])
+          : {}),
       }
     : null;
   const drilled = useUsageReport(drillQuery);
@@ -86,10 +102,10 @@ export function ReportsPage({ projectId }: { projectId?: string }) {
 
   const pick = (key: string) => {
     const series = data?.series[dimension].find((s) => s.key === key);
-    const field = FIELD_OF[dimension];
+    const { field, value } = dimensionFilter(dimension, key);
     setFilters((fs) => [
       ...fs.filter((f) => f.field !== field),
-      { field, value: key, label: series?.label ?? key },
+      { field, value, label: series?.label ?? key },
     ]);
     setDrill(null);
   };

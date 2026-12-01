@@ -93,6 +93,7 @@ export function mockReport(q: UsageQuery): UsageReport {
       { key: "p-api", label: "payments-api", weight: 0.35 },
       { key: "", label: "No project", weight: 0.1 },
     ]),
+    team: [],
     role: series(dayList, [
       { key: "agent", label: "Agent", weight: 0.82 },
       { key: "pm", label: "Project manager", weight: 0.12 },

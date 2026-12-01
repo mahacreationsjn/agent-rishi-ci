@@ -25,6 +25,9 @@ export const usageLedger = sqliteTable(
     role: text("role").$type<Role>().notNull(),
     source: text("source").$type<UsageSource>().notNull(),
     automationId: text("automation_id"),
+    teamId: text("team_id"),
+    teamRunId: text("team_run_id"),
+    teamRoleId: text("team_role_id"),
     inputTokens: integer("input_tokens").notNull().default(0),
     outputTokens: integer("output_tokens").notNull().default(0),
     cacheReadTokens: integer("cache_read_tokens").notNull().default(0),
@@ -40,6 +43,7 @@ export const usageLedger = sqliteTable(
     primaryKey({ columns: [t.sessionId, t.turnId] }),
     index("usage_ledger_ts").on(t.ts),
     index("usage_ledger_project_ts").on(t.projectId, t.ts),
+    index("usage_ledger_team_run").on(t.teamRunId, t.teamRoleId),
   ],
 );
 

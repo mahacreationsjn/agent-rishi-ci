@@ -13,24 +13,39 @@ import {
   type RoleTemplateCatalogResponse,
   RoleTemplateFile,
   type RoleTemplateFileOrigin,
+  TeamDefinitionFile,
 } from "@agent-rishi/contracts";
 import { parse as parseYaml } from "yaml";
 
 const MAX_ROLE_BYTES = 256 * 1024;
 type FileError = RoleTemplateCatalogResponse["errors"][number];
-type RoleFile = { origin: RoleTemplateFileOrigin; template: RoleTemplateFile };
+type Declaration<T> = { origin: RoleTemplateFileOrigin; template: T };
 
 function missing(error: unknown): boolean {
   return error instanceof Error && "code" in error && error.code === "ENOENT";
 }
 
 /** Read only regular YAML files directly inside the configured teams folder. */
-export function readRoleFiles(
+export function readRoleFiles(root: string, folders: string[], origin: Origin) {
+  return readDeclarations(root, folders, origin, parseRoleFile);
+}
+export function readTeamFiles(root: string, folders: string[], origin: Origin) {
+  return readDeclarations(root, folders, origin, (data: unknown) => {
+    if (kindOf(data) !== "team") return null;
+    const parsed = TeamDefinitionFile.safeParse(data);
+    if (parsed.success) return parsed.data;
+    throw invalidDeclaration("team definition", parsed.error.issues[0]);
+  });
+}
+
+type Origin = (file: string) => RoleTemplateFileOrigin;
+function readDeclarations<T>(
   root: string,
   folders: string[],
-  origin: (file: string) => RoleTemplateFileOrigin,
-): { files: RoleFile[]; errors: FileError[] } {
-  const files: RoleFile[] = [];
+  origin: Origin,
+  parse: (data: unknown) => T | null,
+) {
+  const files: Declaration<T>[] = [];
   const errors: FileError[] = [];
   let dir = root;
   let names: string[];
@@ -58,7 +73,7 @@ export function readRoleFiles(
   for (const name of names) {
     const file = origin(name);
     try {
-      const parsed = parseRoleFile(readRoleText(join(dir, name)));
+      const parsed = parse(parseDocument(readRoleText(join(dir, name))));
       if (parsed) files.push({ origin: file, template: parsed });
     } catch (error) {
       errors.push({
@@ -70,20 +85,25 @@ export function readRoleFiles(
   return { files, errors };
 }
 
-function parseRoleFile(text: string): RoleTemplateFile | null {
-  let data: unknown;
+function parseDocument(text: string): unknown {
   try {
-    data = parseYaml(text, { maxAliasCount: 0, uniqueKeys: true, prettyErrors: false });
+    return parseYaml(text, { maxAliasCount: 0, uniqueKeys: true, prettyErrors: false });
   } catch {
     throw new Error("Invalid YAML. Use unique keys and write values without aliases.");
   }
-  // The same folder is also the home of team definitions (§9.2).
-  if (data && typeof data === "object" && "kind" in data && data.kind === "team") return null;
+}
+function kindOf(data: unknown): unknown {
+  return data && typeof data === "object" && "kind" in data ? data.kind : null;
+}
+function parseRoleFile(data: unknown): RoleTemplateFile | null {
+  if (kindOf(data) === "team") return null;
   const parsed = RoleTemplateFile.safeParse(data);
   if (parsed.success) return parsed.data;
-  const issue = parsed.error.issues[0];
+  throw invalidDeclaration("role template", parsed.error.issues[0]);
+}
+function invalidDeclaration(kind: string, issue?: { path: PropertyKey[]; message: string }): Error {
   const at = issue?.path.length ? ` at ${issue.path.join(".")}` : "";
-  throw new Error(`Invalid role template${at}: ${issue?.message ?? "invalid value"}`);
+  return new Error(`Invalid ${kind}${at}: ${issue?.message ?? "invalid value"}`);
 }
 
 function readRoleText(path: string): string {

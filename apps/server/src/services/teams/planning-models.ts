@@ -1,11 +1,16 @@
 import {
+  type Capability,
   isActiveSession,
+  type ModelPrice,
   type PlanningModelStage,
   type PlanningRun,
   type Project,
   planningStepWorkKey,
+  type RoleTemplateModel,
   StartSessionRequest,
   signInSource,
+  type TeamSession,
+  teamStepWorkKey,
 } from "@agent-rishi/contracts";
 import { and, asc, desc, eq } from "drizzle-orm";
 import { z } from "zod";
@@ -16,20 +21,21 @@ import type { RouteTarget, RoutingService } from "../models/routing";
 import type { RunnerPort } from "../runner-port";
 import type { SessionRepo } from "../sessions/repo";
 import type { SessionService } from "../sessions/session-service";
+import { findPrice } from "../usage/prices";
 import { latest, planningInputs, planningReports } from "./planning-state";
 
-type Selection =
+export type TeamModelSelection =
   | { target: RouteTarget }
   | { status: "waiting_budget" | "waiting_model"; reason: string };
-type Observation =
+export type TeamModelObservation =
   | { state: "missing" | "pending" | "held" | "started" }
   | { state: "failed"; counted: boolean; reason: string; tryOtherModel?: boolean }
   | { state: "finished"; provider: string; report: unknown };
 
 export interface PlanningModels {
-  choose(run: PlanningRun, project: Project): Selection;
+  choose(run: PlanningRun, project: Project): TeamModelSelection;
   start(run: PlanningRun, stage: PlanningModelStage, target: RouteTarget): Promise<void>;
-  observe(sessionId: string): Observation;
+  observe(sessionId: string): TeamModelObservation;
   retire(sessionId: string): Promise<unknown>;
 }
 
@@ -41,14 +47,38 @@ interface Dependencies {
   routing: RoutingService;
   models: ModelService;
   toolKindsRequired: () => boolean;
+  prices?: () => ModelPrice[];
 }
 
 export class SessionPlanningModels implements PlanningModels {
   constructor(private readonly deps: Dependencies) {}
 
-  choose(run: PlanningRun, project: Project): Selection {
+  choose(run: PlanningRun, project: Project): TeamModelSelection {
+    const stage = run.stage;
+    return this.chooseRole(project, {
+      team: {
+        teamId: "planning",
+        runId: run.id,
+        roleId:
+          stage === "approval" || stage === "issues" ? "task-manager" : planningReports[stage].role,
+      },
+      excluded: stage === "review" && run.planProvider ? [run.planProvider] : [],
+    });
+  }
+
+  chooseRole(
+    project: Project,
+    request: {
+      team: TeamSession;
+      excluded: readonly string[];
+      model?: RoleTemplateModel;
+    },
+  ): TeamModelSelection {
     const { runner, routing, sessions, models } = this.deps;
-    const unavailable = (reason: string): Selection => ({ status: "waiting_model", reason });
+    const unavailable = (reason: string): TeamModelSelection => ({
+      status: "waiting_model",
+      reason,
+    });
     if (!runner.isConnected()) return unavailable("runner_disconnected");
     const budget = (connection: string) =>
       sessions.budgetHolds({
@@ -56,29 +86,33 @@ export class SessionPlanningModels implements PlanningModels {
         role: "agent",
         connection,
         sessionId: null,
+        team: request.team,
       });
     const eligible = (target: RouteTarget) => {
-      if (run.stage === "review" && run.planProvider === target.provider) return "same_provider";
+      if (request.excluded.includes(target.provider)) return "same_provider";
       const adapter = runner.providers().find(({ id }) => id === target.provider);
       if (!adapter?.capabilities.readOnly) return "read_only_required";
       if (this.deps.toolKindsRequired() && !adapter.capabilities.toolKinds)
         return "tool_kinds_required";
       if (target.connectionId && runner.apiConnections?.() !== true)
         return "api_connections_required";
-      return null;
+      const capability = request.model?.capability;
+      return capability && capability !== "code-agent" ? models.refusal(target, capability) : null;
     };
     const choices = routing.candidates("agent", eligible, budget);
-    const preferred = choices.find((choice) => "target" in choice);
-    if (preferred && "target" in preferred) return { target: preferred.target };
+    const order = this.preference(request.model?.preference?.kind);
+    const preferred = choices
+      .flatMap((choice) => ("target" in choice ? [choice.target] : []))
+      .sort(order)[0];
+    if (preferred) return { target: preferred };
     if (choices.some((choice) => "budgetHolds" in choice && choice.budgetHolds?.length)) {
       return { status: "waiting_budget", reason: "usage_budget" };
     }
-    if (choices.length)
-      return unavailable(
-        run.stage === "review" ? "different_provider_required" : "no_eligible_model",
-      );
+    const reason = request.excluded.length ? "different_provider_required" : "no_eligible_model";
+    if (choices.length) return unavailable(reason);
 
     let held = false;
+    const fallback: RouteTarget[] = [];
     for (const adapter of runner.providers()) {
       const target = { provider: adapter.id, model: null, connectionId: null };
       const source = signInSource(adapter.id);
@@ -92,36 +126,86 @@ export class SessionPlanningModels implements PlanningModels {
         held = true;
         continue;
       }
-      return { target };
+      fallback.push(target);
     }
+    const target = fallback.sort(order)[0];
+    if (target) return { target };
     if (held) return { status: "waiting_budget", reason: "usage_budget" };
-    return unavailable(
-      run.stage === "review" ? "different_provider_required" : "no_eligible_model",
-    );
+    return unavailable(reason);
+  }
+
+  private preference(kind?: NonNullable<RoleTemplateModel["preference"]>["kind"]) {
+    const supported = (target: RouteTarget, capability: Capability) =>
+      this.deps.models.refusal(target, capability) === null ? 0 : 1;
+    const prices = kind === "cheaper" ? this.deps.prices?.() : undefined;
+    const cost = (target: RouteTarget) => {
+      const model =
+        target.model ??
+        this.deps.runner
+          .providers()
+          .find(({ id }) => id === target.provider)
+          ?.models.find((model) => model.isDefault)?.id;
+      const price = model ? findPrice(target.provider, model, prices) : null;
+      return price ? price.inputPerMTok + price.outputPerMTok : Number.MAX_VALUE;
+    };
+    return (a: RouteTarget, b: RouteTarget) =>
+      kind === "cheaper"
+        ? cost(a) - cost(b)
+        : kind === "stronger"
+          ? supported(a, "reasoning") - supported(b, "reasoning")
+          : 0;
   }
 
   async start(run: PlanningRun, stage: PlanningModelStage, target: RouteTarget): Promise<void> {
     if (!run.active) throw new Error("No planning session was claimed");
     const { role } = planningReports[stage];
+    await this.startRole(
+      {
+        sessionId: run.active.sessionId,
+        projectId: run.projectId,
+        title: `Planning Team · ${role}`,
+        prompt: planningPrompt(run, stage),
+        team: { teamId: "planning", runId: run.id, roleId: role },
+        workKey: planningStepWorkKey(run.active.sessionId),
+      },
+      target,
+    );
+  }
+
+  async startRole(
+    request: {
+      sessionId: string;
+      projectId: string;
+      title: string;
+      prompt: string;
+      team: TeamSession;
+      workKey?: string;
+    },
+    target: RouteTarget,
+  ): Promise<void> {
     await this.deps.sessions.start(
       StartSessionRequest.parse({
-        projectId: run.projectId,
+        projectId: request.projectId,
         role: "agent",
         provider: target.provider,
         ...(target.model ? { model: target.model } : {}),
         ...(target.connectionId ? { connectionId: target.connectionId } : {}),
         autonomy: "read_only",
         workspace: { mode: "repo_root" },
-        title: `Planning Team · ${role}`,
-        workKey: planningStepWorkKey(run.active.sessionId),
+        title: request.title,
+        workKey: request.workKey ?? teamStepWorkKey(request.sessionId),
         startedBy: { kind: "pm" },
-        input: { text: planningPrompt(run, stage) },
+        input: { text: request.prompt },
       }),
-      { reservedSessionId: run.active.sessionId },
+      {
+        reservedSessionId: request.sessionId,
+        team: request.team,
+        ...(request.team.capability ? { teamModel: target.model } : {}),
+      },
     );
   }
 
-  observe(sessionId: string): Observation {
+  observe(sessionId: string): TeamModelObservation {
     const row = this.deps.repo.find(sessionId);
     if (!row) return { state: "missing" };
     const { session } = row;
@@ -200,9 +284,9 @@ const instructions = {
     "Read the repository for relevant evidence. Preserve findings and unresolved questions from prior research unless evidence resolves or supersedes them. Cite actual paths and evidence. Investigate any review blockers before returning revised findings.",
   plan: "Propose an implementation plan. Preserve task and question IDs when revising. Address specific reviewer findings with changes to the affected tasks or supporting evidence.",
   review:
-    "Review this exact plan against the evidence and repository. Preserve finding IDs for the same blockers. Approve only when blocking research questions and review findings are resolved.",
+    "Review this exact plan against the evidence and repository. Preserve finding IDs for the same blockers. Add a researchQuestion when a blocker needs Researcher. Approve when blocking questions and review findings are resolved.",
   estimate:
-    "Estimate each reviewed task and propose its model. Keep the plan, dependencies, and acceptance criteria intact. Report costs in USD and honor the target if provided.",
+    "Estimate each reviewed task and propose its model. Keep the plan, dependencies, and acceptance criteria intact. Report costs in USD and honor the target if provided. Use scopeChangeRequired when meeting the target requires Planner to revise scope.",
 };
 
 function planningPrompt(run: PlanningRun, stage: PlanningModelStage): string {

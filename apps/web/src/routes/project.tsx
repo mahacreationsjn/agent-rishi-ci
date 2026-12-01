@@ -20,6 +20,7 @@ import { NowNext } from "@/components/project/now-next";
 import { PlanningPanel } from "@/components/project/planning-panel";
 import { ProjectExecution } from "@/components/project/project-execution";
 import { ProjectSettings } from "@/components/project/project-settings";
+import { TeamsPanel } from "@/components/project/teams-panel";
 import { ProjectTile } from "@/components/shell/sidebar/project-group";
 import { Button } from "@/components/ui/button";
 import { ProjectSpendCard } from "@/components/usage/project-spend-card";
@@ -148,7 +149,10 @@ export function ProjectPage({
           {tab === "github" ? (
             <ProjectGithub project={project} />
           ) : tab === "planning" ? (
-            <PlanningPanel projectId={projectId} />
+            <>
+              <PlanningPanel projectId={projectId} />
+              <TeamsPanel projectId={projectId} />
+            </>
           ) : tab === "settings" ? (
             <div className="max-w-3xl">
               <ProjectSettings project={project} />

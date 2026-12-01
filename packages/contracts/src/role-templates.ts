@@ -31,8 +31,10 @@ export const RoleTemplateRight = z.enum([
 ]);
 export type RoleTemplateRight = z.infer<typeof RoleTemplateRight>;
 
+export const ROLE_FIELDS = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/);
+
 const ReportField = z.strictObject({
-  name: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/),
+  name: ROLE_FIELDS,
   type: z.enum(["string", "number", "boolean"]),
   required: z.boolean().default(true),
 });
@@ -91,8 +93,11 @@ const ProjectFileOrigin = z.strictObject({
   file: z.string().min(1),
   projectId: Id,
 });
-const FileOrigin = z.discriminatedUnion("source", [HomeFileOrigin, ProjectFileOrigin]);
-export type RoleTemplateFileOrigin = z.infer<typeof FileOrigin>;
+export const RoleTemplateFileOrigin = z.discriminatedUnion("source", [
+  HomeFileOrigin,
+  ProjectFileOrigin,
+]);
+export type RoleTemplateFileOrigin = z.infer<typeof RoleTemplateFileOrigin>;
 
 export const RoleTemplateEntry = z.discriminatedUnion("source", [
   z.strictObject({
@@ -121,6 +126,6 @@ export const RoleTemplateCatalogQuery = z.strictObject({ projectId: Id.optional(
 /** GET /api/role-templates. File errors are scoped to the source that had them. */
 export const RoleTemplateCatalogResponse = z.strictObject({
   templates: z.array(RoleTemplateEntry),
-  errors: z.array(z.strictObject({ origin: FileOrigin, message: z.string().min(1) })),
+  errors: z.array(z.strictObject({ origin: RoleTemplateFileOrigin, message: z.string().min(1) })),
 });
 export type RoleTemplateCatalogResponse = z.infer<typeof RoleTemplateCatalogResponse>;

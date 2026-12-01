@@ -84,6 +84,9 @@ export function attribution(tx: Tx, sessionId: string) {
     role: s.role as Session["role"],
     source: sourceOf(startedBy, (project?.mode as AutonomyMode | undefined) ?? null),
     automationId,
+    teamId: s.team?.teamId ?? null,
+    teamRunId: s.team?.runId ?? null,
+    teamRoleId: s.team?.roleId ?? null,
   };
 }
 

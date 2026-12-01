@@ -381,7 +381,10 @@ describe("Planning Team runtime", () => {
           workKey: "planning-step:review-session",
           input: expect.objectContaining({ text: expect.stringContaining("blockingFindings") }),
         }),
-        { reservedSessionId: "review-session" },
+        {
+          reservedSessionId: "review-session",
+          team: { teamId: "planning", runId: run.id, roleId: "reviewer" },
+        },
       );
     } finally {
       start.mockRestore();

@@ -69,8 +69,10 @@ function labeller(dim: UsageDimension, names: ReportNames): (key: string) => str
       return (k) => k;
     case "project":
       return (k) => (k ? (names.project(k) ?? "Deleted project") : "No project");
+    case "team":
+      return (k) => (k === "planning" ? "Planning Team" : k || "No team");
     case "role":
-      return (k) => ROLE_LABELS[k] ?? k;
+      return (k) => ROLE_LABELS[k] ?? k.replace(/^team-role:/, "");
     case "source":
       return (k) => SOURCE_LABELS[k] ?? k;
   }
@@ -81,6 +83,7 @@ const DIMENSIONS: UsageDimension[] = [
   "connection",
   "model",
   "project",
+  "team",
   "role",
   "source",
 ];

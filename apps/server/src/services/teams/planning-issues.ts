@@ -24,6 +24,7 @@ export function currentApproval(run: PlanningRun): boolean {
       run.approval.planVersion === plan.report.planVersion &&
       run.approval.planVersion === estimate.report.planVersion &&
       run.approval.estimateVersion === estimate.report.estimateVersion &&
+      !estimate.report.scopeChangeRequired &&
       run.approval.approvedCapUsd >= estimate.report.estimatedRangeUsd.high &&
       run.approval.approvedCapUsd <= estimate.report.requestedCapUsd,
   );
@@ -46,12 +47,18 @@ export function issueBody(run: PlanningRun, task: PlanningTask): string {
   );
   const safe = (text: string) =>
     text.replace(/<!--\s*agent-rishi:planning:/gi, "&lt;!-- agent-rishi:planning:");
+  const estimate = latest(run, "estimate")?.report;
+  const choice = estimate?.modelPlan.find((entry) => entry.taskKey === task.taskKey);
+  const cost = estimate?.costByTaskUsd.find((entry) => entry.taskKey === task.taskKey);
   return [
     safe(task.description),
     ["## Acceptance criteria", ...task.acceptanceCriteria.map((entry) => `- ${safe(entry)}`)].join(
       "\n",
     ),
     ...(links.length ? [["## Dependencies", ...links].join("\n")] : []),
+    ...(choice && cost
+      ? [`## Planning estimate\nModel: ${safe(choice.model)}. Estimated cost: USD ${cost.costUsd}.`]
+      : []),
     taskMarker(run.id, task.taskKey),
   ].join("\n\n");
 }

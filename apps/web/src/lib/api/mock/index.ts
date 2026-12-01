@@ -444,6 +444,22 @@ export function createMockClient(opts: MockClientOptions = {}): AgentRishiClient
     ...mockProjectApi(world),
     automations: mockAutomationsApi(world),
     factory: mockFactoryApi(world),
+    teams: {
+      catalog: async () => ({ teams: [], errors: [] }),
+      list: async () => [],
+      start: async () => {
+        throw new Error("Teams require a connected server");
+      },
+      decide: async () => {
+        throw new Error("Teams require a connected server");
+      },
+      resume: async () => {
+        throw new Error("Teams require a connected server");
+      },
+      raise: async () => {
+        throw new Error("Teams require a connected server");
+      },
+    },
     planning: {
       list: async () => [],
       get: async () => {

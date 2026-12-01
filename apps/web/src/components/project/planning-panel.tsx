@@ -33,6 +33,7 @@ const reasons: Record<string, string> = {
   awaiting_issue_reconciliation: "Checking GitHub for a previous write before continuing.",
   planning_repository_changed: "Waiting for the GitHub repository included in the approval.",
   invalid_planning_report: "The session did not return a valid report.",
+  budget_scope_change: "The revised scope still exceeds the target. Add context before resuming.",
   planning_session_interrupted: "The role session was interrupted.",
   planning_session_needs_input: "The role session asked for input.",
   planning_start_refused: "The role session could not start.",

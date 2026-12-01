@@ -130,6 +130,8 @@ const BlockingFinding = z.strictObject({
   /** Null means the finding applies to the plan as a whole. */
   taskKey: PlanningTaskKey.nullable(),
   requiredChange: Text,
+  /** The missing evidence Researcher should investigate before Planner revises. */
+  researchQuestion: Text.optional(),
 });
 
 /** The verdict applies to exactly the plan version in this report. */
@@ -166,6 +168,8 @@ export const PlanningEstimateReport = z
     estimatedRangeUsd: EstimatedRangeUsd,
     requestedCapUsd: Usd,
     assumptions: z.array(Text),
+    /** A lower cap requires a revised scope and fresh review before any owner gate. */
+    scopeChangeRequired: Text.optional(),
     modelPlan: z
       .array(z.strictObject({ taskKey: PlanningTaskKey, source: ModelSource, model: Text }))
       .min(1),

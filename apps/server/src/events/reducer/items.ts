@@ -141,7 +141,7 @@ export function runFailedInbox(
   ts: string,
 ): InboxItem {
   const factory = isFactorySession(session);
-  const planning = isPlanningStep(session.workKey);
+  const planning = Boolean(session.team) || isPlanningStep(session.workKey);
   return {
     id,
     kind: "run_failed",

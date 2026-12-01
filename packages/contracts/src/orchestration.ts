@@ -314,6 +314,18 @@ export const ProjectStatus = z.object({
       }),
     )
     .optional(),
+  teams: z
+    .array(
+      z.object({
+        id: Id,
+        team: z.string(),
+        goal: z.string(),
+        step: z.string().nullable(),
+        status: z.string(),
+        reason: z.string().nullable(),
+      }),
+    )
+    .optional(),
   /** Next scheduled automation runs. */
   scheduled: z.array(ScheduledRun),
   inbox: z.object({

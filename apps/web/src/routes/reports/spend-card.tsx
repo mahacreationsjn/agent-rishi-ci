@@ -8,6 +8,7 @@ const DIMENSIONS: UsageDimension[] = [
   "connection",
   "model",
   "project",
+  "team",
   "role",
   "source",
 ];

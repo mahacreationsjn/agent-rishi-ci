@@ -12,7 +12,7 @@ export function sessionConnectionKey(session: Pick<Session, "provider" | "connec
 
 /** The `BudgetTarget` for a session's own work (or a new start before it runs). */
 export function sessionBudgetTarget(
-  session: Pick<Session, "id" | "projectId" | "role" | "provider" | "connectionId">,
+  session: Pick<Session, "id" | "projectId" | "role" | "provider" | "connectionId" | "team">,
   sessionId: string | null = session.id,
 ): BudgetTarget {
   return {
@@ -20,6 +20,7 @@ export function sessionBudgetTarget(
     role: session.role,
     connection: sessionConnectionKey(session),
     sessionId,
+    ...(session.team ? { team: session.team } : {}),
   };
 }
 

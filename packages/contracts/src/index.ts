@@ -77,6 +77,8 @@ export * from "./search-text";
 export * from "./session-files";
 export * from "./settings";
 export * from "./slash-commands";
+export * from "./team-session";
+export * from "./teams";
 export * from "./token-saver";
 export * from "./tool-output";
 export * from "./tools";

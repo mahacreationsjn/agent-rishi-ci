@@ -25,6 +25,7 @@ export const PlanningRun = z.strictObject({
   goal: StartPlanningRun.shape.goal,
   targetBudgetUsd: z.number().finite().nonnegative().nullable(),
   lowerCapThanUsd: z.number().finite().positive().optional(),
+  budgetReplans: z.int().nonnegative().optional(),
   stage: z.enum([...PlanningModelStage.options, "approval", "issues"]),
   status: z.enum([
     "ready",

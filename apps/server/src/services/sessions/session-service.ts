@@ -376,6 +376,8 @@ export class SessionService {
       factoryAdmission?: boolean;
       roleAdmission?: boolean;
       reservedSessionId?: string;
+      team?: NonNullable<Session["team"]>;
+      teamModel?: string | null;
       rolePredecessorId?: string;
       automationRunId?: string;
       triageItemId?: string;
@@ -507,6 +509,12 @@ export class SessionService {
       routed,
       routeWasBudgetHeld,
     );
+    if (options?.team)
+      session = {
+        ...session,
+        team: options.team,
+        ...(options.teamModel !== undefined ? { model: options.teamModel } : {}),
+      };
     if (!routeWasBudgetHeld) {
       this.assertModelAllowed(session);
       const directHolds = this.budgetHolds(sessionBudgetTarget(session, null));

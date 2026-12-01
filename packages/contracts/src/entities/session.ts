@@ -14,6 +14,7 @@ import {
 } from "../common";
 import { Item } from "../items";
 import { McpServerState } from "../mcp-status";
+import { TeamSession } from "../team-session";
 import { StartedBy, workFields } from "../work";
 import { SessionResult } from "../workbench";
 
@@ -153,6 +154,8 @@ export const Session = z.object({
   /** Runner currently hosting the session. */
   runnerId: z.string().nullable(),
   automationRunId: Id.nullable(),
+  /** Server-assigned team and template identity, absent on ordinary sessions. */
+  team: TeamSession.nullish(),
   /** The session's root thread, once the provider started it. */
   rootThreadId: Id.nullable(),
   /** Structured result from the agent's `finish` tool, once reported. */

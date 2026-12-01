@@ -798,7 +798,7 @@ project's files alongside the data-folder templates and built-in roles. Role fil
 `kind: role_template`, `version: 1`, a stable `id`, `name`, `instructions` and a
 `model.capability`. It may also declare `model.preference`, `rights`, Vault item IDs in
 `vaultGrants`, a `budget.limitUsd` and named `report` fields. The catalog reports conflicting
-IDs and applies ownership from the install. Entries describe templates for later execution.
+IDs and applies ownership from the install. File-defined teams run report-producing templates in read-only repository sessions. Declarations that request write, external tools or Vault access appear unavailable. The built-in roles keep their existing scopes, and team sessions carry the template identity on their session and MCP token.
 
 ### 9.2 Teams
 
@@ -811,7 +811,34 @@ A team is a set of roles and a flow:
 
 Each project can run teams. Its project manager leads them. Every step's report is a structured item in the project's history and in the Inbox.
 
-Templates and teams are files (`.agent-rishi/teams/<name>.yaml` in a repository, or in the data folder), so they can be versioned, reviewed and copied.
+Templates and teams are files (`.agent-rishi/teams/<name>.yaml` in a repository, or `teams/` in the data folder). Start a file-defined team from the project's Planning tab or ask the PM to start it. Active runs snapshot the YAML and carry their report history through restarts.
+
+```yaml
+kind: team
+version: 1
+id: design-review
+name: Design review
+budget:
+  limitUsd: 5
+steps:
+  - kind: role
+    id: research
+    role: research-brief
+  - kind: review_loop
+    id: review
+    planner: design-planner
+    reviewer: design-reviewer
+    inputs: [research]
+    maxRounds: 3
+    approveField: approved
+  - kind: owner_approval
+    id: sign-off
+    title: Approve the design review
+```
+
+Each named role needs a `role_template` YAML declaration. The reviewer declares the named approval field as a required boolean. Later steps select the reports they read through `inputs`. A review loop uses a different eligible provider and stays queued after its maximum number of dispatched reviews. The Planning tab records all reports and the Inbox carries decisions and grouped model waits.
+
+Usage records the team, run and template role for each new team session. Daily and monthly Usage budgets can target a team ID or a team run ID. A YAML team budget caps the run's accounted spend across its steps. A role budget caps that role's accounted spend within the run. These declaration limits hold later model dispatches, and the owner can raise them from a held run.
 
 ### 9.3 The built-in planning team
 

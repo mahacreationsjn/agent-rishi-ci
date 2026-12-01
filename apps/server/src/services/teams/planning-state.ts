@@ -126,7 +126,9 @@ export function acceptReport(run: PlanningRun, text: unknown, provider: string):
           ? { stage: "estimate" }
           : run.reviewsDispatched >= policy.roundsPerCycle
             ? { stage: "research", status: "queued", reason: "review_cycle_complete" }
-            : { stage: "plan" };
+            : report.blockingFindings.some(({ researchQuestion }) => researchQuestion)
+              ? { stage: "research" }
+              : { stage: "plan" };
       return add(state, { ...meta, kind: "review", report });
     }
     case "estimate": {
@@ -142,6 +144,22 @@ export function acceptReport(run: PlanningRun, text: unknown, provider: string):
         report.costByTaskUsd.some(({ taskKey }) => !required.has(taskKey))
       ) {
         return invalid("Estimate must match the current reviewed plan and every task.");
+      }
+      if (report.scopeChangeRequired) {
+        const state: Partial<PlanningRun> =
+          (run.budgetReplans ?? 0) > 0
+            ? { stage: "estimate", status: "queued", reason: "budget_scope_change" }
+            : {
+                stage: "plan",
+                budgetReplans: 1,
+                reviewsDispatched: 0,
+                automaticCycles: 0,
+                context: [
+                  ...run.context,
+                  `Estimator requires a scope revision: ${report.scopeChangeRequired}`,
+                ],
+              };
+        return add(state, { ...meta, kind: "estimate", report });
       }
       if (run.lowerCapThanUsd !== undefined && report.requestedCapUsd >= run.lowerCapThanUsd) {
         return invalid("The new estimate must request a lower cap.");
@@ -282,6 +300,7 @@ export function decideApproval(
     stage: decision.action === "revise_plan" ? "plan" : "estimate",
     targetBudgetUsd: decision.targetBudgetUsd ?? run.targetBudgetUsd,
     lowerCapThanUsd: decision.action === "reduce_budget" ? estimate.requestedCapUsd : undefined,
+    budgetReplans: 0,
     reviewsDispatched: decision.action === "revise_plan" ? 0 : run.reviewsDispatched,
     automaticCycles: decision.action === "revise_plan" ? 0 : run.automaticCycles,
     approval: null,

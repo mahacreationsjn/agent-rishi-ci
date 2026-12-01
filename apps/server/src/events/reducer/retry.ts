@@ -10,6 +10,7 @@ import { type ErrorInfo, isPlanningStep, type Session } from "@agent-rishi/contr
 export function awaitsRetryDecision(session: Session, error: ErrorInfo): boolean {
   return (
     session.role === "agent" &&
+    !session.team &&
     !isPlanningStep(session.workKey) &&
     (error.kind === "transient" || error.kind === "usage_limit")
   );
