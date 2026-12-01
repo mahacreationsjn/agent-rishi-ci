@@ -4,12 +4,14 @@ import type {
   BudgetHold,
   BudgetTarget,
   CompactSessionResponse,
+  Continuation,
   ForkSessionRequest,
   ForkSessionResponse,
   HandoffSessionRequest,
   HandoffSessionResponse,
   JsonValue,
   ModelSource,
+  NewEvent,
   ProviderInfo,
   QueuedMessage,
   QueueSender,
@@ -27,7 +29,7 @@ import type {
   UserInput,
   WorkspaceRequest,
 } from "@agent-rishi/contracts";
-import { connectionHarness } from "@agent-rishi/contracts";
+import { connectionHarness, inboxAttempts } from "@agent-rishi/contracts";
 import type { SandboxService } from "../../execution/sandboxes";
 import type { McpTokenStore } from "../../mcp/tokens";
 import type { SettingsStore } from "../../settings-store";
@@ -66,6 +68,7 @@ import {
 } from "./claims";
 import { compactingRefusal, compactionRunning, compactRefusal, startCompaction } from "./compact";
 import { derivePurpose, deriveWorkKey, findConflicts } from "./conflicts";
+import { continuationId } from "./continuations";
 import { forkSessionSkeleton, planFork } from "./fork";
 import { planHandoff } from "./handoff";
 import type { InputDecorator } from "./input-decorator";
@@ -173,6 +176,7 @@ export class SessionService {
    * waits in the queue, which moves on with the rest, instead of starting a turn on it.
    */
   private readonly retiring = new Set<string>();
+  private readonly recovering = new Set<RunnerPort>();
 
   constructor(private readonly deps: SessionServiceDeps) {
     this.claims = deps.claims ?? new DispatchClaims();
@@ -761,6 +765,7 @@ export class SessionService {
   ): Promise<boolean> {
     const initial = this.deps.repo.find(session.id);
     if (initial?.session.status !== "queued") return false;
+    if (this.isRecovering(session.id)) return false;
     if (owner === "automation" && !this.runnerOf(session.id).isConnected()) return false;
     const initialPending = initial.startMeta?.pending;
     if (
@@ -986,6 +991,7 @@ export class SessionService {
     const {
       factoryIntent: _intent,
       automationIntent: _owner,
+      continuation: _continuation,
       budgetSourceSessionId: _replay,
       ...input
     } = req.input;
@@ -1026,16 +1032,14 @@ export class SessionService {
       this.claims.hasSession(id) ||
       this.deps.repo.find(id)?.startMeta?.roleReplacement?.phase === "retiring";
     if (BUSY.has(session.status) || delivering) {
-      if (session.role !== "agent") {
-        const heldBy = this.budgetHolds(sessionBudgetTarget(session));
-        if (heldBy.length) {
-          if (req.whenBusy === "reject") {
-            throw conflict(heldBy[0]?.reason ?? "Held by budget", "budget_held");
-          }
-          const queued = this.enqueue(id, req.input, from, undefined, { heldBy });
-          this.notifyHeldChanged();
-          return queued;
+      const heldBy = this.budgetHolds(sessionBudgetTarget(session));
+      if (heldBy.length) {
+        if (req.whenBusy === "reject") {
+          throw conflict(heldBy[0]?.reason ?? "Held by budget", "budget_held");
         }
+        const queued = this.enqueue(id, req.input, from, undefined, { heldBy });
+        this.notifyHeldChanged();
+        return queued;
       }
       if (req.whenBusy === "reject") throw conflict("A turn is running", "turn_running");
       if (req.whenBusy === "steer" && !delivering) {
@@ -1566,12 +1570,174 @@ export class SessionService {
       : { status: "sent" };
   }
 
+  /** Pause queued dispatch on one runner until its receipts and orphaned turns are reconciled. */
+  beginRecovery(runner: RunnerPort): () => void {
+    this.recovering.add(runner);
+    return () => {
+      this.recovering.delete(runner);
+    };
+  }
+
+  isRecovering(sessionId?: string): boolean {
+    return this.recovering.has(sessionId ? this.runnerOf(sessionId) : this.deps.runner);
+  }
+
+  queueAnswer(
+    id: string,
+    requestId: string,
+    input: UserInput,
+    from: Answerer,
+    event: NewEvent,
+  ): void {
+    const session = this.deps.repo.get(id);
+    this.queueOwnedMessage(session, continuationId(id, "answer", requestId), input, from, [event]);
+  }
+
+  private queueOwnedMessage(
+    session: Session,
+    operationId: string,
+    input: UserInput,
+    from: QueueSender,
+    withEvents: NewEvent[] = [],
+  ): QueuedMessage | undefined {
+    const { outbox } = this.deps;
+    const existing = outbox.get(session.id, operationId);
+    if (existing || outbox.dequeuedReason(session.id, operationId)) return existing;
+    const heldBy = this.deliveryBudgetHolds(session);
+    const message = outbox.push(session.id, this.externalize(session, input), from, {
+      id: operationId,
+      orderKey: this.nextOrder(),
+      heldBy,
+      withEvents,
+    });
+    if (heldBy.length) this.notifyHeldChanged();
+    if (!this.isRecovering(session.id)) this.flushIfSettled(session.id);
+    return message;
+  }
+
+  /** The timer and Inbox Retry share a queue operation for the same failed turn. */
+  async retryContinuation(
+    id: string,
+    input: UserInput,
+    turnId?: string,
+    itemId?: string,
+  ): Promise<void> {
+    const session = this.deps.repo.get(id);
+    const inbox = this.deps.inbox;
+    const item = itemId
+      ? inbox.find(itemId)
+      : inbox.list({ sessionId: id }).find((entry) => entry.kind === "run_failed");
+    if (itemId && item?.status !== "open") return;
+    const latest = this.deps.repo.latestRootTurnId(session);
+    if (turnId && latest !== turnId) return;
+    const retryTurn = turnId ?? latest;
+    const key =
+      retryTurn ?? (item ? JSON.stringify([item.id, inboxAttempts(item)]) : "failed-start");
+    const { outbox } = this.deps;
+    let operationId = continuationId(id, "retry", key);
+    // A declined or withdrawn try is terminal for the timer. A new Inbox click can request
+    // another try, without duplicating whichever one is still queued for this turn.
+    if (itemId) {
+      for (let attempt = 1; outbox.wasWithdrawn(operationId); attempt += 1) {
+        operationId = continuationId(id, "retry", JSON.stringify([key, attempt]));
+      }
+    }
+    const continuation: Continuation = {
+      kind: "retry",
+      turnId: retryTurn,
+      ...(item ? { itemId: item.id, itemAttempts: inboxAttempts(item) } : {}),
+      ...(itemId ? { manual: true } : {}),
+    };
+    const queued = this.deps.outbox.get(id, operationId);
+    if (
+      itemId &&
+      queued?.input.continuation?.kind === "retry" &&
+      !queued.input.continuation.manual &&
+      !this.deps.outbox.isInFlight(operationId)
+    ) {
+      this.deps.outbox.attachContinuation(queued, continuation);
+    }
+    const message = this.queueOwnedMessage(
+      session,
+      operationId,
+      { ...input, continuation },
+      itemId ? "user" : "agent-rishi",
+    );
+    if (message && !message.heldBy?.length && this.runnerOf(id).isConnected()) {
+      await this.flushOutbox(id);
+    }
+  }
+
+  queueChecksRepair(
+    id: string,
+    input: UserInput,
+    turnId: string,
+    threadId: string,
+    event: NewEvent,
+  ): void {
+    const session = this.deps.repo.get(id);
+    this.queueOwnedMessage(
+      session,
+      continuationId(id, "checks", turnId),
+      {
+        ...input,
+        continuation: { kind: "checks", turnId, threadId },
+      },
+      "agent-rishi",
+      [event],
+    );
+  }
+
+  hasHeldOwnerMessage(id: string): boolean {
+    const ownerMessage = this.deps.outbox
+      .list(id)
+      .find((entry) => entry.from === "user" && !entry.input.continuation);
+    return Boolean(
+      ownerMessage &&
+        (ownerMessage.heldBy?.length || this.deliveryBudgetHolds(this.deps.repo.get(id)).length),
+    );
+  }
+
+  private continuationIsCurrent(
+    session: Session,
+    intent: Continuation | undefined,
+    checksRound?: number,
+  ): boolean {
+    if (!intent) return true;
+    if (this.deps.repo.latestRootTurnId(session) !== intent.turnId) return false;
+    if (intent.kind === "retry") {
+      if (intent.manual)
+        return Boolean(intent.itemId && this.deps.inbox.find(intent.itemId)?.status === "open");
+      return this.deps.settings.get().sessions.autoRetry;
+    }
+    if (intent.kind === "checks") {
+      const checks = session.checks;
+      return Boolean(
+        checks?.untilPass &&
+          !checks.capReached &&
+          session.autonomy !== "read_only" &&
+          !session.planMode &&
+          checksRound !== undefined &&
+          checksRound <= checks.maxRounds &&
+          (checks.round ?? 0) <= checksRound &&
+          !this.hasHeldOwnerMessage(session.id),
+      );
+    }
+    return true;
+  }
+
   async flushOutbox(
     id: string,
     admittedFactoryOp?: string,
     beforeDispatch?: () => void,
   ): Promise<void> {
-    if (this.holds.isHeld(id) || this.delivering.has(id) || this.retiring.has(id)) return;
+    if (
+      this.holds.isHeld(id) ||
+      this.delivering.has(id) ||
+      this.retiring.has(id) ||
+      this.isRecovering(id)
+    )
+      return;
     const next = this.deps.outbox.peek(id);
     if (!next || this.deps.outbox.isInFlight(next.id) || next.uncertain) return;
     const factoryOwned = next.from === "factory" && Boolean(next.input.factoryIntent);
@@ -1586,6 +1752,22 @@ export class SessionService {
       return;
     // Its project was archived while the message waited: it stays queued, undelivered.
     if (inArchivedProject(this.deps.projects, session)) return;
+    const dispatched = this.deps.repo.find(id)?.startMeta?.dispatched;
+    // The same runner can safely deduplicate a lost reply. A different runner must reconcile
+    // the previous receipt before it can take over this message.
+    if (
+      dispatched?.messageId === next.id &&
+      dispatched.runnerInstanceId &&
+      dispatched.runnerInstanceId !== this.runnerOf(id).instanceId?.()
+    )
+      return;
+    if (!this.continuationIsCurrent(session, next.input.continuation, next.input.checksRound)) {
+      this.deps.outbox.remove(next, "dropped");
+      if (next.heldBy?.length) this.notifyHeldChanged();
+      this.notifyReleaseDue(id);
+      this.flushIfSettled(id);
+      return;
+    }
     const holds = this.deliveryBudgetHolds(session, next.input.budgetSourceSessionId);
     if (holds.length > 0) {
       this.deps.outbox.setHold(id, next.id, { heldBy: holds, uncertain: false });
@@ -1608,6 +1790,7 @@ export class SessionService {
         const {
           factoryIntent: _intent,
           automationIntent: _owner,
+          continuation,
           budgetSourceSessionId,
           ...input
         } = next.input;
@@ -1616,13 +1799,30 @@ export class SessionService {
           messageId: next.id,
           budgetSourceSessionId,
           beforeDispatch,
-          stillExists: () => Boolean(this.deps.outbox.get(id, next.id)),
+          stillExists: () =>
+            Boolean(this.deps.outbox.get(id, next.id)) &&
+            (!continuation ||
+              this.continuationIsCurrent(this.deps.repo.get(id), continuation, input.checksRound)),
         });
       }
       if (this.deps.outbox.get(id, next.id)) this.deps.outbox.remove(next, "sent");
       if (wasHeld && (factoryOwned || automationOwned)) this.notifyHeldChanged();
     } catch (error) {
-      if (error instanceof OperationWithdrawnError) return;
+      if (error instanceof OperationWithdrawnError) {
+        const current = this.deps.outbox.get(id, next.id);
+        if (
+          current &&
+          !this.continuationIsCurrent(
+            this.deps.repo.get(id),
+            current.input.continuation,
+            current.input.checksRound,
+          )
+        ) {
+          this.deps.outbox.remove(current, "dropped");
+          if (current.heldBy?.length) this.notifyHeldChanged();
+        }
+        return;
+      }
       if (error instanceof BudgetHoldError) {
         if (this.deps.outbox.get(id, next.id)) {
           this.deps.outbox.setHold(id, next.id, { heldBy: error.holds, uncertain: false });
@@ -1673,11 +1873,30 @@ export class SessionService {
   async continueAfterRestart(id: string, text: string): Promise<void> {
     if (this.delivering.has(id) || this.claims.hasSession(id)) return;
     const session = this.deps.repo.get(id);
-    if (inArchivedProject(this.deps.projects, session) || isArchivedRoleSession(session)) return;
+    if (isArchivedRoleSession(session)) return;
+    const input: UserInput = { text, attachments: [], from: "agent-rishi" };
+    if (this.budgetEnforced()) {
+      const turnId = this.deps.repo.latestRootTurnId(session);
+      this.queueOwnedMessage(
+        session,
+        continuationId(id, "restart", turnId ?? "start"),
+        {
+          ...input,
+          continuation: { kind: "restart", turnId },
+        },
+        "agent-rishi",
+      );
+      this.deps.repo.update(id, (current) =>
+        current.status === "running" || current.status === "waiting"
+          ? { ...current, status: "interrupted" }
+          : current,
+      );
+      return;
+    }
+    if (inArchivedProject(this.deps.projects, session)) return;
     const opId = randomUUID();
     const releaseClaim = this.claims.tryClaim(id, opId);
     if (!releaseClaim) return;
-    const input: UserInput = { text, attachments: [], from: "agent-rishi" };
     try {
       await this.sendNow(session, input, "agent-rishi", { operationId: opId });
     } catch (error) {
@@ -1854,6 +2073,9 @@ export class SessionService {
     const previousEndedAt = session.endedAt;
     const previousArchivedAt = session.archivedAt ?? null;
     const operationId = opts?.operationId ?? randomUUID();
+    const resumedDelivery = opts?.messageId
+      ? { messageId: opts.messageId, previousStatus: previous }
+      : undefined;
     const beforeResume = () => {
       if (opts?.stillExists && !opts.stillExists()) throw new OperationWithdrawnError();
       const holds = this.replayBudgetHolds(opts?.budgetSourceSessionId);
@@ -1889,6 +2111,7 @@ export class SessionService {
           input,
           operationId,
           beforeResume,
+          resumedDelivery,
         );
         return;
       }
@@ -1918,6 +2141,8 @@ export class SessionService {
         };
         if (this.deps.toolKinds) await this.deps.toolKinds.run(runner, send);
         else await send(undefined);
+        const queued = opts?.messageId && this.deps.outbox.get(session.id, opts.messageId);
+        if (queued) this.deps.outbox.remove(queued, "sent");
         clearDispatched(this.deps.repo, session.id, operationId);
       } catch (error) {
         if (
@@ -1935,6 +2160,7 @@ export class SessionService {
             input,
             operationId,
             beforeResume,
+            resumedDelivery,
           );
           return;
         }

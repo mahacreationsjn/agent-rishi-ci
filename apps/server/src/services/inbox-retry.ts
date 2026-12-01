@@ -12,7 +12,8 @@ export const RETRY_TEXT = "Retry the failed step.";
 export interface InboxRetryDeps {
   inbox: InboxService;
   repo: SessionRepo;
-  sessions: Pick<SessionService, "send">;
+  sessions: Pick<SessionService, "send"> &
+    Partial<Pick<SessionService, "factoryBudgetAdmissionEnabled" | "retryContinuation">>;
   /**
    * Whether the provider can run now, and the fix when it can't (§10.1). The server passes
    * `FactoryService.providerRunnableNow`: detected afresh before it says no.
@@ -37,6 +38,16 @@ export async function retryRunFailed(deps: InboxRetryDeps, id: string): Promise<
   const provider = await deps.runnable(session.provider);
   if (!provider.runnable) {
     throw conflict(provider.message ?? "The session's provider can't run", "provider_unavailable");
+  }
+  if (deps.sessions.factoryBudgetAdmissionEnabled?.() && deps.sessions.retryContinuation) {
+    // The item stays open until the queue records the runner's acknowledgement.
+    await deps.sessions.retryContinuation(
+      session.id,
+      { text: RETRY_TEXT, attachments: [] },
+      undefined,
+      id,
+    );
+    return deps.inbox.get(id);
   }
   try {
     await deps.sessions.send(

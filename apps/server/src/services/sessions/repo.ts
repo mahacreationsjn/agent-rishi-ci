@@ -37,7 +37,7 @@ import {
 import type { Db } from "../../db/client";
 import { rowToItemRecord, rowToSession, rowToTurn } from "../../db/rows";
 import { automationRuns, checkpoints, items, sessions, turns } from "../../db/schema";
-import { turnsOldestFirst } from "../../db/turn-order";
+import { turnsNewestFirst, turnsOldestFirst } from "../../db/turn-order";
 import type { EventStore } from "../../events/store";
 import { notFound } from "../errors";
 import type { RoleFallback } from "../orchestration/role-fallback";
@@ -629,6 +629,18 @@ export class SessionRepo {
       .limit(1)
       .get();
     return row?.index ?? null;
+  }
+
+  latestRootTurnId(session: Session): string | null {
+    if (!session.rootThreadId) return null;
+    const row = this.db
+      .select({ id: turns.id })
+      .from(turns)
+      .where(and(eq(turns.sessionId, session.id), eq(turns.threadId, session.rootThreadId)))
+      .orderBy(...turnsNewestFirst)
+      .limit(1)
+      .get();
+    return row?.id ?? null;
   }
 
   /** The ids of the session's root-thread turns, oldest first (by start); turn N is at N - 1. */

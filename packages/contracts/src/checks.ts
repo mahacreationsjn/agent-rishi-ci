@@ -89,6 +89,7 @@ export type CheckResult = z.infer<typeof CheckResult>;
 export const CheckRunOutcome = z.enum([
   "passed",
   "continuing",
+  "held",
   "cap_reached",
   "stopped",
   "superseded",

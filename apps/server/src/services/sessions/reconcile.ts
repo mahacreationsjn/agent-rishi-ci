@@ -79,38 +79,44 @@ export async function reconcileOperation(
 
   if (status.found) {
     if (status.state === "running") {
+      if (d.messageId) {
+        settleSucceeded(deps, sessionId, d);
+        clearDispatched(deps.repo, sessionId, d.operationId);
+      }
       return { resolved: true, outcome: "running" };
     }
-    clearDispatched(deps.repo, sessionId, d.operationId);
     if (status.state === "succeeded") {
       settleSucceeded(deps, sessionId, d, status.resumeToken);
+      clearDispatched(deps.repo, sessionId, d.operationId);
       return { resolved: true, outcome: "succeeded", resumeToken: status.resumeToken };
     }
+    clearDispatched(deps.repo, sessionId, d.operationId);
     return { resolved: true, outcome: "failed", error: status.error };
   }
 
-  clearDispatched(deps.repo, sessionId, d.operationId);
-
   // Runner kept running and has no receipt: the command never reached the provider.
   if (d.runnerInstanceId && status.instanceId === d.runnerInstanceId) {
+    clearDispatched(deps.repo, sessionId, d.operationId);
     return { resolved: true, outcome: "not_run" };
   }
 
   // Runner restarted (or instance unknown): judge by the replayed journal.
   if (journalShowsRan(deps, sessionId, d)) {
     settleSucceeded(deps, sessionId, d);
+    clearDispatched(deps.repo, sessionId, d.operationId);
     return { resolved: true, outcome: "succeeded" };
   }
 
   // Journal couldn't tell: keep pending as uncertain, never send twice on its own.
   markUncertain(deps, sessionId, d);
+  clearDispatched(deps.repo, sessionId, d.operationId);
   return { resolved: true, outcome: "uncertain" };
 }
 
 function journalShowsRan(deps: ReconcileDeps, sessionId: string, d: DispatchedOperation): boolean {
   const current = deps.repo.find(sessionId)?.session;
   if (!current) return false;
-  if (d.kind === "message") {
+  if (d.kind === "message" || d.messageId) {
     if (d.messageId && deps.outbox.dequeuedReason(sessionId, d.messageId) === "sent") return true;
     return deps.repo.turnCount(sessionId) > d.turnsBefore;
   }
@@ -134,9 +140,12 @@ function settleSucceeded(
   d: DispatchedOperation,
   resumeToken?: string | null,
 ): void {
-  if ((d.kind === "message" || d.kind === "compact") && d.messageId) {
+  if (d.messageId) {
     const queued = deps.outbox.get(sessionId, d.messageId);
     if (queued) deps.outbox.remove(queued, "sent");
+    if (d.kind === "start" && resumeToken) {
+      deps.repo.update(sessionId, (session) => ({ ...session, resumeToken }));
+    }
     return;
   }
   if (d.kind === "start") {
@@ -151,7 +160,7 @@ function settleSucceeded(
 
 function markUncertain(deps: ReconcileDeps, sessionId: string, d: DispatchedOperation): void {
   deps.log?.(`operation ${d.operationId} on session ${sessionId}: couldn't tell whether it ran`);
-  if ((d.kind === "message" || d.kind === "compact") && d.messageId) {
+  if (d.messageId) {
     deps.outbox.setHold(sessionId, d.messageId, { uncertain: true, heldBy: null });
     // Restore status if it was optimistically flipped to running without a turn.
     const restore = d.previousStatus ?? "idle";

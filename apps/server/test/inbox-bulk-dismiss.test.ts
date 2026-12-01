@@ -204,10 +204,7 @@ describe("inbox bulk dismiss", () => {
     const res = await dismiss({ filter: {} });
     const notices = all.filter((it) => !inboxWaitsOnYou(it)).map((it) => it.id);
     expect(res.ids.sort()).toEqual(notices.sort());
-    // Budget stops aren't listed while budgets that stop work aren't enforced (§8, F10b), so
-    // they aren't counted as kept either.
-    const stops = all.filter((it) => it.kind === "budget_stop").length;
-    expect(res.kept).toBe(all.length - notices.length - stops);
+    expect(res.kept).toBe(all.length - notices.length);
   });
 
   it("by ids skips what waits on the user, ids that aren't open and repeats", async () => {

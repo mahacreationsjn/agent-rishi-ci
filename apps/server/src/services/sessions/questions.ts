@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
-import type { ItemOf, ItemRecord, RuntimeResponse, UserQuestion } from "@agent-rishi/contracts";
+import type {
+  ItemOf,
+  ItemRecord,
+  NewEvent,
+  RuntimeResponse,
+  UserQuestion,
+} from "@agent-rishi/contracts";
 import { agentEventToNewEvent } from "@agent-rishi/contracts";
 import { and, eq } from "drizzle-orm";
 import type { Db } from "../../db/client";
@@ -23,11 +29,14 @@ export type AskOutcome =
 export interface QuestionBrokerDeps {
   db: Db;
   store: EventStore;
-  /**
-   * Deliver a late answer to the agent as a message (queued while a turn runs), from the user
-   * or, when the project manager answered, from the PM.
-   */
-  sendMessage: () => (sessionId: string, text: string, by: Answerer) => Promise<void>;
+  /** Persist a late answer alongside the event that settles the question. */
+  queueAnswer: (
+    sessionId: string,
+    requestId: string,
+    text: string,
+    by: Answerer,
+    event: NewEvent,
+  ) => void;
   /** How long `ask` waits before returning `pending`. Default 4 minutes. */
   waitMs?: number;
 }
@@ -72,7 +81,7 @@ export class QuestionBroker {
       signal?.addEventListener("abort", onAbort, { once: true });
       this.waiters.set(requestId, finish);
     });
-    this.put(sessionId, turn, item);
+    this.deps.store.append([questionEvent(sessionId, turn, item)]);
     return outcome;
   }
 
@@ -95,18 +104,22 @@ export class QuestionBroker {
     const done: QuestionItem = answers
       ? { ...item, status: "completed", answers, decidedBy: by }
       : { ...item, status: "cancelled" };
-    this.put(sessionId, record, done);
+    const event = questionEvent(sessionId, record, done);
     const outcome: AskOutcome = answers
       ? { status: "answered", answers, text: formatAnswers(item, answers), by }
       : { status: "dismissed" };
     const waiter = this.waiters.get(requestId);
-    if (waiter) waiter(outcome);
-    else if (outcome.status === "answered") {
-      await this.deps.sendMessage()(
+    if (!waiter && outcome.status === "answered") {
+      this.deps.queueAnswer(
         sessionId,
+        requestId,
         `Answer to your earlier question:\n${outcome.text}`,
         by,
+        event,
       );
+    } else {
+      this.deps.store.append([event]);
+      waiter?.(outcome);
     }
     return true;
   }
@@ -127,17 +140,19 @@ export class QuestionBroker {
         (r) => r.item.kind === "user_question" && r.item.requestId === requestId && r.item.deferred,
       );
   }
+}
 
-  private put(sessionId: string, turn: { threadId: string; turnId: string }, item: QuestionItem) {
-    this.deps.store.append([
-      agentEventToNewEvent(sessionId, {
-        type: item.status === "in_progress" ? "item.started" : "item.completed",
-        threadId: turn.threadId,
-        turnId: turn.turnId,
-        item,
-      }),
-    ]);
-  }
+function questionEvent(
+  sessionId: string,
+  turn: { threadId: string; turnId: string },
+  item: QuestionItem,
+): NewEvent {
+  return agentEventToNewEvent(sessionId, {
+    type: item.status === "in_progress" ? "item.started" : "item.completed",
+    threadId: turn.threadId,
+    turnId: turn.turnId,
+    item,
+  });
 }
 
 /** "Q: ... / A: ..." lines for the agent. */

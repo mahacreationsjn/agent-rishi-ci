@@ -21,6 +21,7 @@ import { Project } from "./entities/project";
 import { Session } from "./entities/session";
 import { FACTORY_EVENT_PAYLOADS } from "./factory-api";
 import { GITHUB_EVENT_PAYLOADS } from "./github";
+import { Continuation } from "./input";
 import { ConflictRecord, Notice } from "./orchestration";
 import { PtyId } from "./runner/commands";
 import { RunnerDeletedPayload, RunnerRecordRef, RunnerRegisteredPayload } from "./runners";
@@ -154,6 +155,7 @@ export const EventEnvelope = z.discriminatedUnion("type", [
       messageId: Id,
       heldBy: z.array(BudgetHold).nullable().optional(),
       uncertain: z.boolean().optional(),
+      continuation: Continuation.optional(),
     }),
   ),
   /** A typed orchestration notice for a PM or the orchestrator (§8.2). */

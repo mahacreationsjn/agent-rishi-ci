@@ -97,6 +97,14 @@ export function applyWorkbenchProjection(tx: Tx, e: WorkbenchEvent): void {
       const patch: Partial<typeof queuedMessages.$inferInsert> = {};
       if (e.payload.heldBy !== undefined) patch.heldBy = e.payload.heldBy;
       if (e.payload.uncertain !== undefined) patch.uncertain = e.payload.uncertain;
+      if (e.payload.continuation) {
+        const row = tx
+          .select({ input: queuedMessages.input })
+          .from(queuedMessages)
+          .where(eq(queuedMessages.id, e.payload.messageId))
+          .get();
+        if (row) patch.input = { ...row.input, continuation: e.payload.continuation };
+      }
       if (Object.keys(patch).length === 0) return;
       tx.update(queuedMessages)
         .set(patch)

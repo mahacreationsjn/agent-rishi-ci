@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type {
   BudgetHold,
+  Continuation,
+  NewEvent,
   QueuedMessage,
   QueueItemKind,
   QueueSender,
@@ -30,6 +32,7 @@ const toMessage = (r: Row): QueuedMessage => ({
 
 export interface OutboxPushOptions {
   at?: string;
+  withEvents?: NewEvent[];
   id?: string;
   kind?: QueueItemKind;
   orderKey?: number;
@@ -49,6 +52,11 @@ export class Outbox {
   /** Last `createdAt` handed out (ms), so timestamps strictly increase. */
   private lastAt = 0;
   private readonly inFlight = new Set<string>();
+  private settlement?: (message: QueuedMessage, reason: DequeueReason) => NewEvent[];
+
+  setSettlement(settlement: (message: QueuedMessage, reason: DequeueReason) => NewEvent[]): void {
+    this.settlement = settlement;
+  }
 
   claim(message: QueuedMessage): void {
     this.inFlight.add(message.id);
@@ -90,13 +98,26 @@ export class Outbox {
       ...(opts.heldBy?.length ? { heldBy: opts.heldBy } : {}),
       ...(opts.uncertain ? { uncertain: true } : {}),
     };
-    this.store.append([{ type: "message.queued", sessionId, payload: { message } }]);
+    this.store.append([
+      ...(opts.withEvents ?? []),
+      { type: "message.queued", sessionId, payload: { message } },
+    ]);
     return message;
   }
 
   locate(messageId: string): QueuedMessage | undefined {
     const row = this.db.select().from(queuedMessages).where(eq(queuedMessages.id, messageId)).get();
     return row ? toMessage(row) : undefined;
+  }
+
+  attachContinuation(message: QueuedMessage, continuation: Continuation): void {
+    this.store.append([
+      {
+        type: "message.updated",
+        sessionId: message.sessionId,
+        payload: { sessionId: message.sessionId, messageId: message.id, continuation },
+      },
+    ]);
   }
 
   /** A runner acknowledgement may have removed the row before an owner was reconciled. */
@@ -256,6 +277,7 @@ export class Outbox {
         sessionId: message.sessionId,
         payload: { sessionId: message.sessionId, messageId: message.id, reason },
       },
+      ...(this.settlement?.(message, reason) ?? []),
     ]);
   }
 
@@ -296,11 +318,14 @@ export class Outbox {
     const dropped = this.list(sessionId).filter((message) => !this.isInFlight(message.id));
     if (dropped.length === 0) return [];
     this.store.append(
-      dropped.map((m) => ({
-        type: "message.dequeued" as const,
-        sessionId,
-        payload: { sessionId, messageId: m.id, reason: "dropped" as const },
-      })),
+      dropped.flatMap((message): NewEvent[] => [
+        {
+          type: "message.dequeued",
+          sessionId,
+          payload: { sessionId, messageId: message.id, reason: "dropped" },
+        },
+        ...(this.settlement?.(message, "dropped") ?? []),
+      ]),
     );
     return dropped;
   }

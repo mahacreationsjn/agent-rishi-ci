@@ -190,7 +190,9 @@ export class ManagedAutomationRuns {
       intent.kind === "triage"
         ? () => {
             const current = this.deps.runs.get(run.id);
-            if (current.status !== "running") this.update(current, { status: "running" });
+            if (current.status === "queued" || current.status === "held") {
+              this.update(current, { status: "running" });
+            }
           }
         : undefined,
     );

@@ -46,6 +46,7 @@ import type { SecretStore } from "./secrets";
 import { AutoRetry, type AutoRetryDeps } from "./sessions/auto-retry";
 import { ChecksLoop } from "./sessions/checks-loop";
 import { DispatchClaims, OperationOrder } from "./sessions/claims";
+import { settleContinuation } from "./sessions/continuations";
 import { GeneratedImages } from "./sessions/generated-images";
 import { SessionLauncher } from "./sessions/launcher";
 import { SessionLifecycle } from "./sessions/lifecycle";
@@ -290,9 +291,10 @@ export function createServices(opts: ServicesOptions): AppServices {
     db: opts.db,
     store: opts.store,
     waitMs: opts.askUserWaitMs,
-    sendMessage: () => async (sessionId, text, by) => {
+    queueAnswer: (sessionId, requestId, text, by, event) => {
+      if (!sessions) throw new Error("Session service not ready");
       const input = by === "pm" ? messageFrom("pm", text) : { text, attachments: [] };
-      await sessions?.send(sessionId, { input, whenBusy: "queue" }, by);
+      sessions.queueAnswer(sessionId, requestId, input, by, event);
     },
   });
   let sessions: SessionService | undefined;
@@ -300,6 +302,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     if (!sessions) throw new Error("Session service not ready");
     return sessions.respond(sessionId, { requestId, response });
   });
+  outbox.setSettlement((message, reason) => settleContinuation(opts.db, inbox, message, reason));
   // Runners that don't share this disk clone the project and get git credentials per operation
   // (§9.2). The token is read when an operation needs it, from the GitHub connection below.
   const gitBroker =
@@ -407,6 +410,9 @@ export function createServices(opts: ServicesOptions): AppServices {
     runnerOf: (id) => runners.forSession(id),
     send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "agent-rishi"),
     hasPendingMessage: (id) => sessions.hasOutbox(id) || sessions.isDelivering(id),
+    hasHeldOwnerMessage: (id) => sessions.hasHeldOwnerMessage(id),
+    queueRepair: (id, input, turnId, threadId, event) =>
+      sessions.queueChecksRepair(id, input, turnId, threadId, event),
     log: opts.log,
   });
   sessions.setCheckRuns(checksLoop);
@@ -712,6 +718,10 @@ export function createServices(opts: ServicesOptions): AppServices {
       inbox,
       settings: () => opts.settings.get(),
       send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "agent-rishi"),
+      retry: async (id, input, turnId) => {
+        if (usage.enforced()) await sessions.retryContinuation(id, input, turnId);
+        else await sessions.send(id, { input, whenBusy: "queue" }, "agent-rishi");
+      },
       ...opts.autoRetry,
       log: opts.log,
     }),

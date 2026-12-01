@@ -430,7 +430,6 @@ F8 lands in two parts:
   - An agent session that hits a usage limit mid-session waits for the reset (the owner's decision).
   - As with the provider switch (§8.1), a limit met while a message is still being delivered doesn't switch the role.
   - The factory's own back-off after a failed start isn't part of routing's readiness.
-  - Budgets (F10) aren't checked yet.
 
 ## 7. Policy: kinds of actions that always need a person
 
@@ -592,7 +591,7 @@ F10b must cover, so nothing is left behind:
 - **`BudgetGate.check(target)`**, synchronous, for a target (project, role, connection key, and the session or none), returns every budget that is on, has `stop`, matches, is at or past its limit in its current period and isn't allowed, in a stable order, so clearing one shows the next. Each decision uses one clock reading and one settings snapshot.
 - **Spend** is what reports show: the ledger priced with today's prices (a reported figure, else the estimate, unpriced tokens $0), on the ledger's first-usage day, filtered to exact local days after the padded UTC query. The gate, budget statuses and warnings share one evaluator.
 - **Cost of checking:** per budget, period and (run) session, sums are kept up to date from each committed ledger change (an upsert's difference, the backfill included) under a ledger generation, and recomputed in full when prices or the timezone change; entries are bounded and dropped when their period ends. So a check never prices a month of turns again. The 1.5-second alert delay is for notifications only.
-- **The enforcement switch** (`budgets.enforce`, server-side, off until F10b4): while off, the gate holds nothing, routing passes nothing over for a budget, no stop is shown or asked about in the Inbox, alerts are raised as today, and the editor says a saved Stop takes effect once budgets that stop work are complete. A test saves `stop: true`, crosses the limit with the switch off, and checks that alerts, routing and every dispatch work as before.
+- **The enforcement switch** (server-side, on by default since F10b4): while off, the gate holds nothing, routing passes nothing over for a budget, no stop is shown or asked about in the Inbox, alerts are raised as today, and the editor shows that enforcement is disabled. A test saves `stop: true`, crosses the limit with the switch off, and checks that alerts, routing and every dispatch work as before.
 
 *Admitting work*
 
@@ -679,7 +678,9 @@ F10b must cover, so nothing is left behind:
   - A running turn finishes and takes live answers while its next message and a checks repair wait.
   - For F10b2–4, each caller above neither loses work nor spends attempts while held.
 
-**Built (F10b1b: held work, dispatch gate, operation ids, routing, release, and UI).** Still behind the enforcement switch (`budgets.enforce`, off until F10b4).
+**Built (F10b4: enforcement and queued continuations).** Startup reconciles existing spend, alerts and stop items before releasing queued dispatch. Restart continuations, timed and Inbox retries, and failed-check repairs each retain their own durable operation. An answer that arrives after `ask_user` returns and the queue message carrying it are stored in one transaction. Native in-turn responses still go directly to the runner.
+
+**Built (F10b1b: held work, dispatch gate, operation ids, routing, release, and UI).** Stop enforcement is enabled by default as of F10b4.
 
 - **Operation ids, runner receipts and claims:**
   - `RunnerWelcome` and `runner.status` carry a runner process `instanceId`; `session.start`, `session.send`, `session.steer`, `session.compact` and `provider.fork` carry an `operationId` stored in the runner's bounded `OperationReceipts` right before provider dispatch (not retried locally on `turn_running` / `steer_thread_lost`), queried via `operation.status`.
@@ -694,7 +695,7 @@ F10b must cover, so nothing is left behind:
 - **Web UI:**
   - Usage budgets show `"Stopped"` and `"Holding …"` counts (including per-run stopped sessions), `budget_stop` inbox entries show held counts, queued rows show `"Held by budget …"` / `"Compaction held by budget …"` / `"Couldn't tell whether it ran"`, and starts/forks/handoffs/reviews/Now cards surface budget holds cleanly.
 
-**Built (F10b1a: budgets, the gate, and the Inbox's question).** Behind the enforcement switch, which is off.
+**Built (F10b1a: budgets, the gate, and the Inbox's question).** F10b4 enables these stops by default.
 
 - **With the switch off** nothing stops work and nothing new is asked:
   - the gate returns nothing without reading the settings, and they aren't read at start;
