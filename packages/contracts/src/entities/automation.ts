@@ -8,6 +8,7 @@ import {
   ReasoningEffort,
   Timestamp,
 } from "../common";
+import { UserInput } from "../input";
 import { OverlapPolicy, workFields } from "../work";
 
 /** Events an automation can be triggered by (§10). */
@@ -185,6 +186,7 @@ export const AutomationTemplateFrontmatter = z.object({
 export type AutomationTemplateFrontmatter = z.infer<typeof AutomationTemplateFrontmatter>;
 
 export const AutomationRunStatus = z.enum([
+  "held",
   "queued",
   "running",
   "completed",
@@ -193,6 +195,14 @@ export const AutomationRunStatus = z.enum([
   "cancelled",
 ]);
 export type AutomationRunStatus = z.infer<typeof AutomationRunStatus>;
+
+/** Durable work which still needs admission by the automation that requested it. */
+export const AutomationRunIntent = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("start"), request: z.record(z.string(), z.json()) }),
+  z.object({ kind: z.literal("message"), input: UserInput, targetSessionId: Id.optional() }),
+  z.object({ kind: z.literal("triage"), input: UserInput }),
+]);
+export type AutomationRunIntent = z.infer<typeof AutomationRunIntent>;
 
 /** One execution of an automation. Every run is a normal session or PM turn (§10). */
 export const AutomationRun = z
@@ -219,6 +229,7 @@ export const AutomationRun = z
       ])
       .nullable(),
     sessionId: Id.nullable(),
+    intent: AutomationRunIntent.nullable().optional(),
     /**
      * The issue an issue-triggered run is about. A triage run stays `running` until the PM's
      * `report_triage` for this issue arrives.

@@ -18,6 +18,8 @@ interface Waiter {
   turnId: string | undefined;
   /** Set while an `ask_pm` call is waiting. */
   resolve: ((text: string) => void) | undefined;
+  startTimeout?: () => void;
+  detach?: () => void;
   /** The call timed out: the reply is delivered to the orchestrator as a message. */
   late: boolean;
   createdAt: number;
@@ -89,14 +91,22 @@ export class PmAsks {
   }
 
   /** Wait for the answer to a registered ask. */
-  wait(askId: string, timeoutMs: number, signal?: AbortSignal): Promise<AskOutcome> {
+  wait(
+    askId: string,
+    timeoutMs: number,
+    signal?: AbortSignal,
+    startOnDelivery = false,
+  ): Promise<AskOutcome> {
     const waiter = this.waiters.get(askId);
     if (!waiter) return Promise.resolve({ status: "pending" });
     return new Promise<AskOutcome>((resolve) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
       const done = (outcome: AskOutcome) => {
         clearTimeout(timer);
         signal?.removeEventListener("abort", onAbort);
         waiter.resolve = undefined;
+        waiter.startTimeout = undefined;
+        waiter.detach = undefined;
         resolve(outcome);
       };
       const giveUp = () => {
@@ -104,18 +114,58 @@ export class PmAsks {
         done({ status: "pending" });
       };
       const onAbort = () => giveUp();
-      const timer = setTimeout(giveUp, timeoutMs);
-      signal?.addEventListener("abort", onAbort, { once: true });
+      waiter.startTimeout = () => {
+        waiter.startTimeout = undefined;
+        timer = setTimeout(giveUp, timeoutMs);
+      };
+      waiter.detach = giveUp;
       waiter.resolve = (text) => done({ status: "answered", text });
+      if (signal?.aborted) giveUp();
+      else {
+        signal?.addEventListener("abort", onAbort, { once: true });
+        if (!startOnDelivery || waiter.turnId) waiter.startTimeout();
+      }
     });
   }
 
-  /** An explicit reply (`message_orchestrator` with `replyTo`). True when it matched an ask. */
-  answer(askId: string, text: string): boolean {
+  /** The PM accepted a directly sent ask; queued asks start their timeout on their input event. */
+  delivered(askId: string): void {
+    this.waiters.get(askId)?.startTimeout?.();
+  }
+
+  detach(askId: string): void {
     const waiter = this.waiters.get(askId);
-    if (!waiter) return false;
-    this.finish(waiter, text);
+    if (!waiter) return;
+    waiter.late = true;
+    waiter.detach?.();
+  }
+
+  /** An explicit reply (`message_orchestrator` with `replyTo`). True when it matched an ask. */
+  answer(askId: string, text: string, pm?: Session): boolean {
+    const waiter = this.waiters.get(askId);
+    if (waiter) {
+      if (pm && waiter.pmSessionId !== pm.id) return false;
+      this.finish(waiter, text);
+      return true;
+    }
+    if (pm?.role !== "pm" || !pm.projectId || !this.sawAsk(pm.id, askId)) return false;
+    // A restart loses the in-memory waiter, but not the PM's input marker or the notice id.
+    if (!this.settled.has(askId)) {
+      this.settle(askId);
+      this.deps.onLateReply({ askId, projectId: pm.projectId, pmSessionId: pm.id, text });
+    }
     return true;
+  }
+
+  private sawAsk(sessionId: string, askId: string): boolean {
+    return this.deps.db
+      .select({ data: items.data })
+      .from(items)
+      .where(and(eq(items.sessionId, sessionId), eq(items.kind, "user_message")))
+      .all()
+      .some(
+        ({ data }) => data.kind === "user_message" && data.input.text.includes(askMarker(askId)),
+      );
   }
 
   /** Follow committed events: find the answering turn, then its final message. */
@@ -137,6 +187,7 @@ export class PmAsks {
             item.input.text.includes(askMarker(w.askId))
           ) {
             w.turnId = event.turnId;
+            this.delivered(w.askId);
           }
         }
       } else if (

@@ -94,6 +94,37 @@ export class Outbox {
     return message;
   }
 
+  locate(messageId: string): QueuedMessage | undefined {
+    const row = this.db.select().from(queuedMessages).where(eq(queuedMessages.id, messageId)).get();
+    return row ? toMessage(row) : undefined;
+  }
+
+  /** A runner acknowledgement may have removed the row before an owner was reconciled. */
+  wasDelivered(messageId: string): boolean {
+    return this.wasDequeued(messageId, "sent");
+  }
+
+  wasWithdrawn(messageId: string): boolean {
+    return this.wasDequeued(messageId, "deleted") || this.wasDequeued(messageId, "dropped");
+  }
+
+  private wasDequeued(messageId: string, reason: DequeueReason): boolean {
+    return Boolean(
+      this.db
+        .select({ seq: events.seq })
+        .from(events)
+        .where(
+          and(
+            eq(events.type, "message.dequeued"),
+            sql`json_extract(${events.payload}, '$.messageId') = ${messageId}`,
+            sql`json_extract(${events.payload}, '$.reason') = ${reason}`,
+          ),
+        )
+        .limit(1)
+        .get(),
+    );
+  }
+
   /** Update a queued item's budget hold or uncertain state in place (§8, F10b). */
   setHold(
     sessionId: string,
@@ -225,6 +256,31 @@ export class Outbox {
         sessionId: message.sessionId,
         payload: { sessionId: message.sessionId, messageId: message.id, reason },
       },
+    ]);
+  }
+
+  /** Move a role's messages atomically, with any replay ahead of them. */
+  moveRoleQueue(
+    from: string,
+    to: string,
+    nextOrder: () => number | undefined,
+    first?: QueuedMessage,
+  ): void {
+    const messages = this.list(from).filter((entry) => !this.isInFlight(entry.id));
+    if (first && (this.locate(first.id) || this.wasDelivered(first.id))) first = undefined;
+    if (!first && messages.length === 0) return;
+    const moving = first ? [first, ...messages] : messages;
+    this.store.append([
+      ...messages.map((message) => ({
+        type: "message.dequeued" as const,
+        sessionId: from,
+        payload: { sessionId: from, messageId: message.id, reason: "dropped" as const },
+      })),
+      ...moving.map((message) => ({
+        type: "message.queued" as const,
+        sessionId: to,
+        payload: { message: { ...message, sessionId: to, orderKey: nextOrder() } },
+      })),
     ]);
   }
 

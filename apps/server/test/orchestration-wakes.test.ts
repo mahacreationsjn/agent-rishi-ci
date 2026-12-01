@@ -75,6 +75,43 @@ describe("wake scheduler (§8.2 batching, debounce, loop guard)", () => {
     expect(s.isPending("pm:p1")).toBe(false);
   });
 
+  it("keeps held notices parked without spending a busy retry or a wake", async () => {
+    const { s, fired } = scheduler(["held", "busy", "sent"], { maxBusyRetries: 1, maxWakes: 1 });
+    const key = "pm:p1";
+    s.request(key);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(s.isPending(key)).toBe(true);
+    expect(s.allowed(key)).toBe(true);
+
+    s.request(key);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(fired).toEqual([key]);
+
+    s.releaseHeld();
+    s.releaseHeld();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fired).toEqual([key, key, key]);
+    expect(s.isPending(key)).toBe(false);
+    expect(s.allowed(key)).toBe(false);
+  });
+
+  it("does not lose a release that arrives while a wake discovers its hold", async () => {
+    let settle: (result: WakeResult) => void = () => undefined;
+    const fire = vi
+      .fn<(key: string) => Promise<WakeResult>>()
+      .mockImplementationOnce(() => new Promise((resolve) => (settle = resolve)))
+      .mockResolvedValueOnce("sent");
+    const s = new WakeScheduler(fire, { debounceMs: 5_000 });
+    s.request("orchestrator");
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    s.releaseHeld();
+    settle("held");
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(fire.mock.calls).toEqual([["orchestrator"], ["orchestrator"]]);
+    expect(s.isPending("orchestrator")).toBe(false);
+  });
+
   it("retries a busy target after the debounce", async () => {
     const { s, fired } = scheduler(["busy", "sent"]);
     s.request("pm:p1");

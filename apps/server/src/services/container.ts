@@ -506,6 +506,9 @@ export function createServices(opts: ServicesOptions): AppServices {
     runners,
     sessions,
     syncHeldSummaries: () => usage.syncHeldSummaries(),
+    releaseRoleStart: (session) => orchestration.roles.releaseHeldStart(session),
+    releaseRoleReplacements: () => orchestration.roles.releaseHeldReplacements(),
+    releaseAutomations: () => automations.releaseHeld(),
   });
   const budgetGate = (target: BudgetTarget) => usage.budgetGate(target);
   const onHeldChanged = () => usage.syncHeldSummaries();
@@ -581,6 +584,7 @@ export function createServices(opts: ServicesOptions): AppServices {
   usage.setReleaseHook({
     onReleaseDue: () => {
       onReleaseDue();
+      orchestration.releaseBudgetWakes();
       for (const { session, meta } of sessionRepo.queuedWithMeta()) {
         if (session.projectId && meta?.pending?.factoryOwned) factory.soon(session.projectId);
       }

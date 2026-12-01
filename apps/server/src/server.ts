@@ -325,8 +325,8 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
   // A folder may have gained a git checkout or a GitHub remote while Agent Rishi was away.
   services.redetector.start();
   services.usage.start();
-  services.budgetRelease.wake();
   services.automations.start();
+  services.budgetRelease.wake();
   services.factory.start();
   services.worktreeCleanup.start();
   services.unwatchedApprovals.start();

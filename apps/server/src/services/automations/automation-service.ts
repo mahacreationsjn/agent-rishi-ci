@@ -118,6 +118,7 @@ export class AutomationService implements AutomationPort {
       db: deps.db,
       inbox: deps.inbox,
       sessions: deps.sessions,
+      repo: deps.repo,
       projects: deps.projects,
       orchestration: deps.orchestration,
       github: deps.github,
@@ -139,8 +140,11 @@ export class AutomationService implements AutomationPort {
     this.scheduler = new CronScheduler({
       store: this.schedules,
       pairs: () => this.pairs(),
-      fire: (pair, triggeredBy) =>
-        this.fire(this.fireRequest(pair.automation, pair.project, triggeredBy)),
+      fire: (pair, triggeredBy, at) =>
+        this.fire({
+          ...this.fireRequest(pair.automation, pair.project, triggeredBy),
+          occurrence: `cron:${at}`,
+        }),
       skipped: (pair) => this.recordPmSkip(pair),
       now: this.now,
       ...deps.scheduler,
@@ -152,7 +156,12 @@ export class AutomationService implements AutomationPort {
     this.sources.start();
     for (const run of this.runs.activeWithSession()) {
       // Triage runs follow report_triage, not the PM session they were sent to.
-      if (this.definitions.find(run.automationId)?.action.type === "triage") continue;
+      if (
+        run.intent ||
+        (this.definitions.find(run.automationId)?.action.type !== "start_session" &&
+          this.deps.repo.forAutomationRun(run.id)?.id !== run.sessionId)
+      )
+        continue;
       if (run.sessionId) this.sessionRuns.set(run.sessionId, run.id);
     }
     this.unsubscribe = this.deps.store.subscribe((events) => {
@@ -307,11 +316,54 @@ export class AutomationService implements AutomationPort {
     this.scheduler.refresh();
   }
 
+  /** Budget, reconnect and queue wakes re-admit pending runs through the current definition. */
+  async releaseHeld(): Promise<void> {
+    for (const run of this.runs.pendingAdmission()) {
+      if (this.executor.managed.isAdmitting(run.id)) continue;
+      const project = this.deps.projects.list().find((p) => p.id === run.projectId);
+      if (project?.archivedAt) continue;
+      const automation = this.definitions.find(run.automationId);
+      if (
+        !project ||
+        !automation ||
+        !this.targets(automation).some((target) => target.id === project.id) ||
+        !this.isEnabled(automation, project) ||
+        this.schedules.get(automation.id, project.id)?.paused
+      ) {
+        await this.cancelPending(run);
+        continue;
+      }
+      const response = await this.executor.managed.admit(run);
+      this.track(response, automation);
+    }
+    await this.triage.releaseHeldStarts();
+  }
+
+  private async cancelPending(run: import("@agent-rishi/contracts").AutomationRun): Promise<void> {
+    if (run.intent?.kind === "start") {
+      const session = this.deps.repo.forAutomationRun(run.id);
+      if (session?.status === "queued") await this.deps.sessions.stop(session.id);
+    }
+    if (run.intent) this.deps.sessions.cancelAutomationMessage(run.id);
+    this.runs.save({
+      ...run,
+      status: "cancelled",
+      intent: null,
+      finishedAt: this.now().toISOString(),
+    });
+  }
+
   async cancelQueuedRun(runId: string, projectId: string): Promise<void> {
     const run = this.runs.get(runId);
     if (run.projectId !== projectId)
       throw notFound(`No automation run ${runId}`, "automation_run_not_found");
-    if (run.status !== "queued") throw conflict("Only queued runs can be cancelled", "not_queued");
+    if (
+      (run.status !== "queued" && run.status !== "held") ||
+      this.executor.managed.isAdmitting(run.id)
+    ) {
+      throw conflict("Only waiting runs can be cancelled", "not_queued");
+    }
+    if (run.intent) return this.cancelPending(run);
     this.runs.save({ ...run, status: "cancelled", finishedAt: this.now().toISOString() });
     if (run.sessionId) {
       this.sessionRuns.delete(run.sessionId);
@@ -372,13 +424,20 @@ export class AutomationService implements AutomationPort {
   /** Run, and track the session of a session run until it finishes. */
   private async fire(req: FireRequest): Promise<RunAutomationResponse> {
     const res = await this.executor.fire(req);
-    const tracked = res.status === "started" || res.status === "queued";
-    if (tracked && res.sessionId && req.automation.action.type === "start_session") {
-      if (res.run.status === "queued" || res.run.status === "running") {
-        this.sessionRuns.set(res.sessionId, res.run.id);
-      }
-    }
+    this.track(res, req.automation);
     return res;
+  }
+
+  private track(res: RunAutomationResponse, automation: Automation): void {
+    if (res.status !== "started" && res.status !== "queued") return;
+    if (
+      res.sessionId &&
+      !res.run.intent &&
+      automation.action.type === "start_session" &&
+      (res.run.status === "queued" || res.run.status === "running")
+    ) {
+      this.sessionRuns.set(res.sessionId, res.run.id);
+    }
   }
 
   /** The occurrence a PM skipped becomes a skipped run (it also notifies the PM). */
@@ -450,7 +509,10 @@ export class AutomationService implements AutomationPort {
         if (!this.isEnabled(automation, project) || !this.firesOnItsOwn(project)) continue;
         if (this.schedules.get(automation.id, project.id)?.paused) continue;
         if (startedByAutomation(automation, event, session)) continue;
-        const req = this.fireRequest(automation, project, "event", event.vars);
+        const req = {
+          ...this.fireRequest(automation, project, "event", event.vars),
+          occurrence: `event:${event.occurrenceSeq}`,
+        };
         if (factoryOwnsIntake(automation, event, project)) {
           this.executor.recordSkipped(this.executor.newRun(req), "factory_intake");
           continue;

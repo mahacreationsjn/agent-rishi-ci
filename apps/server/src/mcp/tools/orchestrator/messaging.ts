@@ -71,6 +71,9 @@ export const messagePm = defineTool({
     if (res.status === "held") {
       return `${heldNote(project.name, res.until)} Its reply arrives as a later message.`;
     }
+    const held = res.heldBy?.[0];
+    if (held)
+      return `Message queued for the PM of ${project.name}. ${held.reason} It will be delivered when Usage allows it.`;
     return `Message ${res.status} to the PM of ${project.name} (session ${res.sessionId}). Its reply arrives as a later message.`;
   },
 });
@@ -126,6 +129,9 @@ export const askPm = defineTool({
     });
     if (outcome.status === "held") {
       return `pending: ${heldNote(project.name, outcome.until)} Do not ask again; the PM's answer arrives as a message.`;
+    }
+    if (outcome.status === "budget_held") {
+      return `pending: ${outcome.reason} The PM's question is queued. Its answer will arrive as a later message.`;
     }
     if (outcome.status === "answered") {
       return `The PM of ${project.name} answered:\n${outcome.text}`;

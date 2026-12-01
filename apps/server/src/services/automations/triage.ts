@@ -6,6 +6,7 @@ import {
   type GithubIssue,
   type InboxItem,
   type Project,
+  type Session,
   type StartedBy,
   StartSessionRequest,
   type StartSessionResponse,
@@ -25,6 +26,8 @@ import { rowToIssue } from "../github/rows";
 import type { InboxService } from "../inbox-service";
 import type { OrchestrationService } from "../orchestration/orchestration-service";
 import type { ProjectService } from "../projects/project-service";
+import { sessionBudgetTarget } from "../sessions/claims";
+import type { SessionRepo } from "../sessions/repo";
 import type { SessionService } from "../sessions/session-service";
 import { issueSessionPrompt, triageRequestText } from "./triage-prompts";
 
@@ -43,6 +46,7 @@ export interface TriageDeps {
   db: Db;
   inbox: InboxService;
   sessions: SessionService;
+  repo: SessionRepo;
   projects: ProjectService;
   orchestration: () => OrchestrationService;
   /** Who opened an issue and whether they have write access (shared with the factory). */
@@ -97,14 +101,26 @@ export class TriageService {
     run: AutomationRun,
     issue: GithubIssue | GitHubIssueRef,
   ): Promise<string> {
-    if (project.kind !== "github") throw badRequest("Triage needs a GitHub project", "not_github");
-    const policy = policyOf(automation);
-    const canStart = policy.autoStart && project.autonomyMode !== "manual";
-    const text = triageRequestText({ automation, run, issue, policy, canStart });
+    const { text } = this.requestInput(project, automation, run, issue);
     const res = await this.deps
       .orchestration()
       .sendToRole("pm", project.id, { text, attachments: [] }, "queue", "automation");
     return res.sessionId;
+  }
+
+  requestInput(
+    project: Project,
+    automation: Automation,
+    run: AutomationRun,
+    issue: GithubIssue | GitHubIssueRef,
+  ) {
+    if (project.kind !== "github") throw badRequest("Triage needs a GitHub project", "not_github");
+    const policy = policyOf(automation);
+    const canStart = policy.autoStart && project.autonomyMode !== "manual";
+    return {
+      text: triageRequestText({ automation, run, issue, policy, canStart }),
+      attachments: [],
+    };
   }
 
   /** The PM's `report_triage`. */
@@ -123,10 +139,37 @@ export class TriageService {
     const { issue, author } = this.syncedIssue(project, report.issueNumber);
     const trust = await this.authorTrust(project, report.issueNumber, author);
     if (automation && policy.autoStart && project.autonomyMode !== "manual" && trust.trusted) {
-      const start = await this.startForIssue(project, issue, report.summary, policy, {
-        kind: "automation",
-        id: automation.id,
-      });
+      const itemId = triageItemId(project.id, issue.number);
+      const managed = this.deps.sessions.factoryBudgetAdmissionEnabled?.();
+      const pending = managed
+        ? this.deps.repo.queuedWithMeta().find(({ meta }) => meta?.pending?.triageItemId === itemId)
+        : undefined;
+      if (pending?.meta?.pending?.heldBy?.length) {
+        return {
+          status: "started",
+          start: {
+            status: "queued",
+            sessionId: pending.session.id,
+            behind: [],
+            heldBy: pending.meta.pending.heldBy,
+          },
+        };
+      }
+      const start = await this.startForIssue(
+        project,
+        issue,
+        report.summary,
+        policy,
+        {
+          kind: "automation",
+          id: automation.id,
+        },
+        undefined,
+        managed ? itemId : undefined,
+      );
+      if (start.status === "queued" && start.heldBy?.length) {
+        this.recordHeldStart(itemId, this.deps.repo.get(start.sessionId), report.summary);
+      }
       return { status: "started", start };
     }
     const id = triageItemId(project.id, report.issueNumber);
@@ -158,6 +201,75 @@ export class TriageService {
     };
     this.deps.inbox.put(item);
     return { status: "inbox", inboxItemId: id };
+  }
+
+  private recordHeldStart(id: string, session: Session, summary: string): void {
+    const existing = this.deps.inbox.find(id);
+    if (existing?.sessionId === session.id) return;
+    const at = new Date().toISOString();
+    this.deps.inbox.put({
+      id,
+      kind: "triage",
+      status: "resolved",
+      priority: "normal",
+      notify: "automation",
+      title:
+        `Triage accepted automatically: #${session.issue?.number} ${session.issue?.title ?? ""}`.trim(),
+      body: summary,
+      projectId: session.projectId,
+      sessionId: session.id,
+      threadId: null,
+      itemId: null,
+      requestId: null,
+      issue: session.issue,
+      pr: null,
+      automationRunId: null,
+      createdAt: existing?.createdAt ?? at,
+      updatedAt: at,
+      resolvedAt: at,
+      resolution: { decision: "automatic", sessionId: session.id },
+    });
+  }
+
+  async releaseHeldStarts(): Promise<void> {
+    for (const { session, meta } of this.deps.repo.queuedWithMeta()) {
+      const itemId = meta?.pending?.triageItemId;
+      if (!itemId || !session.projectId || !session.issue) continue;
+      const project = this.deps.projects.list().find((entry) => entry.id === session.projectId);
+      if (project?.archivedAt) continue;
+      const automation = project && this.deps.triageAutomation(project.id);
+      if (
+        !project ||
+        automation?.id !== session.startedBy.id ||
+        project.autonomyMode === "manual" ||
+        !policyOf(automation).autoStart ||
+        this.issueClosed(project.id, session.issue.number)
+      ) {
+        await this.deps.sessions.stop(session.id);
+        continue;
+      }
+      this.recordHeldStart(itemId, session, session.purpose);
+      // A pinned stopped connection cannot dispatch. Routed starts are admitted again by routing.
+      if (
+        !meta?.pending?.routable &&
+        this.deps.sessions.budgetHolds(sessionBudgetTarget(session)).length > 0
+      )
+        continue;
+      if (!(await this.issueAuthorTrust(project, session.issue.number)).trusted) {
+        await this.deps.sessions.stop(session.id);
+        continue;
+      }
+      await this.deps.sessions.releaseHeldStart(session, "automation");
+    }
+  }
+
+  private issueClosed(projectId: string, number: number): boolean {
+    const row = this.deps.db
+      .select()
+      .from(githubIssues)
+      .where(and(eq(githubIssues.projectId, projectId), eq(githubIssues.number, number)))
+      .get();
+    return Boolean(row && rowToIssue(row).state === "closed");
   }
 
   /** Accept a triage decision: start a session for the issue and close the item. */
@@ -213,6 +325,7 @@ export class TriageService {
     policy: TriagePolicy,
     startedBy: StartedBy,
     decision?: TriageDecisionRequest["conflict"],
+    triageItemId?: string,
   ): Promise<StartSessionResponse> {
     const title = issue.title ?? `Issue #${issue.number}`;
     const prompt = issueSessionPrompt(issue, summary);
@@ -232,6 +345,7 @@ export class TriageService {
         input: { text: prompt, attachments: [], from: "automation" },
         conflict: decision,
       }),
+      { triageItemId },
     );
   }
 

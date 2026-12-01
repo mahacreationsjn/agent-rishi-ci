@@ -16,7 +16,11 @@ export interface SchedulerDeps {
   store: ScheduleStore;
   /** Every schedulable (automation, project) pair right now. */
   pairs: () => SchedulePair[];
-  fire: (pair: SchedulePair, triggeredBy: "cron" | "catch_up") => Promise<unknown>;
+  fire: (
+    pair: SchedulePair,
+    triggeredBy: "cron" | "catch_up",
+    occurrenceAt: string,
+  ) => Promise<unknown>;
   /** Record the occurrence a PM skipped (`skip_next_run`). */
   skipped: (pair: SchedulePair, at: string) => void;
   now: () => Date;
@@ -38,6 +42,7 @@ const key = (automationId: string, projectId: string) => `${automationId}\u0000$
  */
 export class CronScheduler {
   private timer: NodeJS.Timeout | undefined;
+  private readonly retryAfter = new Map<string, { occurrence: string; at: number }>();
   private ticking = false;
   private stopped = true;
 
@@ -75,6 +80,7 @@ export class CronScheduler {
     }
     for (const row of this.deps.store.all()) {
       if (row.nextRunAt && !live.has(key(row.automationId, row.projectId))) {
+        this.retryAfter.delete(key(row.automationId, row.projectId));
         this.deps.store.upsert(row.automationId, row.projectId, {
           nextRunAt: null,
           signature: null,
@@ -96,23 +102,32 @@ export class CronScheduler {
         const row = this.deps.store.get(pair.automation.id, pair.project.id);
         if (!row?.nextRunAt || Date.parse(row.nextRunAt) > now.getTime()) continue;
         const at = row.nextRunAt;
-        const missed = now.getTime() - Date.parse(at) > grace;
+        const pairKey = key(pair.automation.id, pair.project.id);
+        const retry = this.retryAfter.get(pairKey);
+        const retrying = retry?.occurrence === at;
+        if (retrying && retry.at > now.getTime()) continue;
+        const missed = !retrying && now.getTime() - Date.parse(at) > grace;
         const next = nextOccurrence(pair.expression, pair.timezone, now);
-        this.deps.store.upsert(pair.automation.id, pair.project.id, {
-          nextRunAt: next?.toISOString() ?? null,
-          skipAt: null,
-          lastFiredAt: now.toISOString(),
-        });
         try {
           if (row.skipAt === at) this.deps.skipped(pair, at);
-          else if (!missed) await this.deps.fire(pair, "cron");
-          else if (pair.automation.guards.catchUpMissed) await this.deps.fire(pair, "catch_up");
+          else if (!missed) await this.deps.fire(pair, "cron", at);
+          else if (pair.automation.guards.catchUpMissed) await this.deps.fire(pair, "catch_up", at);
           else this.deps.log?.(`automations: missed ${pair.automation.id} at ${at} (no catch-up)`);
         } catch (error) {
           this.deps.log?.(
             `automations: ${pair.automation.id} failed to fire: ${errorMessage(error)}`,
           );
+          this.retryAfter.set(pairKey, { occurrence: at, at: now.getTime() + 5_000 });
+          continue;
         }
+        this.retryAfter.delete(pairKey);
+        const current = this.deps.store.get(pair.automation.id, pair.project.id);
+        if (current?.nextRunAt !== at || current.signature !== row.signature) continue;
+        this.deps.store.upsert(pair.automation.id, pair.project.id, {
+          nextRunAt: next?.toISOString() ?? null,
+          skipAt: null,
+          lastFiredAt: now.toISOString(),
+        });
       }
     } finally {
       this.ticking = false;
@@ -167,7 +182,10 @@ export class CronScheduler {
     const now = this.deps.now().getTime();
     let soonest = Number.POSITIVE_INFINITY;
     for (const row of this.deps.store.all()) {
-      if (row.nextRunAt) soonest = Math.min(soonest, Date.parse(row.nextRunAt));
+      if (!row.nextRunAt) continue;
+      const retry = this.retryAfter.get(key(row.automationId, row.projectId));
+      const at = retry?.occurrence === row.nextRunAt ? retry.at : Date.parse(row.nextRunAt);
+      soonest = Math.min(soonest, at);
     }
     const maxWait = this.deps.maxWaitMs ?? 60_000;
     const wait = Number.isFinite(soonest) ? Math.min(Math.max(soonest - now, 0), maxWait) : maxWait;

@@ -25,6 +25,10 @@ export interface BudgetReleaseDeps extends RunnerDeps {
   outbox: Outbox;
   projects: ProjectService;
   sessions: Pick<SessionService, "budgetHolds" | "isClaimed" | "releaseHeldStart" | "flushOutbox">;
+  /** Role-owned starts must still be the role's current session when released. */
+  releaseRoleStart?: (session: Session) => Promise<void>;
+  releaseRoleReplacements?: () => Promise<void>;
+  releaseAutomations?: () => Promise<void>;
   /** Updates `InboxItem.budget.held` after starts/messages/compactions are held or released. */
   syncHeldSummaries?: () => void;
 }
@@ -98,11 +102,17 @@ export class BudgetRelease {
   /** Run one pass releasing eligible held starts and outbox heads in persisted `orderKey` order. */
   async sweep(): Promise<void> {
     if (this.stopped) return;
+    await this.deps.releaseRoleReplacements?.();
     const candidates: SweepCandidate[] = [];
 
     for (const { session, meta } of this.deps.repo.queuedWithMeta()) {
       const pending = meta?.pending;
-      if (pending?.factoryOwned || pending?.uncertain || this.deps.sessions.isClaimed(session.id)) {
+      if (
+        pending?.factoryOwned ||
+        pending?.automationOwned ||
+        pending?.uncertain ||
+        this.deps.sessions.isClaimed(session.id)
+      ) {
         continue;
       }
       if (inArchivedProject(this.deps.projects, session)) continue;
@@ -127,6 +137,7 @@ export class BudgetRelease {
       if (
         !head ||
         (head.from === "factory" && head.input.factoryIntent) ||
+        (head.from === "automation" && head.input.automationIntent) ||
         this.deps.outbox.isInFlight(head.id) ||
         head.uncertain
       ) {
@@ -136,7 +147,7 @@ export class BudgetRelease {
       if (!session || isArchivedRoleSession(session)) continue;
       if (inArchivedProject(this.deps.projects, session)) continue;
       if (session.status === "running" || session.status === "waiting") {
-        if (head.heldBy?.length) {
+        if (head.heldBy?.length && !head.input.budgetSourceSessionId) {
           const holds = this.budgetHolds(sessionBudgetTarget(session));
           if (holds.length === 0) {
             this.deps.outbox.setHold(session.id, head.id, { heldBy: null, uncertain: false });
@@ -162,6 +173,10 @@ export class BudgetRelease {
     for (const c of candidates) {
       const runner = runnerForSession(this.deps, c.session.id);
       if (c.kind === "start") {
+        if (c.meta?.pending?.roleOwned) {
+          if (runner.isConnected()) await this.deps.releaseRoleStart?.(c.session);
+          continue;
+        }
         if (!runner.isConnected()) {
           if (c.meta?.pending?.heldBy?.length && !c.meta.pending.routable) {
             const holds = this.budgetHolds(sessionBudgetTarget(c.session, c.session.id));
@@ -187,6 +202,7 @@ export class BudgetRelease {
       await this.deps.sessions.flushOutbox(c.session.id);
     }
 
+    await this.deps.releaseAutomations?.();
     this.deps.syncHeldSummaries?.();
   }
 

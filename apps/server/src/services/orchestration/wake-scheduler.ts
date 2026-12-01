@@ -1,8 +1,9 @@
 /**
  * Outcome of one wake attempt. `busy` retries with backoff (the debounce, doubling up to
  * `maxRetryMs`) at most `maxBusyRetries` times; `empty` drops the request.
+ * `held` waits for an explicit budget release without counting a busy attempt.
  */
-export type WakeResult = "sent" | "busy" | "empty";
+export type WakeResult = "sent" | "busy" | "empty" | "held";
 
 export interface WakeSchedulerOptions {
   /** Quiet period after the last notice before waking (default 5 s). */
@@ -34,6 +35,7 @@ interface Pending {
   firstAt: number;
   timer: unknown;
   suppressed: boolean;
+  held: boolean;
   /** Busy attempts so far. */
   retries: number;
   /** A wake attempt is in flight (`fire` has not settled). */
@@ -53,6 +55,7 @@ interface Pending {
 export class WakeScheduler {
   private readonly pending = new Map<string, Pending>();
   private readonly history = new Map<string, number[]>();
+  private releaseRevision = 0;
   private readonly opts: Required<Omit<WakeSchedulerOptions, "onSuppressed" | "onGaveUp">> &
     Pick<WakeSchedulerOptions, "onSuppressed" | "onGaveUp">;
 
@@ -85,7 +88,7 @@ export class WakeScheduler {
         entry.again = true;
         return;
       }
-      if (entry.suppressed) return;
+      if (entry.suppressed || entry.held) return;
       entry.retries = 0; // fresh news: retry from the short delay again
       this.opts.clearTimer(entry.timer);
       const at = Math.min(now + this.opts.debounceMs, entry.firstAt + this.opts.maxWaitMs);
@@ -96,10 +99,22 @@ export class WakeScheduler {
       firstAt: now,
       timer: this.arm(key, this.opts.debounceMs),
       suppressed: false,
+      held: false,
       retries: 0,
       firing: false,
       again: false,
     });
+  }
+
+  /** Rearm each budget-held wake once, through the normal admission and loop guard. */
+  releaseHeld(): void {
+    this.releaseRevision++;
+    for (const [key, entry] of this.pending) {
+      if (!entry.held) continue;
+      entry.held = false;
+      entry.firstAt = this.opts.now();
+      entry.timer = this.arm(key, this.opts.debounceMs);
+    }
   }
 
   /** Whether `key` may be woken now (loop guard). */
@@ -155,7 +170,7 @@ export class WakeScheduler {
 
   private async run(key: string): Promise<void> {
     const entry = this.pending.get(key);
-    if (!entry || entry.firing) return;
+    if (!entry || entry.firing || entry.held) return;
     if (!this.allowed(key)) {
       const until = this.freeAt(key);
       if (!entry.suppressed) this.opts.onSuppressed?.(key, until);
@@ -164,6 +179,7 @@ export class WakeScheduler {
       return;
     }
     let result: WakeResult;
+    const releaseRevision = this.releaseRevision;
     entry.firing = true;
     entry.again = false;
     try {
@@ -174,6 +190,17 @@ export class WakeScheduler {
       entry.firing = false;
     }
     if (this.pending.get(key) !== entry) return; // disposed meanwhile
+    if (result === "held") {
+      entry.again = false;
+      entry.suppressed = false;
+      // A release that arrived while the hold was discovered must not be lost.
+      entry.held = releaseRevision === this.releaseRevision;
+      if (!entry.held) {
+        entry.firstAt = this.opts.now();
+        entry.timer = this.arm(key, this.opts.debounceMs);
+      }
+      return;
+    }
     if (entry.again) {
       // Fresh news during the attempt: wake again after the quiet period, as `request` would.
       entry.again = false;

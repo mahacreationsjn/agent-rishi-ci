@@ -41,6 +41,7 @@ import { turnsOldestFirst } from "../../db/turn-order";
 import type { EventStore } from "../../events/store";
 import { notFound } from "../errors";
 import type { RoleFallback } from "../orchestration/role-fallback";
+import type { PendingRoleReplacement } from "../orchestration/role-sessions";
 import { ACTIVE_RUN_STATUSES, ACTIVE_SESSION_STATUSES } from "./conflicts";
 import type { ForkStart } from "./fork";
 import type { LaunchFork } from "./launcher";
@@ -73,6 +74,11 @@ export interface PendingStart {
   routable?: RoutableStart;
   /** Only a new admission by the factory may launch this pending start. */
   factoryOwned?: { provider: string | null; model: string | null };
+  /** A long-lived role's first session is started through role admission. */
+  roleOwned?: true;
+  /** A run or an accepted trusted-triage intent owns admission of this start. */
+  automationOwned?: true;
+  triageItemId?: string;
   /** True when the start is also waiting on conflicting work (§8.4 `wait`). */
   conflictWait?: boolean;
   /** True when a runner restarted mid-start and the journal couldn't tell whether it ran. */
@@ -128,6 +134,10 @@ export type StoredStartMeta = SessionStartMeta & {
    * its usage limit (`RoleFallback`): where the role goes back to, and when.
    */
   fallback?: RoleFallback | null;
+  /** A replacement whose Usage preview or launch was held. */
+  roleReplacement?: PendingRoleReplacement | null;
+  /** The old role whose queue remains recoverable if this replacement was interrupted. */
+  rolePredecessorId?: string;
   /** A fork's workspace plan (§9): prepared before any start until the worktree exists. */
   forkStart?: ForkStart | null;
   /**
@@ -350,6 +360,39 @@ export class SessionRepo {
       .map(rowToSession);
   }
 
+  interruptedRoleReplacements(): Session[] {
+    return this.db
+      .select()
+      .from(sessions)
+      .where(sql`
+      json_extract(${sessions.startMeta}, '$.roleReplacement.phase') = 'retiring'
+    `)
+      .all()
+      .map(rowToSession);
+  }
+
+  roleSuccessor(id: string): Session | undefined {
+    const row = this.db
+      .select()
+      .from(sessions)
+      .where(
+        and(
+          isNull(sessions.archivedAt),
+          sql`
+      json_extract(${sessions.startMeta}, '$.rolePredecessorId') = ${id}
+    `,
+        ),
+      )
+      .orderBy(desc(sessions.createdAt))
+      .get();
+    return row ? rowToSession(row) : undefined;
+  }
+
+  forAutomationRun(runId: string): Session | undefined {
+    const row = this.db.select().from(sessions).where(eq(sessions.automationRunId, runId)).get();
+    return row ? rowToSession(row) : undefined;
+  }
+
   /** Every queued session with its start metadata, oldest first (§8, F10b). */
   queuedWithMeta(): Array<{ session: Session; meta: StoredStartMeta | null }> {
     return this.db
@@ -413,6 +456,7 @@ export class SessionRepo {
       .all()
       // A run whose session is listed already is the same work; list it once.
       .filter((r) => r.projectId === projectId)
+      .filter((r) => !excludeBudgetHeldOnly || r.status !== "held")
       .filter((r) => !(r.sessionId && sessionRows.some((s) => s.session.id === r.sessionId)));
     return [
       ...sessionRows.map(

@@ -117,6 +117,37 @@ describe("cron scheduler: persisted next runs, catch-up, skips", () => {
     again.stop();
   });
 
+  it("keeps the occurrence due until firing it durably succeeds", async () => {
+    const store = new ScheduleStore(db.db);
+    const attempts: string[] = [];
+    const s = new CronScheduler({
+      store,
+      pairs: () => pairs,
+      fire: async (_pair, _kind, at) => {
+        attempts.push(at);
+        if (attempts.length === 1) throw new Error("temporary storage failure");
+      },
+      skipped: () => {},
+      now: () => clock,
+    });
+    const occurrence = "2026-11-07T10:05:00.000Z";
+    try {
+      s.start();
+      clock = new Date("2026-11-07T10:05:01Z");
+      await s.tick();
+      await s.tick();
+      expect(attempts).toEqual([occurrence]);
+      expect(store.get("a1", "p1")?.nextRunAt).toBe(occurrence);
+
+      clock = new Date("2026-11-07T10:05:06Z");
+      await s.tick();
+      expect(attempts).toEqual([occurrence, occurrence]);
+      expect(store.get("a1", "p1")?.nextRunAt).toBe("2026-11-07T10:10:00.000Z");
+    } finally {
+      s.stop();
+    }
+  });
+
   it("drops runs missed during downtime unless catch-up is on, then runs once", async () => {
     const s = scheduler();
     s.start();

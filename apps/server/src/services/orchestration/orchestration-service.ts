@@ -18,12 +18,13 @@ import type { EventStore } from "../../events/store";
 import type { SettingsStore } from "../../settings-store";
 import type { ArtifactService } from "../artifacts";
 import { isValidTimezone, machineTimezone } from "../automations/cron";
-import { errorMessage } from "../errors";
+import { errorMessage, ServiceError } from "../errors";
 import type { TrustedAuthors } from "../github/review-trust";
 import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
 import type { RunnerPort } from "../runner-port";
 import { inArchivedProject } from "../sessions/archived-project";
+import { sessionBudgetTarget } from "../sessions/claims";
 import { mayHaveStarted } from "../sessions/input-decorator";
 import type { SessionRepo } from "../sessions/repo";
 import type { SessionService } from "../sessions/session-service";
@@ -306,7 +307,7 @@ export class OrchestrationService {
   ): Promise<RoleMessageResponse> {
     const session = await this.roles.ensure(role, projectId);
     const res = await this.deps.sessions.send(session.id, { input, whenBusy }, from);
-    return { sessionId: session.id, status: res.status };
+    return { sessionId: session.id, ...res };
   }
 
   /**
@@ -345,7 +346,11 @@ export class OrchestrationService {
       signal?: AbortSignal;
       statusProbe?: boolean;
     },
-  ): Promise<(AskOutcome & { pmSessionId: string }) | HeldMessage> {
+  ): Promise<
+    | (AskOutcome & { pmSessionId: string })
+    | HeldMessage
+    | { status: "budget_held"; pmSessionId: string; reason: string }
+  > {
     const pm = await this.roles.ensure("pm", projectId);
     const forUser = this.loops.humanLed(opts.origin);
     const probe = opts.statusProbe === true && !forUser;
@@ -370,16 +375,28 @@ export class OrchestrationService {
       askId,
       opts.timeoutMs ?? this.deps.options?.askTimeoutMs ?? 180_000,
       opts.signal,
+      true,
     );
-    await this.deps.sessions.send(
-      pm.id,
-      {
-        input: relayed({ text, attachments: [], from: "orchestrator" }, forUser),
-        whenBusy: "queue",
-      },
-      "orchestrator",
-    );
-    return { ...(await answer), pmSessionId: pm.id };
+    try {
+      const delivery = await this.deps.sessions.send(
+        pm.id,
+        {
+          input: relayed({ text, attachments: [], from: "orchestrator" }, forUser),
+          whenBusy: "queue",
+        },
+        "orchestrator",
+      );
+      const hold = delivery.heldBy?.[0];
+      if (hold) {
+        this.asks.detach(askId);
+        return { status: "budget_held", pmSessionId: pm.id, reason: hold.reason };
+      }
+      if (delivery.status === "sent") this.asks.delivered(askId);
+      return { ...(await answer), pmSessionId: pm.id };
+    } catch (error) {
+      this.asks.detach(askId);
+      throw error;
+    }
   }
 
   /** `message_orchestrator`: a PM reports; informational messages never wake the orchestrator. */
@@ -388,7 +405,7 @@ export class OrchestrationService {
     text: string,
     opts: { informational: boolean; replyTo?: string },
   ): "answered" | "queued" | "noted" {
-    if (opts.replyTo && this.asks.answer(opts.replyTo, text)) return "answered";
+    if (opts.replyTo && this.asks.answer(opts.replyTo, text, pm)) return "answered";
     this.postToOrchestrator(pm.projectId, pm.id, text, opts.informational);
     return opts.informational ? "noted" : "queued";
   }
@@ -463,6 +480,18 @@ export class OrchestrationService {
         this.cards.attach(events);
         this.delivery.onEvents(events);
         this.limits.onEvents(events);
+        if (
+          events.some(
+            (event) =>
+              event.sessionId &&
+              event.type === "session.updated" &&
+              (event.payload as { session: Session }).session.role !== "agent",
+          )
+        ) {
+          void this.roles
+            .releaseHeldReplacements()
+            .catch((error: unknown) => this.deps.log?.(`role replacement: ${errorMessage(error)}`));
+        }
         const session = (id: string) => this.deps.repo.find(id)?.session;
         const derived = [
           ...deriveNotices(events, {
@@ -481,6 +510,12 @@ export class OrchestrationService {
     });
   }
 
+  /** Existing notices stay pending while the role is stopped by Usage. */
+  releaseBudgetWakes(): void {
+    this.wakes.releaseHeld();
+    this.loops.relays.releaseHeld();
+  }
+
   /** Deliver pending notices to their target with one wake (called by the scheduler). */
   private async fire(key: string): Promise<WakeResult> {
     const role: OrchestrationRole = key === "orchestrator" ? "orchestrator" : "pm";
@@ -488,14 +523,40 @@ export class OrchestrationService {
     if (this.notices.undelivered(role, projectId).length === 0) return "empty";
     // An archived project's sessions take no input (§13): its PM isn't woken, or started.
     if (inArchivedProject(this.deps.projects, { projectId })) return "empty";
-    const session = await this.roles.ensure(role, projectId);
-    if (isActiveSession(session)) return "busy";
-    await this.deps.sessions.send(
-      session.id,
-      { input: { text: WAKE_TEXT, attachments: [] }, whenBusy: "reject" },
-      "agent-rishi",
+    try {
+      const current = this.roles.find(role, projectId);
+      if (current && this.wakeHeld(current)) return "held";
+      const session = await this.roles.ensure(role, projectId);
+      if (this.wakeHeld(session)) return "held";
+      if (isActiveSession(session)) return "busy";
+      const result = await this.deps.sessions.send(
+        session.id,
+        { input: { text: WAKE_TEXT, attachments: [] }, whenBusy: "reject" },
+        "agent-rishi",
+      );
+      if (result.heldBy?.length) return "held";
+      return result.status === "sent" ? "sent" : "busy";
+    } catch (error) {
+      if (error instanceof ServiceError && error.code === "budget_held") return "held";
+      const current = this.roles.find(role, projectId);
+      if (
+        error instanceof ServiceError &&
+        error.code === "role_session_conflict" &&
+        current &&
+        this.wakeHeld(current)
+      )
+        return "held";
+      throw error;
+    }
+  }
+
+  private wakeHeld(session: Session): boolean {
+    const meta = this.deps.repo.find(session.id)?.startMeta;
+    return Boolean(
+      meta?.roleReplacement?.heldBy?.length ||
+        (session.status === "queued" && meta?.pending?.heldBy?.length) ||
+        this.deps.sessions.budgetHolds(sessionBudgetTarget(session)).length,
     );
-    return "sent";
   }
 
   private projectName(id: string): string {

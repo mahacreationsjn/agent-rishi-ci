@@ -288,6 +288,7 @@ describe("templates and automation files", () => {
 
 describe("event triggers", () => {
   const event = (patch: Partial<TriggerEvent> = {}): TriggerEvent => ({
+    occurrenceSeq: 1,
     event: "issue.labeled",
     projectId: "p1",
     vars: {},
@@ -412,6 +413,7 @@ describe("issue intake ownership (§10.1)", () => {
     archivedAt: null,
   });
   const event = (name: TriggerEvent["event"]): TriggerEvent => ({
+    occurrenceSeq: 1,
     event: name,
     projectId: "p1",
     vars: {},

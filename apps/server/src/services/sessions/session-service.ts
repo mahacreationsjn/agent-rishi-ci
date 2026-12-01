@@ -185,10 +185,10 @@ export class SessionService {
     });
   }
 
-  private factoryAdmissionEnforced: () => boolean = () => false;
+  private budgetEnforced: () => boolean = () => false;
 
   factoryBudgetAdmissionEnabled(): boolean {
-    return this.factoryAdmissionEnforced();
+    return this.budgetEnforced();
   }
 
   /** Wire the budget gate and release notifications once `UsageService` & `BudgetRelease` exist. */
@@ -196,9 +196,9 @@ export class SessionService {
     gate: (target: BudgetTarget) => BudgetHold[],
     onHeldChanged?: () => void,
     onReleaseDue?: (sessionId?: string) => void,
-    factoryAdmissionEnforced?: () => boolean,
+    budgetEnforced?: () => boolean,
   ): void {
-    this.factoryAdmissionEnforced = factoryAdmissionEnforced ?? (() => false);
+    this.budgetEnforced = budgetEnforced ?? (() => false);
     this.budgetGateFn = gate;
     this.heldChangedFn = onHeldChanged;
     this.releaseDueFn = onReleaseDue;
@@ -338,9 +338,44 @@ export class SessionService {
     };
   }
 
+  /** Preview Usage holds before changing the session or queue of an existing role. */
+  startBudgetHolds(req: StartSessionRequest, original?: Session): BudgetHold[] {
+    if (!this.budgetEnforced()) return [];
+    const project = req.projectId ? this.deps.projects.get(req.projectId) : null;
+    let routed: Routed | null = null;
+    try {
+      routed = this.routeStart(req, project);
+    } catch (error) {
+      if (error instanceof RouteBudgetHeldError) return error.holds;
+      throw error;
+    }
+    const session = this.buildSession(
+      req,
+      project,
+      { purpose: "", workKey: "", scope: { projectId: req.projectId }, queued: true },
+      routed,
+    );
+    const next = this.budgetHolds(sessionBudgetTarget(session, null));
+    return original
+      ? [
+          ...next,
+          ...this.budgetHolds(sessionBudgetTarget(original)).filter(
+            (hold) => hold.sessionId === original.id,
+          ),
+        ]
+      : next;
+  }
+
   async start(
     req: StartSessionRequest,
-    options?: { factoryAdmission?: boolean; beforeDispatch?: (session: Session) => void },
+    options?: {
+      factoryAdmission?: boolean;
+      roleAdmission?: boolean;
+      rolePredecessorId?: string;
+      automationRunId?: string;
+      triageItemId?: string;
+      beforeDispatch?: (session: Session) => void;
+    },
   ): Promise<StartSessionResponse> {
     const { repo, projects } = this.deps;
     // The workspace follows `isGitRepo`: read it once the folder has been checked since start.
@@ -360,7 +395,10 @@ export class SessionService {
     });
     const scope = { projectId: req.projectId, ...req.scope };
 
-    const conflicts = findConflicts({ workKey, scope }, repo.conflictWork(req.projectId));
+    const conflicts = findConflicts(
+      { workKey, scope },
+      repo.conflictWork(req.projectId).filter((work) => work.id !== options?.automationRunId),
+    );
     let queuedBehind: string[] = [];
     let forced: StoredStartMeta["forced"] = null;
     if (conflicts.length > 0) {
@@ -375,7 +413,13 @@ export class SessionService {
             throw badRequest("Can only join a session in the same project", "join_mismatch");
           }
           let heldBy: BudgetHold[] | undefined;
-          if (req.input) {
+          if (req.input && options?.automationRunId) {
+            heldBy = this.queueAutomationMessage(
+              target.id,
+              req.input,
+              options.automationRunId,
+            ).heldBy;
+          } else if (req.input) {
             const res = await this.send(
               target.id,
               { input: req.input, whenBusy: "queue" },
@@ -399,9 +443,13 @@ export class SessionService {
     }
 
     const conflictWait = queuedBehind.length > 0;
+    const automationOwned =
+      options?.automationRunId || options?.triageItemId ? (true as const) : undefined;
     const factoryOwner = options?.factoryAdmission
       ? { provider: req.provider ?? null, model: req.model ?? null }
       : null;
+    const roleOwned =
+      options?.roleAdmission && req.role !== "agent" && !conflictWait ? (true as const) : undefined;
     const routable = this.routableSpec(req);
     if (factoryOwner && !conflictWait) {
       const existing = repo
@@ -427,7 +475,7 @@ export class SessionService {
           if (!current?.pending) return current ?? fallbackMeta();
           return { ...current, pending: { ...current.pending, input: storedInput, workspace } };
         });
-        if (await this.releaseHeldStart(existing.session, true, options?.beforeDispatch)) {
+        if (await this.releaseHeldStart(existing.session, "factory", options?.beforeDispatch)) {
           return { status: "started", sessionId };
         }
         const current = repo.find(sessionId);
@@ -463,6 +511,8 @@ export class SessionService {
       }
     }
 
+    if (options?.automationRunId)
+      session = { ...session, automationRunId: options.automationRunId };
     const queued = conflictWait || Boolean(heldBy?.length);
     const operationId = randomUUID();
     const orderKey = this.nextOrder();
@@ -484,9 +534,13 @@ export class SessionService {
             ...(pendingRoutable ? { routable } : {}),
             ...(conflictWait ? { conflictWait: true } : {}),
             ...(factoryOwner && !conflictWait ? { factoryOwned: factoryOwner } : {}),
+            ...(roleOwned ? { roleOwned } : {}),
+            ...(automationOwned ? { automationOwned } : {}),
+            ...(options?.triageItemId ? { triageItemId: options.triageItemId } : {}),
           }
         : null,
       ...(routed ? { routing: routed.route } : {}),
+      ...(options?.rolePredecessorId ? { rolePredecessorId: options.rolePredecessorId } : {}),
       // What a role session is compared with when its role's provider setting changes.
       ...(req.role !== "agent" && {
         roleProvider: this.deps.settings.get().providers[req.role].provider,
@@ -503,12 +557,17 @@ export class SessionService {
       };
     }
     const dispatch = factoryOwner ? Promise.withResolvers<void>() : undefined;
+    const awaitAcceptance =
+      automationOwned || (options?.roleAdmission && this.budgetEnforced());
     const launch = this.launchInBackground(session.id, req.input, workspace, undefined, {
       storedInput,
       operationId,
       orderKey,
       routable,
       factoryOwned: factoryOwner ?? undefined,
+      roleOwned,
+      automationOwned,
+      triageItemId: options?.triageItemId,
       beforeDispatch: dispatch
         ? (latest) => {
             options?.beforeDispatch?.(latest);
@@ -516,12 +575,13 @@ export class SessionService {
           }
         : undefined,
     });
-    if (dispatch) {
-      await Promise.race([dispatch.promise, launch]);
+    if (awaitAcceptance) await launch;
+    else if (dispatch) await Promise.race([dispatch.promise, launch]);
+    if (awaitAcceptance || dispatch) {
       const current = repo.find(session.id);
       if (current?.session.status === "stopped") return { status: "skipped" };
       const parked = current?.startMeta?.pending;
-      if (parked?.factoryOwned && parked.heldBy?.length) {
+      if (parked?.heldBy?.length) {
         return { status: "queued", sessionId: session.id, behind: [], heldBy: parked.heldBy };
       }
     }
@@ -697,13 +757,19 @@ export class SessionService {
    */
   async releaseHeldStart(
     session: Session,
-    factoryAdmission = false,
+    owner?: "factory" | "role" | "automation",
     beforeDispatch?: (session: Session) => void,
   ): Promise<boolean> {
     const initial = this.deps.repo.find(session.id);
-    if (!initial || initial.session.status !== "queued") return false;
+    if (initial?.session.status !== "queued") return false;
+    if (owner === "automation" && !this.runnerOf(session.id).isConnected()) return false;
     const initialPending = initial.startMeta?.pending;
-    if (initialPending?.uncertain || (initialPending?.factoryOwned && !factoryAdmission)) {
+    if (
+      initialPending?.uncertain ||
+      (initialPending?.factoryOwned && owner !== "factory") ||
+      (initialPending?.roleOwned && owner !== "role") ||
+      (initialPending?.automationOwned && owner !== "automation")
+    ) {
       return false;
     }
     const opId = initialPending?.operationId ?? randomUUID();
@@ -712,7 +778,7 @@ export class SessionService {
     let handoffToBackground = false;
     try {
       const found = this.deps.repo.find(session.id);
-      if (!found || found.session.status !== "queued") return false;
+      if (found?.session.status !== "queued") return false;
       const current = found.session;
       const meta = found.startMeta ?? fallbackMeta();
       const pending = meta.pending;
@@ -722,7 +788,7 @@ export class SessionService {
         const remaining = findConflicts(
           { workKey: current.workKey, scope: current.scope },
           this.deps.repo.conflictWork(current.projectId),
-        ).filter((c) => c.id !== current.id);
+        ).filter((c) => c.id !== current.id && c.id !== current.automationRunId);
         if (remaining.length > 0) return false;
       }
 
@@ -733,7 +799,7 @@ export class SessionService {
       }
 
       const fresh = this.deps.repo.find(session.id);
-      if (!fresh || fresh.session.status !== "queued") return false;
+      if (fresh?.session.status !== "queued") return false;
       const targetSession = fresh.session;
       const freshMeta = fresh.startMeta ?? meta;
       const freshPending = freshMeta.pending ?? pending;
@@ -771,8 +837,7 @@ export class SessionService {
         }
         const check = this.deps.repo.find(session.id);
         if (
-          !check ||
-          check.session.status !== "queued" ||
+          check?.session.status !== "queued" ||
           inArchivedProject(this.deps.projects, check.session)
         ) {
           return false;
@@ -839,7 +904,7 @@ export class SessionService {
       );
       if (freshPending?.heldBy?.length) this.notifyHeldChanged();
       handoffToBackground = true;
-      const dispatch = factoryAdmission ? Promise.withResolvers<void>() : undefined;
+      const dispatch = owner === "factory" ? Promise.withResolvers<void>() : undefined;
       const launch = this.launchInBackground(
         session.id,
         freshPending?.input,
@@ -851,6 +916,9 @@ export class SessionService {
           orderKey: freshPending?.orderKey,
           routable: freshPending?.routable,
           factoryOwned: freshPending?.factoryOwned,
+          roleOwned: freshPending?.roleOwned,
+          automationOwned: freshPending?.automationOwned,
+          triageItemId: freshPending?.triageItemId,
           beforeDispatch: dispatch
             ? (latest) => {
                 beforeDispatch?.(latest);
@@ -859,10 +927,15 @@ export class SessionService {
             : undefined,
         },
       ).finally(releaseClaim);
-      if (dispatch) {
-        await Promise.race([dispatch.promise, launch]);
+      if (owner === "automation") await launch;
+      else if (dispatch) await Promise.race([dispatch.promise, launch]);
+      if (owner === "automation" || dispatch) {
         const current = this.deps.repo.find(session.id);
-        if (current?.session.status === "stopped" || current?.startMeta?.pending?.factoryOwned) {
+        if (
+          current?.session.status === "stopped" ||
+          current?.startMeta?.pending?.factoryOwned ||
+          current?.startMeta?.pending?.automationOwned
+        ) {
           return false;
         }
       }
@@ -898,7 +971,7 @@ export class SessionService {
       }
       const { factoryIntent, ...input } = req.input;
       if (
-        this.factoryAdmissionEnforced() &&
+        this.budgetEnforced() &&
         (BUSY.has(session.status) ||
           NOT_STARTED.has(session.status) ||
           this.claims.hasSession(id) ||
@@ -911,7 +984,12 @@ export class SessionService {
       req = { ...req, input };
       return this.sendFollowup(id, req, from, factoryIntent, beforeDispatch);
     }
-    const { factoryIntent: _intent, ...input } = req.input;
+    const {
+      factoryIntent: _intent,
+      automationIntent: _owner,
+      budgetSourceSessionId: _replay,
+      ...input
+    } = req.input;
     return this.sendFollowup(id, { ...req, input }, from);
   }
 
@@ -925,12 +1003,41 @@ export class SessionService {
     const session = this.deps.repo.get(id);
     // A newer session holds the role: this one stays archived (§8.1).
     if (isArchivedRoleSession(session)) throw archivedRoleRefusal(session);
-    if (NOT_STARTED.has(session.status)) return this.enqueue(id, req.input, from);
+    const replacementHolds = this.deps.repo.find(id)?.startMeta?.roleReplacement?.heldBy;
+    if (replacementHolds?.length) {
+      if (req.whenBusy === "reject") {
+        throw conflict(replacementHolds[0]?.reason ?? "Held by budget", "budget_held");
+      }
+      const response = this.enqueue(id, req.input, from, undefined, { heldBy: replacementHolds });
+      this.notifyHeldChanged();
+      return response;
+    }
+    if (NOT_STARTED.has(session.status)) {
+      const pending = this.deps.repo.find(id)?.startMeta?.pending;
+      const heldBy = pending?.heldBy;
+      const response = this.enqueue(id, req.input, from, undefined, { heldBy });
+      if (heldBy?.length) this.notifyHeldChanged();
+      return response;
+    }
     // A turn on its way to the runner counts as running, though there is nothing to steer yet.
     // So does a session being retired: the message moves on with its queue (`stopKeepingQueue`).
     const delivering =
-      this.delivering.has(id) || this.retiring.has(id) || this.claims.hasSession(id);
+      this.delivering.has(id) ||
+      this.retiring.has(id) ||
+      this.claims.hasSession(id) ||
+      this.deps.repo.find(id)?.startMeta?.roleReplacement?.phase === "retiring";
     if (BUSY.has(session.status) || delivering) {
+      if (session.role !== "agent") {
+        const heldBy = this.budgetHolds(sessionBudgetTarget(session));
+        if (heldBy.length) {
+          if (req.whenBusy === "reject") {
+            throw conflict(heldBy[0]?.reason ?? "Held by budget", "budget_held");
+          }
+          const queued = this.enqueue(id, req.input, from, undefined, { heldBy });
+          this.notifyHeldChanged();
+          return queued;
+        }
+      }
       if (req.whenBusy === "reject") throw conflict("A turn is running", "turn_running");
       if (req.whenBusy === "steer" && !delivering) {
         try {
@@ -982,7 +1089,7 @@ export class SessionService {
       // The provider is still running a turn the server had not seen: the message waits for it.
       if (isTurnRunningError(error)) {
         if (req.whenBusy === "reject") throw conflict("A turn is running", "turn_running");
-        if (factoryIntent && this.factoryAdmissionEnforced()) {
+        if (factoryIntent && this.budgetEnforced()) {
           return this.parkFactoryFollowup(id, { ...req.input, factoryIntent }, place);
         }
         const queued = this.enqueue(id, req.input, from, place);
@@ -995,7 +1102,7 @@ export class SessionService {
         throw error;
       }
       this.holds.hold(id, true);
-      if (factoryIntent && this.factoryAdmissionEnforced()) {
+      if (factoryIntent && this.budgetEnforced()) {
         return this.parkFactoryFollowup(id, { ...req.input, factoryIntent }, place);
       }
       return this.enqueue(id, req.input, from, place);
@@ -1238,11 +1345,11 @@ export class SessionService {
    * and dismiss its open questions. A session that already finished (completed, failed) keeps
    * its status.
    */
-  async stop(id: string): Promise<Session> {
+  async stop(id: string, opts?: { preserveRoleQueue?: boolean }): Promise<Session> {
     const found = this.deps.repo.find(id);
     if (!found) this.missing(id);
     const session = found.session;
-    const cleared = this.deps.outbox.clear(id);
+    const cleared = opts?.preserveRoleQueue ? [] : this.deps.outbox.clear(id);
     const hadHeld =
       cleared.some((m) => (m.heldBy?.length ?? 0) > 0) ||
       Boolean(found.startMeta?.pending?.heldBy?.length);
@@ -1295,6 +1402,68 @@ export class SessionService {
     return [...taken, ...this.deps.outbox.clear(id)];
   }
 
+  roleQueue(id: string): QueuedMessage[] {
+    return this.deps.outbox.list(id);
+  }
+
+  adoptRoleQueue(
+    from: string,
+    to: string,
+    replay?: Pick<QueuedMessage, "input" | "from"> & { id: string },
+  ): void {
+    const first = replay && {
+      ...replay,
+      sessionId: to,
+      createdAt: this.deps.outbox.reserve(),
+      input: { ...replay.input, budgetSourceSessionId: from },
+    };
+    this.deps.outbox.moveRoleQueue(from, to, () => this.nextOrder(), first);
+    this.flushIfSettled(to);
+  }
+
+  /** Persist the automation's message before it can be handed to the runner. */
+  queueAutomationMessage(id: string, input: UserInput, runId: string): QueuedMessage {
+    const previous = this.deps.outbox.locate(runId);
+    if (previous) return previous;
+    const session = this.deps.repo.get(id);
+    const meta = this.deps.repo.find(id)?.startMeta;
+    const heldBy =
+      meta?.roleReplacement?.heldBy ??
+      meta?.pending?.heldBy ??
+      this.budgetHolds(sessionBudgetTarget(session));
+    const message = this.deps.outbox.push(
+      id,
+      {
+        ...this.externalize(session, input),
+        automationIntent: runId,
+      },
+      "automation",
+      { id: runId, orderKey: this.nextOrder(), heldBy },
+    );
+    if (heldBy.length) this.notifyHeldChanged();
+    return message;
+  }
+
+  automationMessage(runId: string): QueuedMessage | undefined {
+    return this.deps.outbox.locate(runId);
+  }
+
+  automationMessageDelivered(runId: string): boolean {
+    return this.deps.outbox.wasDelivered(runId);
+  }
+
+  automationMessageWithdrawn(runId: string): boolean {
+    return this.deps.outbox.wasWithdrawn(runId);
+  }
+
+  cancelAutomationMessage(runId: string): void {
+    const message = this.deps.outbox.locate(runId);
+    if (!message || this.deps.outbox.isInFlight(runId)) return;
+    this.deps.outbox.remove(message, "dropped");
+    this.notifyHeldChanged();
+    this.notifyReleaseDue(message.sessionId);
+  }
+
   /** Put messages taken with `stopKeepingQueue` back in their session's queue, in their places. */
   restoreQueued(messages: QueuedMessage[]): void {
     for (const message of messages) this.deps.outbox.restore(message);
@@ -1304,10 +1473,21 @@ export class SessionService {
    * Queue messages taken from another session (`stopKeepingQueue`) for this one, in their
    * order and each with its sender. They are delivered like any queued message.
    */
-  adoptQueued(id: string, messages: Pick<QueuedMessage, "input" | "from">[]): void {
+  adoptQueued(
+    id: string,
+    messages: (Pick<QueuedMessage, "input" | "from"> & Partial<QueuedMessage>)[],
+  ): void {
     for (const message of messages) {
       this.deps.outbox.push(id, message.input, message.from, {
         orderKey: this.nextOrder(),
+        ...(message.id
+          ? {
+              id: message.id,
+              heldBy: message.heldBy,
+              uncertain: message.uncertain,
+              kind: message.kind,
+            }
+          : {}),
       });
     }
     if (messages.length > 0) this.flushIfSettled(id);
@@ -1396,12 +1576,18 @@ export class SessionService {
     const next = this.deps.outbox.peek(id);
     if (!next || this.deps.outbox.isInFlight(next.id) || next.uncertain) return;
     const factoryOwned = next.from === "factory" && Boolean(next.input.factoryIntent);
-    if (admittedFactoryOp ? next.id !== admittedFactoryOp : factoryOwned) return;
+    const automationOwned = next.from === "automation" && Boolean(next.input.automationIntent);
+    if (admittedFactoryOp ? next.id !== admittedFactoryOp : factoryOwned || automationOwned) return;
     const session = this.deps.repo.get(id);
-    if (!FLUSHABLE.has(session.status) || isArchivedRoleSession(session)) return;
+    if (
+      !FLUSHABLE.has(session.status) ||
+      isArchivedRoleSession(session) ||
+      this.deps.repo.find(id)?.startMeta?.roleReplacement
+    )
+      return;
     // Its project was archived while the message waited: it stays queued, undelivered.
     if (inArchivedProject(this.deps.projects, session)) return;
-    const holds = this.budgetHolds(sessionBudgetTarget(session));
+    const holds = this.deliveryBudgetHolds(session, next.input.budgetSourceSessionId);
     if (holds.length > 0) {
       this.deps.outbox.setHold(id, next.id, { heldBy: holds, uncertain: false });
       this.notifyHeldChanged();
@@ -1410,7 +1596,7 @@ export class SessionService {
     const releaseClaim = this.claims.tryClaim(id, next.id);
     if (!releaseClaim) return;
     const wasHeld = Boolean(next.heldBy?.length);
-    if (wasHeld && !factoryOwned) {
+    if (wasHeld && !factoryOwned && !automationOwned) {
       this.deps.outbox.setHold(id, next.id, { heldBy: null, uncertain: false });
       this.notifyHeldChanged();
     }
@@ -1420,16 +1606,22 @@ export class SessionService {
         const ran = await this.deliverQueuedCompaction(session, next);
         if (!ran) return;
       } else {
-        const { factoryIntent: _intent, ...input } = next.input;
+        const {
+          factoryIntent: _intent,
+          automationIntent: _owner,
+          budgetSourceSessionId,
+          ...input
+        } = next.input;
         await this.sendNow(session, { ...input, deliveryId: next.id }, next.from, {
           operationId: next.id,
           messageId: next.id,
+          budgetSourceSessionId,
           beforeDispatch,
           stillExists: () => Boolean(this.deps.outbox.get(id, next.id)),
         });
       }
       if (this.deps.outbox.get(id, next.id)) this.deps.outbox.remove(next, "sent");
-      if (wasHeld && factoryOwned) this.notifyHeldChanged();
+      if (wasHeld && (factoryOwned || automationOwned)) this.notifyHeldChanged();
     } catch (error) {
       if (error instanceof OperationWithdrawnError) return;
       if (error instanceof BudgetHoldError) {
@@ -1561,9 +1753,10 @@ export class SessionService {
       messageId?: string;
       stillExists?: () => boolean;
       beforeDispatch?: () => void;
+      budgetSourceSessionId?: string;
     },
   ): Promise<void> {
-    const initialHolds = this.budgetHolds(sessionBudgetTarget(session));
+    const initialHolds = this.deliveryBudgetHolds(session, opts?.budgetSourceSessionId);
     if (initialHolds.length > 0) throw new BudgetHoldError(initialHolds);
     this.delivering.add(session.id);
     const previousChecks = session.checks;
@@ -1620,6 +1813,17 @@ export class SessionService {
     setImmediate(() => void this.flushOutbox(id).catch(() => undefined));
   }
 
+  private replayBudgetHolds(sourceId?: string): BudgetHold[] {
+    const source = sourceId ? this.deps.repo.find(sourceId)?.session : undefined;
+    return source
+      ? this.budgetHolds(sessionBudgetTarget(source)).filter((hold) => hold.sessionId === source.id)
+      : [];
+  }
+
+  private deliveryBudgetHolds(session: Session, sourceId?: string): BudgetHold[] {
+    return [...this.budgetHolds(sessionBudgetTarget(session)), ...this.replayBudgetHolds(sourceId)];
+  }
+
   /** Hand a turn's input to the runner, resuming the session when it no longer hosts it. */
   private async deliver(
     session: Session,
@@ -1629,6 +1833,7 @@ export class SessionService {
       messageId?: string;
       stillExists?: () => boolean;
       beforeDispatch?: () => void;
+      budgetSourceSessionId?: string;
     },
   ): Promise<void> {
     // The profile may have changed since the session started: no new turn on a model it refuses.
@@ -1641,12 +1846,21 @@ export class SessionService {
       this.assertModelAllowed({ ...current, model: hostedModel(this.deps.repo, current) });
     }
     if (opts?.stillExists && !opts.stillExists()) throw new OperationWithdrawnError();
-    const preHolds = this.budgetHolds(sessionBudgetTarget(this.deps.repo.get(session.id)));
+    const preHolds = this.deliveryBudgetHolds(
+      this.deps.repo.get(session.id),
+      opts?.budgetSourceSessionId,
+    );
     if (preHolds.length > 0) throw new BudgetHoldError(preHolds);
     const previous = session.status;
     const previousEndedAt = session.endedAt;
     const previousArchivedAt = session.archivedAt ?? null;
     const operationId = opts?.operationId ?? randomUUID();
+    const beforeResume = () => {
+      if (opts?.stillExists && !opts.stillExists()) throw new OperationWithdrawnError();
+      const holds = this.replayBudgetHolds(opts?.budgetSourceSessionId);
+      if (holds.length) throw new BudgetHoldError(holds);
+      opts?.beforeDispatch?.();
+    };
     // Messaging an archived agent session brings it back; an archived role session never gets
     // here (`send` refuses it) and would stay archived.
     this.deps.repo.update(session.id, (s) => ({
@@ -1675,7 +1889,7 @@ export class SessionService {
           this.deps.repo.get(session.id),
           input,
           operationId,
-          opts?.beforeDispatch,
+          beforeResume,
         );
         return;
       }
@@ -1683,7 +1897,7 @@ export class SessionService {
         const send = (toolKindsDigest: string | undefined) => {
           if (opts?.stillExists && !opts.stillExists()) throw new OperationWithdrawnError();
           const current = this.deps.repo.get(session.id);
-          const lateHolds = this.budgetHolds(sessionBudgetTarget(current));
+          const lateHolds = this.deliveryBudgetHolds(current, opts?.budgetSourceSessionId);
           if (lateHolds.length > 0) throw new BudgetHoldError(lateHolds);
           opts?.beforeDispatch?.();
           recordDispatched(this.deps.repo, session.id, {
@@ -1721,7 +1935,7 @@ export class SessionService {
             this.deps.repo.get(session.id),
             input,
             operationId,
-            opts?.beforeDispatch,
+            beforeResume,
           );
           return;
         }
@@ -1812,6 +2026,9 @@ export class SessionService {
       orderKey?: number;
       routable?: RoutableStart;
       factoryOwned?: PendingStart["factoryOwned"];
+      roleOwned?: PendingStart["roleOwned"];
+      automationOwned?: true;
+      triageItemId?: string;
       beforeDispatch?: (session: Session) => void;
     },
   ): Promise<void> {
@@ -1827,6 +2044,9 @@ export class SessionService {
         ...(extra?.orderKey !== undefined ? { orderKey: extra.orderKey } : {}),
         ...(extra?.routable ? { routable: extra.routable } : {}),
         ...(extra?.factoryOwned ? { factoryOwned: extra.factoryOwned } : {}),
+        ...(extra?.roleOwned ? { roleOwned: extra.roleOwned } : {}),
+        ...(extra?.automationOwned ? { automationOwned: extra.automationOwned } : {}),
+        ...(extra?.triageItemId ? { triageItemId: extra.triageItemId } : {}),
         ...(extra?.beforeDispatch ? { beforeDispatch: extra.beforeDispatch } : {}),
       })
       .finally(() => this.launching.delete(id));
@@ -2221,6 +2441,9 @@ export class SessionService {
           ...(prev?.operationId ? { operationId: prev.operationId } : {}),
           ...(prev?.routable ? { routable: prev.routable } : {}),
           ...(prev?.factoryOwned ? { factoryOwned: prev.factoryOwned } : {}),
+          ...(prev?.roleOwned ? { roleOwned: prev.roleOwned } : {}),
+          ...(prev?.automationOwned ? { automationOwned: prev.automationOwned } : {}),
+          ...(prev?.triageItemId ? { triageItemId: prev.triageItemId } : {}),
           ...(orderKey !== undefined ? { orderKey } : {}),
           heldBy: holds,
         },

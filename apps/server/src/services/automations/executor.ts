@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   type Automation,
   type AutomationRun,
@@ -12,6 +12,7 @@ import {
   type SessionStatus,
   StartSessionRequest,
   type TurnStatus,
+  type UserInput,
 } from "@agent-rishi/contracts";
 import { errorMessage } from "../errors";
 import type { OrchestrationService } from "../orchestration/orchestration-service";
@@ -25,6 +26,7 @@ import {
   type SkipReason,
   type TriggerKind,
 } from "./guards";
+import { ManagedAutomationRuns, managedResponse } from "./managed-runs";
 import { renderTemplate, renderWorkKey, runHeader, type TemplateVars } from "./prompt";
 import type { RunStore } from "./runs";
 import type { TriageService } from "./triage";
@@ -50,6 +52,8 @@ export interface FireRequest {
   vars: TemplateVars;
   /** The issue a triage or issue-event run is about. */
   issue?: GithubIssue | GitHubIssueRef;
+  /** Stable source key for a scheduler occurrence or committed domain event. */
+  occurrence?: string;
   /** Manual runs: the caller's decision after a `conflict`. */
   conflict?: ConflictDecision;
   /**
@@ -57,6 +61,14 @@ export interface FireRequest {
    * person approved (`runAutonomy`); undefined leaves it to the project's default.
    */
   autonomy: AutonomyLevel | undefined;
+}
+
+function runId(req: FireRequest): string {
+  if (!req.occurrence) return randomUUID();
+  const hash = createHash("sha256")
+    .update(JSON.stringify([req.automation.id, req.project.id, req.occurrence]))
+    .digest("hex");
+  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
 }
 
 const TRIGGER_TEXT: Record<TriggerKind, string> = {
@@ -107,13 +119,17 @@ export const TRIAGE_TIMEOUT_MS = 30 * 60_000;
  * and wake the PM through the `automation.skipped` notice.
  */
 export class AutomationExecutor {
-  constructor(private readonly deps: ExecutorDeps) {}
+  readonly managed: ManagedAutomationRuns;
+
+  constructor(private readonly deps: ExecutorDeps) {
+    this.managed = new ManagedAutomationRuns(deps);
+  }
 
   /** A new run for `req`, not yet saved. */
   newRun(req: FireRequest, now: Date = this.deps.now()): AutomationRun {
     const { automation, project } = req;
     return {
-      id: randomUUID(),
+      id: runId(req),
       automationId: automation.id,
       projectId: project.id,
       status: "running",
@@ -176,6 +192,8 @@ export class AutomationExecutor {
     const now = this.deps.now();
     if (automation.action.type === "triage") this.expireStaleTriage(automation.id, project.id, now);
     const run = this.newRun(req, now);
+    const existing = this.deps.runs.find(run.id);
+    if (existing) return managedResponse(existing);
     const workKey = run.workKey;
     const skip = (reason: SkipReason): RunAutomationResponse => ({
       status: "skipped",
@@ -207,6 +225,9 @@ export class AutomationExecutor {
     }
 
     try {
+      if (this.deps.sessions.factoryBudgetAdmissionEnabled?.()) {
+        return await this.beginManaged(req, run, decision);
+      }
       switch (automation.action.type) {
         case "start_session":
           return await this.startSession(req, run, decision);
@@ -248,9 +269,43 @@ export class AutomationExecutor {
     }
   }
 
+  private beginManaged(req: FireRequest, run: AutomationRun, decision?: ConflictDecision) {
+    const { automation, project } = req;
+    let intent: NonNullable<AutomationRun["intent"]>;
+    switch (automation.action.type) {
+      case "start_session":
+        intent = {
+          kind: "start",
+          request: JSON.parse(JSON.stringify(this.startRequest(req, run, decision))),
+        };
+        break;
+      case "message_pm":
+        intent = {
+          kind: "message",
+          input: {
+            text: `Automation "${automation.name}" (${TRIGGER_TEXT[req.triggeredBy]}):
+
+${renderTemplate(automation.action.message, req.vars)}`,
+            attachments: [],
+            from: "automation",
+          } satisfies UserInput,
+        };
+        break;
+      case "triage":
+        if (!req.issue) throw new Error("Triage runs need an issue (trigger it on issue.opened)");
+        intent = {
+          kind: "triage",
+          input: this.deps.triage.requestInput(project, automation, run, req.issue),
+        };
+        break;
+    }
+    // Save the request before any await. The cron cursor and release sweep can recover it.
+    return this.managed.admit(this.deps.runs.save({ ...run, status: "queued", intent }));
+  }
+
   /** Keep a run in step with the session it started. */
   syncFromSession(run: AutomationRun, session: Session): AutomationRun | null {
-    if (run.status !== "queued" && run.status !== "running") return null;
+    if (run.intent || (run.status !== "queued" && run.status !== "running")) return null;
     const status = runStatusForSession(session.status, this.deps.lastTurnStatus(session));
     if (!status || status === run.status) return null;
     const terminal = status !== "queued" && status !== "running";
@@ -276,16 +331,16 @@ export class AutomationExecutor {
     return { status: "started", run: saved, sessionId };
   }
 
-  private async startSession(
+  private startRequest(
     req: FireRequest,
     run: AutomationRun,
     decision: ConflictDecision | undefined,
-  ): Promise<RunAutomationResponse> {
+  ) {
     const { automation, project } = req;
     if (automation.action.type !== "start_session") throw new Error("not a session action");
     const action = automation.action;
     const prompt = renderTemplate(action.prompt, req.vars);
-    const start = StartSessionRequest.parse({
+    return StartSessionRequest.parse({
       projectId: project.id,
       role: "agent",
       provider: action.provider,
@@ -306,6 +361,14 @@ export class AutomationExecutor {
       },
       conflict: decision,
     });
+  }
+
+  private async startSession(
+    req: FireRequest,
+    run: AutomationRun,
+    decision: ConflictDecision | undefined,
+  ): Promise<RunAutomationResponse> {
+    const start = this.startRequest(req, run, decision);
     const res = await this.deps.sessions.start(start);
     switch (res.status) {
       case "conflict":
