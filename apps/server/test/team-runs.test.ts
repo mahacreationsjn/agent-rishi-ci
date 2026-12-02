@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Project, TeamRun, type TeamSession, teamApprovalInboxId } from "@agent-rishi/contracts";
@@ -10,6 +10,7 @@ import type { TeamModelObservation } from "../src/services/teams/planning-models
 import { declaredTeamHolds } from "../src/services/teams/team-budgets";
 import { TeamCatalog } from "../src/services/teams/team-catalog";
 import { TeamService } from "../src/services/teams/team-service";
+import { sampleSession } from "./helpers";
 import { removeTree } from "./support/remove-tree";
 
 const token = "e".repeat(64);
@@ -136,7 +137,7 @@ function scripted(reject = false) {
   };
 }
 
-function attach(models: ReturnType<typeof scripted>["models"]) {
+function attach(models: ConstructorParameters<typeof TeamService>[0]["models"]) {
   const { db, store, projects, inbox, roleTemplates, usage } = server.services;
   worker = new TeamService({
     db,
@@ -220,6 +221,112 @@ describe("YAML team runs", () => {
     expect(catalog.teams).toEqual([]);
     expect(catalog.errors).toHaveLength(2);
   });
+
+  it("requires owner permission before a role receives worktree and browser tools", async () => {
+    const { store, projects, tools, inbox, teams } = server.services;
+    store.append([
+      {
+        type: "project.updated",
+        sessionId: null,
+        payload: {
+          project: { ...projects.get(projectId), isGitRepo: true },
+        },
+      },
+    ]);
+    write("researcher", { ...role("researcher"), rights: ["write-code", "use-web"] });
+    const model = scripted();
+    model.models.observe = () => ({ state: "pending" });
+    const service = attach(model.models);
+    const run = service.create(projectId, "design", "Edit the design");
+    const gate = inbox.get(teamApprovalInboxId(run.id));
+    expect(run.status).toBe("awaiting_approval");
+    expect(gate.body).toContain("write-code");
+    expect(model.starts).toHaveLength(0);
+    expect(() => service.decide(run.id, { gateId: "old", action: "approve" })).toThrow(
+      "superseded",
+    );
+    service.decide(run.id, { gateId: gate.requestId ?? "", action: "approve" });
+    await expect.poll(() => model.starts.length, wait).toBe(1);
+    const start = model.starts[0];
+    if (!start) throw new Error("No role session dispatched");
+    expect(start.team.permissions?.rights).toEqual(["write-code", "use-web"]);
+    const cwd = join(root, "worktree");
+    mkdirSync(cwd);
+    const session = {
+      ...sampleSession,
+      id: start.sessionId,
+      projectId,
+      cwd,
+      worktreePath: cwd,
+      scope: { projectId },
+      team: start.team,
+      autonomy: "read_only" as const,
+    };
+    store.append([{ type: "session.created", sessionId: session.id, payload: { session } }]);
+    const caller = {
+      role: "agent" as const,
+      caller: "mcp" as const,
+      projectId,
+      sessionId: session.id,
+      templateId: "researcher",
+      signal: new AbortController().signal,
+    };
+    expect(teams.permitsSession(session)).toBe(true);
+    expect(
+      teams.permitsSession({
+        ...session,
+        team: { ...start.team, permissions: { rights: ["use-browser"], vaultItemIds: [] } },
+      }),
+    ).toBe(false);
+    const names = tools.list("agent", caller).map(({ name }) => name);
+    expect(names).toEqual(
+      expect.arrayContaining(["browser_navigate", "browser_snapshot", "team_write_file"]),
+    );
+    expect(names).not.toContain("browser_click");
+    expect(names).not.toContain("browser_evaluate");
+    expect(tools.list("agent", { ...caller, templateId: "planner" })).toHaveLength(0);
+    const create = { path: "src/plan.txt", text: "first", expectedSha256: null };
+    expect((await tools.call("team_write_file", create, caller)).isError).toBe(false);
+    expect(readFileSync(join(cwd, create.path), "utf8")).toBe("first");
+    expect(
+      (await tools.call("team_write_file", { ...create, text: "stale" }, caller)).isError,
+    ).toBe(true);
+    expect(
+      (await tools.call("team_write_file", { ...create, path: "../outside.txt" }, caller)).isError,
+    ).toBe(true);
+    expect((await tools.call("team_write_file", { ...create, path: ".env" }, caller)).isError).toBe(
+      true,
+    );
+    expect((await tools.call("browser_click", { ref: "e1" }, caller)).isError).toBe(true);
+    const finished = { ...service.get(run.id), status: "completed" as const, active: null };
+    store.append([{ type: "team_run.updated", sessionId: null, payload: { run: finished } }]);
+    expect(
+      (await tools.call("team_write_file", { ...create, path: "second.txt" }, caller)).isError,
+    ).toBe(true);
+  }, 15_000);
+
+  it("holds a Vault step with one notice and resumes it when a scoped connection becomes available", async () => {
+    const base = scripted();
+    let granted = false;
+    const service = attach({
+      ...base.models,
+      chooseRole: (project, request) =>
+        !granted
+          ? { status: "waiting_permission", reason: "team_vault_grant_needed" }
+          : base.models.chooseRole(project, request),
+    });
+    write("researcher", { ...role("researcher"), vaultGrants: [`vlt_${"a".repeat(32)}`] });
+    const run = service.create(projectId, "design", "Wait for the grant");
+    service.decide(run.id, { gateId: run.gateId ?? "", action: "approve" });
+    await expect.poll(() => service.get(run.id).status, wait).toBe("waiting_permission");
+    expect(base.starts).toHaveLength(0);
+    const id = `team-vault:${run.id}`;
+    expect(server.services.inbox.get(id)).toMatchObject({ status: "open" });
+    granted = true;
+    await expect.poll(() => service.get(run.id).status, wait).toBe("awaiting_approval");
+    expect(server.services.inbox.get(id)).toMatchObject({ status: "resolved" });
+    expect(base.starts).toHaveLength(3);
+  }, 15_000);
 
   it("charges a declared run and its configured daily team budget across role sessions", async () => {
     const service = server.services.teams;

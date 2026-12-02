@@ -43,6 +43,7 @@ export interface ServerTool<TInput extends z.ZodType = z.ZodType, S extends Tool
 
 /** Who a tool list is for, so tools can hide themselves per project. */
 export interface ToolAvailabilityContext {
+  templateId?: string;
   projectId: string | null;
   sessionId: string | null;
 }

@@ -65,6 +65,7 @@ export function createMcpHandler(deps: McpEndpointDeps): McpHandler {
     );
     server.setRequestHandler(ListToolsRequestSchema, async () => ({
       tools: await deps.registry.listNow(claims.role, {
+        ...(claims.templateId ? { templateId: claims.templateId } : {}),
         projectId: claims.projectId,
         sessionId: claims.sessionId,
       }),

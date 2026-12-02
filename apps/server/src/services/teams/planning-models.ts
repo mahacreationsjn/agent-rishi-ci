@@ -24,16 +24,19 @@ import type { SessionService } from "../sessions/session-service";
 import { findPrice } from "../usage/prices";
 import { latest, planningInputs, planningReports } from "./planning-state";
 
-export type TeamModelSelection =
+type PlanningModelSelection =
   | { target: RouteTarget }
   | { status: "waiting_budget" | "waiting_model"; reason: string };
+export type TeamModelSelection =
+  | PlanningModelSelection
+  | { status: "waiting_permission"; reason: string };
 export type TeamModelObservation =
   | { state: "missing" | "pending" | "held" | "started" }
   | { state: "failed"; counted: boolean; reason: string; tryOtherModel?: boolean }
   | { state: "finished"; provider: string; report: unknown };
 
 export interface PlanningModels {
-  choose(run: PlanningRun, project: Project): TeamModelSelection;
+  choose(run: PlanningRun, project: Project): PlanningModelSelection;
   start(run: PlanningRun, stage: PlanningModelStage, target: RouteTarget): Promise<void>;
   observe(sessionId: string): TeamModelObservation;
   retire(sessionId: string): Promise<unknown>;
@@ -48,14 +51,15 @@ interface Dependencies {
   models: ModelService;
   toolKindsRequired: () => boolean;
   prices?: () => ModelPrice[];
+  canUseConnection?: (team: TeamSession, projectId: string, connectionId: string | null) => boolean;
 }
 
 export class SessionPlanningModels implements PlanningModels {
   constructor(private readonly deps: Dependencies) {}
 
-  choose(run: PlanningRun, project: Project): TeamModelSelection {
+  choose(run: PlanningRun, project: Project): PlanningModelSelection {
     const stage = run.stage;
-    return this.chooseRole(project, {
+    const selection = this.chooseRole(project, {
       team: {
         teamId: "planning",
         runId: run.id,
@@ -64,6 +68,9 @@ export class SessionPlanningModels implements PlanningModels {
       },
       excluded: stage === "review" && run.planProvider ? [run.planProvider] : [],
     });
+    return "status" in selection && selection.status === "waiting_permission"
+      ? { status: "waiting_model", reason: selection.reason }
+      : selection;
   }
 
   chooseRole(
@@ -88,6 +95,7 @@ export class SessionPlanningModels implements PlanningModels {
         sessionId: null,
         team: request.team,
       });
+    let vaultRefused = false;
     const eligible = (target: RouteTarget) => {
       if (request.excluded.includes(target.provider)) return "same_provider";
       const adapter = runner.providers().find(({ id }) => id === target.provider);
@@ -97,7 +105,20 @@ export class SessionPlanningModels implements PlanningModels {
       if (target.connectionId && runner.apiConnections?.() !== true)
         return "api_connections_required";
       const capability = request.model?.capability;
-      return capability && capability !== "code-agent" ? models.refusal(target, capability) : null;
+      const refused =
+        capability && capability !== "code-agent" ? models.refusal(target, capability) : null;
+      if (refused) return refused;
+      const rights = request.team.permissions?.rights ?? [];
+      if (
+        rights.some((right) => right !== "read-repository") &&
+        (!adapter.capabilities.mcp || !runner.mcpProxyUrl())
+      )
+        return "team_tools_required";
+      if (this.deps.canUseConnection?.(request.team, project.id, target.connectionId) === false) {
+        vaultRefused = true;
+        return "team_vault_grant_needed";
+      }
+      return null;
     };
     const choices = routing.candidates("agent", eligible, budget);
     const order = this.preference(request.model?.preference?.kind);
@@ -109,7 +130,11 @@ export class SessionPlanningModels implements PlanningModels {
       return { status: "waiting_budget", reason: "usage_budget" };
     }
     const reason = request.excluded.length ? "different_provider_required" : "no_eligible_model";
-    if (choices.length) return unavailable(reason);
+    const waiting = (): TeamModelSelection =>
+      vaultRefused
+        ? { status: "waiting_permission", reason: "team_vault_grant_needed" }
+        : unavailable(reason);
+    if (choices.length) return waiting();
 
     let held = false;
     const fallback: RouteTarget[] = [];
@@ -131,7 +156,7 @@ export class SessionPlanningModels implements PlanningModels {
     const target = fallback.sort(order)[0];
     if (target) return { target };
     if (held) return { status: "waiting_budget", reason: "usage_budget" };
-    return unavailable(reason);
+    return waiting();
   }
 
   private preference(kind?: NonNullable<RoleTemplateModel["preference"]>["kind"]) {
@@ -191,7 +216,9 @@ export class SessionPlanningModels implements PlanningModels {
         ...(target.model ? { model: target.model } : {}),
         ...(target.connectionId ? { connectionId: target.connectionId } : {}),
         autonomy: "read_only",
-        workspace: { mode: "repo_root" },
+        workspace: {
+          mode: request.team.permissions?.rights.includes("write-code") ? "worktree" : "repo_root",
+        },
         title: request.title,
         workKey: request.workKey ?? teamStepWorkKey(request.sessionId),
         startedBy: { kind: "pm" },
@@ -218,6 +245,14 @@ export class SessionPlanningModels implements PlanningModels {
           .limit(1)
           .get()
       : undefined;
+    if (!turn && session.startError?.code === "team_vault_grant_needed") {
+      return {
+        state: "failed",
+        counted: false,
+        reason: session.startError.code,
+        tryOtherModel: true,
+      };
+    }
     if (!turn && row.startMeta?.pending?.uncertain) {
       return { state: "failed", counted: true, reason: "uncertain_planning_dispatch" };
     }

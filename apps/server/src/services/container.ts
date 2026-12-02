@@ -368,6 +368,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     worktreesDir: opts.paths.worktrees,
     orchestratorDir: opts.paths.orchestrator,
     tokens: mcpTokens,
+    teamPermissionActive: (session) => teams.permitsSession(session),
     git: gitBroker,
     sandboxes,
     outbox,
@@ -551,6 +552,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     models,
     toolKindsRequired: () => toolKinds.rules().length > 0,
     prices: () => usage.settings().prices,
+    canUseConnection: (team, projectId, connectionId) =>
+      connections.teamConnectionAllowed(team, projectId, connectionId),
   });
   const planning = new PlanningService({
     db: opts.db,

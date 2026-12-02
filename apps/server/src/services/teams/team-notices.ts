@@ -5,6 +5,7 @@ import {
   teamApprovalInboxId,
 } from "@agent-rishi/contracts";
 import type { InboxService } from "../inbox-service";
+import { permissionDetails, permissionGate } from "./team-permissions";
 import { teamRole } from "./team-state";
 
 const MODEL_PREFIX = "team-model-wait:";
@@ -12,9 +13,24 @@ const MODEL_PREFIX = "team-model-wait:";
 export function teamGateEvents(inbox: InboxService, run: TeamRun): NewEvent[] {
   const gate = inbox.find(teamApprovalInboxId(run.id));
   const budget = inbox.find(`team-budget:${run.id}`);
+  const vault = inbox.find(`team-vault:${run.id}`);
   const events: NewEvent[] = [];
   const step = run.definition.steps[run.step];
-  if (run.status === "awaiting_approval" && step?.kind === "owner_approval" && run.gateId) {
+  if (run.status === "awaiting_approval" && run.gateId && permissionGate(run)) {
+    if (gate?.status !== "open" || gate.requestId !== run.gateId) {
+      const item = {
+        ...notice(
+          teamApprovalInboxId(run.id),
+          "team_approval",
+          "Approve team permissions",
+          [run.definition.name, run.goal, permissionDetails(run)].join("\n\n"),
+          run.projectId,
+        ),
+        requestId: run.gateId,
+      };
+      events.push(update(gate, item));
+    }
+  } else if (run.status === "awaiting_approval" && step?.kind === "owner_approval" && run.gateId) {
     if (gate?.status !== "open" || gate.requestId !== run.gateId) {
       const last = run.reports.at(-1);
       const details = last
@@ -57,6 +73,30 @@ export function teamGateEvents(inbox: InboxService, run: TeamRun): NewEvent[] {
     }
   } else if (budget?.status === "open") {
     events.push(inbox.closeEvent(budget, "resolved", null));
+  }
+  if (run.status === "waiting_permission") {
+    if (!vault || vault.status === "resolved") {
+      const role = step && teamRole(run, step);
+      const body = [
+        `${run.definition.name} is waiting for a Vault grant for role ${role?.id ?? ""}.`,
+        "In Settings › Vault, grant its declared key to this role, project and model connection.",
+        "The role will resume when an eligible granted connection is ready.",
+      ].join(" ");
+      events.push(
+        update(
+          vault,
+          notice(
+            `team-vault:${run.id}`,
+            "message",
+            "Team waiting for a Vault grant",
+            body,
+            run.projectId,
+          ),
+        ),
+      );
+    }
+  } else if (vault?.status === "open") {
+    events.push(inbox.closeEvent(vault, "resolved", null));
   }
   return events;
 }

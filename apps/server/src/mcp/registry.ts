@@ -10,6 +10,26 @@ import {
   ToolOutput,
 } from "./define";
 
+const WEB_TOOLS = ["browser_navigate", "browser_snapshot", "browser_wait"];
+const BROWSER_TOOLS = [
+  ...WEB_TOOLS,
+  "browser_click",
+  "browser_type",
+  "browser_press",
+  "browser_mouse",
+  "browser_select",
+  "browser_dialog",
+  "browser_screenshot",
+];
+
+function teamToolAllowed(rights: readonly string[], name: string): boolean {
+  return (
+    (rights.includes("write-code") && ["team_read_file", "team_write_file"].includes(name)) ||
+    (rights.includes("use-browser") && BROWSER_TOOLS.includes(name)) ||
+    (rights.includes("use-web") && WEB_TOOLS.includes(name))
+  );
+}
+
 /** A tool as listed over MCP (`tools/list`). */
 export interface ListedTool {
   name: string;
@@ -52,10 +72,24 @@ export class ToolRegistry {
 
   /** Tools visible to a role (and caller, when known), in registration order. */
   forRole(role: McpTokenClaims["role"], caller?: ToolAvailabilityContext): AnyServerTool[] {
-    const session = caller?.sessionId && this.services.sessionRepo.find(caller.sessionId)?.session;
-    if (session && (session.team || isPlanningStep(session.workKey))) return [];
+    const session = caller?.sessionId
+      ? this.services.sessionRepo.find(caller.sessionId)?.session
+      : undefined;
+    if (session?.team) {
+      if (
+        caller?.templateId !== session.team.roleId ||
+        !this.services.teams.permitsSession(session)
+      )
+        return [];
+      const rights = session.team.permissions?.rights ?? [];
+      return [...this.byName.values()].filter((tool) => teamToolAllowed(rights, tool.name));
+    }
+    if (session && isPlanningStep(session.workKey)) return [];
     return [...this.byName.values()].filter(
-      (t) => t.roles.includes(role) && (t.isAvailable?.(this.services, caller) ?? true),
+      (t) =>
+        !t.name.startsWith("team_") &&
+        t.roles.includes(role) &&
+        (t.isAvailable?.(this.services, caller) ?? true),
     );
   }
 

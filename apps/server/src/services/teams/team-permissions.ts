@@ -1,0 +1,39 @@
+import type { RoleTemplateFile, TeamRun, TeamSession } from "@agent-rishi/contracts";
+
+export function needsTeamPermissions(roles: RoleTemplateFile[]): boolean {
+  return roles.some(
+    (role) => role.rights.some((right) => right !== "read-repository") || role.vaultGrants.length,
+  );
+}
+
+export function permissionGate(run: TeamRun): boolean {
+  return needsTeamPermissions(run.roles) && !run.permissionApproval;
+}
+
+export function roleSession(run: TeamRun, role: RoleTemplateFile): TeamSession {
+  return {
+    teamId: run.definition.id,
+    runId: run.id,
+    roleId: role.id,
+    capability: role.model.capability,
+    permissions: {
+      rights: run.permissionApproval
+        ? role.rights
+        : role.rights.filter((right) => right === "read-repository"),
+      vaultItemIds: run.permissionApproval ? role.vaultGrants : [],
+    },
+  };
+}
+
+export function permissionDetails(run: TeamRun): string {
+  const roles = run.roles.filter((role) => needsTeamPermissions([role]));
+  return roles
+    .map((role) =>
+      [
+        `${role.name} (${role.id})`,
+        ...role.rights.filter((right) => right !== "read-repository").map((right) => `  ${right}`),
+        ...role.vaultGrants.map((item) => `  Vault item ${item}`),
+      ].join("\n"),
+    )
+    .join("\n\n");
+}

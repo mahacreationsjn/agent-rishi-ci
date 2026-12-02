@@ -1,4 +1,5 @@
 import type {
+  Project,
   RoleTemplateFile,
   TeamCatalogResponse,
   TeamDefinitionFile,
@@ -44,7 +45,11 @@ export class TeamCatalog {
         });
         continue;
       }
-      teams.push({ definition: template, origin, unavailable: unavailable(template, roles) });
+      teams.push({
+        definition: template,
+        origin,
+        unavailable: unavailable(template, roles, project),
+      });
     }
     return { teams, errors };
   }
@@ -56,7 +61,7 @@ export class TeamCatalog {
     const entry = this.list(projectId).teams.find(({ definition }) => definition.id === teamId);
     if (!entry) throw notFound("Team definition not found", "team_definition_not_found");
     const roles = this.roleMap(projectId);
-    const problem = unavailable(entry.definition, roles);
+    const problem = unavailable(entry.definition, roles, this.projects.get(projectId));
     if (problem) throw conflict(problem, "team_definition_unavailable");
     return {
       definition: entry.definition,
@@ -82,14 +87,21 @@ export class TeamCatalog {
 function unavailable(
   definition: TeamDefinitionFile,
   roles: Map<string, RoleTemplateFile>,
+  project: Project,
 ): string | null {
   const previous = new Set<string>();
   for (const step of definition.steps) {
     for (const id of stepRoles(step)) {
       const role = roles.get(id);
       if (!role) return `Role "${id}" needs an unambiguous YAML template`;
-      if (role.vaultGrants.length || role.rights.some((right) => right !== "read-repository")) {
-        return `Role "${id}" requests rights unavailable to file-defined teams`;
+      if (role.rights.includes("create-github-issues")) {
+        return `Role "${id}" requests GitHub issue rights reserved for the Planning Team`;
+      }
+      if (
+        role.rights.includes("write-code") &&
+        (!project.isGitRepo || project.execution.backend !== "local")
+      ) {
+        return `Role "${id}" needs a local Git worktree`;
       }
       const preference = role.model.preference;
       if (preference?.kind === "different-provider" && !previous.has(preference.from)) {

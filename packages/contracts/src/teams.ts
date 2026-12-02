@@ -126,6 +126,7 @@ export const TeamRun = z.strictObject({
     "ready",
     "running",
     "waiting_model",
+    "waiting_permission",
     "waiting_budget",
     "queued",
     "awaiting_approval",
@@ -140,6 +141,8 @@ export const TeamRun = z.strictObject({
     .strictObject({ sessionId: Id, inputReportIds: z.array(Id), counted: z.boolean() })
     .nullable(),
   gateId: Id.nullable(),
+  /** Permission confirmation covers this run’s immutable role definitions. */
+  permissionApproval: z.strictObject({ gateId: Id, approvedAt: Timestamp }).optional(),
   runLimitUsd: z.number().positive().optional(),
   roleLimitsUsd: z.record(RoleTemplateId, z.number().positive()).optional(),
   approvals: z.array(TeamGateDecision.extend({ stepId: StepId, decidedAt: Timestamp })),
