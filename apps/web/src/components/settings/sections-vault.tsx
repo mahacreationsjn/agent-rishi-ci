@@ -4,7 +4,13 @@ import type {
   VaultGrant,
   VaultItem,
 } from "@agent-rishi/contracts";
-import { VAULT_VALUE_MIN, VaultRole } from "@agent-rishi/contracts";
+import {
+  GITHUB_ISSUES_TOKEN_ENV,
+  githubIssuesDestination,
+  isGithubIssuesCredential,
+  VAULT_VALUE_MIN,
+  VaultRole,
+} from "@agent-rishi/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, FileUp, KeyRound, Trash2 } from "lucide-react";
 import { useState } from "react";
@@ -67,6 +73,7 @@ function useVaultInvalidate() {
 }
 
 function itemSummary(item: VaultItem): string {
+  if (isGithubIssuesCredential(item)) return "GitHub issues token";
   if (item.kind === "env-secret") return `Environment variable · ${item.envName}`;
   const provider = VAULT_PROVIDERS.find((p) => p.id === item.provider)?.label ?? item.provider;
   return `API key · ${provider}`;
@@ -263,9 +270,22 @@ function Grants({ item }: { item: VaultItem }) {
     enabled: item.kind === "api-credential",
   });
   const [projectId, setProjectId] = useState("");
+  const githubIssues = isGithubIssuesCredential(item);
+  const grantProjects = githubIssues
+    ? projects.filter(
+        (p) => p.kind === "github" && p.isGitRepo && !p.remoteWarning && !p.archivedAt,
+      )
+    : projects;
+  const project = grantProjects.find((p) => p.id === projectId);
+  const grantDestination =
+    githubIssues && project?.kind === "github"
+      ? githubIssuesDestination(project.github)
+      : destination;
   const exactTeam = role === "template";
   const badTeamScope =
-    exactTeam && (!VaultRole.safeParse(templateId.trim()).success || !projectId || !destination);
+    exactTeam &&
+    (!VaultRole.safeParse(templateId.trim()).success || !projectId || !grantDestination);
+  const badIntegrationScope = githubIssues && (!role || !project || !grantDestination);
   const [expiry, setExpiry] = useState<(typeof EXPIRY)[number]["id"]>("never");
   const projectName = (id: string) => projects.find((p) => p.id === id)?.name ?? id;
   const add = useMutation({
@@ -275,7 +295,7 @@ function Grants({ item }: { item: VaultItem }) {
         itemId: item.id,
         role: (exactTeam ? templateId.trim() : role) || null,
         projectId: projectId || null,
-        destination: destination || null,
+        destination: grantDestination || null,
         expiresAt: ms === null ? null : new Date(Date.now() + ms).toISOString(),
       });
     },
@@ -320,9 +340,11 @@ function Grants({ item }: { item: VaultItem }) {
           value={role}
           onChange={(e) => setRole(e.target.value)}
         >
-          <option value="">Any role</option>
-          {item.kind === "api-credential" && <option value="template">YAML role template</option>}
-          {ROLES.map((r) => (
+          <option value="">{githubIssues ? "Choose role" : "Any role"}</option>
+          {(item.kind === "api-credential" || githubIssues) && (
+            <option value="template">YAML role template</option>
+          )}
+          {(githubIssues ? ["pm"] : ROLES).map((r) => (
             <option key={r} value={r}>
               {r}
             </option>
@@ -343,8 +365,8 @@ function Grants({ item }: { item: VaultItem }) {
           value={projectId}
           onChange={(e) => setProjectId(e.target.value)}
         >
-          <option value="">Any project</option>
-          {projects.map((p) => (
+          <option value="">{githubIssues ? "Choose GitHub project" : "Any project"}</option>
+          {grantProjects.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
             </option>
@@ -382,7 +404,7 @@ function Grants({ item }: { item: VaultItem }) {
         <Button
           size="sm"
           variant="outline"
-          disabled={add.isPending || badTeamScope}
+          disabled={add.isPending || badTeamScope || badIntegrationScope}
           onClick={() => add.mutate()}
         >
           Grant
@@ -458,7 +480,7 @@ function AddSecret() {
       ) : (
         <SettingRow
           label="Variable"
-          help="The environment variable sessions get, e.g. DATABASE_URL."
+          help={`Enter an environment variable name such as DATABASE_URL. Use ${GITHUB_ISSUES_TOKEN_ENV} for the read-only GitHub issues integration.`}
         >
           <Input
             aria-label="Variable name"

@@ -3,7 +3,9 @@ import {
   type CreateVaultGrantRequest,
   CreateVaultGrantRequest as CreateVaultGrantSchema,
   type CreateVaultItemRequest,
+  GithubIssuesDestination,
   type ImportVaultEnvResponse,
+  isGithubIssuesCredential,
   type LocalOwner,
   type UpdateVaultItemRequest,
   type VaultAuditAction,
@@ -307,9 +309,40 @@ export class VaultService {
       .map(toGrant);
   }
 
+  /** Active grants with exact bounds, for integrations that never accept wildcard consent. */
+  exactGrants(scope: { role: string; projectId: string; destination: string }): VaultGrant[] {
+    const at = this.now();
+    return this.db
+      .select()
+      .from(vaultGrants)
+      .where(
+        and(
+          eq(vaultGrants.owner, this.deps.owner.id),
+          eq(vaultGrants.role, scope.role),
+          eq(vaultGrants.projectId, scope.projectId),
+          eq(vaultGrants.destination, scope.destination),
+        ),
+      )
+      .orderBy(desc(vaultGrants.createdAt), desc(vaultGrants.id))
+      .all()
+      .filter((grant) => grant.expiresAt === null || grant.expiresAt > at)
+      .map(toGrant);
+  }
+
   grant(input: CreateVaultGrantRequest): VaultGrant {
     const request = CreateVaultGrantSchema.parse(input);
     const item = this.row(request.itemId);
+    const integrationCredential = isGithubIssuesCredential(item);
+    const integrationDestination = GithubIssuesDestination.safeParse(request.destination).success;
+    if (
+      integrationCredential !== integrationDestination ||
+      (integrationCredential && (!request.role || !request.projectId))
+    ) {
+      throw badRequest(
+        "A GitHub issues token needs a role, project and GitHub issues destination.",
+        "invalid_integration_grant",
+      );
+    }
     const at = this.now();
     if (request.expiresAt !== null && request.expiresAt <= at) {
       throw badRequest("A grant must end in the future", "grant_expired");
