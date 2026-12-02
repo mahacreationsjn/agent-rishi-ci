@@ -1,6 +1,7 @@
 import {
   type AgentEventOf,
   agentEventToNewEvent,
+  isPlanningStep,
   type RawEventEnvelope,
   type Session,
 } from "@agent-rishi/contracts";
@@ -155,7 +156,13 @@ export class SessionLifecycle {
   private async afterTurn(sessionId: string, event: AgentEventOf<"turn.completed">): Promise<void> {
     try {
       const session = this.deps.repo.find(sessionId)?.session;
-      if (!session || session.rootThreadId !== event.threadId) return;
+      if (
+        !session ||
+        session.rootThreadId !== event.threadId ||
+        session.team ||
+        isPlanningStep(session.workKey)
+      )
+        return;
       if (this.deps.repo.turn(sessionId, event.turnId)?.kind === "compact") return;
       const settings = this.deps.settings.get();
       const turnItems = this.deps.db

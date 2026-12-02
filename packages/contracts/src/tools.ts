@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Id, Role } from "./common";
+import { RoleTemplateId } from "./role-templates";
 
 /**
  * Internal MCP tool definitions (§8.3). One registry is exposed through MCP and also called
@@ -18,6 +19,7 @@ export type ToolScope = z.infer<typeof ToolScope>;
 /** Claims encoded in a per-session MCP bearer token; revoked when the session ends. */
 export const McpTokenClaims = z.object({
   role: Role,
+  templateId: RoleTemplateId.optional(),
   sessionId: Id,
   projectId: Id.nullable(),
   /** Token id, used for revocation. */

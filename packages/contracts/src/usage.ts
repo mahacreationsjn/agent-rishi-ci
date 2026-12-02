@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { GitHubPrRef, Id, ProviderId, Role, Timestamp } from "./common";
+import { TeamSession } from "./team-session";
 
 /**
  * Usage and cost reports (§12.6). The server keeps a ledger with one row per turn: the
@@ -102,6 +103,9 @@ export const UsageBudget = z.object({
   role: Role.nullable().default(null),
   /** Work on one connection or sign-in, or on any (null). */
   connection: BudgetConnection.nullable().default(null),
+  teamId: Id.nullable().optional(),
+  teamRunId: Id.nullable().optional(),
+  teamRoleId: Id.nullable().optional(),
   /** The limit applies to each session (run) on its own, per period. */
   perRun: z.boolean().default(false),
   /**
@@ -132,6 +136,9 @@ export const BudgetPatch = z
     enabled: z.boolean(),
     role: Role.nullable(),
     connection: BudgetConnection.nullable(),
+    teamId: Id.nullable(),
+    teamRunId: Id.nullable(),
+    teamRoleId: Id.nullable(),
     perRun: z.boolean(),
     stop: z.boolean(),
   })
@@ -296,6 +303,9 @@ export const UsageQuery = z.object({
   model: z.string().optional(),
   role: Role.optional(),
   source: UsageSource.optional(),
+  teamId: Id.optional(),
+  teamRunId: Id.optional(),
+  teamRoleId: Id.optional(),
 });
 export type UsageQuery = z.infer<typeof UsageQuery>;
 
@@ -320,6 +330,7 @@ export const UsageDimension = z.enum([
   "connection",
   "model",
   "project",
+  "team",
   "role",
   "source",
 ]);
@@ -533,6 +544,7 @@ export const BudgetTarget = z.object({
   role: Role,
   connection: BudgetConnection,
   sessionId: Id.nullable(),
+  team: TeamSession.optional(),
 });
 export type BudgetTarget = z.infer<typeof BudgetTarget>;
 

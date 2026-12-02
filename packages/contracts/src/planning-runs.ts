@@ -1,0 +1,61 @@
+import { z } from "zod";
+import { Id, Timestamp } from "./common";
+import { PlanningReport, PlanningTaskKey } from "./planning-reports";
+
+export const planningApprovalInboxId = (runId: string) => `planning-approval:${runId}`;
+
+export const planningApprovalRevisionKey = (plan: number, estimate: number) =>
+  `${plan}:${estimate}`;
+export const planningStepWorkKey = (sessionId: string) => `planning-step:${sessionId}`;
+export const isPlanningStep = (workKey: string) => workKey.startsWith(planningStepWorkKey(""));
+
+export const StartPlanningRun = z.strictObject({
+  goal: z.string().trim().min(1).max(12_000),
+  targetBudgetUsd: z.number().finite().nonnegative().optional(),
+});
+export const ResumePlanningRun = z.strictObject({
+  evidence: z.string().trim().min(1).max(12_000).optional(),
+});
+export const PlanningModelStage = z.enum(["research", "plan", "review", "estimate"]);
+export type PlanningModelStage = z.infer<typeof PlanningModelStage>;
+
+export const PlanningRun = z.strictObject({
+  id: Id,
+  projectId: Id,
+  goal: StartPlanningRun.shape.goal,
+  targetBudgetUsd: z.number().finite().nonnegative().nullable(),
+  lowerCapThanUsd: z.number().finite().positive().optional(),
+  budgetReplans: z.int().nonnegative().optional(),
+  stage: z.enum([...PlanningModelStage.options, "approval", "issues"]),
+  status: z.enum([
+    "ready",
+    "running",
+    "waiting_model",
+    "waiting_budget",
+    "queued",
+    "awaiting_approval",
+    "completed",
+    "cancelled",
+  ]),
+  reason: z.string().nullable(),
+  reports: z.array(PlanningReport),
+  context: z.array(z.string()),
+  planProvider: z.string().nullable(),
+  reviewsDispatched: z.int().nonnegative(),
+  automaticCycles: z.int().nonnegative(),
+  active: z.strictObject({ sessionId: Id, counted: z.boolean() }).nullable(),
+  approval: z
+    .strictObject({
+      id: Id,
+      planVersion: z.int().positive(),
+      estimateVersion: z.int().positive(),
+      approvedCapUsd: z.number().finite().nonnegative(),
+      approvedAt: Timestamp,
+    })
+    .nullable(),
+  approvedRepository: z.string().nullable(),
+  claimedTask: PlanningTaskKey.nullable(),
+  createdAt: Timestamp,
+  updatedAt: Timestamp,
+});
+export type PlanningRun = z.infer<typeof PlanningRun>;

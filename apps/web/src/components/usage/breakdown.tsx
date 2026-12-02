@@ -16,6 +16,7 @@ export const DIMENSION_LABELS: Record<UsageDimension, string> = {
   connection: "Connection",
   model: "Model",
   project: "Project",
+  team: "Team",
   role: "Role",
   source: "Started by",
 };

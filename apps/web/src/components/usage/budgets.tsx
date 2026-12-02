@@ -11,6 +11,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { NumberField } from "@/components/common/number-field";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -62,6 +63,8 @@ export function budgetScope(budget: UsageBudget, names: Names): string {
   const parts = [names.project(budget.projectId)];
   if (budget.role) parts.push(ROLE_NAMES[budget.role]);
   if (budget.connection) parts.push(names.connection(budget.connection));
+  if (budget.teamId) parts.push(`Team ${budget.teamId}`);
+  if (budget.teamRunId) parts.push(`Team run ${budget.teamRunId.slice(0, 8)}`);
   if (budget.perRun) parts.push("each session");
   return parts.join(" · ");
 }
@@ -187,6 +190,8 @@ export function BudgetsPanel() {
   const [limit, setLimit] = useState(25);
   const [warnAtPercent, setWarn] = useState(80);
   const [perRun, setPerRun] = useState(false);
+  const [teamId, setTeamId] = useState("");
+  const [teamRunId, setTeamRunId] = useState("");
   const [stop, setStop] = useState(true);
 
   const loaded = Boolean(settings.data);
@@ -226,6 +231,8 @@ export function BudgetsPanel() {
       projectId: projectId === "all" ? null : projectId,
       role: role === "any" ? null : (role as Role),
       connection: connection === "any" ? null : connection,
+      ...(teamId.trim() ? { teamId: teamId.trim() } : {}),
+      ...(teamRunId.trim() ? { teamRunId: teamRunId.trim() } : {}),
       period,
       limitUsd: limit,
       warnAtPercent,
@@ -341,6 +348,18 @@ export function BudgetsPanel() {
                 ))}
               </SelectContent>
             </Select>
+            <Input
+              aria-label="Team ID (optional)"
+              placeholder="Team ID (optional)"
+              value={teamId}
+              onChange={(event) => setTeamId(event.target.value)}
+            />
+            <Input
+              aria-label="Team run ID (optional)"
+              placeholder="Team run ID (optional)"
+              value={teamRunId}
+              onChange={(event) => setTeamRunId(event.target.value)}
+            />
             <Select value={period} onValueChange={(v) => setPeriod(v as UsageBudget["period"])}>
               <SelectTrigger size="sm" aria-label="Period" className="w-full">
                 <SelectValue />

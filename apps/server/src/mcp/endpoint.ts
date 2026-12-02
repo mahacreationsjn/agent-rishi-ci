@@ -72,6 +72,7 @@ export function createMcpHandler(deps: McpEndpointDeps): McpHandler {
     server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
       const result = await deps.registry.call(req.params.name, req.params.arguments, {
         role: claims.role,
+        ...(claims.templateId ? { templateId: claims.templateId } : {}),
         sessionId: claims.sessionId,
         projectId: claims.projectId,
         caller: "mcp",

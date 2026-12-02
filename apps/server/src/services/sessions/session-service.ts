@@ -375,6 +375,9 @@ export class SessionService {
     options?: {
       factoryAdmission?: boolean;
       roleAdmission?: boolean;
+      reservedSessionId?: string;
+      team?: NonNullable<Session["team"]>;
+      teamModel?: string | null;
       rolePredecessorId?: string;
       automationRunId?: string;
       triageItemId?: string;
@@ -506,6 +509,12 @@ export class SessionService {
       routed,
       routeWasBudgetHeld,
     );
+    if (options?.team)
+      session = {
+        ...session,
+        team: options.team,
+        ...(options.teamModel !== undefined ? { model: options.teamModel } : {}),
+      };
     if (!routeWasBudgetHeld) {
       this.assertModelAllowed(session);
       const directHolds = this.budgetHolds(sessionBudgetTarget(session, null));
@@ -515,6 +524,7 @@ export class SessionService {
       }
     }
 
+    if (options?.reservedSessionId) session = { ...session, id: options.reservedSessionId };
     if (options?.automationRunId)
       session = { ...session, automationRunId: options.automationRunId };
     const queued = conflictWait || Boolean(heldBy?.length);

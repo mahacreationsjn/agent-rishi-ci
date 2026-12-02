@@ -23,6 +23,7 @@ export interface BudgetSubject {
   role: Role;
   /** `connection:<id>`, `sign-in:<cli>`, or `unknown` (a turn whose connection was lost). */
   connection: string;
+  team?: { teamId: string; runId: string; roleId: string };
 }
 
 /**
@@ -34,12 +35,19 @@ export function budgetMatches(budget: UsageBudget, subject: BudgetSubject): bool
   if (budget.projectId !== null && subject.projectId !== budget.projectId) return false;
   if (budget.role !== null && subject.role !== budget.role) return false;
   if (budget.connection !== null && subject.connection !== budget.connection) return false;
+  if (budget.teamId && subject.team?.teamId !== budget.teamId) return false;
+  if (budget.teamRunId && subject.team?.runId !== budget.teamRunId) return false;
+  if (budget.teamRoleId && subject.team?.roleId !== budget.teamRoleId) return false;
   return true;
 }
 
 /** A ledger row as a budget sees it. */
 export function rowSubject(row: PricedRow): BudgetSubject {
-  return { projectId: row.projectId, role: row.role, connection: sourceKey(row) };
+  const team =
+    row.teamId && row.teamRunId && row.teamRoleId
+      ? { teamId: row.teamId, runId: row.teamRunId, roleId: row.teamRoleId }
+      : undefined;
+  return { projectId: row.projectId, role: row.role, connection: sourceKey(row), team };
 }
 
 /**
@@ -51,6 +59,9 @@ export function budgetScopeChanged(before: UsageBudget, after: UsageBudget): boo
     before.projectId !== after.projectId ||
     before.role !== after.role ||
     before.connection !== after.connection ||
+    (before.teamId ?? null) !== (after.teamId ?? null) ||
+    (before.teamRunId ?? null) !== (after.teamRunId ?? null) ||
+    (before.teamRoleId ?? null) !== (after.teamRoleId ?? null) ||
     before.perRun !== after.perRun ||
     before.period !== after.period
   );
@@ -260,6 +271,9 @@ export function budgetScopeLabel(budget: UsageBudget, names: BudgetNames): strin
   const parts = [budget.projectId ? names.project(budget.projectId) : "All projects"];
   if (budget.role) parts.push(ROLE_NAMES[budget.role]);
   if (budget.connection) parts.push(names.connection(budget.connection));
+  if (budget.teamId) parts.push(`Team ${budget.teamId}`);
+  if (budget.teamRunId) parts.push(`Team run ${budget.teamRunId.slice(0, 8)}`);
+  if (budget.teamRoleId) parts.push(`Role template ${budget.teamRoleId}`);
   if (budget.perRun) parts.push("each session");
   return parts.join(" · ");
 }

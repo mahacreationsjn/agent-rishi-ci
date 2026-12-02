@@ -507,6 +507,16 @@ export class SessionLauncher {
       model: session.model,
       connectionId: session.connectionId,
     });
+    if (session.team?.capability && session.team.capability !== "code-agent") {
+      this.deps.models?.assertAllowed(
+        {
+          provider: session.provider,
+          model: session.model,
+          connectionId: session.connectionId,
+        },
+        session.team.capability,
+      );
+    }
     const token = runner.mcpProxyUrl()
       ? this.deps.tokens.mint({
           role: session.role,

@@ -10,6 +10,9 @@ export const InboxItemKind = z.enum([
   "run_failed",
   "triage",
   "automation_result",
+  "planning_approval",
+  "team_approval",
+  "planning_model_wait",
   "message",
   /** A start request that matched running work (§8.4); resolved with wait/skip/join/force. */
   "conflict",
@@ -131,6 +134,8 @@ export const INBOX_ANSWER_KINDS: readonly InboxItemKind[] = [
   "question",
   "approval",
   "spec_approval",
+  "planning_approval",
+  "team_approval",
   "setup_change",
   "conflict",
   "triage",

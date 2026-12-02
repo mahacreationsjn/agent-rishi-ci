@@ -22,6 +22,9 @@ export interface PricedRow {
   role: Role;
   source: UsageSource;
   automationId: string | null;
+  teamId?: string | null;
+  teamRunId?: string | null;
+  teamRoleId?: string | null;
   inputTokens: number;
   outputTokens: number;
   cacheReadTokens: number;
@@ -129,7 +132,10 @@ export function filterRows(rows: PricedRow[], q: UsageQuery): PricedRow[] {
       (!q.connection || sourceKey(r) === q.connection) &&
       (!q.model || r.model === canonicalModel(r.provider, q.model)) &&
       (!q.role || r.role === q.role) &&
-      (!q.source || r.source === q.source),
+      (!q.source || r.source === q.source) &&
+      (!q.teamId || r.teamId === q.teamId) &&
+      (!q.teamRunId || r.teamRunId === q.teamRunId) &&
+      (!q.teamRoleId || r.teamRoleId === q.teamRoleId),
   );
 }
 
@@ -185,8 +191,10 @@ export function keyOf(r: PricedRow, dim: UsageDimension): string {
       return r.model;
     case "project":
       return r.projectId ?? "";
+    case "team":
+      return r.teamId ?? "";
     case "role":
-      return r.role;
+      return r.teamRoleId ? `team-role:${r.teamRoleId}` : r.role;
     case "source":
       return r.source;
   }

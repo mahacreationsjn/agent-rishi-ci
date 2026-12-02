@@ -4,6 +4,7 @@ import { listAutomations, reportTriage, runAutomation } from "./automations";
 import { createIssue, getIssue, listIssues, triageIssue } from "./github";
 import { listProjectInbox, resolveInboxItem } from "./inbox";
 import { messageOrchestrator, readProjectNotes, updateProjectNotes } from "./notes";
+import { getPlanningRun, startPlanningRun } from "./planning";
 import { answerQuestion } from "./questions";
 import { getSession } from "./session-detail";
 import { listSessions, messageSession, startSession, stopSession } from "./sessions";
@@ -15,6 +16,7 @@ import {
   resumeAutomation,
   skipNextRun,
 } from "./status";
+import { getTeamRun, listProjectTeams, startTeamRun } from "./teams";
 
 /**
  * Project manager tools (§8.3, §8.4). `ask_user` is shared with agents (`../ask-user`) and
@@ -22,6 +24,11 @@ import {
  */
 export const pmTools: AnyServerTool[] = [
   getProjectStatus,
+  startPlanningRun,
+  getPlanningRun,
+  listProjectTeams,
+  startTeamRun,
+  getTeamRun,
   listSessions,
   getSession,
   startSession,

@@ -32,12 +32,15 @@ import { inboxRoutes } from "./inbox";
 import { modelRoutes } from "./models";
 import { authRoutes, type NetworkRouteContext, networkRoutes } from "./network";
 import { conflictRoutes, orchestrationRoutes } from "./orchestration";
+import { planningRoutes, projectPlanningRoutes } from "./planning";
 import { projectRoutes } from "./projects";
 import { remoteImageRoutes } from "./remote-image";
+import { roleTemplateRoutes } from "./role-templates";
 import { searchRoutes } from "./search";
 import { sessionFileRoutes } from "./session-files";
 import { sessionRoutes } from "./sessions";
 import { artifactRoutes, fileRoutes, providerRoutes, secretRoutes, setupRoutes } from "./system";
+import { projectTeamRoutes, teamRoutes } from "./teams";
 import { updateRoutes } from "./updates";
 import { usageRoutes } from "./usage";
 import { errorResponse, queryOf } from "./validate";
@@ -117,6 +120,11 @@ export function createApi(ctx: ApiContext) {
       .route("/vault", vaultRoutes(s))
       .route("/connections", connectionRoutes(s))
       .route("/models", modelRoutes(s))
+      .route("/role-templates", roleTemplateRoutes(s))
+      .route("/projects", projectPlanningRoutes(s))
+      .route("/teams", planningRoutes(s))
+      .route("/teams", teamRoutes(s))
+      .route("/projects", projectTeamRoutes(s))
       .route("/network", networkRoutes(ctx.network))
       .route("/auth", authRoutes(ctx.network))
       .route("/", fileRoutes(s))

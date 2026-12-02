@@ -2,6 +2,7 @@ import { z } from "zod";
 import { GitHubIssueRef, GitHubPrRef, Id, JsonValue, ProviderId, Timestamp } from "./common";
 import { InboxItemKind, InboxItemStatus } from "./entities/inbox";
 import { AutonomyMode, FactoryLoopState } from "./factory";
+import { PlanningRun } from "./planning-runs";
 import { ConflictDecision, ScheduledRun, StartedBy, WorkKey, WorkSummary } from "./work";
 
 /**
@@ -301,6 +302,30 @@ export const ProjectStatus = z.object({
   running: z.array(WorkSummary),
   /** Work queued behind other work (§8.4 `wait`). */
   queued: z.array(WorkSummary),
+  planning: z
+    .array(
+      PlanningRun.pick({
+        id: true,
+        goal: true,
+        stage: true,
+        status: true,
+        reason: true,
+        updatedAt: true,
+      }),
+    )
+    .optional(),
+  teams: z
+    .array(
+      z.object({
+        id: Id,
+        team: z.string(),
+        goal: z.string(),
+        step: z.string().nullable(),
+        status: z.string(),
+        reason: z.string().nullable(),
+      }),
+    )
+    .optional(),
   /** Next scheduled automation runs. */
   scheduled: z.array(ScheduledRun),
   inbox: z.object({

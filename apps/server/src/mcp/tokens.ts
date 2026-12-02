@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { McpTokenClaims, Role } from "@agent-rishi/contracts";
 import { and, eq, isNull, ne } from "drizzle-orm";
 import type { Db } from "../db/client";
-import { mcpTokens } from "../db/schema";
+import { mcpTokens, sessions } from "../db/schema";
 
 /** Prefix of Agent Rishi MCP tokens, so they are recognisable (and never confused with others). */
 const PREFIX = "cdm_";
@@ -50,8 +50,14 @@ export class McpTokenStore {
       .where(and(eq(mcpTokens.tokenHash, hash(token)), isNull(mcpTokens.revokedAt)))
       .get();
     if (!row) return undefined;
+    const roleId = this.db
+      .select({ team: sessions.team })
+      .from(sessions)
+      .where(eq(sessions.id, row.sessionId))
+      .get()?.team?.roleId;
     return {
       role: row.role as Role,
+      ...(roleId ? { templateId: roleId } : {}),
       sessionId: row.sessionId,
       projectId: row.projectId,
       jti: row.id,

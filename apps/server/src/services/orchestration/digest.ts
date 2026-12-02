@@ -29,6 +29,8 @@ export interface ProjectStatusInput {
   outcomes: Notice[];
   /** The factory loop of a project in a factory mode (`FactoryService.loopSummary`). */
   factory?: ProjectStatus["factory"];
+  planning?: ProjectStatus["planning"];
+  teams?: ProjectStatus["teams"];
 }
 
 export function buildProjectStatus(input: ProjectStatusInput): ProjectStatus {
@@ -80,6 +82,8 @@ export function buildProjectStatus(input: ProjectStatusInput): ProjectStatus {
     },
     recent: recent.slice(0, 5),
     factory: input.factory ?? null,
+    ...(input.planning?.length ? { planning: input.planning } : {}),
+    ...(input.teams?.length ? { teams: input.teams } : {}),
   };
 }
 
@@ -163,6 +167,20 @@ function projectLines(s: ProjectStatus, now: number, indent = ""): string[] {
   const push = (line: string) => lines.push(`${indent}${line}`);
   const factory = factoryLine(s.factory);
   if (factory) push(factory);
+  if (s.planning?.length) {
+    push("Planning Team:");
+    for (const run of s.planning) {
+      push(
+        `- ${run.id} · ${run.stage} · ${run.status}${run.reason ? ` (${run.reason})` : ""} · ${quote(run.goal)}`,
+      );
+    }
+  }
+  if (s.teams?.length) {
+    push("Project teams:");
+    for (const run of s.teams) {
+      push(`- ${run.id} · ${run.team} · ${run.step ?? "end"} · ${run.status} · ${quote(run.goal)}`);
+    }
+  }
   push(s.running.length ? `Running (${s.running.length}):` : "Running: none");
   for (const w of s.running) push(workLine(w, now));
   if (s.queued.length) {

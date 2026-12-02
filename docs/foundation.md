@@ -792,6 +792,14 @@ A role template defines one virtual teammate:
 
 Today's fixed roles (orchestrator, project manager, agent, and the factory's roles) become **built-in templates** on the same engine, so they keep their behaviour and tools while new roles are added alongside them. MCP tokens stay role-scoped; the role now names a template.
 
+The role catalog is available at `GET /api/role-templates`. Add `?projectId=<id>` to read a
+project's files alongside the data-folder templates and built-in roles. Role files live in
+`teams/` in the data folder or `.agent-rishi/teams/` in the repository. A declaration uses
+`kind: role_template`, `version: 1`, a stable `id`, `name`, `instructions` and a
+`model.capability`. It may also declare `model.preference`, `rights`, Vault item IDs in
+`vaultGrants`, a `budget.limitUsd` and named `report` fields. The catalog reports conflicting
+IDs and applies ownership from the install. File-defined teams run report-producing templates in read-only repository sessions. Declarations that request write, external tools or Vault access appear unavailable. The built-in roles keep their existing scopes, and team sessions carry the template identity on their session and MCP token.
+
 ### 9.2 Teams
 
 A team is a set of roles and a flow:
@@ -803,9 +811,75 @@ A team is a set of roles and a flow:
 
 Each project can run teams. Its project manager leads them. Every step's report is a structured item in the project's history and in the Inbox.
 
-Templates and teams are files (`.agent-rishi/teams/<name>.yaml` in a repository, or in the data folder), so they can be versioned, reviewed and copied.
+Templates and teams are files (`.agent-rishi/teams/<name>.yaml` in a repository, or `teams/` in the data folder). Start a file-defined team from the project's Planning tab or ask the PM to start it. Active runs snapshot the YAML and carry their report history through restarts.
 
-The first built-in team is a planning team: Researcher → Planner ⇄ Reviewer (on a different provider, at most three rounds) → Budget estimator → owner's approval → Task manager, which turns the plan into GitHub issues for the existing project manager and agents.
+```yaml
+kind: team
+version: 1
+id: design-review
+name: Design review
+budget:
+  limitUsd: 5
+steps:
+  - kind: role
+    id: research
+    role: research-brief
+  - kind: review_loop
+    id: review
+    planner: design-planner
+    reviewer: design-reviewer
+    inputs: [research]
+    maxRounds: 3
+    approveField: approved
+  - kind: owner_approval
+    id: sign-off
+    title: Approve the design review
+```
+
+Each named role needs a `role_template` YAML declaration. The reviewer declares the named approval field as a required boolean. Later steps select the reports they read through `inputs`. A review loop uses a different eligible provider and stays queued after its maximum number of dispatched reviews. The Planning tab records all reports and the Inbox carries decisions and grouped model waits.
+
+Usage records the team, run and template role for each new team session. Daily and monthly Usage budgets can target a team ID or a team run ID. A YAML team budget caps the run's accounted spend across its steps. A role budget caps that role's accounted spend within the run. These declaration limits hold later model dispatches, and the owner can raise them from a held run.
+
+### 9.3 The built-in planning team
+
+The PM leads the Planning Team. It moves through Researcher → Planner ⇄ Reviewer → Budget Estimator → owner approval → Task Manager. The approved plan becomes GitHub issues for the project's PM and agents.
+
+The built-in flow and review policy are available at `GET /api/teams/planning`. Start a run from the project's Planning tab or ask its PM. The Planning tab shows queued runs and report history. The Inbox carries the owner's approval card. The four report-producing steps use configured agent model routes in read-only sessions. The server runs Task Manager's GitHub writes after approval.
+
+#### Review cycles and queued work
+
+- A review cycle has at most three dispatched reviews. After three reviews without approval, keep the run queued with its latest plan, unresolved findings and review history. Each blocking finding has a stable ID. Only dispatch a new review for a revision that addresses an open finding with a meaningful change to the plan or new evidence. When a finding needs evidence, the PM can send that question back to Researcher.
+- By default one additional automatic review cycle is available. After two cycles, the run stays queued until new evidence, an authorized change of scope or an explicit resume can move it forward. Provider availability alone doesn't reset the review counter. Show routine revisions and waits in the digest. Notify the owner once when their decision can clear a blocker.
+- On every dispatch, including after a wait or fallback, Reviewer uses an eligible provider different from the provider that produced the plan version. If the required role has no eligible model, pause that stage in the queue and report the role, reason and resume condition in the Inbox. Group runs affected by the same outage in one notice and update it in place. Resume from the saved stage when an eligible model is stable again. Waiting for a model spends no review attempt. Other runs continue.
+
+#### Owner approval
+
+Show a single card per run with a short plan, proposed tasks, estimated range, requested cap and material risks. Comments are optional.
+
+| Action | Where it goes |
+|---|---|
+| Approve | Record approval of this plan version, estimate version and spending cap. Then admit Task Manager. |
+| Revise plan | Return to Planner, with an optional lower budget target. Send specific gaps in evidence back to Researcher. Review and estimate the new plan. |
+| Reduce budget | Return to Budget Estimator for alternatives that preserve the approved scope and acceptance criteria. Changes to tasks, dependencies, execution order or scope go through Planner and Reviewer before estimation. |
+| Cancel | End the run at the owner's request and retain its history. |
+
+When the active plan or estimate version changes, supersede its previous card and invalidate the previous approval immediately. Task Manager checks the current approval and claims each task before issuing a GitHub write. Progress updates within the approved versions and spending cap don't create another card.
+
+#### Reports and handoffs
+
+The server records the project, run, step, role, report ID, schema version and input report IDs with each report. Reports point to the exact plan or estimate version they use. Their required fields for the Planning Team are:
+
+| Role | Required report fields | Consumer |
+|---|---|---|
+| Researcher | `problem`, `findings` with evidence references, `constraints`, `openQuestions` with stable IDs and a blocking flag | Planner reads the findings, constraints and questions. |
+| Planner | `planVersion`, `goal`, `inScope`, `outOfScope`, `tasks` with stable `taskKey`, title, description, acceptance criteria and dependencies, `risks`, `questionResolutions`, and any addressed review finding IDs | Reviewer reads the plan and checks open blockers. Estimator reads the entire approved plan, including scope, criteria, dependencies and risks. |
+| Reviewer | `planVersion`, `verdict`, `summary`, `blockingFindings` with a stable ID, reason, affected task or plan scope and required change | Planner reads the blockers on a request for changes. Estimator receives the plan version when approved. A plan with unresolved blocking research questions can't proceed to owner approval. |
+| Budget Estimator | `planVersion`, `estimateVersion`, `costByTaskUsd`, `estimatedRangeUsd`, `requestedCapUsd`, `assumptions`, `modelPlan` | The approval card reads the estimate and material assumptions. Task Manager receives the approved plan and model choices. |
+| Task Manager | `approvalId`, `planVersion`, `issues` with `taskKey`, issue number and URL, and `pendingTasks` with a reason for waiting | PM sees created issues and work that remains. |
+
+Every created issue carries a durable marker derived from `runId` and `taskKey`. After a restart or an uncertain GitHub response, reconcile the marker against existing issues, including closed issues, before trying to create anything. Keep uncertain tasks queued until their earlier outcome can be checked. Reuse matching issues and record their URLs so a partial run resumes without duplicates. Apply dependency links when the necessary issues exist.
+
+Queue transitions and progress go to project history and the digest. Model outages and decisions that need the owner update the Inbox without repeating the same request.
 
 ## 10. Workspaces without code
 
