@@ -46,6 +46,7 @@ import { loopbackOrigins, securityMiddleware } from "./security";
 import { type AppServices, createServices, type ServicesOptions } from "./services/container";
 import { type Exec, runTool } from "./services/exec";
 import { FILE_RESET_NOTICES, reportFileReset } from "./services/file-reset-notice";
+import { expireGithubComments } from "./services/integrations/github-comment";
 import { ensureLocalOwner } from "./services/owner";
 import { SearchBackfill } from "./services/search/backfill";
 import { createSecretStore, MemorySecretStore, type SecretStore } from "./services/secrets";
@@ -330,6 +331,8 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
   services.factory.start();
   services.planning.start();
   services.teams.start();
+  expireGithubComments(services);
+  const integrationExpiry = setInterval(() => expireGithubComments(services), 30_000).unref();
   services.worktreeCleanup.start();
   services.unwatchedApprovals.start();
   // Also shows the images of tool calls stored while the server stopped mid-copy.
@@ -505,6 +508,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
 
   async function close(closeOpts: { stopRunner?: boolean } = {}): Promise<void> {
     closing ??= (async () => {
+      clearInterval(integrationExpiry);
       services.lifecycle.stop();
       services.orchestration.stop();
       services.github.stop();

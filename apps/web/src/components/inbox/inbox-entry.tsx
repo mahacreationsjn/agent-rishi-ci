@@ -173,6 +173,18 @@ export function InboxEntry({ item, focused = false }: { item: InboxItem; focused
             <p className="mt-2 text-2xs text-status-done">
               Resolved {item.resolvedAt ? ago(item.resolvedAt) : ""}
               {settledNote(item) && ` · ${settledNote(item)}`}
+              {item.integration?.receiptUrl && (
+                <button
+                  type="button"
+                  className="ml-2 underline"
+                  onClick={() => {
+                    if (item.integration?.receiptUrl)
+                      platform.openExternal(item.integration.receiptUrl);
+                  }}
+                >
+                  Open comment
+                </button>
+              )}
             </p>
           )}
         </div>

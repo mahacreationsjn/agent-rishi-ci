@@ -7,7 +7,9 @@ import {
 } from "@agent-rishi/contracts";
 import { Hono } from "hono";
 import type { AppServices } from "../services/container";
+import { badRequest } from "../services/errors";
 import { retryRunFailed } from "../services/inbox-retry";
+import { decideGithubComment } from "../services/integrations/github-comment";
 import { jsonBody, queryOf } from "./validate";
 
 /**
@@ -28,9 +30,17 @@ export function inboxRoutes(s: AppServices) {
         c.json(s.inbox.restoreMany(c.req.valid("json").ids)),
       )
       .get("/:id", (c) => c.json(s.inbox.get(c.req.param("id"))))
-      .post("/:id/resolve", jsonBody(ResolveInboxRequest), async (c) =>
-        c.json(await s.inbox.resolve(c.req.param("id"), c.req.valid("json"))),
-      )
+      .post("/:id/resolve", jsonBody(ResolveInboxRequest), async (c) => {
+        const id = c.req.param("id");
+        const request = c.req.valid("json");
+        if (request.integrationApproval) {
+          if (request.status !== "resolved" || request.response || request.note !== undefined) {
+            throw badRequest("Send only the integration decision", "invalid_integration_decision");
+          }
+          return c.json(await decideGithubComment(s, id, request.integrationApproval));
+        }
+        return c.json(await s.inbox.resolve(id, request));
+      })
       // A budget that stopped work: raise its limit, allow the rest of the period, or keep it (§8).
       .post("/:id/budget", jsonBody(BudgetStopAnswer), (c) =>
         c.json(s.usage.answerBudgetStop(s.inbox.get(c.req.param("id")), c.req.valid("json"))),

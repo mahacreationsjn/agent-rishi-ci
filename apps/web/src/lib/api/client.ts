@@ -24,6 +24,7 @@ import type {
   HandoffSessionResponse,
   HideProviderHistoryResponse,
   InboxItem,
+  IntegrationApprovalDecision,
   LoginCommandResponse,
   LoginToolId,
   Project,
@@ -113,6 +114,7 @@ export interface TranscriptSearchRequest {
 export interface InboxResolution {
   status?: "resolved" | "dismissed";
   response?: RuntimeResponse;
+  integrationApproval?: IntegrationApprovalDecision;
   note?: string;
 }
 

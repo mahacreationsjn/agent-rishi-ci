@@ -140,6 +140,12 @@ export class InboxService {
       }
       return this.budgetStops ? this.budgetStops.keep(item) : this.close(item, "dismissed", null);
     }
+    if (item.kind === "integration_approval") {
+      throw badRequest(
+        "Answer the current integration approval card",
+        "integration_answer_required",
+      );
+    }
     if (item.kind === "planning_approval" || item.kind === "team_approval") {
       throw badRequest("Answer the current planning approval card", "planning_answer_required");
     }

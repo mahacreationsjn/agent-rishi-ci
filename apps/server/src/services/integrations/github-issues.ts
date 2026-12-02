@@ -1,27 +1,28 @@
 import {
   type GitHubRepo,
+  GithubCommentDestination,
   GithubIssuesDestination,
+  githubCommentDestination,
   githubIssuesDestination,
   hideValues,
+  isGithubCommentCredential,
   isGithubIssuesCredential,
   type Project,
   type TeamSession,
 } from "@agent-rishi/contracts";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { type CallToolResult, CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { ServiceError } from "../errors";
 import type { VaultService } from "../vault/vault-service";
 
-const ENDPOINT = "https://api.githubcopilot.com/mcp/";
-const TIMEOUT_MS = 15_000;
+import { callGithubMcp, type GithubMcpAccess, githubTextResult } from "./github-mcp";
 
 export function githubIssueGrant(
   vault: VaultService,
   project: Project,
   role: string,
   itemIds?: readonly string[],
+  permission: "read" | "comment" = "read",
 ) {
   if (
     project.kind !== "github" ||
@@ -31,8 +32,13 @@ export function githubIssueGrant(
     vault.status().state !== "ready"
   )
     return undefined;
-  const destination = githubIssuesDestination(project.github);
-  if (!GithubIssuesDestination.safeParse(destination).success) return undefined;
+  const comment = permission === "comment";
+  if (comment && role !== "pm") return undefined;
+  const destination = comment
+    ? githubCommentDestination(project.github)
+    : githubIssuesDestination(project.github);
+  const schema = comment ? GithubCommentDestination : GithubIssuesDestination;
+  if (!schema.safeParse(destination).success) return undefined;
   const scope = { role, projectId: project.id, destination };
   const grants = vault
     .exactGrants(scope)
@@ -44,7 +50,10 @@ export function githubIssueGrant(
   for (const grant of grants) {
     if (matching.has(grant.itemId)) continue;
     const item = vault.get(grant.itemId);
-    if (item.readable && isGithubIssuesCredential(item))
+    if (
+      item.readable &&
+      (comment ? isGithubCommentCredential(item) : isGithubIssuesCredential(item))
+    )
       matching.set(grant.itemId, { grant, credentialRevision: item.updatedAt });
   }
   // Revoke old credential grants or rotate the value on the same item to avoid ambiguity.
@@ -73,52 +82,28 @@ const issueDetails = z.object({
 function parseIssue(result: CallToolResult) {
   const structured = z.object({ issue: issueDetails }).safeParse(result.structuredContent);
   if (structured.success) return structured.data.issue;
-  const block = result.content.find((item) => item.type === "text");
-  if (block?.type !== "text" || block.text.length > 256_000) return undefined;
-  const parsed = issueDetails.safeParse(JSON.parse(block.text));
+  const parsed = issueDetails.safeParse(githubTextResult(result));
   return parsed.success ? parsed.data : undefined;
 }
 
-/** The only upstream operation is GitHub's read-only issue_read with method get. */
-export async function readGithubIssue(input: {
-  token: string;
-  repo: GitHubRepo;
-  issueNumber: number;
-  signal: AbortSignal;
-  active: () => boolean;
-  knownValues: () => readonly string[];
-}) {
-  const signal = AbortSignal.any([input.signal, AbortSignal.timeout(TIMEOUT_MS)]);
-  const client = new Client({ name: "agent-rishi-github-issues", version: "1.0.0" });
-  const transport = new StreamableHTTPClientTransport(new URL(ENDPOINT), {
-    requestInit: {
-      headers: {
-        authorization: `Bearer ${input.token}`,
-        "X-MCP-Tools": "issue_read",
-        "X-MCP-Readonly": "true",
-      },
-    },
-    fetch: (target, init) => {
-      signal.throwIfAborted();
-      const url = target instanceof Request ? target.url : String(target);
-      if (url !== ENDPOINT || !input.active()) throw new Error("Integration unavailable");
-      return fetch(target, { ...init, redirect: "error", signal });
-    },
-  });
+/** Confirm that GitHub resolves the approved issue to this repository, without following PRs. */
+export async function readGithubIssue(
+  input: GithubMcpAccess & {
+    repo: GitHubRepo;
+    issueNumber: number;
+    knownValues: () => readonly string[];
+  },
+) {
   try {
-    const opts = { signal, timeout: TIMEOUT_MS };
-    await client.connect(transport, opts);
     const { owner, repo } = input.repo;
-    const result = await client.callTool(
-      {
-        name: "issue_read",
-        arguments: { method: "get", owner, repo, issue_number: input.issueNumber },
-      },
-      undefined,
-      opts,
-    );
-    if (result.isError || !input.active()) throw new Error("Issue read refused");
-    const issue = parseIssue(CallToolResultSchema.parse(result));
+    const result = await callGithubMcp(input, "issue_read", {
+      method: "get",
+      owner,
+      repo,
+      issue_number: input.issueNumber,
+    });
+    if (!input.active()) throw new Error("Issue read refused");
+    const issue = parseIssue(result);
     const url = `https://github.com/${owner}/${repo}/issues/${input.issueNumber}`;
     if (issue?.number !== input.issueNumber || issue.html_url.toLowerCase() !== url.toLowerCase()) {
       throw new Error("Unexpected issue result");
@@ -139,7 +124,5 @@ export async function readGithubIssue(input: {
       "github_integration_failed",
       "GitHub issue lookup failed. Check the issue number and the integration grant.",
     );
-  } finally {
-    await client.close();
   }
 }

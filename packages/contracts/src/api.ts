@@ -17,6 +17,7 @@ import { GitHubRepo, Project } from "./entities/project";
 import { ItemRecord, Session, SessionStatus, Thread, Turn } from "./entities/session";
 import { ProjectExecutionBackend } from "./execution";
 import { UserInput } from "./input";
+import { IntegrationApprovalDecision } from "./integrations";
 import { FollowupsItem } from "./items";
 import { BrokenExecutable, ProjectModels, ProviderInfo, RuntimeResponse } from "./provider";
 import { SessionRoute } from "./routing";
@@ -547,6 +548,7 @@ export type ListInboxQuery = z.infer<typeof ListInboxQuery>;
  */
 export const ResolveInboxRequest = z.object({
   response: RuntimeResponse.optional(),
+  integrationApproval: IntegrationApprovalDecision.optional(),
   status: z.enum(["resolved", "dismissed"]).default("resolved"),
   note: z.string().max(2000).optional(),
 });

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { Id, Timestamp } from "./common";
-import { GithubIssuesDestination } from "./integrations";
+import { GithubCommentDestination, GithubIssuesDestination } from "./integrations";
 import { OwnerId, OwnershipScope } from "./ownership";
 
 /**
@@ -96,6 +96,7 @@ export const VaultDestination = z.union([
     .string()
     .regex(/^(?:connection|mcp):[A-Za-z0-9._-]{1,128}$|^origin:[a-z][a-z0-9+.-]*:\/\/[^\s/]+$/),
   GithubIssuesDestination,
+  GithubCommentDestination,
 ]);
 export type VaultDestination = z.infer<typeof VaultDestination>;
 
