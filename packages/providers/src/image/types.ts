@@ -3,6 +3,8 @@
  * `generate_image` tool, the Settings "test" button and the registry never branch on an id.
  */
 
+import type { MediaEngine, MediaEngineAvailability } from "../media/engines";
+
 /** Built-in engine ids; matches `settings.imageGeneration.engine` minus `auto`/`none`. */
 export type ImageEngineId = "codex" | "gemini" | "openai";
 
@@ -56,11 +58,7 @@ export interface ImageGenerateResult {
   revisedPrompt?: string;
 }
 
-export interface ImageEngineAvailability {
-  available: boolean;
-  /** Why the engine is unavailable (or a note when available, e.g. the login method). */
-  reason?: string;
-}
+export type ImageEngineAvailability = MediaEngineAvailability;
 
 /** What an engine can do; read by the tool layer instead of branching on ids. */
 export interface ImageEngineCapabilities {
@@ -71,15 +69,7 @@ export interface ImageEngineCapabilities {
   requiresApiKey: boolean;
 }
 
-export interface ImageEngine {
-  readonly id: ImageEngineId;
-  /** Human label for Settings. */
-  readonly label: string;
+export interface ImageEngine
+  extends MediaEngine<"image", ImageGenerateRequest, ImageGenerateResult, ImageEngineId> {
   readonly capabilities: ImageEngineCapabilities;
-  /** Default model id used when the engine was not configured with one. */
-  readonly defaultModel: string;
-  /** Never throws. */
-  detect(): Promise<ImageEngineAvailability>;
-  /** Throws `ImageGenerationError`. */
-  generate(request: ImageGenerateRequest): Promise<ImageGenerateResult>;
 }

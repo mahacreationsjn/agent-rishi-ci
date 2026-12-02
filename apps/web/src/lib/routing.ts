@@ -1,9 +1,10 @@
-import type {
-  Capability,
-  CatalogModel,
-  ModelCatalog,
-  RouteChoice,
-  RoutedRole,
+import {
+  type Capability,
+  type CatalogModel,
+  type ModelCatalog,
+  mediaSourceKind,
+  type RouteChoice,
+  type RoutedRole,
 } from "@agent-rishi/contracts";
 
 /**
@@ -41,6 +42,7 @@ export function routeOptions(
   const out: RouteOption[] = [];
   const seenDefault = new Set<string>();
   for (const m of catalog.models) {
+    if (mediaSourceKind(m.source)) continue;
     const signIn = m.source.startsWith("sign-in:");
     if (!signIn && role === "utility") continue;
     if (signIn && !seenDefault.has(m.source)) {

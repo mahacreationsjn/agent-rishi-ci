@@ -103,13 +103,15 @@ export function codexUnavailableReason(status: ProviderStatus): string | undefin
  * image bytes, which Agent Rishi writes to the requested path itself.
  */
 export class CodexImageEngine implements ImageEngine {
+  readonly kind = "image";
   readonly id = "codex" as const;
   readonly label = "Codex";
   readonly capabilities = { referenceImages: true, exactSize: false, requiresApiKey: false };
-  readonly defaultModel = "";
+  readonly defaultModel: string;
   private readonly connect: ConnectCodex;
 
   constructor(private readonly opts: CodexImageEngineOptions = {}) {
+    this.defaultModel = opts.model ?? "";
     const exe = opts.executable;
     this.connect =
       opts.connect ??
@@ -166,7 +168,7 @@ export class CodexImageEngine implements ImageEngine {
         prompt: buildCodexImagePrompt(request),
         referenceImages: request.referenceImages,
         count: request.count,
-        ...(this.opts.model ? { model: this.opts.model } : {}),
+        ...(this.defaultModel ? { model: this.defaultModel } : {}),
         signal,
       });
       const files = await writeImages(

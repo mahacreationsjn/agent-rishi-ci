@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { Id, Timestamp } from "./common";
-import { ModelSource } from "./model-profiles";
+import { SessionModelSource } from "./model-profiles";
 import { RoleTemplateId } from "./role-templates";
 
 /** An issue handoff uses this key with the run ID to recognize the same task on replay. */
@@ -171,7 +171,7 @@ export const PlanningEstimateReport = z
     /** A lower cap requires a revised scope and fresh review before any owner gate. */
     scopeChangeRequired: Text.optional(),
     modelPlan: z
-      .array(z.strictObject({ taskKey: PlanningTaskKey, source: ModelSource, model: Text }))
+      .array(z.strictObject({ taskKey: PlanningTaskKey, source: SessionModelSource, model: Text }))
       .min(1),
   })
   .refine((report) => unique(report.costByTaskUsd.map((entry) => entry.taskKey)), {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { MediaKind, mediaModelSource, mediaSourceKind } from "../src/media";
 import {
   allowedFor,
   allowsEveryModel,
@@ -6,7 +7,7 @@ import {
   ModelPolicyResponse,
   profileAllows,
 } from "../src/model-policy";
-import { BUILT_IN_PROFILE, type ModelProfile } from "../src/model-profiles";
+import { BUILT_IN_PROFILE, ModelProfile, ModelSource } from "../src/model-profiles";
 
 const team: ModelProfile = {
   version: 1,
@@ -40,6 +41,34 @@ describe("evaluating a profile", () => {
     expect(allowsEveryModel(team, sarvam, "code-agent")).toBe(true);
     expect(profileAllows(team, sarvam, null, "code-agent")).toBe(true);
     expect(allowsEveryModel(BUILT_IN_PROFILE, claude, "utility")).toBe(true);
+  });
+
+  it("round-trips a media source and matches its specific kind, engine and model", () => {
+    const source = ModelSource.parse(mediaModelSource("image", "openai"));
+    const profile = ModelProfile.parse(
+      JSON.parse(
+        JSON.stringify({
+          version: 1,
+          name: "Media",
+          allow: { image: [{ source, models: ["gpt-image-1"] }] },
+          tags: {},
+        }),
+      ),
+    );
+    expect(profile.allow.image).toEqual([{ source, models: ["gpt-image-1"] }]);
+    expect(mediaSourceKind(source)).toBe("image");
+    expect(mediaSourceKind("sign-in:openai")).toBeUndefined();
+    expect(MediaKind.parse("video")).toBe("video");
+    expect(profileAllows(profile, { kind: "media", id: source }, "gpt-image-1", "image")).toBe(
+      true,
+    );
+    expect(profileAllows(profile, { kind: "media", id: source }, null, "image")).toBe(false);
+    expect(profileAllows(profile, { kind: "media", id: source }, "another-model", "image")).toBe(
+      false,
+    );
+    expect(
+      profileAllows(profile, { kind: "media", id: "media:video:openai" }, "gpt-image-1", "image"),
+    ).toBe(false);
   });
 
   it("round-trips the policy the pickers read", () => {

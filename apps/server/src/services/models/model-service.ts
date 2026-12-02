@@ -5,6 +5,8 @@ import {
   type ModelCatalog,
   type ModelPolicyResponse,
   type ModelProfilesResponse,
+  mediaModelSource,
+  mediaSourceKind,
   namedDefault,
   type ProfileFile,
   type ProviderInfo,
@@ -18,6 +20,7 @@ import {
   Settings as SettingsSchema,
   type SourceFacts,
 } from "@agent-rishi/contracts";
+import type { MediaEngineDescriptor } from "@agent-rishi/providers";
 import { deepMerge } from "../../settings-store";
 import { ServiceError } from "../errors";
 
@@ -63,6 +66,7 @@ export interface ModelServiceDeps {
   settings: { get(): Settings; update(patch: { models: Partial<Settings["models"]> }): Settings };
   providers: () => readonly ProviderInfo[];
   connections: () => readonly Connection[];
+  mediaEngines?: readonly MediaEngineDescriptor[];
   /** Tells listeners the settings changed (`settings.updated`). */
   onSettingsChanged?: (settings: Settings) => void;
 }
@@ -180,6 +184,23 @@ export class ModelService {
     return `${what} isn't allowed for ${CAPABILITY_WORDS[capability]} by the model profile ${label}. Pick a model it allows, or change the profile in Settings › Models.`;
   }
 
+  /** Engine-backed media must match its capability, the owner's override and the active profile. */
+  mediaRefusal(engine: MediaEngineDescriptor, requestedModel?: string): string | null {
+    const source = mediaModelSource(engine.kind, engine.id);
+    const model = requestedModel ?? engine.defaultModel;
+    const { info, profile } = this.activeProfile();
+    if (info.error) return `The active model profile has an error: ${info.error}`;
+    const changes = capabilityChanges(this.deps.settings.get());
+    if (changes.get(changeKey(source, model || "default"))?.remove.includes(engine.kind)) {
+      return `${engine.label} has ${engine.kind} disabled in Settings › Models.`;
+    }
+    if (profileAllows(profile, { kind: "media", id: source }, model || null, engine.kind)) {
+      return null;
+    }
+    const name = model ? `${engine.label} (${model})` : engine.label;
+    return `${name} is not allowed for ${engine.kind} by the model profile "${info.label}".`;
+  }
+
   /** Throw `model_not_allowed` when the profile doesn't allow the model (see `refusal`). */
   assertAllowed(target: ModelTarget, capability: Capability = "code-agent"): void {
     const why = this.refusal(target, capability);
@@ -277,6 +298,14 @@ export class ModelService {
    * profiles later isn't held back by an old toggle.
    */
   setCapability(req: SetModelCapabilityRequest): ModelCatalog {
+    const kind = mediaSourceKind(req.source);
+    if (kind && kind !== req.capability) {
+      throw new ServiceError(
+        400,
+        "invalid_media_capability",
+        "A media engine only serves its kind.",
+      );
+    }
     const input = this.input();
     const key = changeKey(req.source, req.model);
     const given = catalogWithBase(input).base.get(key) ?? [];
@@ -298,6 +327,7 @@ export class ModelService {
     return {
       providers: this.deps.providers(),
       connections: this.deps.connections(),
+      mediaEngines: this.deps.mediaEngines,
       settings: this.deps.settings.get(),
       profile: this.activeProfile(),
     };

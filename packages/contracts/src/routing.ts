@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ModelSource } from "./model-profiles";
+import { SessionModelSource } from "./model-profiles";
 
 /**
  * Routing (`docs/foundation.md` §6): each role has an ordered list of choices, a CLI's own
@@ -17,7 +17,7 @@ export type RoutedRole = z.infer<typeof RoutedRole>;
  */
 export const RouteChoice = z
   .strictObject({
-    source: ModelSource,
+    source: SessionModelSource,
     model: z.string().trim().min(1).max(200).nullable(),
   })
   .refine((c) => c.model !== null || c.source.startsWith("sign-in:"), {
@@ -74,7 +74,7 @@ export const RouteSkipReason = z.enum([
 export type RouteSkipReason = z.infer<typeof RouteSkipReason>;
 
 export const RouteSkip = z.strictObject({
-  choice: z.strictObject({ source: ModelSource, model: z.string().nullable() }),
+  choice: z.strictObject({ source: SessionModelSource, model: z.string().nullable() }),
   /** The source as people name it: a CLI's or a connection's name. */
   label: z.string(),
   reason: RouteSkipReason,
@@ -88,7 +88,11 @@ export type RouteSkip = z.infer<typeof RouteSkip>;
 /** How a session's start was routed: the choice it took and the ones passed over. */
 export const SessionRoute = z.strictObject({
   role: RoutedRole,
-  chosen: z.strictObject({ source: ModelSource, model: z.string().nullable(), label: z.string() }),
+  chosen: z.strictObject({
+    source: SessionModelSource,
+    model: z.string().nullable(),
+    label: z.string(),
+  }),
   skipped: z.array(RouteSkip),
 });
 export type SessionRoute = z.infer<typeof SessionRoute>;

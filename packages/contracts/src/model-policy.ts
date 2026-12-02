@@ -9,8 +9,8 @@ import { type Capability, ModelProfile, ProfileInfo, type ProfileRule } from "./
 
 /** What a rule's source is matched against. */
 export interface SourceFacts {
-  kind: "sign-in" | "connection";
-  /** The CLI's id for a sign-in; the connection's id for a connection. */
+  kind: "sign-in" | "connection" | "media";
+  /** The CLI or connection ID, or the full source name for a media engine. */
   id: string;
   /** A connection's provider. */
   provider?: ApiProvider;
@@ -22,6 +22,7 @@ export interface SourceFacts {
 export function sourceMatches(pattern: string, source: SourceFacts): boolean {
   if (pattern === "*") return true;
   if (pattern === "sign-in") return source.kind === "sign-in";
+  if (source.kind === "media") return source.id === pattern;
   if (pattern.startsWith("sign-in:")) {
     return source.kind === "sign-in" && pattern.slice("sign-in:".length) === source.id;
   }

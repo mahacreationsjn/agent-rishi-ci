@@ -47,6 +47,7 @@ export * from "./input";
 export * from "./integrations";
 export * from "./items";
 export * from "./mcp-status";
+export * from "./media";
 export * from "./model-policy";
 export * from "./model-profiles";
 export * from "./network";

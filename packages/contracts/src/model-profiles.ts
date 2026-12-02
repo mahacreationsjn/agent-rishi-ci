@@ -1,11 +1,13 @@
 import { z } from "zod";
 import { ApiProvider } from "./connections";
+import { MediaKind, MediaModelSource } from "./media";
 
 /**
  * Capabilities and model profiles (`docs/foundation.md` §5).
  *
  * A model is named by its **source** and its id. The source is a CLI's own sign-in
- * (`sign-in:<providerId>`) or an API-key connection (`connection:<connectionId>`). Its
+ * (`sign-in:<providerId>`), an API-key connection (`connection:<connectionId>`), or a media
+ * engine (`media:<kind>:<engine>`). Its
  * capabilities come from three places: probing (`code-agent` for a CLI's own models, and for a
  * connection model that passed the tool-call check), the active profile's `tags`, and the
  * owner's own changes. The profile's `allow` rules say which models may be used for each
@@ -18,9 +20,7 @@ export const Capability = z.enum([
   "reasoning",
   "chat",
   "indic",
-  "speech",
-  "image",
-  "video",
+  ...MediaKind.options,
   "utility",
 ]);
 export type Capability = z.infer<typeof Capability>;
@@ -30,10 +30,13 @@ export const CAPABILITIES: readonly Capability[] = Capability.options;
 export const CapabilityOrigin = z.enum(["probe", "profile", "owner"]);
 export type CapabilityOrigin = z.infer<typeof CapabilityOrigin>;
 
-/** A model's source: `sign-in:<providerId>` or `connection:<connectionId>`. */
-export const ModelSource = z
+/** A source that can start a session: a CLI sign-in or API-key connection. */
+export const SessionModelSource = z
   .string()
   .regex(/^(?:sign-in:[a-z][a-z0-9-]{0,63}|connection:con_[0-9a-f]{32})$/);
+
+/** A source in the model catalog, including server-managed media engines. */
+export const ModelSource = z.union([SessionModelSource, MediaModelSource]);
 export type ModelSource = z.infer<typeof ModelSource>;
 
 export const signInSource = (providerId: string): ModelSource => `sign-in:${providerId}`;
@@ -42,8 +45,8 @@ export const connectionSource = (connectionId: string): ModelSource => `connecti
 /**
  * Which sources a profile rule covers: `*` (any), `sign-in` (any CLI's own sign-in),
  * `sign-in:<providerId>`, an API provider such as `anthropic` or `sarvam-ai` (any connection
- * to it), or `connection:<name>` (one connection, by its name, since a profile is shared
- * between installs; a name two connections share matches neither).
+ * to it), `connection:<name>` (one connection by its unique name), or a media engine
+ * (`media:<kind>:<engine>`).
  */
 export const ProfileSourcePattern = z
   .string()
@@ -56,8 +59,9 @@ export const ProfileSourcePattern = z
       v === "sign-in" ||
       /^sign-in:[a-z][a-z0-9-]{0,63}$/.test(v) ||
       /^connection:.{1,100}$/.test(v) ||
-      ApiProvider.safeParse(v).success,
-    'A source is "*", "sign-in", "sign-in:<cli>", a provider such as "anthropic", or "connection:<name>"',
+      ApiProvider.safeParse(v).success ||
+      MediaModelSource.safeParse(v).success,
+    'Use "*", "sign-in", "sign-in:<cli>", an API provider, "connection:<name>", or "media:<kind>:<engine>"',
   );
 
 /**
@@ -99,7 +103,7 @@ export type ModelProfile = z.infer<typeof ModelProfile>;
 export const BUILT_IN_PROFILE: ModelProfile = {
   version: 1,
   name: "Built-in: everything",
-  description: "Allows every model of every CLI sign-in and connection, for every capability.",
+  description: "Allows every model of every CLI sign-in, connection and media engine.",
   allow: { "*": [{ source: "*", models: ["*"] }] },
   tags: {},
 };

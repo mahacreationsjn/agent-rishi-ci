@@ -12,6 +12,9 @@ describe("routing lists", () => {
     });
     expect(RouteChoice.safeParse({ source: con, model: null }).success).toBe(false);
     expect(RouteChoice.safeParse({ source: con, model: "grok-a" }).success).toBe(true);
+    expect(
+      RouteChoice.safeParse({ source: "media:image:openai", model: "gpt-image-2" }).success,
+    ).toBe(false);
     const twice = [
       { source: "sign-in:claude", model: "opus" },
       { source: "sign-in:claude", model: "opus" },

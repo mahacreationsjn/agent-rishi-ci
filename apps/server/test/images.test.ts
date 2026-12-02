@@ -19,6 +19,7 @@ const PNG = Buffer.from(
 
 /** A keyless engine that writes 1x1 PNGs, standing in for Codex. */
 class FakeImageEngine implements ImageEngine {
+  readonly kind = "image";
   readonly id = "codex" as const;
   readonly label = "Fake Codex";
   readonly capabilities = { referenceImages: true, exactSize: false, requiresApiKey: false };
@@ -159,6 +160,62 @@ describe("generate_image and the image settings", () => {
     const test = ImageTestResponse.parse((await h.api("POST", "/images/test", {})).body);
     expect(test).toMatchObject({ ok: true, engine: "codex", model: "fake-image" });
     expect(test.artifact?.mediaType).toBe("image/png");
+  });
+
+  it("applies the model profile to the image tool and settings test", async () => {
+    const source = "media:image:codex";
+    const model = engine.defaultModel;
+    const create = (name: string, models: string[]) =>
+      h.api("PUT", `/models/profiles/${name}`, {
+        create: true,
+        profile: { version: 1, name, allow: { image: [{ source, models }] }, tags: {} },
+      });
+    expect((await create("image-other", ["some-other-model"])).status).toBe(200);
+    expect((await create("image-allowed", [model])).status).toBe(200);
+
+    try {
+      expect(
+        (await h.api("PATCH", "/settings", { models: { profile: "image-other" } })).status,
+      ).toBe(200);
+      expect((await mcp.listTools()).tools.map((t) => t.name)).not.toContain("generate_image");
+      const before = engine.requests.length;
+      const blocked = ImageTestResponse.parse((await h.api("POST", "/images/test", {})).body);
+      expect(blocked).toMatchObject({ ok: false, error: { code: "model_not_allowed" } });
+      expect(engine.requests).toHaveLength(before);
+
+      expect(
+        (await h.api("PATCH", "/settings", { models: { profile: "image-allowed" } })).status,
+      ).toBe(200);
+      expect((await mcp.listTools()).tools.map((t) => t.name)).toContain("generate_image");
+      const generated = await mcp.callTool({
+        name: "generate_image",
+        arguments: { prompt: "Allowed by the profile" },
+      });
+      expect(generated.isError).toBeFalsy();
+      expect(engine.requests).toHaveLength(before + 1);
+
+      expect(
+        (
+          await h.api("PUT", "/models/capabilities", {
+            source,
+            model,
+            capability: "image",
+            enabled: false,
+          })
+        ).status,
+      ).toBe(200);
+      const disabled = ImageTestResponse.parse((await h.api("POST", "/images/test", {})).body);
+      expect(disabled).toMatchObject({ ok: false, error: { code: "model_not_allowed" } });
+      expect(engine.requests).toHaveLength(before + 1);
+    } finally {
+      await h.api("PUT", "/models/capabilities", {
+        source,
+        model,
+        capability: "image",
+        enabled: true,
+      });
+      await h.api("PATCH", "/settings", { models: { profile: null } });
+    }
   });
 
   it("hides the tool when no engine is available", async () => {

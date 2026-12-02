@@ -920,9 +920,21 @@ The server records the one-time claim before contacting GitHub. A successful res
 
 [GitHub MCP issue tools](https://github.com/github/github-mcp-server#issues)
 
+### F13 live verification pending
+
+The automated tests use a simulated GitHub MCP server. These checks are pending on a dedicated test repository with repository-scoped Vault credentials.
+
+- [ ] Configure the read-only grant, read a known issue through the managed lookup and verify the Vault audit entry.
+- [ ] Configure the separate write grant, approve the exact issue comment in the Inbox and confirm its GitHub receipt and Vault audit.
+- [ ] Repeat the approved request after a restart and confirm the test issue still has a single copy of the comment.
+
 ## 12. Media engines
 
-The image engine interface (§12.5 of DESIGN.md) becomes a general media engine interface with `image`, `video` and `speech` kinds, chosen through capabilities and profiles.
+Media engines have a shared interface for detection, selection and generation. The kinds are `image`, `speech` and `video`. The built-in image engines and ElevenLabs text-to-speech use that interface. Image settings keep the explicit engine, automatic preference order, project overrides and daily caps. Cloud speech keeps the streaming endpoint and voice settings.
+
+In Settings › Models, media engines list their own capability and default model. Profile rules can match a source such as `media:image:openai` or `media:speech:elevenlabs`. The built-in profile allows all registered engines. With a custom profile, allow the capability and model you want to use. An engine whose default model is unnamed needs `models: ["*"]` for its source. The browser's local speech playback and the existing dictation engines keep their settings.
+
+**Pending in F14.** Register and verify a video engine.
 
 ## 13. Reports, notifications and approval channels
 

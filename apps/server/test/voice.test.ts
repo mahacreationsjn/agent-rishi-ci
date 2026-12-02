@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { SttResponse, VoiceListResponse } from "@agent-rishi/contracts";
+import { ModelCatalog, SttResponse, VoiceListResponse } from "@agent-rishi/contracts";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Harness, startHarness, TOKEN } from "./support/harness";
 
@@ -121,6 +121,57 @@ describe("cloud voice proxy (TTS, voices, STT)", () => {
       text: "Done.",
       model_id: "eleven_flash_v2_5",
     });
+  });
+
+  it("checks the requested speech model against the profile before sending text", async () => {
+    const source = "media:speech:elevenlabs";
+    const model = "eleven_flash_v2_5";
+    const send = (modelId: string) =>
+      raw("/tts", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text: "Read this.", voiceId: "v1", modelId }),
+      });
+    const ttsCalls = () => seen.filter((s) => s.url.startsWith("/v1/text-to-speech/"));
+    await h.api("PUT", "/secrets/elevenlabs.apiKey", { value: "el-key" });
+    expect(
+      (
+        await h.api("PUT", "/models/profiles/speech-test", {
+          create: true,
+          profile: {
+            version: 1,
+            name: "Speech test",
+            allow: { speech: [{ source, models: [model] }] },
+            tags: {},
+          },
+        })
+      ).status,
+    ).toBe(200);
+
+    try {
+      expect(
+        (await h.api("PATCH", "/settings", { models: { profile: "speech-test" } })).status,
+      ).toBe(200);
+      const catalog = ModelCatalog.parse((await h.api("GET", "/models/catalog")).body);
+      expect(catalog.models.find((item) => item.source === source)).toMatchObject({
+        model,
+        capabilities: ["speech"],
+        allowed: ["speech"],
+      });
+
+      const before = ttsCalls().length;
+      const blocked = await send("unlisted-model");
+      expect(blocked.status).toBe(403);
+      expect(await blocked.json()).toMatchObject({ error: { code: "model_not_allowed" } });
+      expect(ttsCalls()).toHaveLength(before);
+
+      const allowed = await send(model);
+      expect(allowed.status).toBe(200);
+      expect(Buffer.from(await allowed.arrayBuffer()).toString()).toBe("ID3-part-1-part-2");
+      expect(ttsCalls()).toHaveLength(before + 1);
+    } finally {
+      await h.api("PATCH", "/settings", { models: { profile: null } });
+    }
   });
 
   it("transcribes raw audio with Scribe and multipart audio with OpenAI", async () => {
