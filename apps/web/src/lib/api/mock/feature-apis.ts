@@ -306,7 +306,13 @@ function mockSecrets(): SecretsApi {
       delay({
         backend: "memory" as const,
         keys: (
-          ["elevenlabs.apiKey", "openai.apiKey", "gemini.apiKey", "anthropic.apiKey"] as const
+          [
+            "elevenlabs.apiKey",
+            "openai.apiKey",
+            "gemini.apiKey",
+            "anthropic.apiKey",
+            "telegram.botToken",
+          ] as const
         ).map((k) => ({ key: k, set: set.has(k) })),
       }),
     async set(k) {
@@ -324,6 +330,7 @@ type FeatureApis = Pick<
   | "agentConfig"
   | "images"
   | "video"
+  | "approvalChannels"
   | "voice"
   | "secrets"
   | "vault"
@@ -333,7 +340,24 @@ type FeatureApis = Pick<
 
 /** Browser, agent configuration, images, voice, secrets and the Vault for the mock client. */
 export function mockFeatureApis(world: MockWorld): FeatureApis {
+  const secrets = mockSecrets();
   return {
+    approvalChannels: {
+      async telegram() {
+        const { keys } = await secrets.status();
+        return {
+          state: keys.some((key) => key.key === "telegram.botToken" && key.set)
+            ? "disconnected"
+            : "unconfigured",
+        };
+      },
+      async beginTelegramPairing() {
+        throw new Error("Pairing requires a running Agent Rishi server.");
+      },
+      async disconnectTelegram() {
+        return { state: "disconnected" };
+      },
+    },
     browser: mockBrowserApi(),
     agentConfig: mockAgentConfig(world),
     images: mockImages(),
@@ -356,7 +380,7 @@ export function mockFeatureApis(world: MockWorld): FeatureApis {
       },
     },
     voice: mockVoice(),
-    secrets: mockSecrets(),
+    secrets,
     vault: mockVault(),
     connections: mockConnections(),
     models: mockModels(),

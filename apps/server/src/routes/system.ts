@@ -16,6 +16,7 @@ import {
 } from "@agent-rishi/contracts";
 import { Hono } from "hono";
 import { z } from "zod";
+import { BOT_TOKEN } from "../services/approval-channels/telegram-api";
 import type { AppServices } from "../services/container";
 import { badRequest } from "../services/errors";
 import { listDirectories } from "../services/files/fs-browser";
@@ -144,13 +145,23 @@ export function secretRoutes(s: AppServices) {
       return c.json(body);
     })
     .put("/:key", jsonBody(SetSecretRequest), async (c) => {
-      await s.secrets.set(keyParam(c.req.param("key")), c.req.valid("json").value);
+      const key = keyParam(c.req.param("key"));
+      const value = c.req.valid("json").value;
+      if (key === "telegram.botToken" && !BOT_TOKEN.test(value.trim())) {
+        throw badRequest("Enter a valid Telegram bot token.", "invalid_telegram_token");
+      }
+      if (key === "telegram.botToken") s.telegram.disconnect();
+      await s.secrets.set(key, value);
+      if (key === "telegram.botToken") s.telegram.disconnect();
       s.images.invalidate();
       s.video.wake();
       return c.json({ ok: true as const });
     })
     .delete("/:key", async (c) => {
-      await s.secrets.delete(keyParam(c.req.param("key")));
+      const key = keyParam(c.req.param("key"));
+      if (key === "telegram.botToken") s.telegram.disconnect();
+      await s.secrets.delete(key);
+      if (key === "telegram.botToken") s.telegram.disconnect();
       s.images.invalidate();
       s.video.wake();
       return c.json({ ok: true as const });

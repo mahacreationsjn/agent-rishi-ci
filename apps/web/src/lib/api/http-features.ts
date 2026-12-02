@@ -30,6 +30,8 @@ import {
   SkillSwitchDiff,
   SkillSwitchResponse,
   SttResponse,
+  TelegramApprovalStatus,
+  TelegramPairing,
   VaultAuditEntry,
   VaultGrant,
   VaultItem,
@@ -43,6 +45,7 @@ import { z } from "zod";
 import { openBrowserSocket } from "./browser-channel";
 import type {
   AgentConfigApi,
+  ApprovalChannelsApi,
   BrowserApi,
   ConnectionsApi,
   ImagesApi,
@@ -154,6 +157,19 @@ export function httpImagesApi(http: Fetcher): ImagesApi {
     engines: (projectId) =>
       http.get(`/images/engines${qs({ projectId })}`, (v) => ImageEnginesResponse.parse(v)),
     test: (req) => http.post("/images/test", req, (v) => ImageTestResponse.parse(v)),
+  };
+}
+
+export function httpApprovalChannelsApi(http: Fetcher): ApprovalChannelsApi {
+  const path = "/approval-channels/telegram";
+  return {
+    telegram: () => http.get(path, (value) => TelegramApprovalStatus.parse(value)),
+    beginTelegramPairing: () =>
+      http.post(`${path}/pairing`, {}, (value) => TelegramPairing.parse(value)),
+    disconnectTelegram: () =>
+      http.call("DELETE", `${path}/pairing`, undefined, (value) =>
+        TelegramApprovalStatus.parse(value),
+      ),
   };
 }
 

@@ -981,7 +981,16 @@ In-app toasts can show the Inbox title and description. System notifications use
 
 ### F15b. Telegram approval channel
 
-The first external channel is the owner's own Telegram agent. Agent Rishi connects **out** to it, keeping the listener on 127.0.0.1. The approval message uses the report's what, why and cost. A signed, short-lived, single-use token binds the decision to the exact current approval and paired owner. Decisions use the same server validation as the Inbox, including budget period and approval revision checks. Build and verify the channel after F15a.
+The first external channel uses an owner-paired private Telegram bot. Agent Rishi polls the Bot API over outbound HTTPS, keeping its listener on 127.0.0.1. No webhook is installed.
+
+- In **Settings › Notifications › Telegram approvals**, save a dedicated bot token in the OS keychain. Choose **Pair Telegram**, open the pairing link, and tap **Start** in the bot's private chat within five minutes. The server binds the channel to that Telegram user. Disconnecting or replacing the key invalidates the pairing and its outstanding buttons.
+- Budget stops offer **Allow this period** and **Keep stopped**. Planning approvals show the plan and estimate revisions, task count, estimated spend range and requested cap. The button approves that exact revision at the quoted cap. Open the Inbox for the full budget scope or plan, to raise a limit, or to revise a plan. Other approval kinds use their existing Inbox controls.
+- Messages use the structured report and the permitted numeric fields. Raw Inbox titles, bodies, repository and project identifiers, code, credentials and transcripts stay in Agent Rishi. Each message has signed buttons valid for ten minutes. The first valid decision consumes all its buttons before dispatch. The current Inbox entry, budget episode, plan revision and cap are rechecked using the existing services.
+- Pairing, poll position and used decisions survive a restart when the key remains available. The app sends at most one summary for each open revision. If delivery is uncertain or a button expires, the Inbox still accepts a decision.
+
+- [ ] Live verification with a dedicated Telegram bot and private test chat. Pair, exercise an allowed budget decision and an exact planning approval on a test project, and confirm that old buttons fail after restart or disconnect. The automated tests use a fake bot and verify pairing, summary privacy, expiry, stale revisions and replay.
+
+[Telegram Bot API](https://core.telegram.org/bots/api) · [Telegram private-chat pairing links](https://core.telegram.org/bots/features#deep-linking)
 
 
 ## 14. Changes to Locked decisions (DESIGN.md §3)

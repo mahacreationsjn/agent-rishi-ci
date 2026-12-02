@@ -856,6 +856,7 @@ export const SecretKey = z.enum([
   "anthropic.apiKey",
   /** Fallback GitHub token when `gh auth token` is unavailable (§9). */
   "github.token",
+  "telegram.botToken",
 ]);
 export type SecretKey = z.infer<typeof SecretKey>;
 

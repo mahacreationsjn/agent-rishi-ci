@@ -52,6 +52,7 @@ import { httpFactoryApi } from "./factory-api";
 import { createFetcher } from "./http";
 import {
   httpAgentConfigApi,
+  httpApprovalChannelsApi,
   httpBrowserApi,
   httpConnectionsApi,
   httpImagesApi,
@@ -291,6 +292,7 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     browser: httpBrowserApi(http, wsBase),
     agentConfig: httpAgentConfigApi(http),
     images: httpImagesApi(http),
+    approvalChannels: httpApprovalChannelsApi(http),
     video: httpVideoApi(http),
     voice: httpVoiceApi(http),
     orchestration: httpOrchestrationApi(http),

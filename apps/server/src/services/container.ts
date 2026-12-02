@@ -18,11 +18,15 @@ import type { HomePaths } from "../paths";
 import type { SettingsStore } from "../settings-store";
 import { AgentConfigService } from "./agent-config/agent-config-service";
 import { reportedCommands } from "./agent-config/slash-commands";
+import { approvalOffer } from "./approval-channels/offers";
+import { type TelegramApi, telegramApi } from "./approval-channels/telegram-api";
+import { TelegramApprovals } from "./approval-channels/telegram-service";
 import { ArtifactService } from "./artifacts";
 import { AutomationService, type AutomationServiceDeps } from "./automations/automation-service";
 import { TriageSettler } from "./automations/triage-settle";
 import { BrowserService } from "./browser/browser-service";
 import { ConnectionService } from "./connections/connection-service";
+import { ServiceError } from "./errors";
 import { type Exec, runTool } from "./exec";
 import { type FactoryOptions, FactoryService } from "./factory/factory-service";
 import { type FactoryGithub, GithubFactoryPort } from "./factory/github-port";
@@ -137,6 +141,7 @@ export interface ServicesOptions {
   imageEngines?: ImageEngineRegistry;
   /** Video engines can be injected for deterministic tests. */
   videoEngines?: MediaEngineRegistry<VideoEngine>;
+  telegramApi?: TelegramApi;
   /** Cloud voice API base URLs (tests point them at a local stub). */
   voice?: { elevenLabsBaseUrl?: string; openAiBaseUrl?: string };
   /** Local Whisper downloads and runtime (tests serve fixtures and inject a fake runtime). */
@@ -220,6 +225,7 @@ export interface AppServices {
   /** `generate_image` engines, caps and the settings test (§12.5). */
   images: ImageService;
   video: VideoService;
+  telegram: TelegramApprovals;
   /** Optional cloud text to speech and transcription (§11.3). */
   voice: VoiceService;
   /** Local Whisper: runtime and model downloads, and transcription (§11.3). */
@@ -715,6 +721,31 @@ export function createServices(opts: ServicesOptions): AppServices {
     ...opts.unwatchedApprovals,
     log: opts.log,
   });
+  const telegram = new TelegramApprovals({
+    file: join(opts.paths.home, "telegram-approvals.json"),
+    api: opts.telegramApi ?? telegramApi(),
+    token: () => opts.secrets.get("telegram.botToken"),
+    openItems: () => inbox.list({ kinds: ["budget_stop", "planning_approval"] }),
+    find: (id) => inbox.find(id),
+    offer: (item) =>
+      approvalOffer(item, {
+        planningRun: (id) => {
+          try {
+            return planning.get(id);
+          } catch (error) {
+            if (error instanceof ServiceError && error.code === "planning_run_not_found")
+              return undefined;
+            throw error;
+          }
+        },
+        decidePlanning: (id, decision) => {
+          planning.approve(id, decision);
+        },
+        decideBudget: (item, decision) => {
+          usage.answerBudgetStop(item, decision);
+        },
+      }),
+  });
   const services: AppServices = {
     db: opts.db,
     store: opts.store,
@@ -770,6 +801,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     }),
     updates: createUpdates(opts),
     video,
+    telegram,
     images: new ImageService({
       registry: imageEngines,
       mediaRefusal: (engine) => models.mediaRefusal(engine),

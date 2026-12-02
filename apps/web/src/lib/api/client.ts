@@ -71,6 +71,7 @@ import type { AutomationsApi } from "./automations-api";
 import type { FactoryApi } from "./factory-api";
 import type {
   AgentConfigApi,
+  ApprovalChannelsApi,
   BrowserApi,
   ConnectionsApi,
   GithubApi,
@@ -354,6 +355,7 @@ export interface AgentRishiClient {
   // Agent configuration (§12.4), image generation (§12.5), cloud voice (§11.3).
   readonly agentConfig: AgentConfigApi;
   readonly images: ImagesApi;
+  readonly approvalChannels: ApprovalChannelsApi;
   readonly video: VideoApi;
   readonly voice: VoiceApi;
 
