@@ -162,7 +162,7 @@ Not everything that lands in the inbox needs you, so Agent Rishi tags each item 
 | Factory activity | What the factory handles itself: its decisions, the PRs it reviews and merges, its own sessions' failures, stopped items, the daily digest | Off |
 | Automations | Automation results and triage decisions | On |
 
-Switched-off categories still land in the inbox (and the factory's in the daily digest). Several updates within a few seconds become one toast ("4 updates from the factory"), and at most three toasts are on screen at once. A toast says what happened in one line, and **Open** goes to the thing itself: a failed run opens its session, anything else opens the inbox scrolled to that item (or conflict). Browser and system notifications follow the same rules: a burst is one notification that updates in place.
+Switched-off categories still land in the inbox (and the factory's in the daily digest). Several updates within a few seconds become one toast ("4 updates from the factory"), and at most three toasts are on screen at once. A toast says what happened in one line, and **Open** goes to the thing itself: a failed run opens its session, anything else opens the inbox scrolled to that item (or conflict). Browser and system notifications group bursts the same way and show the structured Inbox summary. Open the item for the full details.
 
 Approvals and questions block an agent until you answer, so they also play a short chime (turn it off with **Sound when an agent needs you**), keep a toast on screen until you open or resolve them, put a pink dot on the tab icon, and make a background tab's title alternate with "⏳ Waiting on you".
 

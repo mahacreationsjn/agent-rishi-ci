@@ -1,4 +1,10 @@
-import { type InboxItem, InboxSettlement, totalBudgetHeld } from "@agent-rishi/contracts";
+import {
+  type InboxItem,
+  InboxSettlement,
+  inboxReport,
+  inboxReportMoney,
+  totalBudgetHeld,
+} from "@agent-rishi/contracts";
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRight, CircleDot, GitPullRequest } from "lucide-react";
 import { ProjectTile } from "@/components/shell/sidebar/project-group";
@@ -70,6 +76,31 @@ export function inboxEntryId(itemId: string): string {
 export const FOCUSED_ENTRY =
   "rounded-xl ring-2 ring-primary/50 ring-offset-4 ring-offset-background";
 
+const ATTENTION = {
+  decision: "Decision needed",
+  review: "Review",
+  attention: "Needs attention",
+} as const;
+
+function BudgetReport({ scope, spent, limit }: { scope: string; spent: number; limit: number }) {
+  return (
+    <>
+      <h3 className="text-[14px] font-medium">Budget reached</h3>
+      <p className="mt-1 text-[13px] text-muted-foreground">{scope}</p>
+      <dl className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs">
+        <div className="flex gap-1.5">
+          <dt className="text-muted-foreground">Spent</dt>
+          <dd className="font-medium tabular-nums">{inboxReportMoney(spent)}</dd>
+        </div>
+        <div className="flex gap-1.5">
+          <dt className="text-muted-foreground">Limit</dt>
+          <dd className="font-medium tabular-nums">{inboxReportMoney(limit)}</dd>
+        </div>
+      </dl>
+    </>
+  );
+}
+
 /**
  * One inbox item: context line, title, body, links, and the in-place answer (§11.1). `focused`
  * highlights the item a toast's Open went to.
@@ -78,6 +109,9 @@ export function InboxEntry({ item, focused = false }: { item: InboxItem; focused
   const project = useProject(item.projectId);
   const resolved = item.status !== "open";
   const mirrors = item.kind === "approval" || item.kind === "question";
+  const report = inboxReport(item);
+  const scope = item.budget?.scopeLabel;
+  const attention = report.attention === "none" ? undefined : ATTENTION[report.attention];
   return (
     <article
       id={inboxEntryId(item.id)}
@@ -90,9 +124,11 @@ export function InboxEntry({ item, focused = false }: { item: InboxItem; focused
         <span>{project?.name ?? "Global"}</span>
         <span className="text-muted-foreground/40">·</span>
         <span>{ago(item.createdAt)}</span>
-        {item.priority === "high" && (
-          <span className="rounded-full bg-status-failed/12 px-1.5 text-3xs font-medium text-status-failed">
-            high
+        {attention && (
+          <span
+            className={cn("text-3xs font-medium", item.priority === "high" && "text-status-failed")}
+          >
+            {attention}
           </span>
         )}
         <span className="ml-auto flex items-center gap-2">
@@ -133,7 +169,11 @@ export function InboxEntry({ item, focused = false }: { item: InboxItem; focused
         <FactoryInboxCard item={item} />
       ) : (
         <div className="rounded-xl border border-border bg-card px-4 py-3">
-          <h3 className="text-[14px] font-medium">{item.title}</h3>
+          {scope && report.cost ? (
+            <BudgetReport scope={scope} spent={report.cost.spentUsd} limit={report.cost.limitUsd} />
+          ) : (
+            <h3 className="text-[14px] font-medium">{item.title}</h3>
+          )}
           {item.body &&
             // Changed setup commands come as a code block to read before allowing them; other
             // bodies keep their line breaks (a changed automation's diff, a PM's change list).

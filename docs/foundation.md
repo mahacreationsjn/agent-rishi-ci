@@ -973,9 +973,16 @@ The server stores the job owner, request key, input, state, selected connection 
 
 ## 13. Reports, notifications and approval channels
 
-- Notices become structured reports a person can read at a glance.
-- Desktop notifications for what needs the owner.
-- **Approval channels.** An approval can also be answered from a chat app the owner already uses. The first channel is the owner's own Telegram agent. Agent Rishi connects **out** to it, so no new listener opens and the 127.0.0.1 rule holds. Only a summary leaves Agent Rishi (what, why, cost), never secrets, code or transcripts. Each approval carries a signed, single-use token that expires.
+### F15a. Inbox reports and desktop notifications
+
+Every Inbox item maps to a typed report with its kind, state, attention needed and known cost. The Inbox shows whether a decision, review or other attention is needed. A budget stop shows the scope, spend, limit and held work together. Older items still render from the fields they have. The full request and its existing actions stay in the Inbox.
+
+In-app toasts can show the Inbox title and description. System notifications use fixed text for the report kind and numeric budget amounts where available. A click opens the corresponding Inbox item or failed session. Existing category switches and burst grouping control how often the desktop and browser notify the owner.
+
+### F15b. Telegram approval channel
+
+The first external channel is the owner's own Telegram agent. Agent Rishi connects **out** to it, keeping the listener on 127.0.0.1. The approval message uses the report's what, why and cost. A signed, short-lived, single-use token binds the decision to the exact current approval and paired owner. Decisions use the same server validation as the Inbox, including budget period and approval revision checks. Build and verify the channel after F15a.
+
 
 ## 14. Changes to Locked decisions (DESIGN.md §3)
 

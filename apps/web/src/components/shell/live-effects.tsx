@@ -1,4 +1,4 @@
-import type { InboxItem, Snapshot } from "@agent-rishi/contracts";
+import { describeInboxReport, inboxReport, type Snapshot } from "@agent-rishi/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo } from "react";
@@ -7,6 +7,7 @@ import { useClient } from "@/lib/api";
 import { attentionTarget, isBlockingKind } from "@/lib/attention/blocking";
 import {
   createUpdateGrouper,
+  describeSystemUpdates,
   describeUpdates,
   notifiesFor,
   UPDATE_TOAST_MS,
@@ -16,11 +17,6 @@ import { snapshotKey, useSnapshot } from "@/lib/queries";
 import { onLiveEvent } from "@/lib/realtime";
 import { startReadAloud } from "@/lib/voice/read-aloud";
 import { useAttention } from "./use-attention";
-
-const blockingVerb: Partial<Record<InboxItem["kind"], string>> = {
-  approval: "Approval needed",
-  question: "Question from an agent",
-};
 
 /**
  * Side effects of live events: update toasts and desktop notifications for new inbox items
@@ -47,13 +43,15 @@ export function LiveEffects() {
       const snap = queryClient.getQueryData<Snapshot>(snapshotKey);
       if (!snap) return;
       const item = env.payload.item;
+      if (item.status !== "open") return;
       const settings = snap.settings.notifications;
       const background = settings.browser && !platform.isFocused();
       if (isBlockingKind(item)) {
         // The sticky toast comes from useAttention; this is its desktop notification.
         if (background) {
-          platform.notify(blockingVerb[item.kind] ?? "Agent Rishi", {
-            body: item.title,
+          const report = describeInboxReport(inboxReport(item));
+          platform.notify(report.title, {
+            body: report.body,
             tag: item.id,
             onClick: () => void navigate(attentionTarget(item)),
           });
@@ -75,7 +73,8 @@ export function LiveEffects() {
       }
       // Same tag for the whole batch, so a burst replaces one notification.
       if (background) {
-        platform.notify(view.title, { body: view.description, tag: batch.id, onClick: open });
+        const report = describeSystemUpdates(batch.items);
+        platform.notify(report.title, { body: report.body, tag: batch.id, onClick: open });
       }
     });
   }, [queryClient, navigate, grouper]);

@@ -1,4 +1,10 @@
-import type { InboxItem, InboxNotify, Settings } from "@agent-rishi/contracts";
+import {
+  describeInboxReport,
+  type InboxItem,
+  type InboxNotify,
+  inboxReport,
+  type Settings,
+} from "@agent-rishi/contracts";
 import { isBlockingKind } from "./blocking";
 
 /**
@@ -100,15 +106,29 @@ export function describeUpdates(items: readonly InboxItem[]): UpdateView {
       target: updateTarget(latest),
     };
   }
-  const categories = new Set(items.map((i) => i.notify));
-  const only = categories.size === 1 ? latest.notify : null;
   return {
-    title: only ? GROUP_TITLE[only](items.length) : `${items.length} new inbox items`,
+    title: updateGroupTitle(items),
     description: `Latest: ${latest.title}`,
     tone,
     action: "Open inbox",
     target: { to: "/inbox", search: {} },
   };
+}
+
+function updateGroupTitle(items: readonly InboxItem[]): string {
+  const categories = new Set(items.map((item) => item.notify));
+  const category = categories.size === 1 ? items[0]?.notify : undefined;
+  return category ? GROUP_TITLE[category](items.length) : `${items.length} new inbox items`;
+}
+
+/** The system surface only gets fixed report copy and approved numeric fields. */
+export function describeSystemUpdates(items: readonly InboxItem[]) {
+  const latest = items[items.length - 1];
+  if (!latest) throw new Error("describeSystemUpdates needs at least one item");
+  const report = describeInboxReport(inboxReport(latest));
+  return items.length === 1
+    ? report
+    : { title: updateGroupTitle(items), body: `Latest · ${report.title}` };
 }
 
 /** The toast an update goes to: `id` is shared by every update grouped into it. */
