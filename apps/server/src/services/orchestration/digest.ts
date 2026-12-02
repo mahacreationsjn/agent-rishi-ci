@@ -66,6 +66,7 @@ export function buildProjectStatus(input: ProjectStatusInput): ProjectStatus {
       id: input.project.id,
       name: input.project.name,
       kind: input.project.kind,
+      isGitRepo: input.project.isGitRepo,
       mode: input.project.autonomyMode,
     },
     running: input.work.filter((w) => w.status !== "queued"),
@@ -165,13 +166,19 @@ function workLine(w: WorkSummary, now: number): string {
 function projectLines(s: ProjectStatus, now: number, indent = ""): string[] {
   const lines: string[] = [];
   const push = (line: string) => lines.push(`${indent}${line}`);
+  if (s.project.isGitRepo === false)
+    push("Workspace: sessions work directly in the folder. Use local files for handoff.");
   const factory = factoryLine(s.factory);
   if (factory) push(factory);
   if (s.planning?.length) {
     push("Planning Team:");
     for (const run of s.planning) {
       push(
-        `- ${run.id} · ${run.stage} · ${run.status}${run.reason ? ` (${run.reason})` : ""} · ${quote(run.goal)}`,
+        [
+          `- ${run.id} · ${run.stage} · ${run.status}${run.reason ? ` (${run.reason})` : ""}`,
+          quote(run.goal),
+          ...(run.workspaceOutput?.path ? [run.workspaceOutput.path] : []),
+        ].join(" · "),
       );
     }
   }

@@ -3,6 +3,7 @@ import {
   type InboxItem,
   type Notice,
   type Project,
+  ProjectStatus,
   type WorkSummary,
 } from "@agent-rishi/contracts";
 import { describe, expect, it } from "vitest";
@@ -116,6 +117,32 @@ describe("status digest (§8.4)", () => {
     ],
     inbox: [inbox],
     outcomes: [finished],
+  });
+
+  it("tells the PM where a workspace run saved its approved plan", () => {
+    const path = "plans/131bf05c-cf51-437c-83b8-eb7a5a871927.md";
+    const workspace = buildProjectStatus({
+      project: { ...project("docs", "Documents"), isGitRepo: false },
+      work: [],
+      scheduled: [],
+      inbox: [],
+      outcomes: [],
+      planning: [
+        {
+          id: "p1",
+          goal: "Plan the rollout",
+          stage: "document",
+          status: "completed",
+          reason: null,
+          updatedAt: ts(0),
+          workspaceOutput: { path },
+        },
+      ],
+    });
+    const status = ProjectStatus.parse(JSON.parse(JSON.stringify(workspace)));
+    const text = renderProjectDigest(status, NOW, "UTC");
+    expect(text).toContain("Workspace: sessions work directly in the folder.");
+    expect(text).toContain(path);
   });
 
   it("splits running and queued work and keeps recent outcomes", () => {

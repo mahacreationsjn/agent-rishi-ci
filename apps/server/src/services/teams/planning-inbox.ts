@@ -26,6 +26,7 @@ export function planningApprovalNotice(inbox: InboxService, run: PlanningRun): N
     ...plan.tasks.map(({ title }) => `- ${title}`),
     ...plan.risks.map((risk) => `Risk: ${risk}`),
     ...estimate.assumptions.map((text) => `Assumption: ${text}`),
+    ...(run.workspaceOutput ? ["Approval saves a Markdown plan to the workspace folder."] : []),
   ].join("\n");
   const item = notice(id, "planning_approval", "Approve planning work", body, run.projectId);
   item.requestId = planningApprovalRevisionKey(plan.planVersion, estimate.estimateVersion);

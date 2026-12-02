@@ -26,7 +26,7 @@ export const PlanningRun = z.strictObject({
   targetBudgetUsd: z.number().finite().nonnegative().nullable(),
   lowerCapThanUsd: z.number().finite().positive().optional(),
   budgetReplans: z.int().nonnegative().optional(),
-  stage: z.enum([...PlanningModelStage.options, "approval", "issues"]),
+  stage: z.enum([...PlanningModelStage.options, "approval", "issues", "document"]),
   status: z.enum([
     "ready",
     "running",
@@ -54,6 +54,15 @@ export const PlanningRun = z.strictObject({
     })
     .nullable(),
   approvedRepository: z.string().nullable(),
+  /** Local handoff and its pending or saved path. Null selects GitHub; older runs may omit it. */
+  workspaceOutput: z
+    .strictObject({
+      path: z
+        .string()
+        .regex(/^plans\/[a-f0-9-]{36}\.md$/)
+        .nullable(),
+    })
+    .nullish(),
   claimedTask: PlanningTaskKey.nullable(),
   createdAt: Timestamp,
   updatedAt: Timestamp,

@@ -22,7 +22,7 @@ import type { RunnerPort } from "../runner-port";
 import type { SessionRepo } from "../sessions/repo";
 import type { SessionService } from "../sessions/session-service";
 import { findPrice } from "../usage/prices";
-import { latest, planningInputs, planningReports } from "./planning-state";
+import { latest, modelStage, planningInputs, planningReports } from "./planning-state";
 
 type PlanningModelSelection =
   | { target: RouteTarget }
@@ -58,13 +58,13 @@ export class SessionPlanningModels implements PlanningModels {
   constructor(private readonly deps: Dependencies) {}
 
   choose(run: PlanningRun, project: Project): PlanningModelSelection {
-    const stage = run.stage;
+    const stage = modelStage(run);
+    if (!stage) return { status: "waiting_model", reason: "planning_stage_has_no_model" };
     const selection = this.chooseRole(project, {
       team: {
         teamId: "planning",
         runId: run.id,
-        roleId:
-          stage === "approval" || stage === "issues" ? "task-manager" : planningReports[stage].role,
+        roleId: planningReports[stage].role,
       },
       excluded: stage === "review" && run.planProvider ? [run.planProvider] : [],
     });

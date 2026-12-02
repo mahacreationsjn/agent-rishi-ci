@@ -16,6 +16,7 @@ import { conflict, errorMessage, notFound } from "../errors";
 import { GithubNotConnectedError } from "../github/client";
 import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
+import { savePlanningDocument } from "./planning-document";
 import { planningApprovalNotice, syncPlanningWaitNotices } from "./planning-inbox";
 import {
   currentApproval,
@@ -29,6 +30,7 @@ import type { PlanningModels } from "./planning-models";
 import { acceptReport, decideApproval, modelStage, nextAutomaticCycle } from "./planning-state";
 
 interface Dependencies {
+  home: string;
   db: Db;
   store: EventStore;
   projects: ProjectService;
@@ -91,13 +93,14 @@ export class PlanningService {
       .orderBy(desc(planningRuns.updatedAt))
       .limit(5)
       .all()
-      .map(({ run: { id, goal, stage, status, reason, updatedAt } }) => ({
+      .map(({ run: { id, goal, stage, status, reason, updatedAt, workspaceOutput } }) => ({
         id,
         goal,
         stage,
         status,
         reason,
         updatedAt,
+        ...(workspaceOutput ? { workspaceOutput } : {}),
       }));
   }
 
@@ -108,8 +111,8 @@ export class PlanningService {
   }
 
   create(projectId: string, input: z.infer<typeof StartPlanningRun>): PlanningRun {
-    if (this.deps.projects.get(projectId).archivedAt)
-      throw conflict("The project is archived", "project_archived");
+    const project = this.deps.projects.get(projectId);
+    if (project.archivedAt) throw conflict("The project is archived", "project_archived");
     const now = new Date().toISOString();
     return this.save({
       id: randomUUID(),
@@ -127,6 +130,7 @@ export class PlanningService {
       active: null,
       approval: null,
       approvedRepository: null,
+      workspaceOutput: project.kind === "local" && !project.isGitRepo ? { path: null } : null,
       claimedTask: null,
       createdAt: now,
       updatedAt: now,
@@ -135,7 +139,15 @@ export class PlanningService {
 
   approve(id: string, decision: PlanningApprovalDecision): PlanningRun {
     const run = this.get(id);
-    return this.save(decideApproval(run, decision, this.repository(run.projectId)));
+    const project = this.deps.projects.get(run.projectId);
+    if (decision.action === "approve" && project.archivedAt)
+      throw conflict("The project is archived", "project_archived");
+    // Old pending runs did not record an output destination.
+    const pending =
+      run.workspaceOutput === undefined && project.kind === "local" && !project.isGitRepo
+        ? { ...run, workspaceOutput: { path: null } }
+        : run;
+    return this.save(decideApproval(pending, decision, this.repository(run.projectId)));
   }
 
   resume(id: string, { evidence }: z.infer<typeof ResumePlanningRun>): PlanningRun {
@@ -143,6 +155,7 @@ export class PlanningService {
     if (run.status !== "queued" || run.active || this.active.has(run.id)) {
       throw conflict("This run is not queued for manual resume.", "planning_run_not_queued");
     }
+    if (run.stage === "document") return this.save({ ...run, status: "ready", reason: null });
     if (run.stage === "issues") {
       this.reconcileAt.delete(id);
       if (run.claimedTask) {
@@ -226,6 +239,10 @@ export class PlanningService {
     const project = this.deps.projects.get(run.projectId);
     if (project.archivedAt) return;
     if (run.stage === "issues") return this.issue(run);
+    if (run.stage === "document") {
+      this.document(run, project.path);
+      return;
+    }
     const stage = modelStage(run);
     if (!stage) return;
     if (run.active) return this.observe(run);
@@ -331,9 +348,24 @@ export class PlanningService {
     return { ...run, active: null, status: "queued", reason };
   }
 
+  private document(run: PlanningRun, root: string): void {
+    let path: string;
+    try {
+      path = savePlanningDocument(run, root, this.deps.home);
+    } catch (error) {
+      this.deps.log?.(`planning document ${run.id}: ${errorMessage(error)}`);
+      this.save({ ...run, status: "queued", reason: "planning_document_failed" });
+      return;
+    }
+    this.save({ ...run, status: "completed", reason: null, workspaceOutput: { path } });
+  }
+
   private repository(projectId: string): string | null {
     const project = this.deps.projects.get(projectId);
-    return project.kind === "github" && !project.archivedAt && !project.remoteWarning
+    return project.kind === "github" &&
+      project.isGitRepo &&
+      !project.archivedAt &&
+      !project.remoteWarning
       ? `${project.github.owner.toLowerCase()}/${project.github.repo.toLowerCase()}`
       : null;
   }

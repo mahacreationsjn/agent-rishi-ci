@@ -25,6 +25,7 @@ const stageText: Record<PlanningRun["stage"], string> = {
   estimate: "Budget Estimator",
   approval: "Owner approval",
   issues: "Task Manager",
+  document: "Workspace plan",
 };
 const reasons: Record<string, string> = {
   review_cycle_complete: "Review cycle finished. Resume when you want the team to try again.",
@@ -39,9 +40,17 @@ const reasons: Record<string, string> = {
   planning_start_refused: "The role session could not start.",
   github_not_connected: "Connect GitHub before retrying issue creation.",
   invalid_planning_issue: "The approved task exceeds GitHub issue limits.",
+  planning_document_failed:
+    "The approved plan could not be saved. Check the workspace's plans folder and retry.",
 };
 
-export function PlanningPanel({ projectId }: { projectId: string }) {
+export function PlanningPanel({
+  projectId,
+  plainWorkspace = false,
+}: {
+  projectId: string;
+  plainWorkspace?: boolean;
+}) {
   const client = useClient();
   const cache = useQueryClient();
   const id = useId();
@@ -73,6 +82,11 @@ export function PlanningPanel({ projectId }: { projectId: string }) {
   return (
     <section aria-label="Planning Team" className="space-y-3">
       <SectionLabel>Planning Team</SectionLabel>
+      {plainWorkspace && (
+        <p className="text-xs text-muted-foreground">
+          Approved plans are saved as Markdown in this workspace's plans folder.
+        </p>
+      )}
       <form
         className="flex flex-wrap items-end gap-2"
         onSubmit={(event) => {
@@ -150,6 +164,11 @@ function RunRow({ run }: { run: PlanningRun }) {
             Open Inbox to answer the plan and budget approval.
           </p>
         )}
+        {run.workspaceOutput?.path && (
+          <p className="text-muted-foreground">
+            Saved in <code className="select-all">{run.workspaceOutput.path}</code>
+          </p>
+        )}
         {issues.map((issue) => (
           <Button
             key={issue.taskKey}
@@ -168,7 +187,7 @@ function RunRow({ run }: { run: PlanningRun }) {
               resume.mutate();
             }}
           >
-            {run.stage !== "issues" && (
+            {run.stage !== "issues" && run.stage !== "document" && (
               <label htmlFor={`${id}-evidence`} className="min-w-48 flex-1 space-y-1">
                 <span>New evidence (optional)</span>
                 <Input
@@ -180,7 +199,11 @@ function RunRow({ run }: { run: PlanningRun }) {
               </label>
             )}
             <Button size="sm" type="submit" disabled={resume.isPending}>
-              {run.claimedTask ? "Check GitHub now" : "Resume"}
+              {run.stage === "document"
+                ? "Retry save"
+                : run.claimedTask
+                  ? "Check GitHub now"
+                  : "Resume"}
             </Button>
           </form>
         )}

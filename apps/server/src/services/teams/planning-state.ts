@@ -225,6 +225,26 @@ export function nextAutomaticCycle(run: PlanningRun): PlanningRun | undefined {
   };
 }
 
+/** Resolve only the exact plan and estimate that the owner authorized. */
+export function approvedPlanningInputs(run: PlanningRun) {
+  const approval = run.approval;
+  const plan = latest(run, "plan");
+  const estimate = latest(run, "estimate");
+  if (
+    !approval ||
+    !plan ||
+    !estimate ||
+    approval.planVersion !== plan.report.planVersion ||
+    approval.planVersion !== estimate.report.planVersion ||
+    approval.estimateVersion !== estimate.report.estimateVersion ||
+    estimate.report.scopeChangeRequired ||
+    approval.approvedCapUsd < estimate.report.estimatedRangeUsd.high ||
+    approval.approvedCapUsd > estimate.report.requestedCapUsd
+  )
+    return undefined;
+  return { approval, plan: plan.report, estimate: estimate.report };
+}
+
 export function decideApproval(
   run: PlanningRun,
   decision: PlanningApprovalDecision,
@@ -254,14 +274,14 @@ export function decideApproval(
         "planning_cap",
       );
     }
-    if (!repository)
+    if (!run.workspaceOutput && !repository)
       throw conflict("Connect this project to a GitHub repository.", "planning_repository");
     return {
       ...run,
       context,
-      stage: "issues",
+      stage: run.workspaceOutput ? "document" : "issues",
       status: "ready",
-      approvedRepository: repository,
+      approvedRepository: run.workspaceOutput ? null : repository,
       approval: {
         id: randomUUID(),
         planVersion: plan.planVersion,

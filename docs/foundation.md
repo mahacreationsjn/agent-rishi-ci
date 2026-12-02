@@ -849,7 +849,7 @@ Usage records the team, run and template role for each new team session. Daily a
 
 ### 9.3 The built-in planning team
 
-The PM leads the Planning Team. It moves through Researcher → Planner ⇄ Reviewer → Budget Estimator → owner approval → Task Manager. The approved plan becomes GitHub issues for the project's PM and agents.
+The PM leads the Planning Team. It moves through Researcher → Planner ⇄ Reviewer → Budget Estimator → owner approval → Task Manager. The approved plan becomes GitHub issues for the project's PM and agents in a GitHub project. In a plain workspace, approval saves a local Markdown plan.
 
 The built-in flow and review policy are available at `GET /api/teams/planning`. Start a run from the project's Planning tab or ask its PM. The Planning tab shows queued runs and report history. The Inbox carries the owner's approval card. The four report-producing steps use configured agent model routes in read-only sessions. The server runs Task Manager's GitHub writes after approval.
 
@@ -865,7 +865,7 @@ Show a single card per run with a short plan, proposed tasks, estimated range, r
 
 | Action | Where it goes |
 |---|---|
-| Approve | Record approval of this plan version, estimate version and spending cap. Then admit Task Manager. |
+| Approve | Record approval of this plan version, estimate version and spending cap. Then admit Task Manager for a GitHub project or save the workspace plan. |
 | Revise plan | Return to Planner, with an optional lower budget target. Send specific gaps in evidence back to Researcher. Review and estimate the new plan. |
 | Reduce budget | Return to Budget Estimator for alternatives that preserve the approved scope and acceptance criteria. Changes to tasks, dependencies, execution order or scope go through Planner and Reviewer before estimation. |
 | Cancel | End the run at the owner's request and retain its history. |
@@ -890,7 +890,9 @@ Queue transitions and progress go to project history and the digest. Model outag
 
 ## 10. Workspaces without code
 
-A project can be a git repository (as today) or a plain workspace: a folder of documents with the same sessions, teams, history and Inbox, but none of the git and pull-request flow. Planning outputs and, in Solo, business work live there.
+Add a folder without Git from Add project to use it as a workspace. Sessions run directly in that folder. The project offers Planning, session history and the Inbox, and its autonomy choices support manual and assisted work. YAML teams can read files and produce reports in the same folder.
+
+A built-in Planning Team run started in a plain workspace keeps its local output through approval and restart. Once the owner approves the exact plan and budget, the server saves `plans/<run-id>.md` in the workspace with the scope, risks, budget, task dependencies and acceptance criteria. The run history shows the file's relative path. If the folder is unavailable or another file occupies that path, the run stays queued. Restore the folder or move the conflicting file, then choose **Retry save** in Planning. The same approval and reports carry forward.
 
 ## 11. Integrations
 

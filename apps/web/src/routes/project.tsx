@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   Bot,
   FileText,
+  Folder,
   FolderGit2,
   GitBranch,
   MessageSquarePlus,
@@ -64,12 +65,14 @@ export function ProjectPage({
   if (!data || !project) return null;
   const counts = sessionCounts(data, projectId);
   const active = activeSessions(data.sessions, projectId);
-  const factory = isFactoryMode(project.autonomyMode);
+  const plainWorkspace = !project.isGitRepo && project.kind === "local";
+  const view = plainWorkspace && tab === "github" ? "overview" : tab;
+  const factory = project.isGitRepo && isFactoryMode(project.autonomyMode);
   const titleOf = (id: string | null) => data.sessions.find((s) => s.id === id)?.title ?? null;
   const go = (search: ProjectSearch) =>
     void navigate({ to: "/projects/$projectId", params: { projectId }, search, replace: true });
   const tabSearch: ProjectSearch = {
-    ...(tab === "overview" ? {} : { tab }),
+    ...(view === "overview" ? {} : { tab: view }),
     ...(showArchived ? { archived: true } : {}),
   };
 
@@ -94,6 +97,10 @@ export function ProjectPage({
                     <AlertTriangle className="size-3" />
                   </button>
                 )}
+              </span>
+            ) : plainWorkspace ? (
+              <span className="flex items-center gap-1">
+                <Folder className="size-3" /> Workspace
               </span>
             ) : (
               <span className="flex items-center gap-1">
@@ -128,32 +135,34 @@ export function ProjectPage({
         className="flex h-10 shrink-0 items-end gap-4 border-b border-border px-6"
         role="tablist"
       >
-        {(["overview", "planning", "github", "settings"] as const).map((t) => (
-          <button
-            key={t}
-            type="button"
-            role="tab"
-            aria-selected={tab === t}
-            onClick={() => go(t === "overview" ? {} : { tab: t })}
-            className={cn(
-              "-mb-px border-b-2 border-transparent pb-2 text-[13px] text-muted-foreground hover:text-foreground",
-              tab === t && "border-primary text-foreground",
-            )}
-          >
-            {TAB_LABELS[t]}
-          </button>
-        ))}
+        {(["overview", "planning", "github", "settings"] as const)
+          .filter((t) => t !== "github" || !plainWorkspace)
+          .map((t) => (
+            <button
+              key={t}
+              type="button"
+              role="tab"
+              aria-selected={view === t}
+              onClick={() => go(t === "overview" ? {} : { tab: t })}
+              className={cn(
+                "-mb-px border-b-2 border-transparent pb-2 text-[13px] text-muted-foreground hover:text-foreground",
+                view === t && "border-primary text-foreground",
+              )}
+            >
+              {TAB_LABELS[t]}
+            </button>
+          ))}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto scroll-thin">
         <div className="mx-auto w-full max-w-6xl space-y-8 px-6 py-6">
-          {tab === "github" ? (
+          {view === "github" ? (
             <ProjectGithub project={project} />
-          ) : tab === "planning" ? (
+          ) : view === "planning" ? (
             <>
-              <PlanningPanel projectId={projectId} />
+              <PlanningPanel projectId={projectId} plainWorkspace={plainWorkspace} />
               <TeamsPanel projectId={projectId} />
             </>
-          ) : tab === "settings" ? (
+          ) : view === "settings" ? (
             <div className="max-w-3xl">
               <ProjectSettings project={project} />
               <ProjectExecution project={project} />
@@ -197,8 +206,9 @@ export function ProjectPage({
                     data-testid="sessions-empty"
                   >
                     <p>
-                      No active sessions. A session is one agent working on one task, in its own
-                      worktree and branch.
+                      {project.isGitRepo
+                        ? "No active sessions. A session is one agent working on one task."
+                        : "No active sessions. New sessions work directly in this folder."}
                     </p>
                     <Button size="sm" asChild>
                       <Link to="/projects/$projectId/new" params={{ projectId }}>
