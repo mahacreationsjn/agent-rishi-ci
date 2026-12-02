@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ProviderInfo } from "@agent-rishi/contracts";
@@ -12,6 +20,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type RunningServer, startServer } from "../src";
 import { RoutingService } from "../src/services/models/routing";
+import { savePlanningDocument } from "../src/services/teams/planning-document";
 import { type PlanningGithub, taskMarker } from "../src/services/teams/planning-issues";
 import { type PlanningModels, SessionPlanningModels } from "../src/services/teams/planning-models";
 import { PlanningService } from "../src/services/teams/planning-service";
@@ -71,7 +80,15 @@ afterEach(async () => {
 
 function attach(models: PlanningModels, github: PlanningGithub) {
   const { db, store, projects, inbox } = server.services;
-  const result = new PlanningService({ db, store, projects, inbox, models, github });
+  const result = new PlanningService({
+    home: join(root, "home"),
+    db,
+    store,
+    projects,
+    inbox,
+    models,
+    github,
+  });
   result.start();
   planning = result;
   return result;
@@ -191,6 +208,24 @@ function fakeGithub() {
   return { createIssue, findIssueByMarker, port };
 }
 
+function usePlainWorkspace() {
+  const { store, projects } = server.services;
+  store.append([
+    {
+      type: "project.updated",
+      sessionId: null,
+      payload: {
+        project: Project.parse({
+          ...projects.get("p"),
+          kind: "local",
+          github: undefined,
+          isGitRepo: false,
+        }),
+      },
+    },
+  ]);
+}
+
 const receipt = (number: number) =>
   ({ number, url: `https://github.com/test/example/issues/${number}` }) as GithubIssue;
 const waitFor = { timeout: 9_000, interval: 25 };
@@ -258,6 +293,87 @@ describe("Planning Team runtime", () => {
     expect(github.createIssue.mock.calls[1]?.[1].body).toContain("- #21");
     expect(latest(service.get(run.id), "issues")?.report.pendingTasks).toEqual([]);
   }, 15_000);
+
+  it("retains a plain workspace handoff across approval and restart without calling GitHub", async () => {
+    const githubProject = server.services.projects.get("p");
+    usePlainWorkspace();
+    const models = fakeModels();
+    const github = fakeGithub();
+    let service = attach(models.port, github.port);
+    const run = service.create("p", { goal: "Plan a document rollout" });
+    const path = `plans/${run.id}.md`;
+    const folder = githubProject.path;
+    const approvalId = planningApprovalInboxId(run.id);
+    await expect.poll(() => status(service, run.id), waitFor).toBe("awaiting_approval");
+    expect(existsSync(join(folder, path))).toBe(false);
+    expect(server.services.inbox.get(approvalId).body).toContain("Markdown plan");
+
+    await service.stop();
+    server.services.store.append([
+      { type: "project.updated", sessionId: null, payload: { project: githubProject } },
+    ]);
+    const approved = service.approve(run.id, {
+      action: "approve",
+      planVersion: 1,
+      estimateVersion: 1,
+      approvedCapUsd: 8,
+    });
+    expect(approved).toMatchObject({ stage: "document", approvedRepository: null });
+    expect(server.services.inbox.get(approvalId).status).toBe("resolved");
+
+    // Simulate an interruption after publishing the file and before projecting completion.
+    expect(savePlanningDocument(approved, folder, join(root, "home"))).toBe(path);
+    const bytes = readFileSync(join(folder, path), "utf8");
+    service = attach(models.port, github.port);
+    await expect.poll(() => status(service, run.id), waitFor).toBe("completed");
+    const completed = service.get(run.id);
+    expect(PlanningRun.parse(JSON.parse(JSON.stringify(completed)))).toEqual(completed);
+    expect(completed.workspaceOutput?.path).toBe(path);
+    expect(readFileSync(join(folder, path), "utf8")).toBe(bytes);
+    expect(bytes).toContain("Plan a document rollout");
+    expect(bytes).toContain("Approved cap USD 8");
+    expect(bytes).toContain("Depends on base");
+    expect(bytes).toContain("- [ ] Works");
+    expect(readdirSync(join(folder, "plans"))).toEqual([`${run.id}.md`]);
+    expect(github.createIssue).not.toHaveBeenCalled();
+    expect(github.findIssueByMarker).not.toHaveBeenCalled();
+    expect(latest(completed, "issues")).toBeUndefined();
+  });
+
+  it("retries a pre-upgrade workspace run without overwriting an existing file or requesting approval again", async () => {
+    usePlainWorkspace();
+    const models = fakeModels();
+    const github = fakeGithub();
+    const service = attach(models.port, github.port);
+    const run = service.create("p", { goal: "Plan a document rollout" });
+    await expect.poll(() => status(service, run.id), waitFor).toBe("awaiting_approval");
+    const legacy = service.get(run.id);
+    delete legacy.workspaceOutput;
+    server.services.store.append([
+      { type: "planning_run.updated", sessionId: null, payload: { run: legacy } },
+    ]);
+    const folder = server.services.projects.get("p").path;
+    const plans = join(folder, "plans");
+    const dest = join(plans, `${run.id}.md`);
+    mkdirSync(plans);
+    writeFileSync(dest, "Existing notes");
+    const approved = service.approve(run.id, {
+      action: "approve",
+      planVersion: 1,
+      estimateVersion: 1,
+      approvedCapUsd: 8,
+    });
+    await expect.poll(() => status(service, run.id), waitFor).toBe("queued");
+    expect(service.get(run.id).reason).toBe("planning_document_failed");
+    expect(readFileSync(dest, "utf8")).toBe("Existing notes");
+    renameSync(dest, join(plans, "notes.md"));
+    service.resume(run.id, {});
+    await expect.poll(() => status(service, run.id), waitFor).toBe("completed");
+    expect(service.get(run.id).approval).toEqual(approved.approval);
+    expect(readFileSync(dest, "utf8")).toContain("# Approved plan");
+    expect(models.starts).toHaveLength(4);
+    expect(github.createIssue).not.toHaveBeenCalled();
+  });
 
   it("keeps six rejected reviews queued and leaves attempts intact across restart", async () => {
     const models = fakeModels({ reject: true });

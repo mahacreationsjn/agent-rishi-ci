@@ -127,11 +127,12 @@ export function useFactoryScorecard(projectId: string, days: ScorecardDays, enab
   });
 }
 
-export function useVision(projectId: string) {
+export function useVision(projectId: string, enabled = true) {
   const client = useClient();
   return useQuery({
     queryKey: factoryKeys.vision(projectId),
     queryFn: () => client.factory.vision(projectId),
+    enabled,
   });
 }
 

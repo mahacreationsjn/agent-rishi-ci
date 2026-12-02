@@ -5,7 +5,7 @@ import { defineTool, ToolError } from "../../define";
 export const startPlanningRun = defineTool({
   name: "start_planning_run",
   description:
-    "Start the project's Planning Team for an owner's request. Research, plan, review, and estimate run automatically. Only the owner can approve the plan and budget before the team files GitHub issues.",
+    "Start the project's Planning Team for an owner's request. Research, plan, review, and estimate run automatically. Only the owner can approve the plan and budget before the team files GitHub issues or saves an approved plan in a plain workspace.",
   roles: ["pm"],
   scope: "project",
   input: StartPlanningRun,

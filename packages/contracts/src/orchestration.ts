@@ -292,6 +292,8 @@ export const ProjectStatus = z.object({
     id: Id,
     name: z.string(),
     kind: z.enum(["github", "local"]),
+    /** Whether sessions can use Git worktrees in this project. */
+    isGitRepo: z.boolean().optional(),
     /**
      * The project's autonomy mode: tells the PM who merges pull requests (the user in manual and
      * assisted, the factory loop in the software and dark factory).
@@ -311,6 +313,7 @@ export const ProjectStatus = z.object({
         status: true,
         reason: true,
         updatedAt: true,
+        workspaceOutput: true,
       }),
     )
     .optional(),

@@ -556,6 +556,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       connections.teamConnectionAllowed(team, projectId, connectionId),
   });
   const planning = new PlanningService({
+    home: opts.paths.home,
     db: opts.db,
     store: opts.store,
     projects,

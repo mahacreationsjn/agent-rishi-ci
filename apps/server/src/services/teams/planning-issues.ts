@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { PlanningIssueReport, type PlanningRun, type PlanningTask } from "@agent-rishi/contracts";
 import type { GithubService } from "../github/github-service";
-import { latest } from "./planning-state";
+import { approvedPlanningInputs, latest } from "./planning-state";
 
 export type PlanningGithub = Pick<GithubService, "createIssue" | "findIssueByMarker">;
 
@@ -13,20 +13,11 @@ export function taskMarker(runId: string, taskKey: string): string {
 }
 
 export function currentApproval(run: PlanningRun): boolean {
-  const plan = latest(run, "plan");
-  const estimate = latest(run, "estimate");
   return Boolean(
     run.stage === "issues" &&
-      run.approval &&
+      !run.workspaceOutput &&
       run.approvedRepository &&
-      plan &&
-      estimate &&
-      run.approval.planVersion === plan.report.planVersion &&
-      run.approval.planVersion === estimate.report.planVersion &&
-      run.approval.estimateVersion === estimate.report.estimateVersion &&
-      !estimate.report.scopeChangeRequired &&
-      run.approval.approvedCapUsd >= estimate.report.estimatedRangeUsd.high &&
-      run.approval.approvedCapUsd <= estimate.report.requestedCapUsd,
+      approvedPlanningInputs(run),
   );
 }
 

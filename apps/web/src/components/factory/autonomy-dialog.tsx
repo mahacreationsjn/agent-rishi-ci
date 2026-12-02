@@ -72,11 +72,11 @@ export function AutonomyDialog({
 }) {
   const client = useClient();
   const queryClient = useQueryClient();
-  const vision = useVision(project.id);
+  const vision = useVision(project.id, open && project.isGitRepo);
   const [mode, setMode] = useState<AutonomyMode>(initialMode ?? project.autonomyMode);
   const [limits, setLimits] = useState<FactoryLimits>(project.factoryLimits);
   // The loop's merge-check tuning (saved with the limits).
-  const status = useFactoryStatus(project.id, open);
+  const status = useFactoryStatus(project.id, open && project.isGitRepo);
   const savedTuning = status.data?.tuning;
   const [tuning, setTuning] = useState<TuningDraft | null>(null);
   useEffect(() => {
@@ -90,7 +90,7 @@ export function AutonomyDialog({
   }, [open, savedTuning]);
 
   const factory = isFactoryMode(mode);
-  const github = project.kind === "github";
+  const github = project.isGitRepo && project.kind === "github";
   const visionOk = vision.data?.exists ?? false;
   const budgetOk = hasBudget(limits);
   const ready = !factory || (github && visionOk && budgetOk);
@@ -123,7 +123,7 @@ export function AutonomyDialog({
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-2 sm:grid-cols-2" data-testid="autonomy-modes">
-          {MODES.map((m) => (
+          {MODES.filter(({ id }) => project.isGitRepo || !isFactoryMode(id)).map((m) => (
             <button
               key={m.id}
               type="button"
@@ -143,14 +143,20 @@ export function AutonomyDialog({
                   </span>
                 )}
               </span>
-              <span className="text-2xs leading-relaxed text-muted-foreground">{m.summary}</span>
-              <span className="mt-1 text-3xs text-muted-foreground/80">
-                Finds work: {m.finds} · Merges: {m.merges}
+              <span className="text-2xs leading-relaxed text-muted-foreground">
+                {!project.isGitRepo && m.id === "assisted"
+                  ? "You, the PM and automations can find work."
+                  : m.summary}
               </span>
+              {project.isGitRepo && (
+                <span className="mt-1 text-3xs text-muted-foreground/80">
+                  Finds work: {m.finds} · Merges: {m.merges}
+                </span>
+              )}
             </button>
           ))}
         </div>
-        {factory && (
+        {project.isGitRepo && factory && (
           <div className="space-y-4 rounded-xl border border-border bg-surface p-4">
             <div>
               <p className="text-[13px] font-medium">
