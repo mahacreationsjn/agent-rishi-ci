@@ -34,6 +34,9 @@ import {
   VaultGrant,
   VaultItem,
   VaultStatus,
+  VideoConnectionsResponse,
+  VideoJobStatus,
+  VideoJobsResponse,
   VoiceListResponse,
 } from "@agent-rishi/contracts";
 import { z } from "zod";
@@ -46,6 +49,7 @@ import type {
   ModelsApi,
   SecretsApi,
   VaultApi,
+  VideoApi,
   VoiceApi,
 } from "./feature-apis";
 import type { Fetcher } from "./http";
@@ -150,6 +154,15 @@ export function httpImagesApi(http: Fetcher): ImagesApi {
     engines: (projectId) =>
       http.get(`/images/engines${qs({ projectId })}`, (v) => ImageEnginesResponse.parse(v)),
     test: (req) => http.post("/images/test", req, (v) => ImageTestResponse.parse(v)),
+  };
+}
+
+export function httpVideoApi(http: Fetcher): VideoApi {
+  return {
+    connections: () => http.get("/videos/connections", (v) => VideoConnectionsResponse.parse(v)),
+    jobs: () => http.get("/videos/jobs", (v) => VideoJobsResponse.parse(v)),
+    cancel: (jobId) =>
+      http.post(`/videos/jobs/${enc(jobId)}/cancel`, {}, (v) => VideoJobStatus.parse(v)),
   };
 }
 

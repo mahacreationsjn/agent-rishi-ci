@@ -79,6 +79,7 @@ import type {
   OrchestrationApi,
   SecretsApi,
   VaultApi,
+  VideoApi,
   VoiceApi,
 } from "./feature-apis";
 import type { AuthApi, NetworkApi } from "./network-api";
@@ -353,6 +354,7 @@ export interface AgentRishiClient {
   // Agent configuration (§12.4), image generation (§12.5), cloud voice (§11.3).
   readonly agentConfig: AgentConfigApi;
   readonly images: ImagesApi;
+  readonly video: VideoApi;
   readonly voice: VoiceApi;
 
   // Orchestration (§8) and GitHub (§9).

@@ -28,6 +28,7 @@ import { reportProgress } from "./report-progress";
 import { shareToChat } from "./share-to-chat";
 import { suggestFollowups } from "./suggest-followups";
 import { teamReadFile, teamWriteFile } from "./team-files";
+import { generateVideo, videoStatus } from "./video";
 import { wakeupTools } from "./wakeups";
 
 /** Every Agent Rishi tool, in the order agents see them. Add new tools here (one file each). */
@@ -52,6 +53,8 @@ export const allTools: AnyServerTool[] = [
   browserEvaluate,
   browserOpenDevServer,
   generateImage,
+  generateVideo,
+  videoStatus,
   teamReadFile,
   teamWriteFile,
   integrationReadGithubIssue,

@@ -29,6 +29,7 @@ import { RunnerDeletedPayload, RunnerRecordRef, RunnerRegisteredPayload } from "
 import { Settings } from "./settings";
 import { TeamRun } from "./teams";
 import { BudgetHold } from "./usage";
+import { VideoUsageReceipt } from "./video";
 import { Checkpoint, QueuedMessage, SetupStep } from "./workbench";
 
 /**
@@ -105,6 +106,7 @@ export const EventEnvelope = z.discriminatedUnion("type", [
     z.object({ automationId: Id.nullable(), projectId: Id.nullable() }),
   ),
   globalEvent("artifact.created", z.object({ artifact: Artifact })),
+  globalEvent("usage.video.recorded", VideoUsageReceipt),
   globalEvent("settings.updated", z.object({ settings: Settings })),
   /**
    * The server added a runner, or re-registered one with new details (projected into

@@ -9,6 +9,7 @@ import {
   MAX_ATTACHMENT_BYTES,
   type UserInput,
 } from "@agent-rishi/contracts";
+import { writeFileDurably } from "@agent-rishi/providers";
 import { and, desc, eq, type SQL } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { rowToArtifact } from "../db/rows";
@@ -24,6 +25,7 @@ const EXTENSIONS: Record<string, string> = {
   "image/gif": ".gif",
   "image/webp": ".webp",
   "text/plain": ".txt",
+  "video/mp4": ".mp4",
 };
 
 /** Max size of one attachment (an image or a file), in bytes. */
@@ -71,15 +73,29 @@ export class ArtifactService {
   ) {}
 
   save(input: SaveArtifactInput): Artifact {
-    const id = randomUUID();
+    return this.saveWithId(input, randomUUID(), false);
+  }
+
+  /** A job with a durable UUID can recover the same artifact after an interrupted delivery. */
+  saveForJob(input: SaveArtifactInput, id: string): Artifact {
+    const existing = this.find(id);
+    if (existing) return existing;
+    return this.saveWithId(input, id, true);
+  }
+
+  private saveWithId(input: SaveArtifactInput, id: string, durable: boolean): Artifact {
     const folder = input.sessionId ?? "shared";
     const relative =
       input.fileName !== undefined
         ? `${folder}/${id}/${safeFileName(input.fileName)}`
         : `${folder}/${id}${EXTENSIONS[input.mediaType] ?? ""}`;
     const absolute = resolveInside(this.dir, relative);
-    mkdirSync(dirname(absolute), { recursive: true });
-    writeFileSync(absolute, input.bytes, { flag: "wx" });
+    if (durable) {
+      writeFileDurably(absolute, input.bytes);
+    } else {
+      mkdirSync(dirname(absolute), { recursive: true });
+      writeFileSync(absolute, input.bytes, { flag: "wx" });
+    }
     const artifact: Artifact = {
       id,
       kind: input.kind,
@@ -265,7 +281,7 @@ export class ArtifactService {
     return ids.flatMap((id) => this.find(id) ?? []);
   }
 
-  private find(id: string): Artifact | undefined {
+  find(id: string): Artifact | undefined {
     const row = this.db.select().from(artifacts).where(eq(artifacts.id, id)).get();
     return row ? rowToArtifact(row) : undefined;
   }

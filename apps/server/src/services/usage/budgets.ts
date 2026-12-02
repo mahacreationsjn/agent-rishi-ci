@@ -197,10 +197,10 @@ const addCount = (
     entry = { total: { ...ZERO_BUDGET_HELD }, bySession: new Map() };
     map.set(budgetId, entry);
   }
-  entry.total[field] += 1;
+  entry.total[field] = (entry.total[field] ?? 0) + 1;
   if (sessionId) {
     const run = entry.bySession.get(sessionId) ?? { ...ZERO_BUDGET_HELD };
-    run[field] += 1;
+    run[field] = (run[field] ?? 0) + 1;
     entry.bySession.set(sessionId, run);
   }
 };
@@ -208,15 +208,20 @@ const addCount = (
 /** Build per-budget held-work counts from held starts, messages and compactions. */
 export function summarizeHeldWork(
   items: Iterable<{
-    kind: "start" | "message" | "compact";
+    kind: "start" | "message" | "compact" | "video";
     heldBy?: readonly BudgetHold[];
   }>,
 ): Map<string, HeldByBudget> {
   const out = new Map<string, HeldByBudget>();
   for (const item of items) {
     if (!item.heldBy?.length) continue;
-    const field: keyof BudgetHeldCounts =
-      item.kind === "start" ? "starts" : item.kind === "compact" ? "compactions" : "messages";
+    const fields = {
+      start: "starts",
+      compact: "compactions",
+      message: "messages",
+      video: "videos",
+    } as const;
+    const field = fields[item.kind];
     for (const h of item.heldBy) addCount(out, h.budgetId, h.sessionId, field);
   }
   return out;

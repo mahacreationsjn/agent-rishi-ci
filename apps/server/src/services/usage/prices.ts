@@ -99,6 +99,12 @@ export const BUNDLED_PRICES: ModelPrice[] = [
     ["o4-mini", "o4-mini", 1.1, 4.4, 0.275, 0],
   ]),
   ...table("gemini", GOOGLE, GEMINI, CHECKED),
+  ...table(
+    "gemini",
+    "https://aistudio.google.com/docs/pricing#gemini-omni-1.2-flash",
+    [["gemini-omni-1.2-flash", "Gemini Omni 1.2 Flash video", 1.5, 12, 0, 0]],
+    "2026-12-02",
+  ),
   ...table("antigravity", GOOGLE, GEMINI, CHECKED),
 ];
 

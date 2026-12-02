@@ -58,6 +58,7 @@ import {
   httpModelsApi,
   httpSecretsApi,
   httpVaultApi,
+  httpVideoApi,
   httpVoiceApi,
 } from "./http-features";
 import { httpGithubApi, httpOrchestrationApi, httpSessionConflictApi } from "./http-orchestration";
@@ -290,6 +291,7 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     browser: httpBrowserApi(http, wsBase),
     agentConfig: httpAgentConfigApi(http),
     images: httpImagesApi(http),
+    video: httpVideoApi(http),
     voice: httpVoiceApi(http),
     orchestration: httpOrchestrationApi(http),
     github: httpGithubApi(http),

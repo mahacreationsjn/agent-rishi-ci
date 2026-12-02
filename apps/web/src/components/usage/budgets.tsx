@@ -182,6 +182,10 @@ export function BudgetsPanel() {
     queryKey: ["connections"],
     queryFn: () => client.connections.list(),
   });
+  const videoConnections = useQuery({
+    queryKey: ["video-connections", "budget"],
+    queryFn: () => client.video.connections(),
+  });
   const [adding, setAdding] = useState(false);
   const [projectId, setProjectId] = useState("all");
   const [role, setRole] = useState<string>("any");
@@ -209,7 +213,8 @@ export function BudgetsPanel() {
     connection: (key) =>
       key.startsWith("connection:")
         ? (connections.data?.find((c) => `connection:${c.id}` === key)?.name ??
-          (connections.data ? "Removed connection" : "…"))
+          videoConnections.data?.find((c) => `connection:video-${c.id}` === key)?.label ??
+          (connections.data && videoConnections.data ? "Removed connection" : "…"))
         : (SIGN_INS[key.slice("sign-in:".length)] ?? key),
   };
 
@@ -339,6 +344,11 @@ export function BudgetsPanel() {
                 {connections.data?.map((c) => (
                   <SelectItem key={c.id} value={`connection:${c.id}`}>
                     {c.name}
+                  </SelectItem>
+                ))}
+                {videoConnections.data?.map((engine) => (
+                  <SelectItem key={engine.id} value={`connection:video-${engine.id}`}>
+                    {engine.label}
                   </SelectItem>
                 ))}
                 {Object.entries(SIGN_INS).map(([cli, label]) => (

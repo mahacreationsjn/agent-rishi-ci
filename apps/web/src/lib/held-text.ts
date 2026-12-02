@@ -11,6 +11,7 @@ export function formatHeldCounts(held: BudgetHeldCounts | undefined): string | n
   if (held.starts > 0) parts.push(plural(held.starts, "start"));
   if (held.messages > 0) parts.push(plural(held.messages, "message"));
   if (held.compactions > 0) parts.push(plural(held.compactions, "compaction"));
+  if (held.videos) parts.push(plural(held.videos, "video"));
   return parts.length > 0 ? `Holding ${parts.join(", ")}` : null;
 }
 

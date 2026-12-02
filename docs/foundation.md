@@ -934,7 +934,42 @@ Media engines have a shared interface for detection, selection and generation. T
 
 In Settings › Models, media engines list their own capability and default model. Profile rules can match a source such as `media:image:openai` or `media:speech:elevenlabs`. The built-in profile allows all registered engines. With a custom profile, allow the capability and model you want to use. An engine whose default model is unnamed needs `models: ["*"]` for its source. The browser's local speech playback and the existing dictation engines keep their settings.
 
-**Pending in F14.** Register and verify a video engine.
+### 12.1 Video connections (F14)
+
+An agent uses the same tools for every video provider. The server picks a connection and model, runs the job, and delivers the video to the requesting session. A project's video routing and model profile govern that choice independently of the model running the agent.
+
+#### Agent workflow
+
+1. Call `generate_video` with a `requestKey`, a `prompt`, and optional `aspectRatio` and `durationSeconds`. The initial request is text-to-video. The server returns an Agent Rishi `jobId` and its current state as soon as the request is saved. Retry a lost reply with the same request key and input to get the same job. Changing the input under the same key is a conflict. The key is scoped to the requesting session. Resolve and save the default aspect ratio and duration before routing so each eligible adapter receives the same effective request.
+2. Continue other work while the server submits and tracks the job. Use `video_status(jobId)` to read its recorded state. The server schedules provider status checks and resumes them after restart. The calling agent's connection can close while generation continues.
+3. A successful job returns an `artifactId` and a workspace-relative MP4 path under `generated-videos/`. The server shares the artifact in the session once and uses the existing wake queue when a PM or orchestrator asks for `wakeWhenDone` in `video_status`. Session-scoped credentials restrict status and delivery to the owning session. The owner can see the selected provider, model and any delay in the job's status.
+
+#### Connecting and choosing a provider
+
+- **Settings › Video generation** lists the owner's connected video providers and their readiness. The owner can disable video generation, pin one connection and its registered model, or use **Auto** with an ordered list. A project can override the defaults. A new installation starts with video disabled until the owner enables it.
+- Extend the media engine registry with video adapters. Each adapter supplies its engine and model IDs, supported aspect ratios and durations, readiness, submit, reconciliation and result retrieval. A provider's operation ID and download format stay inside the adapter. Cancellation and recovery by request key are declared capabilities. Settings and job status use those capabilities to offer the actions the adapter supports.
+- The built-in **Gemini Omni 1.2 Flash** adapter reuses the server's Gemini API key. It requests 720p video through the Interactions API and recovers submitted work through the stored interaction or Files API reference. It checks whether a key is configured without spending credits. Model access, billing and the live output are verified separately.
+- Additional adapters register with the same workflow. Higgsfield MCP is a candidate for existing account credits once its sign-in, recoverable task reference and MP4 retrieval are verified. The separate Higgsfield REST API is another adapter option for accounts with an API balance.
+
+[Gemini Omni video API](https://aistudio.google.com/docs/omni) · [Higgsfield MCP account access](https://higgsfield.ai/creator-hub/help-center/integrations/what-is-higgsfield-mcp) · [Higgsfield REST task API](https://open.higgsfield.ai/quick-start)
+
+#### Dispatch, recovery and delivery
+
+| State | Server behavior |
+| --- | --- |
+| `queued` or `held` | Save the intent before dispatch. In Auto, try the first connection whose capabilities cover the request and whose model profile, permissions and budget allow it. Apply project, role and run stops before choosing. Auto may skip a connection that is stopped or unavailable before submission. A pinned connection stays selected. If no eligible connection can dispatch, keep the job queued with a reason and recheck on a relevant change. |
+| `submitting` | Claim the job and persist the chosen connection, model and attempt before calling the provider. Recheck authorization and Usage Stop at that boundary. Attach the provider operation ID as soon as it is known. |
+| `awaiting_confirmation` | When submission may have reached the provider and the reply is missing, reconcile with that same connection. Replay submission only when its adapter guarantees idempotency for the original request key. Otherwise keep the attempt pending and report once if it needs the owner. Switching providers is safe only when the earlier submission is known to have been refused before acceptance. |
+| `running` or `delivering` | Poll the pinned connection with backoff. A budget stop holds new submissions while status checks and delivery of accepted jobs continue. When a result is ready, fetch it server-side from the adapter's allowed output locations, validate it as a bounded MP4, and save the artifact and workspace file under the job ID. Repeat delivery safely after a crash or unavailable workspace. A change of routing never changes the job's owning provider account. If access is lost, keep the job and ask for that account to be reconnected once. |
+| `completed`, `failed` or `cancelled` | Return the saved result, provider failure or confirmed cancellation on subsequent status checks. Removing a queued job cancels it locally. For accepted work, report cancellation only after provider confirmation and preserve any charge already incurred. Retrying a terminal failure is a new intentional request. |
+
+The server stores the job owner, request key, input, state, selected connection and model, provider operation reference, next check time, and delivery and usage receipts. It scopes credentials to the selected connection and excludes secret values and provider download URLs from tool output and transcripts. Record actual spend when the provider reports it and a labeled estimate when it does not. Use the existing Usage gate and release triggers (§8) to admit new work and the same Inbox episode to report a budget stop. Other blockers appear in job status and ask the owner once when action is required.
+
+#### Verification
+
+- Run the same tool contract against two fake adapters, with the preferred connection unavailable, pinned, disallowed by the profile, and stopped by budget. Check that routing preserves the requested options and a project-wide stop holds both choices.
+- Replay a lost tool response and restart at submission, accepted-job polling and artifact delivery. Verify one paid generation per request key, one saved artifact and one session notice. A different session cannot read or resume the job. A lost connection and a changed Auto order leave accepted work pinned to its original account.
+- [ ] Verify Gemini live with an existing video-enabled API key. Generate a short clip, restart after the provider reference is saved, inspect the delivered MP4 and check the usage receipt. The automated tests cover the request and response shapes with a stub, plus routing and recovery with two fake adapters.
 
 ## 13. Reports, notifications and approval channels
 

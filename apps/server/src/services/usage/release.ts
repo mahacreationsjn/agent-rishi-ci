@@ -29,6 +29,7 @@ export interface BudgetReleaseDeps extends RunnerDeps {
   releaseRoleStart?: (session: Session) => Promise<void>;
   releaseRoleReplacements?: () => Promise<void>;
   releaseAutomations?: () => Promise<void>;
+  heldVideoJobs?: () => Iterable<{ heldBy?: NonNullable<StoredStartMeta["pending"]>["heldBy"] }>;
   /** Updates `InboxItem.budget.held` after starts/messages/compactions are held or released. */
   syncHeldSummaries?: () => void;
 }
@@ -66,7 +67,7 @@ export class BudgetRelease {
   /** Held starts, messages and compactions grouped per budget and per run session. */
   heldByBudget(): Map<string, HeldByBudget> {
     const items: Array<{
-      kind: "start" | "message" | "compact";
+      kind: "start" | "message" | "compact" | "video";
       heldBy: NonNullable<StoredStartMeta["pending"]>["heldBy"];
     }> = [];
     for (const { session, meta } of this.deps.repo.queuedWithMeta()) {
@@ -76,6 +77,9 @@ export class BudgetRelease {
     for (const msg of this.deps.outbox.listAll()) {
       if (!msg.heldBy?.length) continue;
       items.push({ kind: msg.kind === "compact" ? "compact" : "message", heldBy: msg.heldBy });
+    }
+    for (const video of this.deps.heldVideoJobs?.() ?? []) {
+      items.push({ kind: "video", heldBy: video.heldBy });
     }
     return summarizeHeldWork(items);
   }

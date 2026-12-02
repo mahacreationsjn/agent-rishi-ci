@@ -134,6 +134,7 @@ export interface StartServerOptions {
    * when built-in providers are off (`AGENT_RISHI_BUILTIN_PROVIDERS=0`, the server test suite).
    */
   imageEngines?: ImageEngineRegistry;
+  videoEngines?: ServicesOptions["videoEngines"];
   /** Cloud voice API base URLs (tests). */
   voice?: { elevenLabsBaseUrl?: string; openAiBaseUrl?: string };
   /** Local Whisper downloads and runtime (tests). */
@@ -304,6 +305,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
     projectsDir: opts.projectsDir,
     askUserWaitMs: opts.askUserWaitMs,
     imageEngines: opts.imageEngines ?? (builtin ? undefined : new ImageEngineRegistry([])),
+    videoEngines: opts.videoEngines,
     voice: opts.voice,
     localStt: opts.localStt,
     orchestration: opts.orchestration,
@@ -326,6 +328,14 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
   // A folder may have gained a git checkout or a GitHub remote while Agent Rishi was away.
   services.redetector.start();
   services.usage.start();
+  services.video.start();
+  const stopVideoWakes = services.store.subscribe((batch) => {
+    if (
+      batch.some((event) => event.type === "settings.updated" || event.type === "project.updated")
+    ) {
+      services.video.wake();
+    }
+  });
   services.automations.start();
   services.budgetRelease.wake();
   services.factory.start();
@@ -514,6 +524,8 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
       services.github.stop();
       // Its git checks run in project folders: waited for below, before the database closes.
       const redetectorStopped = services.redetector.stop();
+      stopVideoWakes();
+      await services.video.stop();
       services.usage.stop();
       services.automations.stop();
       services.factory.stop();

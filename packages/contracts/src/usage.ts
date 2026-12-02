@@ -492,6 +492,7 @@ export const BudgetHeldCounts = z.object({
   starts: z.int().nonnegative(),
   messages: z.int().nonnegative(),
   compactions: z.int().nonnegative(),
+  videos: z.int().nonnegative().optional(),
 });
 export type BudgetHeldCounts = z.infer<typeof BudgetHeldCounts>;
 
@@ -499,7 +500,7 @@ export const ZERO_BUDGET_HELD: BudgetHeldCounts = { starts: 0, messages: 0, comp
 
 /** Total operations held (`starts + messages + compactions`). */
 export function totalBudgetHeld(held: BudgetHeldCounts | undefined): number {
-  return held ? held.starts + held.messages + held.compactions : 0;
+  return held ? held.starts + held.messages + held.compactions + (held.videos ?? 0) : 0;
 }
 
 /** Where one session stands under a run budget. */
