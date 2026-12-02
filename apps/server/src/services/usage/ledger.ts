@@ -1,4 +1,10 @@
-import type { AutonomyMode, Session, Usage, UsageSource } from "@agent-rishi/contracts";
+import type {
+  AutonomyMode,
+  Session,
+  Usage,
+  UsageSource,
+  VideoUsageReceipt,
+} from "@agent-rishi/contracts";
 import { and, eq } from "drizzle-orm";
 import { automationRuns, projects, sessions } from "../../db/schema";
 import { rateLimitWindows, usageLedger } from "../../db/schema-usage";
@@ -46,6 +52,33 @@ function hasTokens(usage: Usage): boolean {
     usage.cacheWriteTokens !== undefined ||
     usage.costUsd !== undefined
   );
+}
+
+/** A video job is attributed to the requesting session and its own media connection. */
+export function applyVideoUsage(
+  tx: Tx,
+  sessionId: string,
+  receipt: VideoUsageReceipt,
+  ts: string,
+): void {
+  const who = attribution(tx, sessionId);
+  if (!who) return;
+  tx.insert(usageLedger)
+    .values({
+      ...who,
+      sessionId,
+      turnId: `video:${receipt.jobId}`,
+      threadId: receipt.threadId,
+      provider: receipt.connection,
+      connectionId: `video-${receipt.connection}`,
+      model: receipt.model,
+      outputTokens: receipt.outputTokens ?? 0,
+      reportedCostUsd: receipt.costUsd ?? null,
+      ts: receipt.submittedAt,
+      updatedAt: ts,
+    })
+    .onConflictDoNothing()
+    .run();
 }
 
 interface UsageReport {

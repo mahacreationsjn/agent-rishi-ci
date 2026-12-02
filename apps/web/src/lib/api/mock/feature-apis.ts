@@ -320,7 +320,15 @@ function mockSecrets(): SecretsApi {
 
 type FeatureApis = Pick<
   AgentRishiClient,
-  "browser" | "agentConfig" | "images" | "voice" | "secrets" | "vault" | "connections" | "models"
+  | "browser"
+  | "agentConfig"
+  | "images"
+  | "video"
+  | "voice"
+  | "secrets"
+  | "vault"
+  | "connections"
+  | "models"
 >;
 
 /** Browser, agent configuration, images, voice, secrets and the Vault for the mock client. */
@@ -329,6 +337,24 @@ export function mockFeatureApis(world: MockWorld): FeatureApis {
     browser: mockBrowserApi(),
     agentConfig: mockAgentConfig(world),
     images: mockImages(),
+    video: {
+      async connections() {
+        return [
+          {
+            id: "gemini",
+            label: "Gemini video",
+            model: "gemini-omni-1.2-flash",
+            configured: false,
+          },
+        ];
+      },
+      async jobs() {
+        return [];
+      },
+      async cancel(jobId) {
+        return { jobId, state: "cancelled", cancelAvailable: false };
+      },
+    },
     voice: mockVoice(),
     secrets: mockSecrets(),
     vault: mockVault(),

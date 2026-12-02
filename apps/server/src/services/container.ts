@@ -1,7 +1,13 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { type BudgetTarget, messageFrom, type Session } from "@agent-rishi/contracts";
-import { createImageEngineRegistry, type ImageEngineRegistry } from "@agent-rishi/providers";
+import {
+  createImageEngineRegistry,
+  GeminiVideoEngine,
+  type ImageEngineRegistry,
+  MediaEngineRegistry,
+  type VideoEngine,
+} from "@agent-rishi/providers";
 import type { Db } from "../db/client";
 import type { EventStore } from "../events/store";
 import { noSandboxes, type SandboxService } from "../execution/sandboxes";
@@ -79,6 +85,8 @@ import { BudgetRelease } from "./usage/release";
 import { UsageService, type UsageServiceOptions } from "./usage/usage-service";
 import { ProviderUtilityService, runnerOneShot, type UtilityService } from "./utility";
 import { VaultService } from "./vault/vault-service";
+import { videoDelivery } from "./videos/delivery";
+import { VideoService } from "./videos/video-service";
 import { LocalSttService, type LocalSttServiceDeps } from "./voice/local/local-stt-service";
 import { ELEVENLABS_SPEECH_ENGINE, VoiceService } from "./voice/voice-service";
 import { WorkbenchService } from "./workbench/workbench-service";
@@ -127,6 +135,8 @@ export interface ServicesOptions {
   askUserWaitMs?: number;
   /** Image engines (§12.5); Codex, Gemini and OpenAI with keychain API keys by default. */
   imageEngines?: ImageEngineRegistry;
+  /** Video engines can be injected for deterministic tests. */
+  videoEngines?: MediaEngineRegistry<VideoEngine>;
   /** Cloud voice API base URLs (tests point them at a local stub). */
   voice?: { elevenLabsBaseUrl?: string; openAiBaseUrl?: string };
   /** Local Whisper downloads and runtime (tests serve fixtures and inject a fake runtime). */
@@ -209,6 +219,7 @@ export interface AppServices {
   browser: BrowserService;
   /** `generate_image` engines, caps and the settings test (§12.5). */
   images: ImageService;
+  video: VideoService;
   /** Optional cloud text to speech and transcription (§11.3). */
   voice: VoiceService;
   /** Local Whisper: runtime and model downloads, and transcription (§11.3). */
@@ -328,12 +339,17 @@ export function createServices(opts: ServicesOptions): AppServices {
     log: opts.log,
   });
   const imageEngines = opts.imageEngines ?? defaultImageEngines(opts.secrets);
+  const videoEngines =
+    opts.videoEngines ??
+    new MediaEngineRegistry<VideoEngine>("video", [
+      new GeminiVideoEngine(() => opts.secrets.get("gemini.apiKey")),
+    ]);
   const models = new ModelService({
     profilesDir: opts.paths.profiles,
     settings: opts.settings,
     providers: () => opts.runner.providers(),
     connections: () => connections.list(),
-    mediaEngines: [...imageEngines.list(), ELEVENLABS_SPEECH_ENGINE],
+    mediaEngines: [...imageEngines.list(), ...videoEngines.list(), ELEVENLABS_SPEECH_ENGINE],
     onSettingsChanged: (settings) =>
       opts.store.append([{ type: "settings.updated", sessionId: null, payload: { settings } }]),
   });
@@ -514,6 +530,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     store: opts.store,
     settingsFile: join(opts.paths.home, "usage-settings.json"),
     billing: async () => (setup.lastStatus ? billingFromSetup(setup.lastStatus) : {}),
+    videoConnections: () => videoEngines.list(),
     ...opts.usage,
     log: opts.log,
   });
@@ -528,6 +545,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     releaseRoleStart: (session) => orchestration.roles.releaseHeldStart(session),
     releaseRoleReplacements: () => orchestration.roles.releaseHeldReplacements(),
     releaseAutomations: () => automations.releaseHeld(),
+    heldVideoJobs: () => video.held(),
   });
   const teamLimits = (team: NonNullable<BudgetTarget["team"]>) =>
     declaredTeamHolds(opts.db, team, { prices: usage.settings().prices, today: usage.today() });
@@ -642,10 +660,40 @@ export function createServices(opts: ServicesOptions): AppServices {
     options: opts.factory,
     log: opts.log,
   });
+  const videoSession = (id: string) => sessionRepo.find(id)?.session;
+  const workspaceForSession = (session: Session) =>
+    workspaceFsFor({ runner: opts.runner, runners, home: opts.paths.home }, session);
+  const video = new VideoService({
+    file: join(opts.paths.home, "video-jobs.json"),
+    registry: videoEngines,
+    routing: (id) => {
+      const settings = opts.settings.get().videoGeneration;
+      return (id && settings.projects[id]) || settings;
+    },
+    session: videoSession,
+    projectAvailable: (id) =>
+      !id || projects.list().some((project) => project.id === id && !project.archivedAt),
+    refusal: (engine) => models.mediaRefusal(engine),
+    gate: budgetGate,
+    ...videoDelivery({
+      db: opts.db,
+      store: opts.store,
+      inbox,
+      artifacts,
+      session: videoSession,
+      workspace: workspaceForSession,
+      wake: (draft) => {
+        orchestration.notify(draft);
+      },
+    }),
+    heldChanged: onHeldChanged,
+    log: opts.log,
+  });
   usage.setReleaseHook({
     onReleaseDue: () => {
       onReleaseDue();
       orchestration.releaseBudgetWakes();
+      video.wake(true);
       for (const { session, meta } of sessionRepo.queuedWithMeta()) {
         if (session.projectId && meta?.pending?.factoryOwned) factory.soon(session.projectId);
       }
@@ -721,6 +769,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       log: opts.log,
     }),
     updates: createUpdates(opts),
+    video,
     images: new ImageService({
       registry: imageEngines,
       mediaRefusal: (engine) => models.mediaRefusal(engine),
@@ -817,8 +866,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       git: gitBroker,
     }),
     tools: undefined as unknown as ToolRegistry,
-    workspaceFs: (session) =>
-      workspaceFsFor({ runner: opts.runner, runners, home: opts.paths.home }, session),
+    workspaceFs: workspaceForSession,
   };
   services.tools = new ToolRegistry(allTools, services, opts.log);
   return services;

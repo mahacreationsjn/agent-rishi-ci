@@ -19,6 +19,7 @@ import {
   Smartphone,
   Sparkles,
   Vault,
+  Video,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { ConnectionSettings } from "@/components/settings/sections-connections";
@@ -35,6 +36,7 @@ import { NotificationSettings } from "@/components/settings/sections-media";
 import { ModelSettings } from "@/components/settings/sections-models";
 import { NetworkSettings } from "@/components/settings/sections-network";
 import { VaultSettings } from "@/components/settings/sections-vault";
+import { VideoSettings } from "@/components/settings/sections-video";
 import { VoiceSettings } from "@/components/settings/sections-voice";
 import { SettingsSection } from "@/components/settings/settings-ui";
 import { ToolKindSettings } from "@/components/settings/tool-kind-settings";
@@ -105,6 +107,7 @@ const SECTIONS: { id: string; label: string; icon: LucideIcon; render: () => Rea
   { id: "github", label: "GitHub", icon: GitPullRequest, render: () => <GithubSettings /> },
   { id: "voice", label: "Voice", icon: Mic, render: () => <VoiceSettings /> },
   { id: "images", label: "Image generation", icon: ImageIcon, render: () => <ImageSettings /> },
+  { id: "video", label: "Video generation", icon: Video, render: () => <VideoSettings /> },
   { id: "utility", label: "Utility model", icon: Cpu, render: () => <UtilitySettings /> },
   {
     id: "notifications",

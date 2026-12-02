@@ -79,6 +79,9 @@ import type {
   VaultGrant,
   VaultItem,
   VaultStatus,
+  VideoConnectionsResponse,
+  VideoJobStatus,
+  VideoJobsResponse,
   VoiceListResponse,
   WhisperModelId,
 } from "@agent-rishi/contracts";
@@ -189,6 +192,12 @@ export interface AgentConfigApi {
 export interface ImagesApi {
   engines(projectId?: string | null): Promise<ImageEnginesResponse>;
   test(req: ImageTestRequest): Promise<ImageTestResponse>;
+}
+
+export interface VideoApi {
+  connections(): Promise<VideoConnectionsResponse>;
+  jobs(): Promise<VideoJobsResponse>;
+  cancel(jobId: string): Promise<VideoJobStatus>;
 }
 
 export interface VoiceApi {

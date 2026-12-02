@@ -45,6 +45,7 @@ import { updateRoutes } from "./updates";
 import { usageRoutes } from "./usage";
 import { errorResponse, queryOf } from "./validate";
 import { vaultRoutes } from "./vault";
+import { videoRoutes } from "./videos";
 import { speechRoutes, voiceRoutes } from "./voice";
 import { utilityRoutes, workbenchRoutes } from "./workbench";
 
@@ -98,6 +99,7 @@ export function createApi(ctx: ApiContext) {
       .route("/sessions", sessionBrowserRoutes(s))
       .route("/browser", browserRoutes(s))
       .route("/images", imageRoutes(s))
+      .route("/videos", videoRoutes(s))
       .route("/agent-config", agentConfigRoutes(s))
       .route("/voice", voiceRoutes(s))
       .route("/", speechRoutes(s))

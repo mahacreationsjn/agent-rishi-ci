@@ -2,6 +2,7 @@ import { z } from "zod";
 import { AutonomyLevel, ProviderId, QuietHours, ReasoningEffort } from "./common";
 import { TokenSaverSettings } from "./token-saver";
 import { UpdateMode } from "./updates";
+import { VideoSettings } from "./video";
 import { DictationEngine, WhisperModelId } from "./voice-api";
 
 /** `auto` lets Agent Rishi pick the first ready provider (Claude, then Codex, then OpenCode). */
@@ -261,6 +262,7 @@ export const Settings = z.object({
     })
     .prefault({}),
   /** Image generation for every agent (§12.5). */
+  videoGeneration: VideoSettings.prefault({}),
   imageGeneration: z
     .object({
       /** `auto`: Codex when logged in, else the first engine with a key; `none` hides the tool. */

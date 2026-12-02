@@ -80,6 +80,7 @@ export interface UsageServiceOptions {
   settingsFile: string;
   /** How each provider is paid for (from login detection). */
   billing?: () => Promise<Record<string, BillingMode>>;
+  videoConnections?: () => readonly { id: string; label: string }[];
   /** Delay before checking budgets and limits after usage arrives (default 1.5 s). */
   alertDelayMs?: number;
   /** Whether budgets with Stop stop work (§8, F10b). Enabled by default. */
@@ -133,6 +134,12 @@ export class UsageService {
     this.unsubscribe = this.opts.store.subscribe((batch) => {
       let usage = false;
       for (const e of batch) {
+        if (e.type === "usage.video.recorded") {
+          usage = true;
+          const { jobId } = e.payload as { jobId: string };
+          if (e.sessionId) this.spend.update(e.sessionId, `video:${jobId}`);
+          continue;
+        }
         if (e.type !== "agent.usage.updated") continue;
         usage = true;
         const turnId = (e.payload as { turnId?: string }).turnId;
@@ -1012,7 +1019,8 @@ export class UsageService {
       if (
         prev.starts === counts.starts &&
         prev.messages === counts.messages &&
-        prev.compactions === counts.compactions
+        prev.compactions === counts.compactions &&
+        prev.videos === counts.videos
       ) {
         continue;
       }
@@ -1211,9 +1219,15 @@ export class UsageService {
       project: (id) => projectNames.get(id) ?? "Project",
       connection: (key) =>
         key.startsWith("connection:")
-          ? (connectionNames.get(key.slice("connection:".length)) ?? "Removed connection")
+          ? (connectionNames.get(key.slice("connection:".length)) ??
+            this.videoConnectionName(key.slice("connection:".length)) ??
+            "Removed connection")
           : `${SIGN_IN_NAMES[key.slice("sign-in:".length)] ?? key.slice("sign-in:".length)} sign-in`,
     };
+  }
+
+  private videoConnectionName(id: string): string | undefined {
+    return this.opts.videoConnections?.().find((engine) => `video-${engine.id}` === id)?.label;
   }
 
   /** One priced ledger turn. */
@@ -1355,7 +1369,7 @@ export class UsageService {
       automation: (id) => automationNames.get(id) ?? null,
       session: (id) => info.get(id) ?? null,
       merged: (id) => merged.has(id),
-      connection: (id) => connectionNames.get(id) ?? null,
+      connection: (id) => connectionNames.get(id) ?? this.videoConnectionName(id) ?? null,
     };
   }
 
