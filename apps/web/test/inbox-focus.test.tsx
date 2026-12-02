@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMockClient } from "@/lib/api/mock";
 import { conflicts as fixtureConflicts } from "@/lib/api/mock/fixtures/sessions";
 import { InboxPage } from "@/routes/inbox";
+import { inboxItem } from "./attention-fixtures";
 import { renderWithClient } from "./utils";
 
 /**
@@ -33,6 +34,40 @@ describe("inbox focus from a toast", () => {
     await screen.findByText("Security audit (Billing API) flagged 2 medium findings");
     await waitFor(() => expect(scrolledTo()).toContain("inbox-item-ib-audit"));
     expect(document.getElementById("inbox-item-ib-audit")?.dataset.focused).toBe("true");
+  });
+
+  it("renders a budget report with the exact local scope and labeled amounts", async () => {
+    const client = createMockClient();
+    const snapshot = await client.getSnapshot();
+    const item = inboxItem("budget-report", "budget_stop", {
+      title: "Daily budget reached",
+      body: "Choose what happens to held work.",
+      budget: {
+        budgetId: "b",
+        episodeId: "episode",
+        period: "2026-12-02",
+        timezone: "UTC",
+        sessionId: null,
+        spentUsd: 12.5,
+        limitUsd: 10,
+        scopeLabel: "Daily · Storefront",
+        held: { starts: 1, messages: 0, compactions: 0 },
+      },
+    });
+    renderWithClient(
+      <InboxPage />,
+      Object.assign(client, {
+        getSnapshot: async () => ({ ...snapshot, inbox: [item] }),
+      }),
+      { withRouter: true },
+    );
+    await screen.findByRole("heading", { name: "Budget reached" });
+    expect(screen.getByText("Daily · Storefront")).toBeTruthy();
+    expect(screen.getByText("Spent")).toBeTruthy();
+    expect(screen.getByText("$12.50")).toBeTruthy();
+    expect(screen.getByText("Limit")).toBeTruthy();
+    expect(screen.getByText("$10.00")).toBeTruthy();
+    expect(screen.getByText("Holding 1 start")).toBeTruthy();
   });
 
   it("waits for a conflict to load, then scrolls to and highlights its card", async () => {

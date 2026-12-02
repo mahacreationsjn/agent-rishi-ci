@@ -286,7 +286,9 @@ describe("toasts while a dark factory runs (#97)", () => {
     const { emit } = setup({ browser: true });
     for (let i = 1; i <= 5; i++) emit(created(i + 1, runFailed(agent(`s-b${i}`, "failed"))));
     expect(desktop.shown).toHaveLength(5);
-    expect(desktop.onScreen().map((n) => n.opts.title)).toEqual(["5 failures need a look"]);
+    expect(desktop.onScreen().map((n) => n.opts)).toEqual([
+      { title: "5 failures need a look", body: "Latest · Run failed", silent: true },
+    ]);
     // A replaced notification does nothing; the one on screen opens the inbox, once.
     desktop.shown[0]?.click();
     expect(navigate).not.toHaveBeenCalled();
@@ -296,11 +298,38 @@ describe("toasts while a dark factory runs (#97)", () => {
     expect(navigate).toHaveBeenCalledWith({ to: "/inbox", search: {} });
   });
 
+  it("keeps request text out of desktop approval notifications", () => {
+    const desktop = backgroundDesktop();
+    const { emit } = setup({ browser: true });
+    emit(
+      created(
+        2,
+        inboxItem("inbox:approval:s1", "approval", {
+          title: "Send token secret-to-keep-local",
+          body: "Private command and transcript",
+          sessionId: "s1",
+        }),
+      ),
+    );
+    expect(desktop.onScreen().map((notification) => notification.opts)).toEqual([
+      {
+        title: "Approval needed",
+        body: "A requested action is waiting for a decision.",
+        silent: false,
+      },
+    ]);
+    desktop.shown[0]?.click();
+    expect(navigate).toHaveBeenCalledWith({
+      to: "/sessions/$sessionId",
+      params: { sessionId: "s1" },
+    });
+  });
+
   it("sends a single failure's system notification to its session", async () => {
     const desktop = backgroundDesktop();
     const { emit } = setup({ browser: true });
     emit(created(2, runFailed(agent("s-b1", "failed"))));
-    expect(desktop.onScreen().map((n) => n.opts.title)).toEqual(["Run failed: Fix bug in s-b1"]);
+    expect(desktop.onScreen().map((n) => n.opts.title)).toEqual(["Run failed"]);
     desktop.shown[0]?.click();
     expect(navigate).toHaveBeenCalledWith({
       to: "/sessions/$sessionId",

@@ -60,6 +60,8 @@ export const InboxBudgetRef = z.object({
   sessionId: Id.nullable(),
   spentUsd: z.number().nonnegative(),
   limitUsd: z.number().positive(),
+  /** Human-readable budget scope for the local Inbox. */
+  scopeLabel: z.string().optional(),
   /** Summary of work currently held under this stop, updated in place. */
   held: BudgetHeldCounts.optional(),
 });

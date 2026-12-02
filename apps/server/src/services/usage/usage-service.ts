@@ -1049,6 +1049,7 @@ export class UsageService {
     const b = stop.status.budget;
     const period = b.period === "daily" ? "Daily" : "Monthly";
     const usd = (n: number) => `$${n.toFixed(2)}`;
+    const scopeLabel = budgetScopeLabel(b, names);
     const heldEntry = this.enforced() ? this.releaseHook?.heldByBudget().get(b.id) : undefined;
     const held = e.sessionId ? heldEntry?.bySession.get(e.sessionId) : heldEntry?.total;
     return {
@@ -1057,7 +1058,7 @@ export class UsageService {
       status: "open",
       priority: "high",
       notify: "needs_you",
-      title: `${period} budget reached: ${budgetScopeLabel(b, names)} spent ${usd(stop.spentUsd)} of ${usd(b.limitUsd)}`,
+      title: `${period} budget reached: ${scopeLabel} spent ${usd(stop.spentUsd)} of ${usd(b.limitUsd)}`,
       body: "Its limit is reached. Raise the limit, allow the rest of this period, or keep it stopped until the next period.",
       projectId: b.projectId,
       sessionId: e.sessionId,
@@ -1075,6 +1076,7 @@ export class UsageService {
         sessionId: e.sessionId,
         spentUsd: stop.spentUsd,
         limitUsd: b.limitUsd,
+        scopeLabel: `${period} · ${scopeLabel}`,
         ...(held ? { held } : {}),
       },
       createdAt: now,
