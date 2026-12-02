@@ -3,8 +3,10 @@ import {
   type CreateVaultGrantRequest,
   CreateVaultGrantRequest as CreateVaultGrantSchema,
   type CreateVaultItemRequest,
+  GithubCommentDestination,
   GithubIssuesDestination,
   type ImportVaultEnvResponse,
+  isGithubCommentCredential,
   isGithubIssuesCredential,
   type LocalOwner,
   type UpdateVaultItemRequest,
@@ -332,14 +334,16 @@ export class VaultService {
   grant(input: CreateVaultGrantRequest): VaultGrant {
     const request = CreateVaultGrantSchema.parse(input);
     const item = this.row(request.itemId);
-    const integrationCredential = isGithubIssuesCredential(item);
-    const integrationDestination = GithubIssuesDestination.safeParse(request.destination).success;
+    const readCredential = isGithubIssuesCredential(item);
+    const writeCredential = isGithubCommentCredential(item);
     if (
-      integrationCredential !== integrationDestination ||
-      (integrationCredential && (!request.role || !request.projectId))
+      readCredential !== GithubIssuesDestination.safeParse(request.destination).success ||
+      writeCredential !== GithubCommentDestination.safeParse(request.destination).success ||
+      (readCredential && (!request.role || !request.projectId)) ||
+      (writeCredential && (request.role !== "pm" || !request.projectId))
     ) {
       throw badRequest(
-        "A GitHub issues token needs a role, project and GitHub issues destination.",
+        "A GitHub issues integration token needs its matching destination, project and eligible role.",
         "invalid_integration_grant",
       );
     }

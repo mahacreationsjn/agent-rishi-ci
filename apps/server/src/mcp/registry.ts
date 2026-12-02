@@ -1,4 +1,8 @@
-import { isPlanningStep, type McpTokenClaims } from "@agent-rishi/contracts";
+import {
+  GITHUB_COMMENT_REQUEST_TOOL,
+  isPlanningStep,
+  type McpTokenClaims,
+} from "@agent-rishi/contracts";
 import { z } from "zod";
 import type { AppServices } from "../services/container";
 import { errorMessage, ServiceError } from "../services/errors";
@@ -77,7 +81,12 @@ export class ToolRegistry {
       ? this.services.sessionRepo.find(caller.sessionId)?.session
       : undefined;
     const tools = [...this.byName.values()].filter(
-      (tool) => !tool.integrationActionKind || tool.integrationActionKind === "read",
+      (tool) =>
+        !tool.integrationActionKind ||
+        tool.integrationActionKind === "read" ||
+        // This tool only creates a durable owner approval request. The owner route sends it.
+        (tool.name === GITHUB_COMMENT_REQUEST_TOOL &&
+          tool.integrationActionKind === "outbound-message"),
     );
     if (session?.team) {
       if (
@@ -226,7 +235,9 @@ export function describeTool(tool: AnyServerTool): ListedTool {
     name: tool.name,
     description: tool.description,
     inputSchema: { ...schema, type: "object" },
-    ...(tool.integrationActionKind === "read" ? { annotations: { readOnlyHint: true } } : {}),
+    ...(tool.integrationActionKind
+      ? { annotations: { readOnlyHint: tool.integrationActionKind === "read" } }
+      : {}),
     // Claude Code keeps tools marked this way out of tool-search deferral.
     ...(tool.alwaysLoad ? { _meta: { "anthropic/alwaysLoad": true } } : {}),
   };

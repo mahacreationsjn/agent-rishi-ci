@@ -10,6 +10,7 @@ import { useClient } from "@/lib/api";
 import { platform } from "@/lib/platform";
 import { useLayoutStore } from "@/stores/layout";
 import { BudgetStopActions } from "./budget-stop-actions";
+import { IntegrationApprovalActions } from "./integration-approval-actions";
 import { PlanningApprovalActions } from "./planning-approval-actions";
 import { RunFailedActions } from "./run-failed-actions";
 import { TeamApprovalActions } from "./team-approval-actions";
@@ -188,6 +189,8 @@ export function InboxActions({ item }: { item: InboxItem }) {
       );
     case "budget_stop":
       return <BudgetStopActions item={item} />;
+    case "integration_approval":
+      return <IntegrationApprovalActions item={item} />;
     case "team_approval":
       return <TeamApprovalActions item={item} />;
     case "planning_approval":

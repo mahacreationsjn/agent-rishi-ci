@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   CreateVaultGrantRequest,
+  githubCommentDestination,
   githubIssuesDestination,
   IntegrationActionKind,
+  IntegrationApproval,
   ReadGithubIntegrationIssue,
+  RequestGithubComment,
+  ResolveInboxRequest,
 } from "../src";
 
 describe("managed integration contracts", () => {
@@ -26,5 +30,29 @@ describe("managed integration contracts", () => {
     expect(ReadGithubIntegrationIssue.safeParse({ issueNumber: 1, owner: "other" }).success).toBe(
       false,
     );
+  });
+
+  it("round-trips an exact one-time comment approval and literal preview text", () => {
+    const decision = { integrationApproval: { requestId: "request-42", decision: "allow_once" } };
+    expect(ResolveInboxRequest.parse(JSON.parse(JSON.stringify(decision)))).toEqual({
+      ...decision,
+      status: "resolved",
+    });
+    const card = {
+      actionKind: "outbound-message",
+      destination: githubCommentDestination({ owner: "Example", repo: "Product.v2" }),
+      grantId: "grant",
+      credentialRevision: "2026-12-02T01:02:03.000Z",
+      expiresAt: "2026-12-02T01:17:03.000Z",
+      outcome: "pending",
+    };
+    expect(IntegrationApproval.parse(JSON.parse(JSON.stringify(card)))).toEqual(card);
+    const body = "  Preserve this.\n\nSecond line. ";
+    expect(RequestGithubComment.parse({ issueNumber: 4, body }).body).toBe(body);
+    expect(
+      ResolveInboxRequest.safeParse({
+        integrationApproval: { requestId: "request-42", decision: "allow_for_session" },
+      }).success,
+    ).toBe(false);
   });
 });

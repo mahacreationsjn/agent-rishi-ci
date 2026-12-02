@@ -20,6 +20,7 @@ import { factoryTools } from "./factory";
 import { finish } from "./finish";
 import { generateImage } from "./generate-image";
 import { githubTools } from "./github";
+import { integrationRequestGithubComment } from "./integration-github-comment";
 import { integrationReadGithubIssue } from "./integration-github-issues";
 import { orchestratorTools } from "./orchestrator";
 import { pmTools } from "./pm";
@@ -54,6 +55,7 @@ export const allTools: AnyServerTool[] = [
   teamReadFile,
   teamWriteFile,
   integrationReadGithubIssue,
+  integrationRequestGithubComment,
   ...orchestratorTools,
   ...pmTools,
   ...wakeupTools,

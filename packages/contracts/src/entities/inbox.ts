@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { GitHubIssueRef, GitHubPrRef, Id, JsonValue, Timestamp } from "../common";
+import { IntegrationApproval } from "../integrations";
 import { BudgetHeldCounts } from "../usage";
 
 /** What an inbox item asks of the user (§11.1). */
@@ -12,6 +13,7 @@ export const InboxItemKind = z.enum([
   "automation_result",
   "planning_approval",
   "team_approval",
+  "integration_approval",
   "planning_model_wait",
   "message",
   /** A start request that matched running work (§8.4); resolved with wait/skip/join/force. */
@@ -103,6 +105,8 @@ export const InboxItem = z.object({
   automationRunId: Id.nullable(),
   /** A `budget_stop` item's budget and stop episode; absent on other items. */
   budget: InboxBudgetRef.nullable().optional(),
+  /** The state of an owner-only managed integration approval. */
+  integration: IntegrationApproval.nullish(),
   /**
    * How many times it happened; absent means once (`inboxAttempts`). A session has one
    * `run_failed` item: a later failure of the same session (a failed Retry, another crash)
@@ -136,6 +140,7 @@ export const INBOX_ANSWER_KINDS: readonly InboxItemKind[] = [
   "spec_approval",
   "planning_approval",
   "team_approval",
+  "integration_approval",
   "setup_change",
   "conflict",
   "triage",

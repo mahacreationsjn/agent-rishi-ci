@@ -5,8 +5,11 @@ import type {
   VaultItem,
 } from "@agent-rishi/contracts";
 import {
+  GITHUB_COMMENT_TOKEN_ENV,
   GITHUB_ISSUES_TOKEN_ENV,
+  githubCommentDestination,
   githubIssuesDestination,
+  isGithubCommentCredential,
   isGithubIssuesCredential,
   VAULT_VALUE_MIN,
   VaultRole,
@@ -73,7 +76,8 @@ function useVaultInvalidate() {
 }
 
 function itemSummary(item: VaultItem): string {
-  if (isGithubIssuesCredential(item)) return "GitHub issues token";
+  if (isGithubIssuesCredential(item)) return "GitHub issue lookup token";
+  if (isGithubCommentCredential(item)) return "GitHub issue comment token";
   if (item.kind === "env-secret") return `Environment variable · ${item.envName}`;
   const provider = VAULT_PROVIDERS.find((p) => p.id === item.provider)?.label ?? item.provider;
   return `API key · ${provider}`;
@@ -271,21 +275,23 @@ function Grants({ item }: { item: VaultItem }) {
   });
   const [projectId, setProjectId] = useState("");
   const githubIssues = isGithubIssuesCredential(item);
-  const grantProjects = githubIssues
+  const githubComments = isGithubCommentCredential(item);
+  const githubIntegration = githubIssues || githubComments;
+  const grantProjects = githubIntegration
     ? projects.filter(
         (p) => p.kind === "github" && p.isGitRepo && !p.remoteWarning && !p.archivedAt,
       )
     : projects;
   const project = grantProjects.find((p) => p.id === projectId);
   const grantDestination =
-    githubIssues && project?.kind === "github"
-      ? githubIssuesDestination(project.github)
+    githubIntegration && project?.kind === "github"
+      ? (githubComments ? githubCommentDestination : githubIssuesDestination)(project.github)
       : destination;
   const exactTeam = role === "template";
   const badTeamScope =
     exactTeam &&
     (!VaultRole.safeParse(templateId.trim()).success || !projectId || !grantDestination);
-  const badIntegrationScope = githubIssues && (!role || !project || !grantDestination);
+  const badIntegrationScope = githubIntegration && (!role || !project || !grantDestination);
   const [expiry, setExpiry] = useState<(typeof EXPIRY)[number]["id"]>("never");
   const projectName = (id: string) => projects.find((p) => p.id === id)?.name ?? id;
   const add = useMutation({
@@ -340,11 +346,11 @@ function Grants({ item }: { item: VaultItem }) {
           value={role}
           onChange={(e) => setRole(e.target.value)}
         >
-          <option value="">{githubIssues ? "Choose role" : "Any role"}</option>
+          <option value="">{githubIntegration ? "Choose role" : "Any role"}</option>
           {(item.kind === "api-credential" || githubIssues) && (
             <option value="template">YAML role template</option>
           )}
-          {(githubIssues ? ["pm"] : ROLES).map((r) => (
+          {(githubIntegration ? ["pm"] : ROLES).map((r) => (
             <option key={r} value={r}>
               {r}
             </option>
@@ -365,7 +371,7 @@ function Grants({ item }: { item: VaultItem }) {
           value={projectId}
           onChange={(e) => setProjectId(e.target.value)}
         >
-          <option value="">{githubIssues ? "Choose GitHub project" : "Any project"}</option>
+          <option value="">{githubIntegration ? "Choose GitHub project" : "Any project"}</option>
           {grantProjects.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
@@ -480,7 +486,7 @@ function AddSecret() {
       ) : (
         <SettingRow
           label="Variable"
-          help={`Enter an environment variable name such as DATABASE_URL. Use ${GITHUB_ISSUES_TOKEN_ENV} for the read-only GitHub issues integration.`}
+          help={`Enter a variable name. GitHub integrations use ${GITHUB_ISSUES_TOKEN_ENV} for lookup and ${GITHUB_COMMENT_TOKEN_ENV} for comments.`}
         >
           <Input
             aria-label="Variable name"

@@ -910,6 +910,16 @@ The grant is bound to the repository, project and role. An expired or revoked gr
 
 [GitHub MCP server configuration](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md)
 
+### 11.2 GitHub issue comments
+
+A project PM can use `integration_request_github_comment` to stage one issue comment. This managed `outbound-message` action asks the owner in the Inbox with the full comment and target repository and issue. **Allow once** approves that exact request. **Deny** closes it. The card expires after 15 minutes or when its grant expires, whichever comes first.
+
+For comments, save a separate fine-grained token as an environment secret named `AGENT_RISHI_GITHUB_ISSUE_COMMENT_TOKEN` with Issues write access to the intended repository. Grant it to that project's PM. The server checks the granting project, issue, credential and current grant before submitting. Vault values in comment text are refused.
+
+The server records the one-time claim before contacting GitHub. A successful response adds a link to the comment. If GitHub's response is uncertain or the server stops after the claim, the Inbox records the unconfirmed delivery. Repeating the same request returns its existing outcome. Check the issue before sending another comment. This integration supports issue comments; the existing built-in GitHub tools keep their policy.
+
+[GitHub MCP issue tools](https://github.com/github/github-mcp-server#issues)
+
 ## 12. Media engines
 
 The image engine interface (§12.5 of DESIGN.md) becomes a general media engine interface with `image`, `video` and `speech` kinds, chosen through capabilities and profiles.

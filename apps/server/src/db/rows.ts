@@ -96,11 +96,17 @@ export function rowToSession(r: SessionRow): Session {
 }
 
 export function inboxToRow(i: InboxItem): InboxRow {
-  return { ...i, budget: i.budget ?? null, attempts: inboxAttempts(i) };
+  return {
+    ...i,
+    budget: i.budget ?? null,
+    integration: i.integration ?? null,
+    attempts: inboxAttempts(i),
+  };
 }
 
 export function rowToInbox(r: InboxRow): InboxItem {
-  return InboxItem.parse(r);
+  const { integration, ...item } = r;
+  return InboxItem.parse({ ...item, ...(integration ? { integration } : {}) });
 }
 
 export function automationToRow(a: Automation): AutomationRow {

@@ -23,7 +23,7 @@ export interface ServerTool<TInput extends z.ZodType = z.ZodType, S extends Tool
   input: TInput;
   /** Core tools load upfront; the rest may be deferred behind the agent's tool search. */
   alwaysLoad?: boolean;
-  /** Managed integration tools declare their action kind. This registry admits read-only tools. */
+  /** Managed integration tools declare their action kind. Writes require an owner approval. */
   integrationActionKind?: IntegrationActionKind;
   /**
    * Hidden when false (e.g. a tool whose engine is not configured, or GitHub tools in a
