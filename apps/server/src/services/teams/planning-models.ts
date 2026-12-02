@@ -51,6 +51,7 @@ interface Dependencies {
   models: ModelService;
   toolKindsRequired: () => boolean;
   prices?: () => ModelPrice[];
+  integrationAccess?: (team: TeamSession, project: Project) => boolean | undefined;
   canUseConnection?: (team: TeamSession, projectId: string, connectionId: string | null) => boolean;
 }
 
@@ -82,6 +83,9 @@ export class SessionPlanningModels implements PlanningModels {
     },
   ): TeamModelSelection {
     const { runner, routing, sessions, models } = this.deps;
+    const integration = this.deps.integrationAccess?.(request.team, project);
+    if (integration === false)
+      return { status: "waiting_permission", reason: "team_integration_grant_needed" };
     const unavailable = (reason: string): TeamModelSelection => ({
       status: "waiting_model",
       reason,
@@ -110,7 +114,7 @@ export class SessionPlanningModels implements PlanningModels {
       if (refused) return refused;
       const rights = request.team.permissions?.rights ?? [];
       if (
-        rights.some((right) => right !== "read-repository") &&
+        (rights.some((right) => right !== "read-repository") || integration === true) &&
         (!adapter.capabilities.mcp || !runner.mcpProxyUrl())
       )
         return "team_tools_required";

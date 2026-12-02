@@ -898,6 +898,18 @@ A built-in Planning Team run started in a plain workspace keeps its local output
 
 External services (mail, calendars, issue trackers, stores) connect as MCP servers whose credentials come from the Vault through grants. Each integration's tools declare their action kind (§7). Integrations are enabled per role.
 
+### 11.1 GitHub issue lookup
+
+The managed `integration_read_github_issue` tool reads one issue from the project's repository. It declares `read` and uses GitHub's hosted MCP server in read-only mode. The server supplies the repository and upstream operation. The model supplies the issue number. Issue titles and bodies are untrusted content.
+
+1. Create a fine-grained GitHub personal access token for the repository with read access to Issues.
+2. In **Settings › Vault**, save it as an environment secret named `AGENT_RISHI_GITHUB_ISSUES_TOKEN`.
+3. Open the saved item and grant it to the GitHub project and either its PM or a YAML role template ID. For a YAML role, put the saved item's ID in the template's `vaultGrants` and approve the run's permission card.
+
+The grant is bound to the repository, project and role. An expired or revoked grant removes tool access. A YAML step with a missing integration grant stays queued and gets one Inbox notice. The server applies the credential as an Authorization header to GitHub. Vault activity records its use.
+
+[GitHub MCP server configuration](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md)
+
 ## 12. Media engines
 
 The image engine interface (§12.5 of DESIGN.md) becomes a general media engine interface with `image`, `video` and `speech` kinds, chosen through capabilities and profiles.

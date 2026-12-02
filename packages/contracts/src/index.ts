@@ -44,6 +44,7 @@ export * from "./github";
 export * from "./hook-output";
 export * from "./images-api";
 export * from "./input";
+export * from "./integrations";
 export * from "./items";
 export * from "./mcp-status";
 export * from "./model-policy";

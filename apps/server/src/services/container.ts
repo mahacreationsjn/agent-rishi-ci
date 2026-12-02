@@ -28,6 +28,7 @@ import { projectTrustedAuthors } from "./github/review-trust";
 import { ImageService } from "./images/image-service";
 import { InboxService } from "./inbox-service";
 import { RunFailedSettler } from "./inbox-settle";
+import { teamGithubIssuesAccess } from "./integrations/github-issues";
 import { ModelService } from "./models/model-service";
 import { RoutingService, type Runnable } from "./models/routing";
 import { UsageLimits } from "./models/usage-limits";
@@ -552,6 +553,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     models,
     toolKindsRequired: () => toolKinds.rules().length > 0,
     prices: () => usage.settings().prices,
+    integrationAccess: (team, project) => teamGithubIssuesAccess(vault, project, team),
     canUseConnection: (team, projectId, connectionId) =>
       connections.teamConnectionAllowed(team, projectId, connectionId),
   });

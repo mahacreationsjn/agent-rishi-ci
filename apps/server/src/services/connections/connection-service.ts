@@ -17,6 +17,7 @@ import type {
 import {
   CreateConnectionRequest as CreateConnectionSchema,
   connectionKind,
+  isGithubIssuesCredential,
   ModelToolCheck as ModelToolCheckSchema,
 } from "@agent-rishi/contracts";
 import { eq } from "drizzle-orm";
@@ -239,7 +240,16 @@ export class ConnectionService {
     connectionId: string | null,
   ): boolean {
     if (team.teamId === "planning") return true;
-    const items = team.permissions?.vaultItemIds ?? [];
+    const declared = team.permissions?.vaultItemIds ?? [];
+    const integrationItems = declared.length
+      ? new Set(
+          this.deps.vault
+            .list()
+            .filter(isGithubIssuesCredential)
+            .map((item) => item.id),
+        )
+      : new Set<string>();
+    const items = declared.filter((id) => !integrationItems.has(id));
     if (!connectionId) return items.length === 0;
     const row = this.deps.db
       .select()

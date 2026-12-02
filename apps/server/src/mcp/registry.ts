@@ -36,6 +36,7 @@ export interface ListedTool {
   description: string;
   inputSchema: { type: "object"; [key: string]: unknown };
   _meta?: Record<string, unknown>;
+  annotations?: { readOnlyHint: boolean };
 }
 
 /** Result of one tool call, ready to become an MCP `CallToolResult`. */
@@ -75,6 +76,9 @@ export class ToolRegistry {
     const session = caller?.sessionId
       ? this.services.sessionRepo.find(caller.sessionId)?.session
       : undefined;
+    const tools = [...this.byName.values()].filter(
+      (tool) => !tool.integrationActionKind || tool.integrationActionKind === "read",
+    );
     if (session?.team) {
       if (
         caller?.templateId !== session.team.roleId ||
@@ -82,10 +86,16 @@ export class ToolRegistry {
       )
         return [];
       const rights = session.team.permissions?.rights ?? [];
-      return [...this.byName.values()].filter((tool) => teamToolAllowed(rights, tool.name));
+      return tools.filter(
+        (tool) =>
+          teamToolAllowed(rights, tool.name) ||
+          (tool.integrationActionKind === "read" &&
+            tool.roles.includes(role) &&
+            tool.isAvailable?.(this.services, caller) === true),
+      );
     }
     if (session && isPlanningStep(session.workKey)) return [];
-    return [...this.byName.values()].filter(
+    return tools.filter(
       (t) =>
         !t.name.startsWith("team_") &&
         t.roles.includes(role) &&
@@ -216,6 +226,7 @@ export function describeTool(tool: AnyServerTool): ListedTool {
     name: tool.name,
     description: tool.description,
     inputSchema: { ...schema, type: "object" },
+    ...(tool.integrationActionKind === "read" ? { annotations: { readOnlyHint: true } } : {}),
     // Claude Code keeps tools marked this way out of tool-search deferral.
     ...(tool.alwaysLoad ? { _meta: { "anthropic/alwaysLoad": true } } : {}),
   };

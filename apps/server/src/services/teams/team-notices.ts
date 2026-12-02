@@ -75,13 +75,15 @@ export function teamGateEvents(inbox: InboxService, run: TeamRun): NewEvent[] {
     events.push(inbox.closeEvent(budget, "resolved", null));
   }
   if (run.status === "waiting_permission") {
-    if (!vault || vault.status === "resolved") {
-      const role = step && teamRole(run, step);
-      const body = [
-        `${run.definition.name} is waiting for a Vault grant for role ${role?.id ?? ""}.`,
-        "In Settings › Vault, grant its declared key to this role, project and model connection.",
-        "The role will resume when an eligible granted connection is ready.",
-      ].join(" ");
+    const role = step && teamRole(run, step);
+    const body = [
+      `${run.definition.name} is waiting for a Vault grant for role ${role?.id ?? ""}.`,
+      run.reason === "team_integration_grant_needed"
+        ? "In Settings › Vault, grant its declared GitHub issues token to this role and project."
+        : "In Settings › Vault, grant its declared key to this role, project and model connection.",
+      "The role resumes when the grant is ready.",
+    ].join(" ");
+    if (!vault || vault.status === "resolved" || (vault.status === "open" && vault.body !== body))
       events.push(
         update(
           vault,
@@ -94,7 +96,6 @@ export function teamGateEvents(inbox: InboxService, run: TeamRun): NewEvent[] {
           ),
         ),
       );
-    }
   } else if (vault?.status === "open") {
     events.push(inbox.closeEvent(vault, "resolved", null));
   }

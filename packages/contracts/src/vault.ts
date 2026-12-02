@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Id, Timestamp } from "./common";
+import { GithubIssuesDestination } from "./integrations";
 import { OwnerId, OwnershipScope } from "./ownership";
 
 /**
@@ -90,9 +91,12 @@ export const VaultRole = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/);
  * Where a value goes (§3.3): a connection, an origin or an MCP server, as `connection:<id>`,
  * `origin:<scheme://host:port>` or `mcp:<name>`.
  */
-export const VaultDestination = z
-  .string()
-  .regex(/^(?:connection|mcp):[A-Za-z0-9._-]{1,128}$|^origin:[a-z][a-z0-9+.-]*:\/\/[^\s/]+$/);
+export const VaultDestination = z.union([
+  z
+    .string()
+    .regex(/^(?:connection|mcp):[A-Za-z0-9._-]{1,128}$|^origin:[a-z][a-z0-9+.-]*:\/\/[^\s/]+$/),
+  GithubIssuesDestination,
+]);
 export type VaultDestination = z.infer<typeof VaultDestination>;
 
 /**
