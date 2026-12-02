@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type {
   BudgetHold,
+  Session,
   TeamBudgetRaise,
   TeamGateDecision,
   TeamRun,
@@ -17,6 +18,7 @@ import type { ProjectService } from "../projects/project-service";
 import type { SessionPlanningModels } from "./planning-models";
 import type { TeamCatalog } from "./team-catalog";
 import { syncTeamModelNotices, teamGateEvents } from "./team-notices";
+import { needsTeamPermissions, permissionGate, roleSession } from "./team-permissions";
 import {
   acceptTeamReport,
   advanceTeamStep,
@@ -39,7 +41,13 @@ interface Dependencies {
 }
 
 const TICK_MS = 4_000;
-const ACTIVE: TeamRun["status"][] = ["ready", "running", "waiting_model", "waiting_budget"];
+const ACTIVE: TeamRun["status"][] = [
+  "ready",
+  "running",
+  "waiting_model",
+  "waiting_budget",
+  "waiting_permission",
+];
 
 export class TeamService {
   private running = new Map<string, Promise<void>>();
@@ -107,10 +115,44 @@ export class TeamService {
     return row.run;
   }
 
+  permitsSession(session: Session): boolean {
+    if (
+      !session.team?.permissions ||
+      !session.projectId ||
+      this.deps.projects.get(session.projectId).archivedAt ||
+      session.archivedAt ||
+      ["failed", "stopped", "completed", "interrupted"].includes(session.status)
+    )
+      return false;
+    const row = this.deps.db
+      .select({ run: teamRuns.run })
+      .from(teamRuns)
+      .where(eq(teamRuns.id, session.team.runId))
+      .get();
+    const run = row?.run;
+    const step = run?.definition.steps[run.step];
+    if (
+      !run?.permissionApproval ||
+      !step ||
+      run.active?.sessionId !== session.id ||
+      run.projectId !== session.projectId ||
+      run.definition.id !== session.team.teamId
+    )
+      return false;
+    const role = teamRole(run, step);
+    return Boolean(
+      role &&
+        role.id === session.team.roleId &&
+        role.rights.join(",") === session.team.permissions.rights.join(",") &&
+        role.vaultGrants.join(",") === session.team.permissions.vaultItemIds.join(","),
+    );
+  }
+
   create(projectId: string, teamId: string, goal: string): TeamRun {
     if (this.deps.projects.get(projectId).archivedAt)
       throw conflict("The project is archived", "project_archived");
     const { definition, roles } = this.deps.catalog.get(projectId, teamId);
+    const gate = needsTeamPermissions(roles) ? randomUUID() : null;
     const now = new Date().toISOString();
     return this.save({
       id: randomUUID(),
@@ -119,14 +161,14 @@ export class TeamService {
       roles,
       goal,
       context: [],
-      status: "ready",
+      status: gate ? "awaiting_approval" : "ready",
       reason: null,
       step: 0,
       reports: [],
       approvals: [],
       loop: { phase: "plan", reviews: 0 },
       active: null,
-      gateId: null,
+      gateId: gate,
       createdAt: now,
       updatedAt: now,
     });
@@ -135,6 +177,22 @@ export class TeamService {
   decide(id: string, decision: TeamGateDecision): TeamRun {
     const run = this.get(id);
     const step = run.definition.steps[run.step];
+    if (
+      run.status === "awaiting_approval" &&
+      run.gateId === decision.gateId &&
+      permissionGate(run)
+    ) {
+      return this.save(
+        decision.action === "approve"
+          ? {
+              ...run,
+              status: "ready",
+              gateId: null,
+              permissionApproval: { gateId: decision.gateId, approvedAt: new Date().toISOString() },
+            }
+          : { ...run, status: "cancelled", gateId: null },
+      );
+    }
     if (
       run.status !== "awaiting_approval" ||
       run.gateId !== decision.gateId ||
@@ -235,6 +293,10 @@ export class TeamService {
     const run = this.get(id);
     const project = this.deps.projects.get(run.projectId);
     if (project.archivedAt || !ACTIVE.includes(run.status)) return;
+    if (!run.active && permissionGate(run)) {
+      this.save({ ...run, status: "awaiting_approval", gateId: randomUUID(), reason: null });
+      return;
+    }
     const step = run.definition.steps[run.step];
     if (!step) return;
     if (step.kind === "owner_approval") {
@@ -247,12 +309,7 @@ export class TeamService {
       await this.observe(run, step, role);
       return;
     }
-    const team = {
-      teamId: run.definition.id,
-      runId: run.id,
-      roleId: role.id,
-      capability: role.model.capability,
-    };
+    const team = roleSession(run, role);
     const limit = this.deps.limits(team)[0];
     if (limit) {
       if (run.status !== "waiting_budget" || run.reason !== limit.reason) {

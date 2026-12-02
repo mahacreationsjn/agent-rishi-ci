@@ -1,5 +1,6 @@
 import { type TeamBudgetRaise, type TeamRun, teamRoleLimit } from "@agent-rishi/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { useId, useState } from "react";
 import { toast } from "sonner";
 import { SectionLabel } from "@/components/common/bits";
@@ -117,6 +118,7 @@ const status: Record<TeamRun["status"], string> = {
   ready: "Ready",
   running: "Running",
   waiting_model: "Waiting for a model",
+  waiting_permission: "Waiting for a Vault grant",
   waiting_budget: "Held by budget",
   queued: "Queued",
   awaiting_approval: "Awaiting owner approval",
@@ -260,6 +262,13 @@ function TeamRunRow({ run }: { run: TeamRun }) {
             <summary className="cursor-pointer text-muted-foreground">
               {report.stepId} · {report.roleId} · {report.provider}
             </summary>
+            <Link
+              to="/sessions/$sessionId"
+              params={{ sessionId: report.sessionId }}
+              className="mt-1 inline-block underline"
+            >
+              Open role session
+            </Link>
             <pre className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap rounded bg-muted p-2">
               {JSON.stringify(report.fields, null, 2)}
             </pre>

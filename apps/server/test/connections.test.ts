@@ -193,6 +193,61 @@ describe("connections", () => {
     expect(vault.audit({ itemId: key.id, limit: 5 }).map((e) => e.action)).toContain("item.used");
   });
 
+  it("uses a team key only with a declared item and an exact role, project and destination grant", async () => {
+    const { fetch } = stub(() => models);
+    const { service, vault } = await setup(fetch);
+    const key = vault.create({
+      kind: "api-credential",
+      name: "Team key",
+      provider: "anthropic",
+      value: KEY,
+    });
+    const made = await service.create({
+      name: "Team connection",
+      provider: "anthropic",
+      vaultItemId: key.id,
+    });
+    const team = {
+      runId: "run",
+      teamId: "review",
+      roleId: "yaml-reviewer",
+      permissions: { rights: [], vaultItemIds: [key.id] },
+    };
+    const request = {
+      id: "s",
+      connectionId: made.id,
+      projectId: "p",
+      role: "agent",
+      model: "claude-x",
+      team,
+    };
+    const destination = connectionDestination(made.id);
+    expect(service.teamConnectionAllowed(team, "p", made.id)).toBe(false);
+    expect(service.teamConnectionAllowed(team, "p", null)).toBe(false);
+    expect(() => service.sessionConnection(request)).toThrow("owner Vault grant");
+    vault.grant({ itemId: key.id, role: team.roleId, destination });
+    expect(service.teamConnectionAllowed(team, "p", made.id)).toBe(false);
+    const grant = vault.grant({ itemId: key.id, role: team.roleId, projectId: "p", destination });
+    expect(service.teamConnectionAllowed(team, "p", made.id)).toBe(true);
+    expect(service.teamConnectionAllowed(team, "other", made.id)).toBe(false);
+    expect(service.teamConnectionAllowed({ ...team, roleId: "other" }, "p", made.id)).toBe(false);
+    expect(
+      service.teamConnectionAllowed(
+        { ...team, permissions: { rights: [], vaultItemIds: [] } },
+        "p",
+        made.id,
+      ),
+    ).toBe(false);
+    expect(service.sessionConnection(request).key).toBe(KEY);
+    expect(vault.audit({ itemId: key.id, limit: 10 })).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ action: "item.used", grantId: grant.id, sessionId: "s" }),
+      ]),
+    );
+    vault.revoke(grant.id);
+    expect(() => service.sessionConnection(request)).toThrow("owner Vault grant");
+  });
+
   it("drops below verified when the key is refused, and says why", async () => {
     let status = 200;
     const { fetch } = stub(() => (status === 200 ? models : { status }));

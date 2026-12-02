@@ -798,7 +798,14 @@ project's files alongside the data-folder templates and built-in roles. Role fil
 `kind: role_template`, `version: 1`, a stable `id`, `name`, `instructions` and a
 `model.capability`. It may also declare `model.preference`, `rights`, Vault item IDs in
 `vaultGrants`, a `budget.limitUsd` and named `report` fields. The catalog reports conflicting
-IDs and applies ownership from the install. File-defined teams run report-producing templates in read-only repository sessions. Declarations that request write, external tools or Vault access appear unavailable. The built-in roles keep their existing scopes, and team sessions carry the template identity on their session and MCP token.
+IDs and applies ownership from the install. Team sessions carry the template identity on their session and MCP token. Built-in roles keep their existing scopes.
+
+When a YAML run declares write, browser, web or Vault rights, the Inbox shows one permission card covering the snapshotted roles before the first step dispatches. Read-only runs can start immediately. The card lists the rights and Vault item IDs so the owner can approve or cancel the run.
+
+- `write-code` prepares a local Git worktree. The role can read, create and replace UTF-8 code files through two session-scoped MCP tools. Replacement requires the current file hash. The native provider stays read-only. The owner can inspect the worktree changes in the role's session.
+- `use-web` enables browser navigation, snapshots and waits. `use-browser` also enables clicks, typing, keyboard and other ordinary browser controls. The tools act on the role's own session browser.
+- `vaultGrants` can name API credentials used by the role's model connection. In Settings › Vault, grant the item to the YAML role ID, project and model connection. The server checks for that exact grant when routing and opening the model session. If the grant is missing or expired, the step waits and appears in the Inbox. Keys are applied by the existing connection adapter.
+- GitHub issue creation uses the built-in Planning Team's approved Task Manager flow. Vault environment secrets use their own destination integrations.
 
 ### 9.2 Teams
 

@@ -74,6 +74,7 @@ export async function prepareCloneWorkspace(
       ...(req.detachedCommit ? { detachedCommit: req.detachedCommit } : {}),
       fetch: true,
       setupCommands: req.setupCommands ?? [],
+      ...(session.team?.permissions ? { runProjectSetup: false } : {}),
       seenSetups: seenSetups(project),
       ...(credential ? { credential } : {}),
     },

@@ -11,6 +11,7 @@ import type {
   ModelToolCheck,
   Role,
   SessionApiConnection,
+  TeamSession,
   UpdateConnectionRequest,
 } from "@agent-rishi/contracts";
 import {
@@ -232,12 +233,51 @@ export class ConnectionService {
    * the session was made: a connection no longer verified (its address changed, say), or one
    * that no longer lists the session's model, is refused too.
    */
+  teamConnectionAllowed(
+    team: TeamSession,
+    projectId: string | null,
+    connectionId: string | null,
+  ): boolean {
+    if (team.teamId === "planning") return true;
+    const items = team.permissions?.vaultItemIds ?? [];
+    if (!connectionId) return items.length === 0;
+    const row = this.deps.db
+      .select()
+      .from(connections)
+      .where(eq(connections.id, connectionId))
+      .get();
+    if (!row) return false;
+    if (!row.vaultItemId) return items.length === 0;
+    if (this.deps.vault.status().state !== "ready") return false;
+    return (
+      items.includes(row.vaultItemId) &&
+      this.teamGrant(row.id, row.vaultItemId, team.roleId, projectId) !== undefined
+    );
+  }
+
+  /** The pre-existing connection grant can be broad. YAML roles require an exact owner grant. */
+  private teamGrant(id: string, itemId: string, role: string, projectId: string | null) {
+    if (!projectId) return undefined;
+    const at = this.now();
+    return this.deps.vault
+      .listGrants(itemId)
+      .find(
+        (grant) =>
+          grant.owner === this.deps.owner.id &&
+          grant.role === role &&
+          grant.projectId === projectId &&
+          grant.destination === connectionDestination(id) &&
+          (grant.expiresAt === null || grant.expiresAt > at),
+      );
+  }
+
   sessionConnection(session: {
     id: string;
     connectionId: string;
     role: string;
     projectId: string | null;
     model?: string | null;
+    team?: TeamSession | null;
   }): SessionApiConnection {
     const row = this.row(session.connectionId);
     const provider = row.provider as ApiProvider;
@@ -256,9 +296,23 @@ export class ConnectionService {
     const baseUrl = baseUrlFor(provider, row.baseUrl);
     if (!baseUrl) throw badRequest(`${row.name} has no base URL`, "connection_key_unavailable");
     let key: string | null = null;
+    const team = session.team?.teamId !== "planning" ? session.team : undefined;
+    if (team && !this.teamConnectionAllowed(team, session.projectId, row.id)) {
+      throw new ServiceError(
+        403,
+        "team_vault_grant_needed",
+        "The model connection needs an owner Vault grant for this role and project.",
+      );
+    }
     if (row.vaultItemId) {
-      const use = { role: session.role, projectId: session.projectId, sessionId: session.id };
-      const grantId = this.ownGrant(row.id, row.vaultItemId, use);
+      const use = {
+        role: team?.roleId ?? session.role,
+        projectId: session.projectId,
+        sessionId: session.id,
+      };
+      const grantId = team
+        ? this.teamGrant(row.id, row.vaultItemId, team.roleId, session.projectId)?.id
+        : this.ownGrant(row.id, row.vaultItemId, use);
       if (!grantId) {
         throw badRequest(
           `${row.name}'s key isn't granted to it any more. Choose the key again in Settings › Connections.`,

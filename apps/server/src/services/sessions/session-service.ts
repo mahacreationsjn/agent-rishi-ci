@@ -237,6 +237,16 @@ export class SessionService {
    * or title.
    */
   update(id: string, req: UpdateSessionRequest): Promise<Session> {
+    if (
+      (req.autonomy !== undefined || req.planMode === true) &&
+      this.deps.repo.get(id).team &&
+      (req.planMode === true || (req.autonomy !== undefined && req.autonomy !== "read_only"))
+    ) {
+      throw badRequest(
+        "Team sessions use their approved role permissions",
+        "team_permissions_fixed",
+      );
+    }
     if (req.untilChecksPass !== undefined || req.checkRounds !== undefined) {
       const session = this.deps.repo.get(id);
       if (session.role !== "agent" || !session.checks?.commands.length) {

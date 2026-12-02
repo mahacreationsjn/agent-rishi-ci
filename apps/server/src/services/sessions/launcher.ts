@@ -75,6 +75,8 @@ export interface LauncherDeps extends RunnerDeps {
   orchestratorDir: string;
   /** Issues the per-session MCP token handed to the agent (§8.3). */
   tokens: McpTokenStore;
+  /** The owning team run must still have this step bound before opening a privileged session. */
+  teamPermissionActive?: (session: Session) => boolean;
   log?: (message: string) => void;
   /** How long to wait for the runner before failing a start. */
   connectTimeoutMs?: number;
@@ -243,7 +245,13 @@ export class SessionLauncher {
   private checkToolUse(sessionId: string): void {
     const session = this.deps.repo.find(sessionId)?.session;
     const ensure = this.deps.connections?.ensureToolCheck?.bind(this.deps.connections);
-    if (!session?.connectionId || !session.model || !ensure) return;
+    if (
+      !session?.connectionId ||
+      !session.model ||
+      !ensure ||
+      (session.team && session.team.teamId !== "planning")
+    )
+      return;
     // No call to a model the profile refuses, not even a check (§5); the start fails on it.
     try {
       this.deps.models?.assertAllowed({
@@ -302,6 +310,16 @@ export class SessionLauncher {
     const runner = runnerForSession(this.deps, sessionId);
     await this.requireRunner(runner);
     const ws = await this.prepareWorkspace(runner, session, project, opts.workspace, opts.fork);
+    if (
+      session.team?.permissions?.rights.includes("write-code") &&
+      (!ws.worktreePath || ws.cwd === project?.path)
+    ) {
+      throw new ServiceError(
+        409,
+        "team_worktree_required",
+        "The role requires its own Git worktree",
+      );
+    }
     repo.update(sessionId, (s) => ({
       ...s,
       cwd: ws.cwd,
@@ -501,6 +519,19 @@ export class SessionLauncher {
       effort: stored.effort,
       connectionId: stored.connectionId,
     };
+    const permission = session.team?.permissions;
+    if (
+      permission &&
+      (permission.vaultItemIds.length ||
+        permission.rights.some((right) => right !== "read-repository")) &&
+      this.deps.teamPermissionActive?.(session) !== true
+    ) {
+      throw new ServiceError(
+        403,
+        "team_permissions_inactive",
+        "This team step is no longer approved for dispatch",
+      );
+    }
     this.checkBudget(session);
     this.deps.models?.assertAllowed({
       provider: session.provider,
@@ -662,7 +693,7 @@ export class SessionLauncher {
       systemPrompt: this.systemPrompt(session, project),
       // The orchestrator and PMs never write project code (§11.2). Agent sessions at the
       // `read_only` level carry it in `autonomy`, so it can change live.
-      readOnly: session.role !== "agent",
+      readOnly: session.role !== "agent" || Boolean(session.team?.permissions),
       agentRishiHome: this.deps.home,
       artifactsDir: this.deps.artifacts?.sessionDir(session.id),
       mcpServers,
@@ -703,6 +734,7 @@ export class SessionLauncher {
       role: session.role,
       projectId: session.projectId,
       model: session.model,
+      team: session.team,
     });
   }
 
@@ -835,6 +867,7 @@ export class SessionLauncher {
           baseRef,
           ...(req.detachedCommit ? { detachedCommit: req.detachedCommit } : {}),
           setupCommands: req.setupCommands ?? [],
+          ...(session.team?.permissions ? { runProjectSetup: false } : {}),
           seenSetups: seenSetups(project),
           ...(fetch ? { fetch: true } : {}),
           ...(fork?.restoreCheckpoint ? { restoreCheckpoint: fork.restoreCheckpoint } : {}),
@@ -851,7 +884,12 @@ export class SessionLauncher {
       };
     } catch (error) {
       // A fork needs its own worktree (the source's code); it never falls back to the root.
-      if (fork || runnerErrorCode(error) !== "not_implemented") throw error;
+      if (
+        fork ||
+        session.team?.permissions?.rights.includes("write-code") ||
+        runnerErrorCode(error) !== "not_implemented"
+      )
+        throw error;
       if (req.mode === "existing") return plain(path);
       return {
         ...plain(project.path),

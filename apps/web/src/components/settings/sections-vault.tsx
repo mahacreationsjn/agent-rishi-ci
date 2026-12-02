@@ -4,7 +4,7 @@ import type {
   VaultGrant,
   VaultItem,
 } from "@agent-rishi/contracts";
-import { VAULT_VALUE_MIN } from "@agent-rishi/contracts";
+import { VAULT_VALUE_MIN, VaultRole } from "@agent-rishi/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, FileUp, KeyRound, Trash2 } from "lucide-react";
 import { useState } from "react";
@@ -255,7 +255,17 @@ function Grants({ item }: { item: VaultItem }) {
     queryFn: () => client.vault.grants(item.id),
   });
   const [role, setRole] = useState("");
+  const [templateId, setTemplateId] = useState("");
+  const [destination, setDestination] = useState("");
+  const connections = useQuery({
+    queryKey: ["connections"],
+    queryFn: () => client.connections.list(),
+    enabled: item.kind === "api-credential",
+  });
   const [projectId, setProjectId] = useState("");
+  const exactTeam = role === "template";
+  const badTeamScope =
+    exactTeam && (!VaultRole.safeParse(templateId.trim()).success || !projectId || !destination);
   const [expiry, setExpiry] = useState<(typeof EXPIRY)[number]["id"]>("never");
   const projectName = (id: string) => projects.find((p) => p.id === id)?.name ?? id;
   const add = useMutation({
@@ -263,8 +273,9 @@ function Grants({ item }: { item: VaultItem }) {
       const ms = EXPIRY.find((e) => e.id === expiry)?.ms ?? null;
       return client.vault.grant({
         itemId: item.id,
-        role: role || null,
+        role: (exactTeam ? templateId.trim() : role) || null,
         projectId: projectId || null,
+        destination: destination || null,
         expiresAt: ms === null ? null : new Date(Date.now() + ms).toISOString(),
       });
     },
@@ -310,12 +321,22 @@ function Grants({ item }: { item: VaultItem }) {
           onChange={(e) => setRole(e.target.value)}
         >
           <option value="">Any role</option>
+          {item.kind === "api-credential" && <option value="template">YAML role template</option>}
           {ROLES.map((r) => (
             <option key={r} value={r}>
               {r}
             </option>
           ))}
         </select>
+        {exactTeam && (
+          <Input
+            aria-label="Role template ID"
+            placeholder="Role template ID"
+            className="h-8 w-40"
+            value={templateId}
+            onChange={(event) => setTemplateId(event.target.value)}
+          />
+        )}
         <select
           aria-label="Grant project"
           className={selectClass}
@@ -329,6 +350,23 @@ function Grants({ item }: { item: VaultItem }) {
             </option>
           ))}
         </select>
+        {item.kind === "api-credential" && (
+          <select
+            aria-label="Grant model connection"
+            className={selectClass}
+            value={destination}
+            onChange={(event) => setDestination(event.target.value)}
+          >
+            <option value="">{exactTeam ? "Choose model connection" : "Any destination"}</option>
+            {connections.data
+              ?.filter((connection) => connection.vaultItemId === item.id)
+              .map((connection) => (
+                <option value={`connection:${connection.id}`} key={connection.id}>
+                  {connection.name}
+                </option>
+              ))}
+          </select>
+        )}
         <select
           aria-label="Grant ends"
           className={selectClass}
@@ -341,7 +379,12 @@ function Grants({ item }: { item: VaultItem }) {
             </option>
           ))}
         </select>
-        <Button size="sm" variant="outline" disabled={add.isPending} onClick={() => add.mutate()}>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={add.isPending || badTeamScope}
+          onClick={() => add.mutate()}
+        >
           Grant
         </Button>
       </div>
