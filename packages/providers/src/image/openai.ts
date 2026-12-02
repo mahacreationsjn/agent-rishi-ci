@@ -89,18 +89,20 @@ export function buildOpenAIRequest(
 
 /** OpenAI Images API (`gpt-image-*`) with an API key. */
 export class OpenAIImageEngine implements ImageEngine {
+  readonly kind = "image";
   readonly id = "openai" as const;
   readonly label = "OpenAI Images";
   readonly capabilities = { referenceImages: true, exactSize: true, requiresApiKey: true };
-  readonly defaultModel = OPENAI_IMAGE_MODEL;
+  readonly defaultModel: string;
   private readonly fetchImpl: FetchLike;
 
   constructor(private readonly opts: OpenAIImageEngineOptions = {}) {
+    this.defaultModel = opts.model ?? OPENAI_IMAGE_MODEL;
     this.fetchImpl = opts.fetch ?? ((input, init) => fetch(input, init));
   }
 
   get model(): string {
-    return this.opts.model ?? OPENAI_IMAGE_MODEL;
+    return this.defaultModel;
   }
 
   async detect(): Promise<ImageEngineAvailability> {

@@ -4,6 +4,7 @@ import {
   type CatalogModel,
   type ModelCatalog,
   type ModelProfilesResponse,
+  mediaSourceKind,
 } from "@agent-rishi/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight } from "lucide-react";
@@ -210,7 +211,9 @@ function ModelRow({ model }: { model: CatalogModel }) {
     onSettled: () => void queryClient.invalidateQueries({ queryKey: catalogKey }),
     onError: (e) => toast.error("Not changed", { description: e.message }),
   });
-  const allowedAll = model.allowed.length === CAPABILITIES.length;
+  const media = mediaSourceKind(model.source);
+  const capabilities = media ? [media] : CAPABILITIES;
+  const allowedAll = !media && model.allowed.length === capabilities.length;
   return (
     <div data-testid="catalog-model">
       <div className="flex items-baseline gap-2">
@@ -233,7 +236,7 @@ function ModelRow({ model }: { model: CatalogModel }) {
         </span>
       </div>
       <div className="mt-1 flex flex-wrap gap-1">
-        {CAPABILITIES.map((c) => {
+        {capabilities.map((c) => {
           const on = model.capabilities.includes(c);
           return (
             <button

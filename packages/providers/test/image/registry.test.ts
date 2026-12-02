@@ -9,6 +9,7 @@ import type { ImageEngine, ImageEngineAvailability, ImageEngineId } from "../../
 function engine(id: ImageEngineId, available: boolean, requiresApiKey = id !== "codex") {
   let detects = 0;
   const e: ImageEngine & { detects: () => number } = {
+    kind: "image",
     id,
     label: id,
     defaultModel: "",
@@ -96,6 +97,50 @@ describe("ImageEngineRegistry", () => {
     expect(codex.detects()).toBe(1);
     expect([...(await registry.detectAll()).keys()]).toEqual(["codex", "gemini", "openai"]);
     expect(registry.get("gemini")).toBe(gemini);
+  });
+
+  it("skips refused engines for auto and keeps explicit picks fixed", async () => {
+    const codex = engine("codex", true);
+    const gemini = engine("gemini", true);
+    const registry = new ImageEngineRegistry([codex, gemini]);
+    const refusal = (candidate: ImageEngine) =>
+      candidate === codex ? "Excluded by profile" : null;
+
+    expect(await registry.pickDefault({ engine: "auto" }, refusal)).toMatchObject({
+      engine: { id: "gemini" },
+    });
+    expect(await registry.pickDefault({ engine: "codex" }, refusal)).toMatchObject({
+      engine: null,
+      code: "policy",
+      reason: "Excluded by profile",
+    });
+    expect(codex.detects()).toBe(0);
+    expect(gemini.detects()).toBe(1);
+  });
+
+  it("rechecks policy when engine detection completes", async () => {
+    let allowed = true;
+    const codex = engine("codex", true);
+    const registry = new ImageEngineRegistry([codex]);
+    const pick = registry.pickDefault({ engine: "auto" }, () =>
+      allowed ? null : "Profile changed",
+    );
+    allowed = false;
+    expect(await pick).toMatchObject({ engine: null, code: "policy" });
+    expect(codex.detects()).toBe(1);
+  });
+
+  it("reports configured models for profile checks", () => {
+    const registry = createImageEngineRegistry({
+      codex: { model: "configured-codex" },
+      gemini: { model: "configured-gemini" },
+      openai: { model: "configured-openai" },
+    });
+    expect(registry.list().map((candidate) => candidate.defaultModel)).toEqual([
+      "configured-codex",
+      "configured-gemini",
+      "configured-openai",
+    ]);
   });
 
   it("rejects duplicates and builds the default set", () => {

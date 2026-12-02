@@ -124,6 +124,16 @@ describe("a routing list's edits", () => {
         removed: [],
         allowed: [],
       },
+      {
+        source: "media:image:openai",
+        sourceLabel: "OpenAI Images",
+        model: "gpt-image-2",
+        name: null,
+        capabilities: ["image"],
+        origins: {},
+        removed: [],
+        allowed: ["image"],
+      },
     ],
   } as unknown as ModelCatalog;
 

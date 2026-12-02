@@ -1,4 +1,9 @@
 import type { SttEngine, SttResponse, TtsRequest, VoiceInfo } from "@agent-rishi/contracts";
+import {
+  type MediaEngine,
+  type MediaEngineDescriptor,
+  MediaEngineRegistry,
+} from "@agent-rishi/providers";
 import type { SettingsStore } from "../../settings-store";
 import { ServiceError } from "../errors";
 import type { SecretStore } from "../secrets";
@@ -12,6 +17,17 @@ export const ELEVENLABS_STT_MODEL = "scribe_v2";
 export const OPENAI_STT_MODEL = "gpt-4o-mini-transcribe";
 export const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 
+export const ELEVENLABS_SPEECH_ENGINE = {
+  kind: "speech",
+  id: "elevenlabs",
+  label: "ElevenLabs Speech",
+  defaultModel: DEFAULT_ELEVENLABS_MODEL,
+  capabilities: { requiresApiKey: true },
+} as const satisfies MediaEngineDescriptor<"speech">;
+
+type SpeechRequest = TtsRequest & { modelId: string; signal?: AbortSignal };
+type SpeechEngine = MediaEngine<"speech", SpeechRequest, Response, "elevenlabs">;
+
 export interface VoiceServiceDeps {
   secrets: SecretStore;
   settings: SettingsStore;
@@ -21,6 +37,7 @@ export interface VoiceServiceDeps {
   elevenLabsBaseUrl?: string;
   openAiBaseUrl?: string;
   fetch?: typeof fetch;
+  mediaRefusal?: (engine: MediaEngineDescriptor<"speech">, model: string) => string | null;
 }
 
 /** Audio uploaded for transcription. */
@@ -37,9 +54,20 @@ export interface AudioUpload {
  */
 export class VoiceService {
   private readonly fetchImpl: typeof fetch;
+  private readonly speech: MediaEngineRegistry<SpeechEngine>;
 
   constructor(private readonly deps: VoiceServiceDeps) {
     this.fetchImpl = deps.fetch ?? ((input, init) => fetch(input, init));
+    this.speech = new MediaEngineRegistry("speech", [
+      {
+        ...ELEVENLABS_SPEECH_ENGINE,
+        detect: async () => {
+          const value = (await this.deps.secrets.get("elevenlabs.apiKey"))?.trim();
+          return { available: Boolean(value) };
+        },
+        generate: (request) => this.synthesize(request),
+      },
+    ]);
   }
 
   private get elevenLabs(): string {
@@ -70,7 +98,24 @@ export class VoiceService {
 
   /** Start ElevenLabs synthesis; the caller streams `response.body` (MP3) to the browser. */
   async speak(req: TtsRequest, signal?: AbortSignal): Promise<Response> {
+    const refusal = (engine: SpeechEngine) =>
+      this.deps.mediaRefusal?.(engine, req.modelId ?? engine.defaultModel) ?? null;
+    const pick = await this.speech.pick("elevenlabs", refusal);
+    if (!pick.engine) {
+      if (pick.code === "policy") throw new ServiceError(403, "model_not_allowed", pick.reason);
+      throw this.missingKey("ElevenLabs");
+    }
+    return pick.engine.generate({
+      ...req,
+      modelId: req.modelId ?? pick.engine.defaultModel,
+      signal,
+    });
+  }
+
+  private async synthesize(req: SpeechRequest): Promise<Response> {
     const key = await this.key("elevenlabs.apiKey", "ElevenLabs");
+    const refusal = this.deps.mediaRefusal?.(ELEVENLABS_SPEECH_ENGINE, req.modelId);
+    if (refusal) throw new ServiceError(403, "model_not_allowed", refusal);
     const voice =
       req.voiceId ?? this.deps.settings.get().voice.readAloud.voice ?? DEFAULT_ELEVENLABS_VOICE;
     const format = req.outputFormat ?? "mp3_44100_128";
@@ -78,8 +123,8 @@ export class VoiceService {
     return this.call(url, {
       method: "POST",
       headers: { "xi-api-key": key, "content-type": "application/json", accept: "audio/mpeg" },
-      body: JSON.stringify({ text: req.text, model_id: req.modelId ?? DEFAULT_ELEVENLABS_MODEL }),
-      signal,
+      body: JSON.stringify({ text: req.text, model_id: req.modelId }),
+      signal: req.signal,
     });
   }
 
@@ -139,14 +184,16 @@ export class VoiceService {
 
   private async key(name: "elevenlabs.apiKey" | "openai.apiKey", label: string): Promise<string> {
     const value = (await this.deps.secrets.get(name))?.trim();
-    if (!value) {
-      throw new ServiceError(
-        409,
-        "missing_api_key",
-        `No ${label} API key is set. Add it in Settings > Voice.`,
-      );
-    }
+    if (!value) throw this.missingKey(label);
     return value;
+  }
+
+  private missingKey(label: string): ServiceError {
+    return new ServiceError(
+      409,
+      "missing_api_key",
+      `No ${label} API key is set. Add it in Settings > Voice.`,
+    );
   }
 
   /** Fetch an upstream API; non-2xx becomes a 502 with the provider's message (never the key). */

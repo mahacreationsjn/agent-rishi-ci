@@ -8,10 +8,13 @@ import {
   type ModelCapabilityChange,
   ModelCapabilityChange as ModelCapabilityChangeSchema,
   type ModelCatalog,
+  mediaModelSource,
   type ProviderInfo,
+  profileAllows,
   type Settings,
   signInSource,
 } from "@agent-rishi/contracts";
+import type { MediaEngineDescriptor } from "@agent-rishi/providers";
 import { allowedFor, type LoadedProfile, type SourceFacts, taggedWith } from "./profile";
 
 /**
@@ -28,6 +31,7 @@ export interface CatalogInput {
   /** The runner's providers (CLI sign-ins) and their models. */
   providers: readonly ProviderInfo[];
   connections: readonly Connection[];
+  mediaEngines?: readonly MediaEngineDescriptor[];
   settings: Settings;
   profile: LoadedProfile;
 }
@@ -81,6 +85,8 @@ export function catalogWithBase(input: CatalogInput): {
     name: string | null,
     probed: Capability[],
   ) => {
+    const supported = facts.kind === "media" ? probed : CAPABILITIES;
+    const mediaDefault = facts.kind === "media" && model === "default";
     const origins: Partial<Record<Capability, CapabilityOrigin[]>> = {};
     const give = (c: Capability, o: CapabilityOrigin) => {
       const list = origins[c] ?? [];
@@ -88,24 +94,26 @@ export function catalogWithBase(input: CatalogInput): {
       origins[c] = list;
     };
     for (const c of probed) give(c, "probe");
-    for (const c of taggedWith(profile, facts, model, CAPABILITIES)) give(c, "profile");
+    for (const c of taggedWith(profile, facts, model, supported)) give(c, "profile");
     base.set(
       changeKey(source, model),
-      CAPABILITIES.filter((c) => origins[c]),
+      supported.filter((c) => origins[c]),
     );
     const change = changes.get(changeKey(source, model));
-    for (const c of change?.add ?? []) give(c, "owner");
-    const removed = CAPABILITIES.filter((c) => change?.remove.includes(c));
+    for (const c of supported.filter((c) => change?.add.includes(c))) give(c, "owner");
+    const removed = supported.filter((c) => change?.remove.includes(c));
     for (const c of removed) delete origins[c];
     models.push({
       source: source as CatalogModel["source"],
       sourceLabel,
       model,
       name,
-      capabilities: CAPABILITIES.filter((c) => origins[c]),
+      capabilities: supported.filter((c) => origins[c]),
       origins,
       removed,
-      allowed: allowedFor(profile, facts, model, CAPABILITIES),
+      allowed: mediaDefault
+        ? supported.filter((capability) => profileAllows(profile, facts, null, capability))
+        : allowedFor(profile, facts, model, supported),
     });
   };
 
@@ -137,6 +145,18 @@ export function catalogWithBase(input: CatalogInput): {
       const probed: Capability[] = m.toolCheck?.result === "passed" ? ["code-agent"] : [];
       add(facts, connectionSource(c.id), c.name, m.id, m.name, probed);
     }
+  }
+
+  for (const engine of input.mediaEngines ?? []) {
+    const source = mediaModelSource(engine.kind, engine.id);
+    add(
+      { kind: "media", id: source },
+      source,
+      engine.label,
+      engine.defaultModel || "default",
+      null,
+      [engine.kind],
+    );
   }
 
   const warnings = [...names.shared].map(

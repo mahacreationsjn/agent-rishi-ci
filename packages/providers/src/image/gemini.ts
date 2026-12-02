@@ -125,18 +125,20 @@ export function parseGeminiImages(response: GeminiResponse): Buffer[] {
 
 /** Gemini image models over the REST API with an API key. One request per image. */
 export class GeminiImageEngine implements ImageEngine {
+  readonly kind = "image";
   readonly id = "gemini" as const;
   readonly label = "Gemini";
   readonly capabilities = { referenceImages: true, exactSize: false, requiresApiKey: true };
-  readonly defaultModel = GEMINI_IMAGE_MODEL;
+  readonly defaultModel: string;
   private readonly fetchImpl: FetchLike;
 
   constructor(private readonly opts: GeminiImageEngineOptions = {}) {
+    this.defaultModel = opts.model ?? GEMINI_IMAGE_MODEL;
     this.fetchImpl = opts.fetch ?? ((input, init) => fetch(input, init));
   }
 
   get model(): string {
-    return this.opts.model ?? GEMINI_IMAGE_MODEL;
+    return this.defaultModel;
   }
 
   async detect(): Promise<ImageEngineAvailability> {

@@ -80,7 +80,7 @@ import { UsageService, type UsageServiceOptions } from "./usage/usage-service";
 import { ProviderUtilityService, runnerOneShot, type UtilityService } from "./utility";
 import { VaultService } from "./vault/vault-service";
 import { LocalSttService, type LocalSttServiceDeps } from "./voice/local/local-stt-service";
-import { VoiceService } from "./voice/voice-service";
+import { ELEVENLABS_SPEECH_ENGINE, VoiceService } from "./voice/voice-service";
 import { WorkbenchService } from "./workbench/workbench-service";
 import { remoteWorkspaceFs, type WorkspaceFs, workspaceFsFor } from "./workspace-fs/workspace-fs";
 
@@ -327,11 +327,13 @@ export function createServices(opts: ServicesOptions): AppServices {
     fetch: opts.connections?.fetch,
     log: opts.log,
   });
+  const imageEngines = opts.imageEngines ?? defaultImageEngines(opts.secrets);
   const models = new ModelService({
     profilesDir: opts.paths.profiles,
     settings: opts.settings,
     providers: () => opts.runner.providers(),
     connections: () => connections.list(),
+    mediaEngines: [...imageEngines.list(), ELEVENLABS_SPEECH_ENGINE],
     onSettingsChanged: (settings) =>
       opts.store.append([{ type: "settings.updated", sessionId: null, payload: { settings } }]),
   });
@@ -720,7 +722,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     }),
     updates: createUpdates(opts),
     images: new ImageService({
-      registry: opts.imageEngines ?? defaultImageEngines(opts.secrets),
+      registry: imageEngines,
+      mediaRefusal: (engine) => models.mediaRefusal(engine),
       settings: opts.settings,
       artifacts,
       repo: sessionRepo,
@@ -735,6 +738,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       secrets: opts.secrets,
       settings: opts.settings,
       local: localStt,
+      mediaRefusal: (engine, model) => models.mediaRefusal(engine, model),
       ...opts.voice,
     }),
     localStt,

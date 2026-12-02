@@ -12,8 +12,11 @@ import type {
   Session,
 } from "@agent-rishi/contracts";
 import {
+  chooseImageEngine,
   type ImageAspectRatio,
   type ImageEngine,
+  type ImageEngineAvailability,
+  type ImageEngineId,
   type ImageEngineRegistry,
   ImageGenerationError,
   type ImageQuality,
@@ -42,6 +45,7 @@ const TEST_PROMPT =
 
 export interface ImageServiceDeps {
   registry: ImageEngineRegistry;
+  mediaRefusal?: (engine: ImageEngine) => string | null;
   settings: SettingsStore;
   artifacts: ArtifactService;
   repo: SessionRepo;
@@ -98,7 +102,7 @@ const isInside = (root: string, path: string) => {
  */
 export class ImageService {
   private readonly usage: ImageUsageStore;
-  private available: boolean | undefined;
+  private availability = new Map<ImageEngineId, ImageEngineAvailability>();
   private checkedAt = 0;
   private refreshing: Promise<boolean> | undefined;
 
@@ -120,9 +124,15 @@ export class ImageService {
   }
 
   /** Cached: can any configured engine run? Refreshes in the background when stale. */
-  availableNow(): boolean {
+  availableNow(projectId?: string | null): boolean {
     if (Date.now() - this.checkedAt > AVAILABILITY_TTL_MS) void this.refresh();
-    return this.available === true;
+    const choices =
+      projectId === undefined ? this.imageChoices() : [this.effective(projectId).engine];
+    const engines = this.deps.registry.list();
+    return choices.some(
+      (choice) =>
+        chooseImageEngine(choice, engines, this.availability, this.refusal).engine !== null,
+    );
   }
 
   /** Forget the cached availability (settings or API keys changed) and re-check. */
@@ -132,15 +142,15 @@ export class ImageService {
   }
 
   refresh(): Promise<boolean> {
-    this.refreshing ??= this.detectAny()
-      .then((available) => {
-        this.available = available;
+    this.refreshing ??= this.detectConfigured()
+      .then((availability) => {
+        this.availability = availability;
         this.checkedAt = Date.now();
-        return available;
+        return [...availability.values()].some((status) => status.available);
       })
       .catch((error: unknown) => {
         this.deps.log?.(`images: detection failed: ${errorMessage(error)}`);
-        this.available = false;
+        this.availability.clear();
         this.checkedAt = Date.now();
         return false;
       })
@@ -152,19 +162,23 @@ export class ImageService {
 
   async engines(projectId?: string): Promise<ImageEnginesResponse> {
     const detected = await this.deps.registry.detectAll();
-    const pick = await this.pick(this.effective(projectId).engine);
     const eff = this.effective(projectId);
+    const engines = this.deps.registry.list();
+    const pick = chooseImageEngine(eff.engine, engines, detected, this.refusal);
     return {
-      engines: this.deps.registry.list().map((e) => ({
-        id: e.id,
-        label: e.label,
-        available: detected.get(e.id)?.available ?? false,
-        reason: detected.get(e.id)?.reason,
-        requiresApiKey: e.capabilities.requiresApiKey,
-        referenceImages: e.capabilities.referenceImages,
-        exactSize: e.capabilities.exactSize,
-        defaultModel: e.defaultModel,
-      })),
+      engines: engines.map((e) => {
+        const refusal = this.refusal(e);
+        return {
+          id: e.id,
+          label: e.label,
+          available: !refusal && (detected.get(e.id)?.available ?? false),
+          reason: refusal ?? detected.get(e.id)?.reason,
+          requiresApiKey: e.capabilities.requiresApiKey,
+          referenceImages: e.capabilities.referenceImages,
+          exactSize: e.capabilities.exactSize,
+          defaultModel: e.defaultModel,
+        };
+      }),
       active: pick.engine ? { engine: pick.engine.id } : { engine: null, reason: pick.reason },
       usage: this.usage.today(),
       dailyCap: Math.min(eff.globalCap, eff.projectCap ?? Number.POSITIVE_INFINITY),
@@ -176,7 +190,10 @@ export class ImageService {
     const session = this.deps.repo.get(req.sessionId);
     const eff = this.effective(session.projectId);
     const pick = await this.pick(eff.engine);
-    if (!pick.engine) throw new ServiceError(409, "no_image_engine", pick.reason);
+    if (!pick.engine) {
+      if (pick.code === "policy") throw new ServiceError(403, "model_not_allowed", pick.reason);
+      throw new ServiceError(409, "no_image_engine", pick.reason);
+    }
     // An agent on another runner: made in a staging folder here, then written into its workspace.
     const remote = req.role === "agent" ? this.deps.remoteWorkspace?.(session) : undefined;
     const staging = remote
@@ -218,6 +235,8 @@ export class ImageService {
     if (references.length > 0 && !engine.capabilities.referenceImages) {
       throw badRequest(`${engine.label} does not accept reference images`);
     }
+    const refusal = this.refusal(engine);
+    if (refusal) throw new ServiceError(403, "model_not_allowed", refusal);
     const count = req.count ?? 1;
     const caps = { global: eff.globalCap, project: eff.projectCap };
     this.usage.reserve(count, caps, session.projectId);
@@ -271,7 +290,10 @@ export class ImageService {
         ok: false,
         engine: null,
         durationMs: elapsed(),
-        error: { code: "no_image_engine", message: pick.reason },
+        error: {
+          code: pick.code === "policy" ? "model_not_allowed" : "no_image_engine",
+          message: pick.reason,
+        },
       };
     }
     const engine = pick.engine;
@@ -305,18 +327,28 @@ export class ImageService {
     }
   }
 
-  private async pick(choice: ImageEngineSetting) {
-    return this.deps.registry.pickDefault({ engine: choice });
+  private readonly refusal = (engine: ImageEngine) => this.deps.mediaRefusal?.(engine) ?? null;
+
+  private pick(choice: ImageEngineSetting) {
+    return this.deps.registry.pickDefault({ engine: choice }, this.refusal);
   }
 
-  private async detectAny(): Promise<boolean> {
+  private imageChoices(): ImageEngineSetting[] {
     const { engine, projects } = this.deps.settings.get().imageGeneration;
     const choices = new Set<ImageEngineSetting>([engine]);
     for (const o of Object.values(projects)) if (o.engine) choices.add(o.engine);
-    for (const choice of choices) {
-      if ((await this.pick(choice)).engine) return true;
-    }
-    return false;
+    return [...choices];
+  }
+
+  private async detectConfigured(): Promise<Map<ImageEngineId, ImageEngineAvailability>> {
+    // Cache detection independently of the current profile and project.
+    const choices = this.imageChoices();
+    const engines = this.deps.registry
+      .list()
+      .filter((engine) => choices.includes("auto") || choices.includes(engine.id));
+    return new Map(
+      await Promise.all(engines.map(async (engine) => [engine.id, await engine.detect()] as const)),
+    );
   }
 
   private saveArtifact(file: string, projectId: string | null, sessionId: string | null) {
