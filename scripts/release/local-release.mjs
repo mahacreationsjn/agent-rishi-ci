@@ -6,6 +6,7 @@
  *
  *   --dry-run        check, verify and build the installer at the current version; change,
  *                    commit, tag and upload nothing, and print what a release would do
+ *   --edition ID     with --dry-run, build that edition on this supported host
  *   --skip-verify    don't run `pnpm verify` first (only after running it yourself)
  *   --publish        publish the GitHub Release; by default it is created as a draft that only
  *                    repository members see, to be published from GitHub when ready
@@ -26,6 +27,7 @@ import { readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "no
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BUMPS, bumpRepository, nextVersion, today } from "./bump-version.mjs";
+import { editionInstallers, editionOutput, loadEdition } from "./edition-build.mjs";
 
 const ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const WIN = process.platform === "win32";
@@ -39,11 +41,17 @@ export function parseReleaseArgs(argv) {
     skipVerify: argv.includes("--skip-verify"),
     publish: argv.includes("--publish"),
     uploadOnly: null,
+    edition: null,
   };
   const known = new Set(["--dry-run", "--skip-verify", "--publish", "--upload-only"]);
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === "--upload-only") {
+    if (arg === "--edition") {
+      const id = argv[++i];
+      if (!id || id.startsWith("--")) throw new Error("--edition needs an ID");
+      if (opts.edition) throw new Error("--edition may only be specified once");
+      opts.edition = id;
+    } else if (arg === "--upload-only") {
       const tag = argv[++i];
       if (!tag || !/^v\d+\.\d+\.\d+$/.test(tag)) {
         throw new Error("--upload-only needs a tag like v0.7.14");
@@ -58,10 +66,16 @@ export function parseReleaseArgs(argv) {
       throw new Error(`Unexpected argument "${arg}"`);
     }
   }
+  if (opts.edition && (!opts.dryRun || opts.uploadOnly || opts.publish)) {
+    throw new Error("--edition currently requires --dry-run and a bump");
+  }
+  if (opts.uploadOnly && opts.dryRun) throw new Error("--upload-only can't --dry-run");
   if (opts.uploadOnly && opts.bump) throw new Error("--upload-only takes no bump");
   if (opts.uploadOnly && opts.publish) throw new Error("--upload-only can't --publish");
   if (!opts.uploadOnly && !opts.bump) {
-    throw new Error(`Usage: local-release.mjs <${BUMPS.join("|")}> [--dry-run] [--publish]`);
+    throw new Error(
+      `Usage: local-release.mjs <${BUMPS.join("|")}> [--dry-run] [--publish] [--edition <id>]`,
+    );
   }
   return opts;
 }
@@ -176,29 +190,52 @@ async function readState(tag) {
 }
 
 /** Build this OS's installers into apps/desktop/release; returns the files to upload. */
-function buildInstallers(version) {
-  rmSync(RELEASE_DIR, { recursive: true, force: true, maxRetries: 3 });
+function buildInstallers(version, edition = null) {
+  const dir = edition ? join(ROOT, "apps", "desktop", editionOutput(edition)) : RELEASE_DIR;
+  rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
   run("pnpm", ["build"]);
   // Straight to the script: through `pnpm ... package --` the `--` reaches its strict parseArgs.
-  run("node", ["scripts/package.mjs", "--publish", "never"], {
-    cwd: join(ROOT, "apps", "desktop"),
-  });
-  const files = releaseArtifacts(readdirSync(RELEASE_DIR), version).map((f) => {
-    const name = assetName(f);
-    if (name !== f) renameSync(join(RELEASE_DIR, f), join(RELEASE_DIR, name));
-    return name;
-  });
-  if (!files.some((f) => !f.endsWith(".yml") && !f.endsWith(".blockmap"))) {
-    throw new Error(`no installer for ${version} in ${RELEASE_DIR}`);
+  run(
+    "node",
+    ["scripts/package.mjs", "--publish", "never", ...(edition ? ["--edition", edition.id] : [])],
+    { cwd: join(ROOT, "apps", "desktop") },
+  );
+  const entries = readdirSync(dir);
+  const files = edition
+    ? editionInstallers(entries, edition)
+    : releaseArtifacts(entries, version).map((file) => {
+        const name = assetName(file);
+        if (name !== file) renameSync(join(dir, file), join(dir, name));
+        return name;
+      });
+  if (!files.some((file) => !file.endsWith(".yml") && !file.endsWith(".blockmap"))) {
+    throw new Error(`no installer for ${version} in ${dir}`);
   }
   const sums = `SHA256SUMS-${process.platform}.txt`;
-  writeFileSync(join(RELEASE_DIR, sums), sha256sums(RELEASE_DIR, files));
+  writeFileSync(join(dir, sums), sha256sums(dir, files));
   return [...files, sums];
 }
 
 async function main(argv) {
   const opts = parseReleaseArgs(argv);
   const current = JSON.parse(readFileSync(join(ROOT, "apps/cli/package.json"), "utf8")).version;
+
+  if (opts.edition) {
+    const edition = await loadEdition(opts.edition);
+    const problem = await nsisProblem();
+    if (problem) throw new Error(problem);
+    if (!opts.skipVerify) run("pnpm", ["verify"]);
+    const files = buildInstallers(current, edition);
+    console.log(
+      [
+        "",
+        `${edition.name} local installers built at ${current} in apps/desktop/${editionOutput(edition)}`,
+        `Requested ${opts.bump} version: ${nextVersion(current, opts.bump)}`,
+        ...files.map((file) => `  ${file}`),
+      ].join("\n"),
+    );
+    return;
+  }
 
   if (opts.uploadOnly) {
     const version = opts.uploadOnly.slice(1);

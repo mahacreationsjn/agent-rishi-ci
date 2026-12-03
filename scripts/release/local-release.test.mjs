@@ -19,6 +19,7 @@ describe("parseReleaseArgs", () => {
       skipVerify: false,
       publish: false,
       uploadOnly: null,
+      edition: null,
     });
     expect(parseReleaseArgs(["--dry-run", "minor", "--publish"])).toMatchObject({
       bump: "minor",
@@ -34,6 +35,13 @@ describe("parseReleaseArgs", () => {
     });
   });
 
+  it("takes an edition for a local dry run", () => {
+    expect(parseReleaseArgs(["patch", "--edition", "solo", "--dry-run"])).toMatchObject({
+      edition: "solo",
+      dryRun: true,
+    });
+  });
+
   it.each([
     [[], /Usage/],
     [["tiny"], /Expected patch, minor, major/],
@@ -43,6 +51,14 @@ describe("parseReleaseArgs", () => {
     [["--upload-only", "0.7.14"], /needs a tag/],
     [["--upload-only", "v0.7.14", "patch"], /takes no bump/],
     [["--upload-only", "v0.7.14", "--publish"], /can't --publish/],
+    [["--upload-only", "v0.7.14", "--dry-run"], /can't --dry-run/],
+    [["patch", "--edition", "--dry-run"], /needs an ID/],
+    [["patch", "--edition", "solo"], /requires --dry-run/],
+    [["patch", "--edition", "solo", "--dry-run", "--publish"], /requires --dry-run/],
+    [
+      ["patch", "--edition", "solo", "--edition", "enterprise", "--dry-run"],
+      /only be specified once/,
+    ],
   ])("refuses %j", (argv, message) => {
     expect(() => parseReleaseArgs(argv)).toThrow(message);
   });

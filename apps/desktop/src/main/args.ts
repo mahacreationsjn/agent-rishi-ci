@@ -26,6 +26,7 @@ export function parseLaunchArgs(
   argv: readonly string[],
   env: NodeJS.ProcessEnv = process.env,
   home = homedir(),
+  defaultHome = ".agent-rishi",
 ): LaunchArgs {
   let explicitHome: string | null = null;
   let port: number | null = null;
@@ -46,7 +47,7 @@ export function parseLaunchArgs(
   }
   const chosen = explicitHome ?? env.AGENT_RISHI_HOME;
   return {
-    home: chosen ? resolve(chosen) : join(home, ".agent-rishi"),
+    home: chosen ? resolve(chosen) : join(home, defaultHome),
     port,
     hidden,
     fake: fake || env.AGENT_RISHI_FAKE_PROVIDER === "1",

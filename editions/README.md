@@ -15,4 +15,13 @@ Everything else (`apps/*`, `packages/*`) is the **Foundation** both editions sha
 2. **Edition-specific code lives here only.** The Foundation has no `if (edition === …)`. An edition describes itself with an `EditionConfig` (`packages/contracts/src/edition.ts`) and supplies its own templates, profiles, screens and branding.
 3. **Every change is checked against both editions.** Their tests run with `pnpm test`, like every other package.
 
-A fix to the Foundation is made once and reaches both editions. Building and releasing per edition (`pnpm release … --edition`) comes later in the Foundation's order (F16).
+## Build installers locally
+
+```sh
+pnpm release patch --edition solo --dry-run
+pnpm release patch --edition enterprise --dry-run
+```
+
+Run the command on the target OS. Solo produces NSIS on Windows and AppImage plus deb on Linux. Enterprise produces Linux preview installers. The command validates the host against the edition config, runs `pnpm verify` and builds at the checked-out version. Each edition has its own files and SHA256 checksums under `apps/desktop/release-editions/<edition>/<platform>/`. Use `--skip-verify` after running the full verification yourself.
+
+Preview installs default to `~/.agent-rishi-solo` and `~/.agent-rishi-enterprise` respectively. Install newer previews manually. GitHub publishing, automatic updates and desktop link registration for editions are planned separately in F16.

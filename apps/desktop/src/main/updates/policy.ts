@@ -8,10 +8,12 @@ export const SIX_HOURS = 6 * 3600_000;
  */
 export function updateSupport(opts: {
   packaged: boolean;
+  editionBuild?: boolean;
   platform: NodeJS.Platform;
   /** macOS: the app carries a Developer ID signature. */
   macSigned: boolean;
 }): string | null {
+  if (opts.editionBuild) return "Install newer edition preview builds manually.";
   if (!opts.packaged) return "Updates are installed by the desktop app's installed builds only.";
   if (opts.platform === "darwin" && !opts.macSigned) {
     return "This macOS build isn't signed with a Developer ID, so it can't update itself. Download new versions from GitHub Releases.";
