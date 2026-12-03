@@ -20,6 +20,15 @@ const idle: DesktopUpdateState = {
 };
 
 describe("launch arguments", () => {
+  it("defaults edition data to its own home and permits an explicit home", () => {
+    expect(parseLaunchArgs([], {}, "/Users/me", ".agent-rishi-solo").home).toBe(
+      join("/Users/me", ".agent-rishi-solo"),
+    );
+    expect(
+      parseLaunchArgs(["--home", "/data/work"], {}, "/Users/me", ".agent-rishi-solo").home,
+    ).toBe(resolve("/data/work"));
+  });
+
   it("defaults to the shared ~/.agent-rishi home and no deep link", () => {
     const args = parseLaunchArgs(["."], {}, "/Users/me");
     expect(args).toEqual({

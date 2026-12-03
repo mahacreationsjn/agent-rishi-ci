@@ -26,7 +26,7 @@ Rules that keep it sound:
 1. **The Foundation never imports an edition.** Editions use the Foundation, never the other way round. A lint rule enforces it.
 2. **Edition-specific code lives in `editions/` only.** The Foundation has no `if (edition === …)`. An edition switches features on and off and supplies defaults through one `EditionConfig` (features, built-in templates, default profiles, branding).
 3. **Every change is checked against both editions** (`pnpm verify`, CI).
-4. **Releases are per edition:** `pnpm release <bump> --edition solo` builds Windows (from a Windows machine) and Linux installers; `--edition enterprise` builds Linux only.
+4. **Releases are per edition:** `pnpm release <bump> --edition solo` builds Windows (from a Windows machine) and Linux installers; `--edition enterprise` builds Linux only. The first F16 slice adds host-local installer previews via `--dry-run` for both editions. Edition publication, update feeds, and edition-specific product work remain in F16.
 
 A fix to the Foundation is made once and reaches both editions. If an Enterprise copy without Solo's code is ever needed, it is exported from the same repository (the tree without `editions/solo`); development stays in one place.
 

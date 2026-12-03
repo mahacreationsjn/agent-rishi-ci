@@ -4,6 +4,7 @@ import {
   type DesktopInfo,
   type DesktopUpdateCommand,
   deepLinkPath,
+  type EditionConfig,
   parseDeepLink,
 } from "@agent-rishi/contracts";
 import { app, dialog, Menu, Notification, shell } from "electron";
@@ -88,7 +89,10 @@ export class DesktopApp {
   }
   private notifiedUpdate: string | null = null;
 
-  constructor(private readonly args: LaunchArgs) {
+  constructor(
+    private readonly args: LaunchArgs,
+    private readonly edition: EditionConfig | null = null,
+  ) {
     const { logs } = homeFiles(args.home);
     this.log = fileLogger(join(logs, "desktop.log"));
     this.diagnostics = new Diagnostics(join(logs, "desktop-diagnostics.json"));
@@ -100,9 +104,10 @@ export class DesktopApp {
   }
 
   async start(): Promise<void> {
-    this.log(`app: Agent Rishi ${app.getVersion()} starting (home ${this.args.home})`);
+    this.log(`app: ${app.getName()} ${app.getVersion()} starting (home ${this.args.home})`);
     const unsupported = updateSupport({
       packaged: app.isPackaged,
+      editionBuild: this.edition !== null,
       platform: process.platform,
       // `Agent Rishi.app/Contents/Resources/app` -> `Agent Rishi.app`.
       macSigned: await macSigned(join(app.getAppPath(), "..", "..", "..")),

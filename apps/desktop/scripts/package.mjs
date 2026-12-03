@@ -16,17 +16,22 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { Arch, build, Platform } from "electron-builder";
-import config, { keyringBinary } from "../electron-builder.config.mjs";
+import { editionPackaging, loadEdition } from "../../../scripts/release/edition-build.mjs";
+import baseConfig, { keyringBinary } from "../electron-builder.config.mjs";
 import { assertNsisPathsFit } from "./nsis-paths.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const { values } = parseArgs({
   options: {
     dir: { type: "boolean", default: false },
+    edition: { type: "string" },
     publish: { type: "string", default: "never" },
     arch: { type: "string", multiple: true },
   },
 });
+const edition = values.edition === undefined ? null : await loadEdition(values.edition);
+if (edition && values.publish !== "never") throw new Error("Edition installers are local builds");
+const config = edition ? editionPackaging(baseConfig, edition) : baseConfig;
 const archs = values.arch?.length ? values.arch : [process.arch];
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 const require = createRequire(join(root, "package.json"));
@@ -49,8 +54,8 @@ if (process.platform === "win32" && !values.dir) {
 }
 
 // 1. Stage.
-const stage = join(root, ".stage", "app");
-rmSync(join(root, ".stage"), { recursive: true, force: true, maxRetries: 3 });
+const stage = join(root, config.directories.app);
+rmSync(stage, { recursive: true, force: true, maxRetries: 3 });
 mkdirSync(stage, { recursive: true });
 cpSync(join(root, "dist"), join(stage, "dist"), {
   recursive: true,
@@ -60,8 +65,9 @@ writeFileSync(
   join(stage, "package.json"),
   `${JSON.stringify(
     {
-      name: "agent-rishi",
-      productName: "Agent Rishi",
+      name: edition ? `agent-rishi-${edition.id}` : "agent-rishi",
+      productName: config.productName,
+      ...(edition ? { agentRishiEdition: edition } : {}),
       version: pkg.version,
       description: "A local-first harness for coding agents.",
       author: "sventkrtl",

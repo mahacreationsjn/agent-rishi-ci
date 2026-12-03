@@ -39,6 +39,9 @@ describe("update policy", () => {
     );
     expect(updateSupport({ packaged: true, platform: "win32", macSigned: false })).toBeNull();
     expect(updateSupport({ packaged: true, platform: "linux", macSigned: false })).toBeNull();
+    expect(
+      updateSupport({ packaged: true, platform: "linux", macSigned: false, editionBuild: true }),
+    ).toMatch(/manually/);
     expect(updateSupport({ packaged: true, platform: "darwin", macSigned: false })).toMatch(
       /isn't signed with a Developer ID/,
     );
