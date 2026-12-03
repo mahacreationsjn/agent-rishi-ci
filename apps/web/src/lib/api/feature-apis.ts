@@ -69,6 +69,8 @@ import type {
   StartFreshRoleResponse,
   SttQuery,
   SttResponse,
+  TelegramApprovalStatus,
+  TelegramPairing,
   TriageIssueRequest,
   TriageIssueResult,
   TtsRequest,
@@ -192,6 +194,12 @@ export interface AgentConfigApi {
 export interface ImagesApi {
   engines(projectId?: string | null): Promise<ImageEnginesResponse>;
   test(req: ImageTestRequest): Promise<ImageTestResponse>;
+}
+
+export interface ApprovalChannelsApi {
+  telegram(): Promise<TelegramApprovalStatus>;
+  beginTelegramPairing(): Promise<TelegramPairing>;
+  disconnectTelegram(): Promise<TelegramApprovalStatus>;
 }
 
 export interface VideoApi {

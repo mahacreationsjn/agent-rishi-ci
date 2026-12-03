@@ -39,6 +39,7 @@ import { VaultSettings } from "@/components/settings/sections-vault";
 import { VideoSettings } from "@/components/settings/sections-video";
 import { VoiceSettings } from "@/components/settings/sections-voice";
 import { SettingsSection } from "@/components/settings/settings-ui";
+import { TelegramApprovalSettings } from "@/components/settings/telegram-approval-settings";
 import { ToolKindSettings } from "@/components/settings/tool-kind-settings";
 import { UpdateCheck } from "@/components/settings/update-check";
 import { Logo } from "@/components/shell/logo";
@@ -113,7 +114,12 @@ const SECTIONS: { id: string; label: string; icon: LucideIcon; render: () => Rea
     id: "notifications",
     label: "Notifications",
     icon: Bell,
-    render: () => <NotificationSettings />,
+    render: () => (
+      <>
+        <NotificationSettings />
+        <TelegramApprovalSettings />
+      </>
+    ),
   },
   { id: "network", label: "Network access", icon: Smartphone, render: () => <NetworkSettings /> },
   ...(platform.capabilities.osIntegration

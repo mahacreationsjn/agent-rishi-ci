@@ -21,6 +21,7 @@ import { badRequest, ServiceError } from "../services/errors";
 import { archivedSessionCounts, snapshotSessions } from "../services/sessions/archived";
 import { sessionSnapshot } from "../services/sessions/snapshot";
 import { agentConfigRoutes, sessionAgentConfigRoutes } from "./agent-config";
+import { approvalChannelRoutes } from "./approval-channels";
 import { automationRoutes, projectAutomationRoutes } from "./automations";
 import { browserRoutes, sessionBrowserRoutes } from "./browser";
 import { connectionRoutes } from "./connections";
@@ -99,6 +100,7 @@ export function createApi(ctx: ApiContext) {
       .route("/sessions", sessionBrowserRoutes(s))
       .route("/browser", browserRoutes(s))
       .route("/images", imageRoutes(s))
+      .route("/approval-channels", approvalChannelRoutes(s))
       .route("/videos", videoRoutes(s))
       .route("/agent-config", agentConfigRoutes(s))
       .route("/voice", voiceRoutes(s))

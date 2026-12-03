@@ -135,6 +135,7 @@ export interface StartServerOptions {
    */
   imageEngines?: ImageEngineRegistry;
   videoEngines?: ServicesOptions["videoEngines"];
+  telegramApi?: ServicesOptions["telegramApi"];
   /** Cloud voice API base URLs (tests). */
   voice?: { elevenLabsBaseUrl?: string; openAiBaseUrl?: string };
   /** Local Whisper downloads and runtime (tests). */
@@ -306,6 +307,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
     askUserWaitMs: opts.askUserWaitMs,
     imageEngines: opts.imageEngines ?? (builtin ? undefined : new ImageEngineRegistry([])),
     videoEngines: opts.videoEngines,
+    telegramApi: opts.telegramApi,
     voice: opts.voice,
     localStt: opts.localStt,
     orchestration: opts.orchestration,
@@ -340,6 +342,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
   services.budgetRelease.wake();
   services.factory.start();
   services.planning.start();
+  services.telegram.start();
   services.teams.start();
   expireGithubComments(services);
   const integrationExpiry = setInterval(() => expireGithubComments(services), 30_000).unref();
@@ -525,7 +528,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
       // Its git checks run in project folders: waited for below, before the database closes.
       const redetectorStopped = services.redetector.stop();
       stopVideoWakes();
-      await services.video.stop();
+      await Promise.all([services.video.stop(), services.telegram.stop()]);
       services.usage.stop();
       services.automations.stop();
       services.factory.stop();
