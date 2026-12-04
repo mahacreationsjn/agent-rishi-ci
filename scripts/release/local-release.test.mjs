@@ -35,7 +35,11 @@ describe("parseReleaseArgs", () => {
     });
   });
 
-  it("takes an edition for a local dry run", () => {
+  it("takes an edition for a tagged release or a local preview", () => {
+    expect(parseReleaseArgs(["patch", "--edition", "solo"])).toMatchObject({
+      edition: "solo",
+      dryRun: false,
+    });
     expect(parseReleaseArgs(["patch", "--edition", "solo", "--dry-run"])).toMatchObject({
       edition: "solo",
       dryRun: true,
@@ -53,8 +57,7 @@ describe("parseReleaseArgs", () => {
     [["--upload-only", "v0.7.14", "--publish"], /can't --publish/],
     [["--upload-only", "v0.7.14", "--dry-run"], /can't --dry-run/],
     [["patch", "--edition", "--dry-run"], /needs an ID/],
-    [["patch", "--edition", "solo"], /requires --dry-run/],
-    [["patch", "--edition", "solo", "--dry-run", "--publish"], /requires --dry-run/],
+    [["patch", "--edition", "solo", "--dry-run", "--publish"], /uses the workflow draft/],
     [
       ["patch", "--edition", "solo", "--edition", "enterprise", "--dry-run"],
       /only be specified once/,

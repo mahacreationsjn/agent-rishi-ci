@@ -21,7 +21,12 @@ export function createDesktopPlatform(
     clicks.delete(tag);
     handler?.();
   });
-  let loginSupport: Promise<boolean> | undefined;
+  let info: ReturnType<typeof api.info> | undefined;
+  const desktopInfo = () =>
+    (info ??= api.info().catch(() => {
+      info = undefined;
+      throw new Error("Desktop info unavailable");
+    }));
   // A native view swallows keys; Agent Rishi's own shortcuts come back here and are replayed on
   // the window, where the shortcut handlers listen.
   api.browser?.onShortcut((s) => {
@@ -63,11 +68,16 @@ export function createDesktopPlatform(
     pickFolder: (opts) => api.pickFolder(opts),
     onNavigate: (listener) => api.onNavigate(listener),
     launchAtLoginSupported() {
-      loginSupport ??= api.info().then(
+      return desktopInfo().then(
         (info) => info.launchAtLoginSupported,
         () => false,
       );
-      return loginSupport;
+    },
+    desktopEdition() {
+      return desktopInfo().then(
+        (info) => info.edition,
+        () => undefined,
+      );
     },
   };
 }

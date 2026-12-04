@@ -6,7 +6,8 @@
  *
  *   --dry-run        check, verify and build the installer at the current version; change,
  *                    commit, tag and upload nothing, and print what a release would do
- *   --edition ID     with --dry-run, build that edition on this supported host
+ *   --edition ID     with --dry-run, build a preview on this supported host
+ *                    otherwise, bump and tag the source for the hosted edition release workflow
  *   --skip-verify    don't run `pnpm verify` first (only after running it yourself)
  *   --publish        publish the GitHub Release; by default it is created as a draft that only
  *                    repository members see, to be published from GitHub when ready
@@ -27,7 +28,12 @@ import { readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "no
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BUMPS, bumpRepository, nextVersion, today } from "./bump-version.mjs";
-import { editionInstallers, editionOutput, loadEdition } from "./edition-build.mjs";
+import {
+  editionInstallers,
+  editionOutput,
+  editionRepository,
+  loadEdition,
+} from "./edition-build.mjs";
 
 const ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const WIN = process.platform === "win32";
@@ -66,8 +72,8 @@ export function parseReleaseArgs(argv) {
       throw new Error(`Unexpected argument "${arg}"`);
     }
   }
-  if (opts.edition && (!opts.dryRun || opts.uploadOnly || opts.publish)) {
-    throw new Error("--edition currently requires --dry-run and a bump");
+  if (opts.edition && (opts.uploadOnly || opts.publish)) {
+    throw new Error("Edition publishing uses the workflow draft and takes a version bump");
   }
   if (opts.uploadOnly && opts.dryRun) throw new Error("--upload-only can't --dry-run");
   if (opts.uploadOnly && opts.bump) throw new Error("--upload-only takes no bump");
@@ -171,7 +177,7 @@ async function nsisProblem() {
   }
 }
 
-async function readState(tag) {
+async function readState(tag, localInstaller = true) {
   git("fetch", "--quiet", "origin", "main", "--tags");
   const [behind, ahead] = git("rev-list", "--left-right", "--count", "origin/main...HEAD")
     .split(/\s+/)
@@ -185,7 +191,7 @@ async function readState(tag) {
     tag,
     tagExists: tag ? git("tag", "--list", tag) !== "" : false,
     ghSignedIn: gh.status === 0,
-    nsisProblem: await nsisProblem(),
+    nsisProblem: localInstaller ? await nsisProblem() : null,
   };
 }
 
@@ -216,11 +222,84 @@ function buildInstallers(version, edition = null) {
   return [...files, sums];
 }
 
+function commitRelease(version, bumped) {
+  if (bumped.fragments.length)
+    git("rm", "--cached", "--quiet", "--ignore-unmatch", "--", ...bumped.fragments);
+  git(
+    "add",
+    "apps/cli/package.json",
+    "apps/desktop/package.json",
+    "packages/contracts/src/version.ts",
+    "CHANGELOG.md",
+  );
+  git("commit", "--quiet", "-m", `chore(release): ${version}`);
+}
+
+/**
+ * An atomic push can succeed on the remote even when the local connection reports a failure.
+ * Restore the pre-bump revision only after checking that the release did not reach origin.
+ */
+function pushEditionRelease(before, tag, name, version) {
+  const commit = git("rev-parse", "HEAD");
+  const ref = `refs/tags/${tag}`;
+  const push = ["push", "--atomic", "origin", "HEAD:main", ref];
+  let authoredTag;
+  try {
+    git("tag", "-a", tag, "-m", `${name} ${version}`);
+    authoredTag = git("rev-parse", ref);
+  } catch (error) {
+    git("reset", "--keep", before);
+    throw error;
+  }
+  try {
+    run("git", push);
+  } catch {
+    const recovery = `The local release commit and tag were kept. Check origin, then retry: git ${push.join(" ")}.`;
+    let refs;
+    try {
+      refs = new Map(
+        git("ls-remote", "origin", "refs/heads/main", ref, `${ref}^{}`)
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => line.split("\t").reverse()),
+      );
+    } catch {
+      throw new Error(`Could not determine the push result. ${recovery}`);
+    }
+    if (refs.get(ref) === authoredTag || refs.get(`${ref}^{}`) === commit) return;
+    let remoteHasCommit = false;
+    try {
+      git("fetch", "--quiet", "--no-tags", "origin", "main");
+      remoteHasCommit =
+        spawnSync("git", ["merge-base", "--is-ancestor", commit, "FETCH_HEAD"], { cwd: ROOT })
+          .status !== 1;
+    } catch {
+      throw new Error(`Could not determine the push result. ${recovery}`);
+    }
+    if (
+      remoteHasCommit ||
+      git("rev-parse", "HEAD") !== commit ||
+      git("rev-parse", ref) !== authoredTag
+    ) {
+      throw new Error(`Could not safely undo the edition release. ${recovery}`);
+    }
+    try {
+      git("reset", "--keep", before);
+      git("update-ref", "-d", ref, authoredTag);
+    } catch {
+      throw new Error(
+        "The push failed and local recovery was interrupted. Check git status and the edition tag before retrying.",
+      );
+    }
+    throw new Error("The push failed. The local version bump and edition tag were undone.");
+  }
+}
+
 async function main(argv) {
   const opts = parseReleaseArgs(argv);
   const current = JSON.parse(readFileSync(join(ROOT, "apps/cli/package.json"), "utf8")).version;
 
-  if (opts.edition) {
+  if (opts.edition && opts.dryRun) {
     const edition = await loadEdition(opts.edition);
     const problem = await nsisProblem();
     if (problem) throw new Error(problem);
@@ -257,12 +336,25 @@ async function main(argv) {
   }
 
   const version = nextVersion(current, opts.bump);
-  const tag = `v${version}`;
-  const problems = preflightProblems(await readState(tag));
+  const edition = opts.edition ? await loadEdition(opts.edition, null) : null;
+  const tag = edition ? `${edition.id}-v${version}` : `v${version}`;
+  const problems = preflightProblems(await readState(tag, !edition));
   if (problems.length && !opts.dryRun) {
     throw new Error(`Can't release ${tag}:\n  - ${problems.join("\n  - ")}`);
   }
   if (problems.length) console.warn(`Would refuse to release:\n  - ${problems.join("\n  - ")}`);
+  if (edition) {
+    const repository = editionRepository(edition);
+    const info = JSON.parse(
+      execFileSync("gh", ["repo", "view", repository, "--json", "visibility,defaultBranchRef"], {
+        cwd: ROOT,
+        encoding: "utf8",
+      }),
+    );
+    if (info.visibility !== "PUBLIC" || !info.defaultBranchRef?.name) {
+      throw new Error(`${repository} needs a public feed and a default branch`);
+    }
+  }
   if (!opts.skipVerify) run("pnpm", ["verify"]);
 
   if (opts.dryRun) {
@@ -285,17 +377,14 @@ async function main(argv) {
   }
 
   const before = git("rev-parse", "HEAD");
-  const bumped = bumpRepository(ROOT, opts.bump, today());
-  if (bumped.fragments.length)
-    git("rm", "--cached", "--quiet", "--ignore-unmatch", "--", ...bumped.fragments);
-  git(
-    "add",
-    "apps/cli/package.json",
-    "apps/desktop/package.json",
-    "packages/contracts/src/version.ts",
-    "CHANGELOG.md",
-  );
-  git("commit", "--quiet", "-m", `chore(release): ${version}`);
+  commitRelease(version, bumpRepository(ROOT, opts.bump, today()));
+  if (edition) {
+    pushEditionRelease(before, tag, edition.name, version);
+    console.log(
+      `The Edition Release workflow builds ${tag} and creates a draft in ${editionRepository(edition)}.`,
+    );
+    return;
+  }
   let files;
   try {
     files = buildInstallers(version);

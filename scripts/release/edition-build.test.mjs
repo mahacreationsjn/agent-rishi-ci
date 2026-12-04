@@ -39,7 +39,22 @@ describe("edition builds", () => {
     expect(soloConfig.nsis.shortcutName).toBe("Agent Rishi Solo");
     expect(enterpriseConfig.linux.executableName).toBe("agent-rishi-enterprise");
     expect(enterpriseConfig.publish).toBeNull();
-    expect(enterpriseConfig.protocols).toEqual([]);
+    expect(enterpriseConfig.protocols[0].schemes).toEqual(["agent-rishi-enterprise"]);
+    expect(soloConfig.protocols[0].schemes).toEqual(["agent-rishi-solo"]);
+    expect(editionPackaging(config, solo, "linux", true).publish[0].repo).toBe(
+      "agent-rishi-solo-releases",
+    );
+    expect(editionPackaging(config, enterprise, "linux", true).publish[0].repo).toBe(
+      "agent-rishi-enterprise-releases",
+    );
+    expect(() =>
+      editionPackaging(
+        config,
+        { ...solo, releaseRepository: enterprise.releaseRepository },
+        "linux",
+        true,
+      ),
+    ).toThrow(/needs its own/);
     expect(config.publish[0].provider).toBe("github");
     expect(config.protocols[0].schemes).toEqual(["agent-rishi"]);
   });

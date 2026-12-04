@@ -26,7 +26,7 @@ Rules that keep it sound:
 1. **The Foundation never imports an edition.** Editions use the Foundation, never the other way round. A lint rule enforces it.
 2. **Edition-specific code lives in `editions/` only.** The Foundation has no `if (edition === …)`. An edition switches features on and off and supplies defaults through one `EditionConfig` (features, built-in templates, default profiles, branding).
 3. **Every change is checked against both editions** (`pnpm verify`, CI).
-4. **Releases are per edition:** `pnpm release <bump> --edition solo` builds Windows (from a Windows machine) and Linux installers; `--edition enterprise` builds Linux only. The first F16 slice adds host-local installer previews via `--dry-run` for both editions. Edition publication, update feeds, and edition-specific product work remain in F16.
+4. **Releases are per edition:** `pnpm release <bump> --edition solo` builds Windows (from a Windows machine) and Linux installers; `--edition enterprise` builds Linux only. `--dry-run` builds a local preview. The shared version commit and edition tag trigger the supported platform builds, which create a draft in the edition's dedicated update repository. The maintainer publishes after the workflow finishes. See [the edition instructions](../editions/README.md).
 
 A fix to the Foundation is made once and reaches both editions. If an Enterprise copy without Solo's code is ever needed, it is exported from the same repository (the tree without `editions/solo`); development stays in one place.
 
@@ -356,7 +356,7 @@ F7 lands in three parts:
 - **Choosing a profile** that has no file (one just deleted in another tab, say) is refused; choosing the built-in one, or keeping the name already chosen, never is.
 - **A limit:** Node has no file calls relative to an open folder. So the folder is checked just before each write, but something running as the owner that swapped the folder for a link in that instant isn't caught. The data folder is the owner's own, so that would take something already running as them.
 - **API:** `GET`, `PUT` and `DELETE /api/models/profiles/:name` (`ProfileFile`, `SaveProfileRequest`).
-- **Still to come (Enterprise):** locking a department's profile, so its members can read it but not change or replace it.
+- **Built (F16, Enterprise):** a department's administrator installs the root-owned profile at `/etc/agent-rishi/department.yaml`. Members can read it in Settings. The model policy ignores local profile selection and denies model calls if the managed file becomes unavailable or invalid.
 
 ## 6. Routing
 
@@ -1030,7 +1030,7 @@ The first external channel uses an owner-paired private Telegram bot. Agent Rish
 | F11 | Role templates and the team engine | F7–F10 |
 | F12 | Workspaces without code | F11 |
 | F13, F14, F15 | Integrations; media engines; reports and approval channels | F5, F9, F11 |
-| F16 | Edition releases (`--edition`) and the editions' own work | all |
+| F16 | Edition draft releases, isolated update feeds and desktop links, branded About, starter templates and the Enterprise department profile lock | all |
 
 F1, F3 and F16a can start at once; each step lands as one or more pull requests, each checked with `pnpm verify`.
 

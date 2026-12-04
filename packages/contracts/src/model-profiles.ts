@@ -135,6 +135,8 @@ export const ModelProfilesResponse = z.strictObject({
   profiles: z.array(ProfileInfo),
   /** Where profile files live. */
   dir: z.string(),
+  /** The OS administrator controls the active profile. Older servers omit this. */
+  locked: z.literal(true).optional(),
 });
 export type ModelProfilesResponse = z.infer<typeof ModelProfilesResponse>;
 

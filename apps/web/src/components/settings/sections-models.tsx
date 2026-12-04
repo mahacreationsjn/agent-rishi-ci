@@ -61,9 +61,13 @@ export function ModelSettings() {
         title="Model profile"
         description="A profile says which models may be used for each capability, and can give models capabilities. Profiles are YAML files; the built-in one allows everything."
       >
-        <ProfileChooser data={profiles.data} />
+        {profiles.data?.locked ? (
+          <ManagedProfile data={profiles.data} />
+        ) : (
+          <ProfileChooser data={profiles.data} />
+        )}
       </SettingsSection>
-      <ProfileFiles data={profiles.data} />
+      {!profiles.data?.locked && <ProfileFiles data={profiles.data} />}
       <SettingsSection
         title="Models"
         description="Every model of your CLI sign-ins and connections. A CLI's own models, and connection models that passed the tool-call check, can run agents; the profile and your own choices here add the rest."
@@ -79,6 +83,42 @@ export function ModelSettings() {
         {catalog.data && <ModelGroups catalog={catalog.data} />}
       </SettingsSection>
     </>
+  );
+}
+
+function ManagedProfile({ data }: { data: ModelProfilesResponse }) {
+  const client = useClient();
+  const { activeProfile, dir } = data;
+  const name = activeProfile.name;
+  const file = useQuery({
+    queryKey: [...modelsKey, "managed-profile", name],
+    queryFn: () => (name ? client.models.profileFile(name) : null),
+    enabled: Boolean(name) && !activeProfile.error,
+  });
+  return (
+    <div className="space-y-2 px-4 py-3 text-[13px]">
+      <p>
+        <strong>{activeProfile.label}</strong> · Managed by your administrator
+      </p>
+      <p className="font-mono text-xs text-muted-foreground">
+        {dir}/{name}.yaml
+      </p>
+      {activeProfile.error && (
+        <p role="alert" className="text-destructive">
+          {activeProfile.error}. Ask your administrator to restore the profile before running
+          models.
+        </p>
+      )}
+      {file.isError && <p role="status">The profile could not be read. Refresh to try again.</p>}
+      {file.data && (
+        <details>
+          <summary className="cursor-pointer">View profile</summary>
+          <pre className="mt-2 max-h-80 overflow-auto rounded-md bg-muted p-3 text-xs">
+            {file.data.text}
+          </pre>
+        </details>
+      )}
+    </div>
   );
 }
 

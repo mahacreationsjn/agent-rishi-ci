@@ -9,7 +9,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { DEEP_LINK_SCHEME, EditionConfig } from "@agent-rishi/contracts";
+import { desktopLinkScheme, EditionConfig } from "@agent-rishi/contracts";
 import { app } from "electron";
 import { parseLaunchArgs } from "./args";
 import { DesktopApp } from "./desktop-app";
@@ -24,8 +24,9 @@ const edition =
   metadata.agentRishiEdition === undefined ? null : EditionConfig.parse(metadata.agentRishiEdition);
 const appId = edition ? `dev.agent-rishi.app.${edition.id}` : "dev.agent-rishi.app";
 const defaultHome = edition ? `.agent-rishi-${edition.id}` : undefined;
+const scheme = desktopLinkScheme(edition?.id);
 const argsFor = (argv: string[]) =>
-  parseLaunchArgs(argv.slice(1), undefined, undefined, defaultHome);
+  parseLaunchArgs(argv.slice(1), undefined, undefined, defaultHome, scheme);
 const args = argsFor(process.argv);
 app.setName(edition?.name ?? "Agent Rishi");
 app.setPath("userData", homeFiles(args.home).desktop);
@@ -35,16 +36,16 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   // Register `agent-rishi://` only for installed builds; a development run must not take it over.
-  if (app.isPackaged && !edition) app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME);
+  if (app.isPackaged) app.setAsDefaultProtocolClient(scheme);
   else if (
     !app.isPackaged &&
     process.env.AGENT_RISHI_REGISTER_PROTOCOL === "1" &&
     process.argv[1]
   ) {
-    app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME, process.execPath, [resolve(process.argv[1])]);
+    app.setAsDefaultProtocolClient(scheme, process.execPath, [resolve(process.argv[1])]);
   }
 
-  const desktop = new DesktopApp(args, edition);
+  const desktop = new DesktopApp(args, edition, metadata.agentRishiEditionRelease === true);
   app.on("second-instance", (_event, argv) => desktop.secondInstance(argsFor(argv)));
   // macOS delivers links (also the one that launched the app) through `open-url`.
   app.on("open-url", (event, url) => {

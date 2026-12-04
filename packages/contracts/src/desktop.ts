@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Id, Timestamp } from "./common";
+import { type EditionId, EditionIdentity } from "./edition";
 import type { InboxItem } from "./entities/inbox";
 import type { Session } from "./entities/session";
 import { BrowserCookie, BrowserHandoffTab, BrowserRelayEndpoint } from "./runner/browser";
@@ -115,6 +116,11 @@ export type DesktopHostMessage = z.infer<typeof DesktopHostMessage>;
 /** The custom URL scheme the desktop app registers. */
 export const DEEP_LINK_SCHEME = "agent-rishi";
 
+/** Each installed edition handles links for its own data home. */
+export function desktopLinkScheme(edition?: EditionId): string {
+  return edition ? `${DEEP_LINK_SCHEME}-${edition}` : DEEP_LINK_SCHEME;
+}
+
 /**
  * Error code of a server that refused to start on a damaged database (after an unclean
  * shutdown). The desktop app then offers to restore the newest backup.
@@ -138,14 +144,14 @@ const SEGMENT = /^[A-Za-z0-9_-]{1,200}$/;
  * `agent-rishi://settings[/<section>]` or `agent-rishi://` (home). Anything else, including other
  * schemes and ids with unexpected characters, is null.
  */
-export function parseDeepLink(raw: string): DeepLinkTarget | null {
+export function parseDeepLink(raw: string, scheme = DEEP_LINK_SCHEME): DeepLinkTarget | null {
   let url: URL;
   try {
     url = new URL(raw.trim());
   } catch {
     return null;
   }
-  if (url.protocol !== `${DEEP_LINK_SCHEME}:`) return null;
+  if (url.protocol !== `${scheme}:` || url.username || url.password || url.port) return null;
   // `agent-rishi://session/abc` parses with host "session"; `agent-rishi:session/abc` without.
   const parts = [url.host, ...url.pathname.split("/")].filter(Boolean).map(decodeSegment);
   if (parts.some((p) => p === null || !SEGMENT.test(p))) return null;
@@ -193,8 +199,8 @@ export function deepLinkPath(target: DeepLinkTarget): string {
 }
 
 /** The `agent-rishi://` link for a target (the inverse of `parseDeepLink`). */
-export function deepLinkUrl(target: DeepLinkTarget): string {
-  const base = `${DEEP_LINK_SCHEME}://`;
+export function deepLinkUrl(target: DeepLinkTarget, scheme = DEEP_LINK_SCHEME): string {
+  const base = `${scheme}://`;
   switch (target.kind) {
     case "home":
       return base;
@@ -228,6 +234,8 @@ export const DesktopInfo = z.object({
    * `AgentRishiDesktopApi.browser`. Absent from older apps.
    */
   nativeBrowser: z.boolean().optional(),
+  /** Present on Solo and Enterprise desktop installs. */
+  edition: EditionIdentity.optional(),
 });
 export type DesktopInfo = z.infer<typeof DesktopInfo>;
 

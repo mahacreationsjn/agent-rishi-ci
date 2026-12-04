@@ -13,7 +13,7 @@ export async function loadEdition(id, platform = process.platform) {
     throw new Error(`Unknown edition "${id}"; choose ${[...sources.keys()].join(" or ")}`);
   const { edition } = await tsImport(source, import.meta.url);
   if (edition.id !== id) throw new Error(`Edition source for "${id}" declares "${edition.id}"`);
-  if (!edition.platforms.includes(platform)) {
+  if (platform !== null && !edition.platforms.includes(platform)) {
     throw new Error(
       `${edition.name} does not ship on ${platform}; build on ${edition.platforms.join(" or ")}`,
     );
@@ -25,8 +25,18 @@ export function editionOutput(edition, platform = process.platform) {
   return join("release-editions", edition.id, platform);
 }
 
-export function editionPackaging(config, edition, platform = process.platform) {
+/** The feed uses a dedicated public distribution repository per edition. */
+export function editionRepository(edition) {
+  const repository = edition.releaseRepository;
+  if (!repository?.toLowerCase().endsWith(`/agent-rishi-${edition.id}-releases`)) {
+    throw new Error(`${edition.name} needs its own agent-rishi-${edition.id}-releases repository`);
+  }
+  return repository;
+}
+
+export function editionPackaging(config, edition, platform = process.platform, release = false) {
   const name = `agent-rishi-${edition.id}`;
+  const [owner, repo] = release ? editionRepository(edition).split("/") : [];
   return {
     ...config,
     appId: `${config.appId}.${edition.id}`,
@@ -36,9 +46,8 @@ export function editionPackaging(config, edition, platform = process.platform) {
       app: join(".stage", edition.id, platform, "app"),
       output: editionOutput(edition, platform),
     },
-    // Edition previews have no feed or OS protocol registration.
-    publish: null,
-    protocols: [],
+    publish: release ? [{ provider: "github", owner, repo, releaseType: "release" }] : null,
+    protocols: [{ name: edition.name, schemes: [name] }],
     win: { ...config.win, executableName: edition.name },
     nsis: {
       ...config.nsis,
@@ -48,6 +57,7 @@ export function editionPackaging(config, edition, platform = process.platform) {
     linux: {
       ...config.linux,
       executableName: name,
+      syncDesktopName: true,
       artifactName: `${name}-\${version}-\${arch}.\${ext}`,
     },
     deb: {

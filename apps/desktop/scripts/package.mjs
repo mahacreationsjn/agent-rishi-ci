@@ -4,6 +4,7 @@
 //
 // --dir      unpacked app only (release/<platform>-unpacked), no installer: fast, for tests.
 // --publish  `always` uploads installers and update metadata to the GitHub Release (CI).
+// --edition-release embeds the configured edition feed; upload is handled by the release job.
 // --arch     architectures to build (default: the host's; macOS release builds pass both).
 //
 // Steps: stage the app in .stage/app (dist/ plus a package.json naming the runtime
@@ -25,13 +26,19 @@ const { values } = parseArgs({
   options: {
     dir: { type: "boolean", default: false },
     edition: { type: "string" },
+    "edition-release": { type: "boolean", default: false },
     publish: { type: "string", default: "never" },
     arch: { type: "string", multiple: true },
   },
 });
 const edition = values.edition === undefined ? null : await loadEdition(values.edition);
-if (edition && values.publish !== "never") throw new Error("Edition installers are local builds");
-const config = edition ? editionPackaging(baseConfig, edition) : baseConfig;
+const editionRelease = values["edition-release"];
+if (editionRelease && !edition) throw new Error("--edition-release needs --edition");
+if (edition && values.publish !== "never")
+  throw new Error("The edition workflow uploads installers");
+const config = edition
+  ? editionPackaging(baseConfig, edition, process.platform, editionRelease)
+  : baseConfig;
 const archs = values.arch?.length ? values.arch : [process.arch];
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 const require = createRequire(join(root, "package.json"));
@@ -67,7 +74,13 @@ writeFileSync(
     {
       name: edition ? `agent-rishi-${edition.id}` : "agent-rishi",
       productName: config.productName,
-      ...(edition ? { agentRishiEdition: edition } : {}),
+      ...(edition
+        ? {
+            agentRishiEdition: edition,
+            agentRishiEditionRelease: editionRelease,
+            desktopName: `agent-rishi-${edition.id}.desktop`,
+          }
+        : {}),
       version: pkg.version,
       description: "A local-first harness for coding agents.",
       author: "sventkrtl",

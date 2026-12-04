@@ -2,6 +2,7 @@ import {
   AGENT_RISHI_VERSION,
   DesktopHostMessage,
   type DesktopServerMessage,
+  EditionConfig,
 } from "@agent-rishi/contracts";
 import {
   dbBackupDir,
@@ -23,12 +24,14 @@ const ORPHAN_CLOSE_MS = 30_000;
  * does) or when the main process goes away (the runner keeps running).
  */
 export async function serve(opts: {
+  edition?: unknown;
   home?: string;
   port: number;
   fake: boolean;
   /** Put the newest database backup in place first (the app's Restore button). */
   restoreNewestBackup?: boolean;
 }): Promise<void> {
+  const edition = opts.edition === undefined ? undefined : EditionConfig.parse(opts.edition);
   const send = (message: DesktopServerMessage) => process.send?.(message);
   const home = resolveHome(opts.home);
   const paths = ensureHome(home);
@@ -46,6 +49,8 @@ export async function serve(opts: {
     port: opts.port,
     dataDir: home,
     token,
+    automations: { editionTemplates: edition?.automationTemplates },
+    managedModelProfile: edition?.managedModelProfile,
     enableFakeProvider: opts.fake || process.env.AGENT_RISHI_FAKE_PROVIDER === "1",
     onShutdownStart: () => {
       closing = true;

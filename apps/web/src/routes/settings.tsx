@@ -1,4 +1,5 @@
-import { AGENT_RISHI_VERSION } from "@agent-rishi/contracts";
+import { AGENT_RISHI_VERSION, deepLinkUrl, desktopLinkScheme } from "@agent-rishi/contracts";
+import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   AppWindow,
@@ -22,6 +23,7 @@ import {
   Video,
 } from "lucide-react";
 import type { ReactNode } from "react";
+import { toast } from "sonner";
 import { ConnectionSettings } from "@/components/settings/sections-connections";
 import {
   AutonomySettings,
@@ -44,6 +46,7 @@ import { ToolKindSettings } from "@/components/settings/tool-kind-settings";
 import { UpdateCheck } from "@/components/settings/update-check";
 import { Logo } from "@/components/shell/logo";
 import { ShortcutList } from "@/components/shell/shortcuts";
+import { Button } from "@/components/ui/button";
 import { isMockMode } from "@/lib/api";
 import { platform } from "@/lib/platform";
 import { useSnapshot } from "@/lib/queries";
@@ -53,6 +56,17 @@ import { PageHeader } from "./page-header";
 function About() {
   // The server's version (the web bundle's constant may be older after a relabelled build).
   const version = useSnapshot().data?.serverVersion ?? AGENT_RISHI_VERSION;
+  const { data: edition } = useQuery({
+    queryKey: ["desktop-edition"],
+    enabled: Boolean(platform.desktopEdition),
+    queryFn: async () => (await platform.desktopEdition?.()) ?? null,
+    staleTime: Infinity,
+  });
+  const copyDesktopLink = async () => {
+    const url = deepLinkUrl({ kind: "home" }, desktopLinkScheme(edition?.id));
+    if (await platform.writeClipboard(url)) toast.success("Desktop link copied");
+    else toast.error("Could not copy desktop link");
+  };
   return (
     <SettingsSection title="About">
       {/* A narrow card (a phone, a squeezed column): the logo above the text, which keeps the width. */}
@@ -61,15 +75,20 @@ function About() {
           <Logo className="size-10 @[30rem]:size-12" />
           <div className="min-w-0">
             <div className="text-[15px] font-semibold">
-              Agent Rishi{" "}
+              {edition?.name ?? "Agent Rishi"}{" "}
               <span className="font-mono text-xs font-normal text-muted-foreground">
                 v{version}
               </span>
             </div>
             <p className="mt-0.5 text-[13px] text-muted-foreground">
-              A local-first harness for coding agents. Open source under the MIT license. No
-              accounts, no telemetry.
+              {edition?.summary ??
+                "A local-first harness for coding agents. Open source under the MIT license. No accounts, no telemetry."}
             </p>
+            {edition && (
+              <Button variant="outline" size="sm" className="mt-2" onClick={copyDesktopLink}>
+                Copy desktop link
+              </Button>
+            )}
             <UpdateCheck />
             {isMockMode && (
               <p className="mt-1 text-2xs text-status-waiting">

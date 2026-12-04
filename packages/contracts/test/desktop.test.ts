@@ -12,6 +12,7 @@ import {
   deepLinkPath,
   deepLinkUrl,
   defaultSettings,
+  desktopLinkScheme,
   InstallSource,
   NATIVE_BROWSER_APP_SHORTCUTS,
   NativeBrowserShortcut,
@@ -117,6 +118,19 @@ describe("agent-rishi:// links", () => {
     }
   });
 
+  it("routes each edition only in its own scheme", () => {
+    const target = { kind: "session", sessionId: "s_123" } as const;
+    const solo = desktopLinkScheme("solo");
+    const enterprise = desktopLinkScheme("enterprise");
+    const url = deepLinkUrl(target, solo);
+    expect(url).toBe("agent-rishi-solo://session/s_123");
+    expect(parseDeepLink(url, solo)).toEqual(target);
+    expect(parseDeepLink(url, enterprise)).toBeNull();
+    expect(parseDeepLink(url)).toBeNull();
+    expect(parseDeepLink("agent-rishi://inbox", solo)).toBeNull();
+    expect(parseDeepLink("agent-rishi-solo://user:password@inbox", solo)).toBeNull();
+  });
+
   it("accepts trailing slashes and the scheme in any case", () => {
     expect(parseDeepLink("agent-rishi://session/abc/")).toEqual({
       kind: "session",
@@ -149,6 +163,7 @@ describe("desktop bridge payloads", () => {
       packaged: true,
       ownsServer: true,
       launchAtLoginSupported: true,
+      edition: { id: "solo", name: "Agent Rishi Solo", summary: "A workspace for an owner." },
     };
     expect(DesktopInfo.parse(JSON.parse(JSON.stringify(info)))).toEqual(info);
     const n: DesktopNotification = { title: "Approval needed", body: "rm -rf dist", tag: "i1" };

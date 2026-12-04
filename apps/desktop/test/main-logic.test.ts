@@ -20,6 +20,15 @@ const idle: DesktopUpdateState = {
 };
 
 describe("launch arguments", () => {
+  it("reads only the edition's link from launch or second-instance arguments", () => {
+    const solo = "agent-rishi-solo://inbox";
+    const parse = (link: string) =>
+      parseLaunchArgs([link], {}, "/Users/me", ".agent-rishi-solo", "agent-rishi-solo");
+    expect(parse(solo).deepLink).toBe(solo);
+    expect(parse("agent-rishi-enterprise://inbox").deepLink).toBeNull();
+    expect(parse("agent-rishi://inbox").deepLink).toBeNull();
+  });
+
   it("defaults edition data to its own home and permits an explicit home", () => {
     expect(parseLaunchArgs([], {}, "/Users/me", ".agent-rishi-solo").home).toBe(
       join("/Users/me", ".agent-rishi-solo"),
