@@ -4,6 +4,7 @@ import {
   type DesktopInfo,
   type DesktopUpdateCommand,
   deepLinkPath,
+  desktopLinkScheme,
   type EditionConfig,
   parseDeepLink,
 } from "@agent-rishi/contracts";
@@ -92,6 +93,7 @@ export class DesktopApp {
   constructor(
     private readonly args: LaunchArgs,
     private readonly edition: EditionConfig | null = null,
+    private readonly editionRelease = false,
   ) {
     const { logs } = homeFiles(args.home);
     this.log = fileLogger(join(logs, "desktop.log"));
@@ -107,7 +109,7 @@ export class DesktopApp {
     this.log(`app: ${app.getName()} ${app.getVersion()} starting (home ${this.args.home})`);
     const unsupported = updateSupport({
       packaged: app.isPackaged,
-      editionBuild: this.edition !== null,
+      editionPreview: this.edition !== null && !this.editionRelease,
       platform: process.platform,
       // `Agent Rishi.app/Contents/Resources/app` -> `Agent Rishi.app`.
       macSigned: await macSigned(join(app.getAppPath(), "..", "..", "..")),
@@ -194,6 +196,7 @@ export class DesktopApp {
       this.conn = await connect({
         args: this.args,
         serverEntry: join(this.dist, "server.js"),
+        requireOwnServer: Boolean(this.edition?.managedModelProfile),
         onUpdateCommand: (id, command) => void this.onServerCommand(id, command),
         onExit: (exit) => this.diagnostics.record({ kind: "server-exit", ...exit }),
         onUnexpectedExit: (code) => {
@@ -377,8 +380,8 @@ export class DesktopApp {
   }
 
   private pathFor(url: string): string | null {
-    const target = parseDeepLink(url);
-    if (!target) this.log(`app: ignored link ${url.slice(0, 200)}`);
+    const target = parseDeepLink(url, desktopLinkScheme(this.edition?.id));
+    if (!target) this.log("app: ignored an invalid desktop link");
     return target ? deepLinkPath(target) : null;
   }
 
@@ -558,6 +561,15 @@ export class DesktopApp {
       ownsServer: Boolean(this.conn?.server),
       launchAtLoginSupported,
       nativeBrowser: true,
+      ...(this.edition
+        ? {
+            edition: {
+              id: this.edition.id,
+              name: this.edition.name,
+              summary: this.edition.summary,
+            },
+          }
+        : {}),
     };
   }
 

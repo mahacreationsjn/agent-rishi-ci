@@ -1,6 +1,11 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { type BudgetTarget, messageFrom, type Session } from "@agent-rishi/contracts";
+import {
+  type BudgetTarget,
+  type ManagedModelProfile,
+  messageFrom,
+  type Session,
+} from "@agent-rishi/contracts";
 import {
   createImageEngineRegistry,
   GeminiVideoEngine,
@@ -101,6 +106,7 @@ export interface ServicesOptions {
   store: EventStore;
   settings: SettingsStore;
   paths: HomePaths;
+  managedModelProfile?: ManagedModelProfile;
   /** The home runner: provider detection, utility jobs, orchestrator and PMs. */
   runner: RunnerPort;
   /** Routes each session to its own runner (`docs/remote-runners.md` §8); default: `runner`. */
@@ -156,7 +162,7 @@ export interface ServicesOptions {
   /** Automation clock, scheduler timings and file rescans (tests). */
   automations?: Pick<
     AutomationServiceDeps,
-    "now" | "scheduler" | "templatesDir" | "rescanMs" | "fetch"
+    "now" | "scheduler" | "templatesDir" | "editionTemplates" | "rescanMs" | "fetch"
   >;
   /** Factory loop timings and its GitHub port (§10.1; tests pass a scripted GitHub). */
   factory?: FactoryOptions & { github?: FactoryGithub };
@@ -352,6 +358,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     ]);
   const models = new ModelService({
     profilesDir: opts.paths.profiles,
+    managedProfile: opts.managedModelProfile,
     settings: opts.settings,
     providers: () => opts.runner.providers(),
     connections: () => connections.list(),

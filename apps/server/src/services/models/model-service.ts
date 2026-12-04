@@ -2,6 +2,7 @@ import {
   type Capability,
   type Connection,
   connectionFacts,
+  type ManagedModelProfile,
   type ModelCatalog,
   type ModelPolicyResponse,
   type ModelProfilesResponse,
@@ -63,6 +64,7 @@ import { type LoadedProfile, ProfileStore } from "./profile";
 export interface ModelServiceDeps {
   /** `<home>/profiles`. */
   profilesDir: string;
+  managedProfile?: ManagedModelProfile;
   settings: { get(): Settings; update(patch: { models: Partial<Settings["models"]> }): Settings };
   providers: () => readonly ProviderInfo[];
   connections: () => readonly Connection[];
@@ -79,20 +81,26 @@ export class ModelService {
   private readonly store: ProfileStore;
 
   constructor(private readonly deps: ModelServiceDeps) {
-    this.store = new ProfileStore(deps.profilesDir);
+    const managed = deps.managedProfile;
+    this.store = new ProfileStore(managed?.directory ?? deps.profilesDir, managed ? 0 : undefined);
   }
 
   /** The profile in use now (`settings.models.profile`), read afresh. */
   activeProfile(): LoadedProfile {
-    return this.store.active(this.deps.settings.get().models.profile);
+    return this.store.active(
+      this.deps.managedProfile?.name ?? this.deps.settings.get().models.profile,
+    );
   }
 
   profiles(): ModelProfilesResponse {
+    const activeProfile = this.activeProfile().info;
+    const managed = this.deps.managedProfile;
     return {
-      active: this.deps.settings.get().models.profile,
-      activeProfile: this.activeProfile().info,
+      active: managed?.name ?? this.deps.settings.get().models.profile,
+      activeProfile,
       builtIn: this.store.builtIn().info,
-      profiles: this.store.list(),
+      profiles: managed ? [activeProfile] : this.store.list(),
+      ...(managed ? { locked: true } : {}),
       dir: this.store.folder,
     };
   }
@@ -103,11 +111,15 @@ export class ModelService {
 
   /** One profile file, for the editor in Settings › Models (F7c). */
   profileFile(name: string): ProfileFile {
+    if (this.deps.managedProfile && name !== this.deps.managedProfile.name) {
+      throw new ServiceError(404, "profile_not_found", "Only the managed profile is available");
+    }
     return this.store.file(name);
   }
 
   /** Save a profile file (F7c); see `ProfileStore.save`. */
   saveProfile(name: string, req: SaveProfileRequest): ProfileFile {
+    this.assertProfilesEditable();
     return this.store.save(name, req);
   }
 
@@ -116,6 +128,7 @@ export class ModelService {
    * from pointing at a file that is gone, which would allow nothing.
    */
   removeProfile(name: string): void {
+    this.assertProfilesEditable();
     if (this.deps.settings.get().models.profile === name) {
       throw new ServiceError(
         409,
@@ -124,6 +137,16 @@ export class ModelService {
       );
     }
     this.store.remove(name);
+  }
+
+  private assertProfilesEditable(): void {
+    if (this.deps.managedProfile) {
+      throw new ServiceError(
+        403,
+        "profile_locked",
+        "The OS administrator manages the model profile",
+      );
+    }
   }
 
   /** What the pickers need to follow the profile (`GET /api/models/policy`). */
@@ -160,10 +183,15 @@ export class ModelService {
     } = {},
   ): string | null {
     const { info, profile } =
-      opts.profile !== undefined ? this.store.active(opts.profile) : this.activeProfile();
+      opts.profile !== undefined && !this.deps.managedProfile
+        ? this.store.active(opts.profile)
+        : this.activeProfile();
     const label = info.name ? `"${info.label}"` : "the built-in profile";
     if (info.error) {
-      return `The model profile ${info.name ?? ""} has an error, so it allows no model: ${info.error}. Fix it, or choose another profile in Settings › Models.`;
+      const next = this.deps.managedProfile
+        ? "Ask your administrator to restore the model profile."
+        : "Fix it, or choose another profile in Settings › Models.";
+      return `The model profile ${info.name ?? ""} has an error, so it allows no model: ${info.error}. ${next}`;
     }
     const model = explicitModelId(target.model);
     let facts: SourceFacts;
@@ -181,7 +209,10 @@ export class ModelService {
     }
     if (profileAllows(profile, facts, model, capability, defaultModel)) return null;
     const what = model ?? defaultModel ?? `${target.provider}'s default model`;
-    return `${what} isn't allowed for ${CAPABILITY_WORDS[capability]} by the model profile ${label}. Pick a model it allows, or change the profile in Settings › Models.`;
+    const next = this.deps.managedProfile
+      ? "Choose a model allowed by your department profile."
+      : "Pick a model it allows, or change the profile in Settings › Models.";
+    return `${what} isn't allowed for ${CAPABILITY_WORDS[capability]} by the model profile ${label}. ${next}`;
   }
 
   /** Engine-backed media must match its capability, the owner's override and the active profile. */
@@ -249,6 +280,7 @@ export class ModelService {
     // the built-in one, or keeping the name already chosen, is always accepted, so a profile
     // that went missing can still be moved away from.
     const chosen = patch.models?.profile;
+    if (chosen !== undefined) this.assertProfilesEditable();
     if (
       typeof chosen === "string" &&
       chosen !== current.models.profile &&

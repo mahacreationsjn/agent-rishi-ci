@@ -23,6 +23,8 @@ export interface ConnectOptions {
   args: LaunchArgs;
   /** `dist/server.js`. */
   serverEntry: string;
+  /** Managed policy must come from the app's own packaged server. */
+  requireOwnServer?: boolean;
   onUpdateCommand: (id: string, command: DesktopUpdateCommand) => void;
   onExit: (exit: ServerExit) => void;
   onUnexpectedExit: (code: number | null) => void;
@@ -38,6 +40,11 @@ export interface ConnectOptions {
 export async function connect(opts: ConnectOptions): Promise<Connection> {
   const { args, log } = opts;
   const plan = await planServer(args.home);
+  if (plan.kind === "attach" && opts.requireOwnServer) {
+    throw new Error(
+      "A server is already using this home. Stop it before starting the managed desktop app.",
+    );
+  }
   const token = plan.kind === "attach" ? readToken(args.home) : null;
   if (plan.kind === "attach" && token) {
     log(`server: attaching to pid ${plan.lock.pid} on port ${plan.lock.port}`);

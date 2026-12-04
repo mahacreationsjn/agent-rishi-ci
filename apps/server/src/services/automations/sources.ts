@@ -33,6 +33,8 @@ export interface AutomationSourcesDeps {
   globalDir: string;
   /** Built-in templates folder (found automatically when omitted). */
   templatesDir?: string;
+  /** Validated, opt-in templates from the installed edition manifest. */
+  editionTemplates?: Omit<AutomationTemplate, "source" | "path">[];
   /** Where the notice goes when a file's change switches an automation off. */
   inbox?: InboxService;
   /** Per-project switches of automations for all projects, cleared with their own switch. */
@@ -91,6 +93,13 @@ export class AutomationSources {
       for (const e of errors) deps.log?.(`automations: built-in template ${e.path}: ${e.message}`);
     } else {
       deps.log?.("automations: built-in templates folder not found");
+    }
+    const ids = new Set(this.builtin.map(({ id }) => id));
+    for (const template of deps.editionTemplates ?? []) {
+      if (ids.has(template.id))
+        throw new Error(`Duplicate built-in automation template ${template.id}`);
+      ids.add(template.id);
+      this.builtin.push({ ...template, source: "builtin", path: null });
     }
   }
 

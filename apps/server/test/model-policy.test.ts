@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ProviderInfo, type Session, Settings } from "@agent-rishi/contracts";
@@ -7,6 +7,7 @@ import { type RunningServer, startServer } from "../src";
 import { type Database, openDatabase } from "../src/db/client";
 import { EventStore } from "../src/events/store";
 import { ModelService } from "../src/services/models/model-service";
+import { ProfileStore } from "../src/services/models/profile";
 import type { RunnerPort } from "../src/services/runner-port";
 import {
   applyPendingConfig,
@@ -47,6 +48,42 @@ describe("the model service's verdict", () => {
     writeFileSync(join(dir, "broken.yaml"), "version: 1\nname: [broken");
   });
   afterEach(() => removeTree(dir));
+
+  it("keeps a missing department profile locked and denies all model routes", () => {
+    const current = Settings.parse({ models: { profile: "team" } });
+    const models = new ModelService({
+      profilesDir: dir,
+      managedProfile: { directory: join(dir, "missing"), name: "department" },
+      settings: { get: () => current, update: () => current },
+      providers: () => [],
+      connections: () => [],
+    });
+    expect(models.profiles()).toMatchObject({ active: "department", locked: true });
+    expect(
+      models.refusal({ provider: "claude", model: "opus" }, "code-agent", { profile: null }),
+    ).toMatch(/allows no model/);
+    expect(() => models.assertSettingsPatch(current, { models: { profile: null } })).toThrow(
+      /administrator/,
+    );
+    expect(() =>
+      models.saveProfile("department", { profile: models.activeProfile().profile, create: true }),
+    ).toThrow(/administrator/);
+    expect(() => models.removeProfile("department")).toThrow(/administrator/);
+    expect(() => models.profileFile("team")).toThrow(/Only the managed profile/);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "accepts a trusted profile and fails closed when it becomes writable by its group",
+    () => {
+      const file = join(dir, "team.yaml");
+      chmodSync(file, 0o644);
+      const managed = new ProfileStore(dir, process.getuid?.());
+      expect(managed.active("team").profile.name).toBe("Team");
+      chmodSync(file, 0o664);
+      expect(managed.active("team").info.error).toMatch(/administrator/);
+      expect(managed.active("team").profile.allow).toEqual({});
+    },
+  );
 
   const service = (profile: string | null) => {
     const current = Settings.parse({ models: { profile } });

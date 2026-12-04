@@ -34,7 +34,7 @@ import { baseVars, type TemplateVars } from "./prompt";
 import { lastTurnStatus, RunStore } from "./runs";
 import { ScheduleStore } from "./schedule-store";
 import { CronScheduler, type SchedulePair } from "./scheduler";
-import { AutomationSources } from "./sources";
+import { AutomationSources, type AutomationSourcesDeps } from "./sources";
 import { type TriageGithub, TriageService } from "./triage";
 
 export interface AutomationServiceDeps {
@@ -52,6 +52,7 @@ export interface AutomationServiceDeps {
   /** `~/.agent-rishi` (global automation files live in `automations/`). */
   home: string;
   templatesDir?: string;
+  editionTemplates?: AutomationSourcesDeps["editionTemplates"];
   /** Clock (tests). */
   now?: () => Date;
   scheduler?: { graceMs?: number; maxWaitMs?: number };
@@ -103,6 +104,7 @@ export class AutomationService implements AutomationPort {
       schedules: this.schedules,
       globalDir: join(deps.home, "automations"),
       templatesDir: deps.templatesDir,
+      editionTemplates: deps.editionTemplates,
       rescanMs: deps.rescanMs,
       log: deps.log,
     });

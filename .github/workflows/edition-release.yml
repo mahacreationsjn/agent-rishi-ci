@@ -1,0 +1,100 @@
+name: Edition Release
+
+on:
+  push:
+    tags: [solo-v*, enterprise-v*]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: edition-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      edition: ${{ steps.plan.outputs.edition }}
+      name: ${{ steps.plan.outputs.name }}
+      repository: ${{ steps.plan.outputs.repository }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - id: plan
+        shell: bash
+        run: |
+          set -euo pipefail
+          plan=$(node scripts/release/edition-release.mjs plan "$GITHUB_REF_NAME")
+          jq -r '"edition=\(.edition)", "name=\(.name)", "repository=\(.repository)"' <<< "$plan" >> "$GITHUB_OUTPUT"
+          jq -rc '"matrix=\({include}|tojson)"' <<< "$plan" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Build edition installers
+        shell: bash
+        working-directory: apps/desktop
+        env:
+          EDITION: ${{ needs.plan.outputs.edition }}
+          CSC_LINK: ${{ matrix.platform == 'win32' && secrets.WIN_CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ matrix.platform == 'win32' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
+        run: node scripts/package.mjs --edition "$EDITION" --edition-release --arch x64
+      - name: Verify and stage release assets
+        shell: bash
+        run: node scripts/release/edition-release.mjs stage "$GITHUB_REF_NAME" edition-assets
+      - uses: actions/upload-artifact@v7
+        with:
+          name: edition-${{ matrix.platform }}
+          path: edition-assets
+          if-no-files-found: error
+
+  draft:
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: edition-*
+          path: downloads
+      - name: Check complete installer set
+        run: node scripts/release/edition-release.mjs collect "$GITHUB_REF_NAME" downloads edition-assets
+      - name: Create GitHub draft
+        env:
+          GH_TOKEN: ${{ secrets.EDITION_RELEASE_TOKEN }}
+          EDITION_REPOSITORY: ${{ needs.plan.outputs.repository }}
+          EDITION_NAME: ${{ needs.plan.outputs.name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          visibility=$(gh repo view "$EDITION_REPOSITORY" --json visibility --jq .visibility)
+          test "$visibility" = PUBLIC
+          version="${GITHUB_REF_NAME#*-}"
+          gh release create "$version" --repo "$EDITION_REPOSITORY" --draft \
+            --title "$EDITION_NAME $version" \
+            --notes-file edition-release-notes.md edition-assets/*

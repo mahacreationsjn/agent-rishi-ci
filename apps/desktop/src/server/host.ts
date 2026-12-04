@@ -12,16 +12,10 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 
-function ownVersion(): string | undefined {
-  try {
-    const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-    return typeof pkg.version === "string" ? pkg.version : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-(globalThis as Record<string, unknown>).__AGENT_RISHI_PACKAGE_VERSION__ = ownVersion();
+// This manifest also carries managed policy. An unavailable manifest cannot start a server.
+const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+if (typeof pkg?.version !== "string") throw new Error("The desktop package manifest is invalid");
+(globalThis as Record<string, unknown>).__AGENT_RISHI_PACKAGE_VERSION__ = pkg.version;
 // Spawns of our own scripts add it back explicitly (`ownNodeEnv`); the user's tools never see it.
 delete process.env.ELECTRON_RUN_AS_NODE;
 // There is no npm in the app: Claude Code support is fetched from the registry (§17).
@@ -39,6 +33,7 @@ const { values } = parseArgs({
 import("./serve")
   .then(({ serve }) =>
     serve({
+      edition: pkg.agentRishiEdition,
       home: values.home,
       port: Number(values.port),
       fake: values.fake === true,

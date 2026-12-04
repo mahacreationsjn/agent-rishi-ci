@@ -1,4 +1,8 @@
-import type { AgentRishiDesktopApi, AgentRishiDesktopBrowserApi } from "@agent-rishi/contracts";
+import type {
+  AgentRishiDesktopApi,
+  AgentRishiDesktopBrowserApi,
+  DesktopInfo,
+} from "@agent-rishi/contracts";
 import { copyText } from "./clipboard";
 import { createDesktopPlatform } from "./platform-desktop";
 
@@ -38,6 +42,8 @@ export interface PlatformBridge {
   onNavigate(listener: (path: string) => void): () => void;
   /** Launch at login is possible on this OS (only meaningful with `osIntegration`). */
   launchAtLoginSupported(): Promise<boolean>;
+  /** Branding supplied by the installed desktop app. */
+  desktopEdition?(): Promise<DesktopInfo["edition"]>;
 }
 
 const baseTitle = typeof document !== "undefined" ? document.title : "Agent Rishi";

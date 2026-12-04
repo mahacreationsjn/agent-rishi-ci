@@ -24,4 +24,23 @@ pnpm release patch --edition enterprise --dry-run
 
 Run the command on the target OS. Solo produces NSIS on Windows and AppImage plus deb on Linux. Enterprise produces Linux preview installers. The command validates the host against the edition config, runs `pnpm verify` and builds at the checked-out version. Each edition has its own files and SHA256 checksums under `apps/desktop/release-editions/<edition>/<platform>/`. Use `--skip-verify` after running the full verification yourself.
 
-Preview installs default to `~/.agent-rishi-solo` and `~/.agent-rishi-enterprise` respectively. Install newer previews manually. GitHub publishing, automatic updates and desktop link registration for editions are planned separately in F16.
+## Prepare and publish a release
+
+The two editions share the version in the source repo. Configure the public distribution repositories defined in each edition config. The defaults are `sventkrtl/agent-rishi-solo-releases` and `sventkrtl/agent-rishi-enterprise-releases`. Initialize each with a default branch. Set `EDITION_RELEASE_TOKEN` in the source repository's Actions secrets with Contents write access to those distribution repositories. Optional Windows signing uses `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD`.
+
+From a clean, current `main`, run one of the following.
+
+```sh
+pnpm release patch --edition solo
+pnpm release patch --edition enterprise
+```
+
+The command verifies the tree, bumps the shared version and atomically pushes the version commit with an edition tag such as `solo-v0.8.1`. The Edition Release workflow builds the supported platforms and verifies that the complete set of installers, update manifests, and checksums is present before creating a draft `v0.8.1` in that edition's repository. Once that job is green, publish the draft from GitHub. If a job failed while uploading a draft, inspect the draft and remove the incomplete draft before rerunning. Re-run the tag's workflow for a build failure. If the local push result is unknown, check origin and use the retry command printed by the release script. The source tag and release notes identify the exact source revision.
+
+Release builds look for updates only in their edition's distribution repository. Use ordinary stable releases there. Local previews install updates manually. Both use the separate data folders `~/.agent-rishi-solo` and `~/.agent-rishi-enterprise` and open links using `agent-rishi-solo://` and `agent-rishi-enterprise://`. Settings › About shows the edition and can copy its desktop link.
+
+## Set up a department on Enterprise
+
+Provision one Enterprise install per department workspace. The operating system administrator installs a [model profile](../docs/foundation.md#5-capabilities-and-model-profiles) at `/etc/agent-rishi/department.yaml` and grants the desktop user's account read access. Keep both the directory and the profile owned by root with group and other writes disabled, for example modes `0755` and `0644`. Use a regular directory and file. Settings › Models shows the profile and its YAML. Enterprise uses only the profile supplied there, including when it is missing or has an error, in which case model calls are denied. Changes to the administrator's file take effect on the next policy read.
+
+Solo includes the Business priorities review automation template. Enterprise includes Department delivery review. In either edition, add the template from Automations when you need it. Both run manually with read-only autonomy.

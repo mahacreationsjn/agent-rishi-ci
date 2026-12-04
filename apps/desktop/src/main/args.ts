@@ -27,6 +27,7 @@ export function parseLaunchArgs(
   env: NodeJS.ProcessEnv = process.env,
   home = homedir(),
   defaultHome = ".agent-rishi",
+  linkScheme = DEEP_LINK_SCHEME,
 ): LaunchArgs {
   let explicitHome: string | null = null;
   let port: number | null = null;
@@ -43,7 +44,7 @@ export function parseLaunchArgs(
       port = Number.isInteger(n) && n >= 0 && n <= 65535 ? n : null;
     } else if (flag === "--hidden") hidden = true;
     else if (flag === "--fake") fake = true;
-    else if (arg.toLowerCase().startsWith(`${DEEP_LINK_SCHEME}:`)) deepLink = arg;
+    else if (arg.toLowerCase().startsWith(`${linkScheme}:`)) deepLink = arg;
   }
   const chosen = explicitHome ?? env.AGENT_RISHI_HOME;
   return {

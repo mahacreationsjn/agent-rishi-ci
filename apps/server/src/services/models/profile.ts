@@ -66,7 +66,10 @@ export class ProfileStore {
   /** Parsed profiles by their content's digest. */
   private readonly parsed = new Map<string, { profile: ModelProfile } | { error: string }>();
 
-  constructor(private readonly dir: string) {}
+  constructor(
+    private readonly dir: string,
+    private readonly trustedUid?: number,
+  ) {}
 
   /** Where profile files live. */
   get folder(): string {
@@ -128,7 +131,7 @@ export class ProfileStore {
         error: `"${name}" isn't a profile file name: use lowercase letters, digits, "-" and "_"`,
       };
     }
-    const text = readProfileText(this.dir, name);
+    const text = readProfileText(this.dir, name, this.trustedUid);
     if (typeof text !== "string") return text;
     // Keyed by name too: an error names its file, and two files may hold the same text.
     const key = `${name}\n${createHash("sha256").update(text).digest("hex")}`;
@@ -151,7 +154,7 @@ export class ProfileStore {
   /** One profile file for editing (F7c): its profile if it is valid, else why not, and its text. */
   file(name: string): ProfileFile {
     assertProfileName(name);
-    const text = readProfileText(this.dir, name);
+    const text = readProfileText(this.dir, name, this.trustedUid);
     if (typeof text !== "string") {
       throw text.error.includes("isn't in the profiles folder")
         ? notFound(text.error, "profile_not_found")
@@ -314,12 +317,19 @@ export function profileYaml(profile: ModelProfile, before: string | null): strin
  * to be a plain file, and read from that handle up to the size limit, so a file swapped or grown
  * after a check can't be read in its place.
  */
-function readProfileText(dir: string, name: string): string | { error: string } {
+function readProfileText(
+  dir: string,
+  name: string,
+  trustedUid?: number,
+): string | { error: string } {
   const file = `${name}.yaml`;
   try {
     const folder = lstatSync(dir);
     if (folder.isSymbolicLink() || !folder.isDirectory()) {
       return { error: "The profiles folder is a link or not a folder; only a real folder is read" };
+    }
+    if (trustedUid !== undefined && (folder.uid !== trustedUid || (folder.mode & 0o022) !== 0)) {
+      return { error: "The managed profiles folder must be writable only by the OS administrator" };
     }
   } catch {
     return { error: `${file} isn't in the profiles folder` };
@@ -338,7 +348,11 @@ function readProfileText(dir: string, name: string): string | { error: string } 
     return { error: `${file} can't be read` };
   }
   try {
-    if (!fstatSync(fd).isFile()) return { error: `${file} isn't a file` };
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) return { error: `${file} isn't a file` };
+    if (trustedUid !== undefined && (stat.uid !== trustedUid || (stat.mode & 0o022) !== 0)) {
+      return { error: `${file} must be writable only by the OS administrator` };
+    }
     const buffer = Buffer.alloc(MAX_PROFILE_BYTES + 1);
     let size = 0;
     for (;;) {

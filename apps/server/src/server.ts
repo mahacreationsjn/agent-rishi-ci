@@ -3,6 +3,7 @@ import {
   AGENT_RISHI_VERSION,
   HOME_RUNNER_ID,
   type LocalOwner,
+  type ManagedModelProfile,
   type ServerLock,
   TerminalQuery,
 } from "@agent-rishi/contracts";
@@ -63,6 +64,8 @@ export interface StartServerOptions {
    * free port; a later switch keeps the port.
    */
   port: number;
+  /** Managed profile provided by the installed desktop edition. */
+  managedModelProfile?: ManagedModelProfile;
   /** Data directory (`~/.agent-rishi` by default; resolve it with `resolveHome`). */
   dataDir: string;
   /** Per-install token required on every request (§15). */
@@ -313,6 +316,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
     orchestration: opts.orchestration,
     github: opts.github,
     automations: opts.automations,
+    managedModelProfile: opts.managedModelProfile,
     factory: opts.factory,
     selfUpdate: opts.selfUpdate,
     updates: opts.updates,
