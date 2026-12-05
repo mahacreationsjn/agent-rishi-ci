@@ -39,6 +39,12 @@ The command verifies the tree, bumps the shared version and atomically pushes th
 
 Release builds look for updates only in their edition's distribution repository. Use ordinary stable releases there. Local previews install updates manually. Both use the separate data folders `~/.agent-rishi-solo` and `~/.agent-rishi-enterprise` and open links using `agent-rishi-solo://` and `agent-rishi-enterprise://`. Settings › About shows the edition and can copy its desktop link.
 
+## Identify the Windows Solo installation
+
+Download the [Windows Solo installer](https://github.com/sventkrtl/agent-rishi-solo-releases/releases/latest) from Solo Releases. Open **Agent Rishi Solo** from the Start menu and confirm **Settings › About** shows **Agent Rishi Solo**. Settings includes Vault, Connections, Models and Video generation.
+
+The standalone Windows app has its own Start menu entry, update source and data folder. If both entries show the same version, use the edition name in About to identify Solo. Solo starts with its own data folder and first-run setup on a new installation.
+
 ## Set up a department on Enterprise
 
 Provision one Enterprise install per department workspace. The operating system administrator installs a [model profile](../docs/foundation.md#5-capabilities-and-model-profiles) at `/etc/agent-rishi/department.yaml` and grants the desktop user's account read access. Keep both the directory and the profile owned by root with group and other writes disabled, for example modes `0755` and `0644`. Use a regular directory and file. Settings › Models shows the profile and its YAML. Enterprise uses only the profile supplied there, including when it is missing or has an error, in which case model calls are denied. Changes to the administrator's file take effect on the next policy read.

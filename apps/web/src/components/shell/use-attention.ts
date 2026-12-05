@@ -15,6 +15,7 @@ import { createTitleFlasher } from "@/lib/attention/title";
 import { platform } from "@/lib/platform";
 import { snapshotKey, useSnapshot } from "@/lib/queries";
 import { onLiveEvent } from "@/lib/realtime";
+import { useDesktopEdition } from "@/lib/use-desktop-edition";
 import { dismissAttentionToast, showAttentionToast } from "./attention-toast";
 
 /** Whether the Agent Rishi tab is focused and visible, kept current. */
@@ -57,7 +58,8 @@ export function useAttention(): void {
   const focused = useWindowFocused();
 
   const favicon = useMemo(() => createFaviconBadge(), []);
-  const title = useMemo(() => createTitleFlasher(), []);
+  const editionName = useDesktopEdition()?.name;
+  const title = useMemo(() => createTitleFlasher({ appTitle: editionName }), [editionName]);
   const attention = useMemo(
     () =>
       createAttention({

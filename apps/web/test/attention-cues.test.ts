@@ -313,3 +313,14 @@ describe("desktop notification offer", () => {
     expect(() => markNotificationOfferAnswered(throwing)).not.toThrow();
   });
 });
+
+it("keeps the desktop edition name as the inbox count and attention state change", () => {
+  const title = createTitleFlasher({ appTitle: "Agent Rishi Solo" });
+  title.update({ count: 0, flashing: false });
+  expect(document.title).toBe("Agent Rishi Solo");
+  title.update({ count: 2, flashing: true });
+  expect(document.title).toBe("(2) ⏳ Waiting on you · Agent Rishi Solo");
+  title.update({ count: 1, flashing: false });
+  expect(document.title).toBe("(1) Agent Rishi Solo");
+  title.stop();
+});

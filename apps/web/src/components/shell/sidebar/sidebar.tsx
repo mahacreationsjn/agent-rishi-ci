@@ -18,6 +18,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { splitPinned } from "@/lib/project-order";
 import { useSnapshot } from "@/lib/queries";
+import { useDesktopEdition } from "@/lib/use-desktop-edition";
 import { cn } from "@/lib/utils";
 import { useLayoutStore } from "@/stores/layout";
 import { useUiStore } from "@/stores/ui";
@@ -71,6 +72,7 @@ function WaitingOnYou({
  */
 export function Sidebar({ width, onClose }: { width: number | string; onClose?: () => void }) {
   const { data } = useSnapshot();
+  const edition = useDesktopEdition();
   const toggleSidebar = useLayoutStore((s) => s.toggleSidebar);
   const openPalette = useUiStore((s) => s.setPaletteOpen);
   const openAddProject = useUiStore((s) => s.setAddProjectOpen);
@@ -89,7 +91,9 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
     >
       <div className="flex h-12 shrink-0 items-center gap-2 pr-2 pl-4">
         <Logo className="size-[22px]" />
-        <span className="text-[15px] font-semibold tracking-tight">Agent Rishi</span>
+        <span className="min-w-0 truncate text-[15px] font-semibold tracking-tight">
+          {edition?.name ?? "Agent Rishi"}
+        </span>
         {onClose ? (
           <Button
             variant="ghost"

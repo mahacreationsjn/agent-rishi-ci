@@ -1,5 +1,4 @@
 import { AGENT_RISHI_VERSION, deepLinkUrl, desktopLinkScheme } from "@agent-rishi/contracts";
-import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   AppWindow,
@@ -50,18 +49,14 @@ import { Button } from "@/components/ui/button";
 import { isMockMode } from "@/lib/api";
 import { platform } from "@/lib/platform";
 import { useSnapshot } from "@/lib/queries";
+import { useDesktopEdition } from "@/lib/use-desktop-edition";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "./page-header";
 
 function About() {
   // The server's version (the web bundle's constant may be older after a relabelled build).
   const version = useSnapshot().data?.serverVersion ?? AGENT_RISHI_VERSION;
-  const { data: edition } = useQuery({
-    queryKey: ["desktop-edition"],
-    enabled: Boolean(platform.desktopEdition),
-    queryFn: async () => (await platform.desktopEdition?.()) ?? null,
-    staleTime: Infinity,
-  });
+  const edition = useDesktopEdition();
   const copyDesktopLink = async () => {
     const url = deepLinkUrl({ kind: "home" }, desktopLinkScheme(edition?.id));
     if (await platform.writeClipboard(url)) toast.success("Desktop link copied");

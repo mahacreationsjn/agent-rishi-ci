@@ -149,6 +149,7 @@ export class DesktopApp {
       },
     );
     this.window = new MainWindow({
+      title: this.edition?.name,
       preload: join(this.dist, "preload.cjs"),
       icon: this.asset("icon.png"),
       stateFile: join(homeFiles(this.args.home).desktop, "window-state.json"),
