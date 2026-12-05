@@ -920,13 +920,13 @@ The server records the one-time claim before contacting GitHub. A successful res
 
 [GitHub MCP issue tools](https://github.com/github/github-mcp-server#issues)
 
-### F13 live verification pending
+### F13 live verification
 
-The automated tests use a simulated GitHub MCP server. These checks are pending on a dedicated test repository with repository-scoped Vault credentials.
+The automated tests use a simulated GitHub MCP server. The live checks passed on a dedicated test repository with repository-scoped Vault credentials.
 
-- [ ] Configure the read-only grant, read a known issue through the managed lookup and verify the Vault audit entry.
-- [ ] Configure the separate write grant, approve the exact issue comment in the Inbox and confirm its GitHub receipt and Vault audit.
-- [ ] Repeat the approved request after a restart and confirm the test issue still has a single copy of the comment.
+- [x] Configure the read-only grant, read a known issue through the managed lookup and verify the Vault audit entry.
+- [x] Configure the separate write grant, approve the exact issue comment in the Inbox and confirm its GitHub receipt and Vault audit.
+- [x] Replay the exact approval after a restart. The server refused it as stale, kept the original GitHub receipt, and the test issue still had a single copy of the comment.
 
 ## 12. Media engines
 
@@ -969,7 +969,7 @@ The server stores the job owner, request key, input, state, selected connection 
 
 - Run the same tool contract against two fake adapters, with the preferred connection unavailable, pinned, disallowed by the profile, and stopped by budget. Check that routing preserves the requested options and a project-wide stop holds both choices.
 - Replay a lost tool response and restart at submission, accepted-job polling and artifact delivery. Verify one paid generation per request key, one saved artifact and one session notice. A different session cannot read or resume the job. A lost connection and a changed Auto order leave accepted work pinned to its original account.
-- [ ] Verify Gemini live with an existing video-enabled API key. Generate a short clip, restart after the provider reference is saved, inspect the delivered MP4 and check the usage receipt. The automated tests cover the request and response shapes with a stub, plus routing and recovery with two fake adapters.
+- [ ] Verify Gemini live with an existing video-enabled API key. Generate a short clip, restart after the provider reference is saved, inspect the delivered MP4 and check the usage receipt. The automated tests cover the request and response shapes with a stub, plus routing and recovery with two fake adapters. The live attempts returned HTTP 429 before a provider reference was saved. Resume this check when a video-enabled project is available. Video generation defaults to off, so the rest of Agent Rishi can be verified without calling this API.
 
 ## 13. Reports, notifications and approval channels
 
@@ -988,7 +988,7 @@ The first external channel uses an owner-paired private Telegram bot. Agent Rish
 - Messages use the structured report and the permitted numeric fields. Raw Inbox titles, bodies, repository and project identifiers, code, credentials and transcripts stay in Agent Rishi. Each message has signed buttons valid for ten minutes. The first valid decision consumes all its buttons before dispatch. The current Inbox entry, budget episode, plan revision and cap are rechecked using the existing services.
 - Pairing, poll position and used decisions survive a restart when the key remains available. The app sends at most one summary for each open revision. If delivery is uncertain or a button expires, the Inbox still accepts a decision.
 
-- [ ] Live verification with a dedicated Telegram bot and private test chat. Pair, exercise an allowed budget decision and an exact planning approval on a test project, and confirm that old buttons fail after restart or disconnect. The automated tests use a fake bot and verify pairing, summary privacy, expiry, stale revisions and replay.
+- [x] Live verification with a dedicated Telegram bot and private test chat. The owner paired the bot, allowed a synthetic budget stop for the period, and approved the exact test plan and estimate. The approval saved one local Markdown plan. Both decisions survived restart, and both old buttons were refused when pressed again. The automated tests use a fake bot and verify pairing, summary privacy, expiry, stale revisions and replay.
 
 [Telegram Bot API](https://core.telegram.org/bots/api) · [Telegram private-chat pairing links](https://core.telegram.org/bots/features#deep-linking)
 
