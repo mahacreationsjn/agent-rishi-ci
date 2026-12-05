@@ -7,6 +7,7 @@ import { WindowZoom, type ZoomCommand } from "./zoom";
 
 export interface MainWindowOptions {
   preload: string;
+  title?: string;
   icon: string;
   /** `<home>/desktop/window-state.json`. */
   stateFile: string;
@@ -44,7 +45,7 @@ export class MainWindow {
       minWidth: 900,
       minHeight: 600,
       show: false,
-      title: "Agent Rishi",
+      title: opts.title ?? "Agent Rishi",
       icon: opts.icon,
       backgroundColor: nativeTheme.shouldUseDarkColors ? "#0b0d10" : "#ffffff",
       autoHideMenuBar: process.platform !== "darwin",

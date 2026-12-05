@@ -29,17 +29,19 @@ export interface TitleFlasher {
 export interface TitleFlasherOptions {
   doc?: Document;
   intervalMs?: number;
+  appTitle?: string;
 }
 
 export function createTitleFlasher(opts: TitleFlasherOptions = {}): TitleFlasher {
   const doc = opts.doc ?? document;
   const intervalMs = opts.intervalMs ?? TITLE_FLASH_MS;
+  const appTitle = opts.appTitle ?? APP_TITLE;
   let timer: ReturnType<typeof setInterval> | null = null;
   let showWaiting = false;
   let count = 0;
 
   const render = () => {
-    doc.title = countedTitle(count, showWaiting ? WAITING_TITLE : APP_TITLE);
+    doc.title = countedTitle(count, showWaiting ? `⏳ Waiting on you · ${appTitle}` : appTitle);
   };
 
   const stop = () => {
@@ -54,7 +56,11 @@ export function createTitleFlasher(opts: TitleFlasherOptions = {}): TitleFlasher
   return {
     update(state) {
       count = state.count;
-      if (!state.flashing) return stop();
+      if (!state.flashing) {
+        if (timer !== null) stop();
+        else if (opts.appTitle) render();
+        return;
+      }
       if (timer === null) {
         showWaiting = true;
         timer = setInterval(() => {
