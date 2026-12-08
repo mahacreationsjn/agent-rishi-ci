@@ -1,9 +1,8 @@
-/// <reference path="../types/cross-spawn.d.ts" />
 import type { ChildProcess, spawn as nodeSpawn } from "node:child_process";
 import { ReadBuffer, serializeMessage } from "@modelcontextprotocol/sdk/shared/stdio.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
-import crossSpawn from "cross-spawn";
+import { spawn as crossSpawn } from "cross-spawn";
 
 /** Starts the server process: `cross-spawn` by default, a fake child in tests. */
 export type SpawnServer = (
