@@ -1,7 +1,9 @@
 import {
   ArchivedSessionsQuery,
+  BuildHandoffRequest,
   CreateProjectRequest,
   checksOf,
+  type PmModelChoicesResponse,
   type ProjectChecksResponse,
   ProjectCommandsQuery,
   ReorderProjectsRequest,
@@ -15,6 +17,7 @@ import type { AppServices } from "../services/container";
 import { listFolderFiles } from "../services/files/session-files";
 import { readProjectConfig } from "../services/projects/project-config";
 import { archivedSessionsPage } from "../services/sessions/archived";
+import { buildShortTermHandoff } from "../services/sessions/short-term-handoff";
 import { jsonBody, queryOf } from "./validate";
 
 /**
@@ -64,6 +67,17 @@ export function projectRoutes(s: AppServices) {
       c.json<ProjectChecksResponse>({
         checks: checksOf(readProjectConfig(s.projects.get(c.req.param("id")).path)),
       }),
+    )
+    .get("/:id/model-choices", (c) =>
+      c.json<PmModelChoicesResponse>(s.sessions.projectModelChoices(c.req.param("id"))),
+    )
+    .post("/:id/handoff-brief", jsonBody(BuildHandoffRequest.omit({ projectId: true })), (c) =>
+      c.json(
+        buildShortTermHandoff(
+          { db: s.db, repo: s.sessionRepo, projects: s.projects },
+          { ...c.req.valid("json"), projectId: c.req.param("id") },
+        ),
+      ),
     )
     .post("/:id/refresh", async (c) => c.json(await s.redetector.refresh(c.req.param("id"))))
     .post("/:id/disconnect-github", async (c) =>

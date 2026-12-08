@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { EmptyState, SectionLabel } from "@/components/common/bits";
 import { DismissView, useBulkDismiss } from "@/components/inbox/bulk-dismiss";
 import { FOCUSED_ENTRY, InboxEntry, inboxEntryId } from "@/components/inbox/inbox-entry";
+import { WaitingPanel } from "@/components/inbox/waiting-panel";
 import { ConflictCard } from "@/components/project/conflict-card";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -152,6 +153,8 @@ export function InboxPage({ focusItemId }: { focusItemId?: string }) {
               </button>
             ))}
           </div>
+
+          <WaitingPanel />
 
           {body === "loading" ? (
             <InboxLoading />

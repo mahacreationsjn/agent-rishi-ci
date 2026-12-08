@@ -9,6 +9,8 @@ import {
   AutomationRun,
   type AutomationRunStatus,
   AutomationTemplate,
+  type AutomationTestRunRequest,
+  AutomationTestRunResponse,
   type CreateAutomationRequest,
   type DuplicateAutomationRequest,
   ExportAutomationsResponse,
@@ -58,6 +60,8 @@ export interface AutomationsApi {
   ): Promise<AutomationListItem>;
   /** Run now; a `conflict` result means nothing was recorded yet. */
   run(automationId: string, req: RunAutomationRequest): Promise<RunAutomationResponse>;
+  /** Dry-run simulation with a sample trigger; zero side effects. */
+  testRun(automationId: string, req: AutomationTestRunRequest): Promise<AutomationTestRunResponse>;
   pause(automationId: string, projectId: string): Promise<AutomationListItem>;
   resume(automationId: string, projectId: string): Promise<AutomationListItem>;
   skipNext(automationId: string, projectId: string): Promise<ScheduledRun | null>;
@@ -111,6 +115,8 @@ export function httpAutomationsApi(http: Fetcher): AutomationsApi {
     setEnabled: (id, enabled, projectId) =>
       post(`${path(id)}/${enabled ? "enable" : "disable"}`, projectId ? { projectId } : {}, one),
     run: (id, req) => post(`${path(id)}/run`, req, (v) => RunAutomationResponse.parse(v)),
+    testRun: (id, req) =>
+      post(`${path(id)}/test-run`, req, (v) => AutomationTestRunResponse.parse(v)),
     pause: (id, projectId) => post(`${path(id)}/pause`, { projectId }, one),
     resume: (id, projectId) => post(`${path(id)}/resume`, { projectId }, one),
     skipNext: (id, projectId) =>

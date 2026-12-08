@@ -14,6 +14,7 @@ import {
 } from "@agent-rishi/contracts";
 import { inArray } from "drizzle-orm";
 import { Hono } from "hono";
+import { z } from "zod";
 import { rowToAutomation } from "../db/rows";
 import { automations, sessions } from "../db/schema";
 import type { AppServices } from "../services/container";
@@ -83,6 +84,9 @@ export function createApi(ctx: ApiContext) {
       })
       .get("/snapshot", (c) => c.json(buildSnapshot(ctx)))
       .get("/activity", (c) => c.json(buildActivity(s)))
+      .get("/waiting", queryOf(z.object({ projectId: z.string().min(1).optional() })), (c) =>
+        c.json(s.waiting.snapshot(c.req.valid("query").projectId)),
+      )
       // A session's transcript: whole, or its latest root turns a page at a time (`?turns=`).
       .get("/sessions/:id/snapshot", queryOf(SessionSnapshotQuery), (c) =>
         c.json(sessionSnapshot(s, c.req.param("id"), c.req.valid("query"))),

@@ -1,18 +1,25 @@
 import {
   ConflictDecision,
   FACTORY_HOLD_REASON_MAX,
+  HandoffTier,
   messageFrom,
   ProviderId,
   ReasoningEffort,
+  routeList,
   SessionStatus,
   StartedBy,
   StartSessionRequest,
   WorkKey,
 } from "@agent-rishi/contracts";
 import { z } from "zod";
+import { buildShortTermHandoff } from "../../../services/sessions/short-term-handoff";
 import { defineTool, ToolError } from "../../define";
 import { agentSessionOf, compactSession, compactWork, projectFor } from "../shared/helpers";
-import { describeProviderParam, fallbackProvider } from "../shared/provider-choices";
+import {
+  connectionChoicesText,
+  describeProviderParam,
+  fallbackProvider,
+} from "../shared/provider-choices";
 import { assertMayStartOnIssues, issuesNamed } from "./issue-trust";
 
 const ENDED = new Set(["completed", "failed", "stopped"]);
@@ -42,28 +49,90 @@ export const listSessions = defineTool({
   },
 });
 
+/** `list_model_choices`: connection and model pairs permitted for this project. */
+export const listModelChoices = defineTool({
+  name: "list_model_choices",
+  description:
+    "List API connections and CLI sign-ins with their models, tool-call check status, project policy permission, and live availability for this project. Use this to pick a `connectionId` and `model` for `start_session`.",
+  roles: ["pm"],
+  scope: "project",
+  alwaysLoad: true,
+  input: z.object({}),
+  handler: async (_input, { services, projectId }) => {
+    projectFor(services, projectId);
+    return services.sessions.projectModelChoices(projectId);
+  },
+});
+
+const HandoffInput = z.object({
+  tier: HandoffTier.default("short-term"),
+  planningRunId: z.string().min(1).optional(),
+  teamRunId: z.string().min(1).optional(),
+  sourceSessionId: z.string().min(1).optional(),
+  factoryItemId: z.string().min(1).optional(),
+  rules: z.array(z.string().trim().min(1).max(400)).max(20).optional(),
+  doneCriteria: z.array(z.string().trim().min(1).max(400)).max(20).optional(),
+  temporaryContext: z.string().trim().max(2_000).optional(),
+  includeLongTerm: z.boolean().optional(),
+});
+
+/** `build_handoff_brief`: deterministic, zero-model-call low-token brief from reports and run state. */
+export const buildHandoffBriefTool = defineTool({
+  name: "build_handoff_brief",
+  description:
+    "Build a low-token structured handoff brief (What to do, Rules, Last verified, Done criteria, Evidence) directly from persisted reports and run state without making a model call, returning the brief and token-savings metrics.",
+  roles: ["pm"],
+  scope: "project",
+  alwaysLoad: true,
+  input: z.object({
+    task: z.string().trim().min(1).max(2_000),
+    workKey: WorkKey.optional(),
+    scope: z
+      .object({ paths: z.array(z.string()).optional(), area: z.string().optional() })
+      .optional(),
+    ...HandoffInput.shape,
+  }),
+  handler: async (input, { services, projectId }) => {
+    projectFor(services, projectId);
+    return buildShortTermHandoff(
+      { db: services.db, repo: services.sessionRepo, projects: services.projects },
+      { projectId, ...input },
+    );
+  },
+});
+
 /** `start_session` (§8.2, §8.4): start an agent session, with the conflict check built in. */
 export const startSession = defineTool({
   name: "start_session",
   description:
-    "Start an agent session to do one piece of work. It uses a worktree for a Git repository or works directly in the project folder for a plain workspace. Always pass a workKey (issue:<n>, pr:<n>, automation:<name> or request:<slug>) and a one-line purpose; add scope (paths or area) when known. For an issue whose author isn't trusted (not a trusted author, not Agent Rishi's GitHub account, no write access), it starts only in a turn the user's own message started; otherwise it is refused and you put the issue in the user's inbox with report_triage (decision 'ready'). If matching work is already running or queued, nothing starts and the result is 'conflict' with the existing work: choose the resolution yourself and call again with conflict = {resolution: 'wait'} (queue behind it), {resolution: 'skip'} (it is the same work), {resolution: 'join', sessionId} (send the prompt to the existing session) or {resolution: 'force', reason}.",
+    "Start an agent session to do one piece of work. It uses a worktree for a Git repository or works directly in the project folder for a plain workspace. Always pass a workKey (issue:<n>, pr:<n>, automation:<name> or request:<slug>) and a one-line purpose; add scope (paths or area) when known. You can pass `connectionId` + `model` from `list_model_choices` (for example a verified Sarvam AI connection and `sarvam-105b`); if the requested model is unavailable, an alternative permitted by project policy is used, or the work is queued until an eligible model is ready. For an issue whose author isn't trusted (not a trusted author, not Agent Rishi's GitHub account, no write access), it starts only in a turn the user's own message started; otherwise it is refused and you put the issue in the user's inbox with report_triage (decision 'ready'). If matching work is already running or queued, nothing starts and the result is 'conflict' with the existing work: choose the resolution yourself and call again with conflict = {resolution: 'wait'} (queue behind it), {resolution: 'skip'} (it is the same work), {resolution: 'join', sessionId} (send the prompt to the existing session) or {resolution: 'force', reason}.",
   roles: ["pm"],
   scope: "project",
   alwaysLoad: true,
   // The loaded providers and whether each is ready, as of this listing.
-  describeInput: describeProviderParam(
-    "provider",
-    "Leave it out to use the project's default provider when it is ready, else the default provider for agents in Settings when it is ready (when that is auto, the first ready provider in a fixed order); when none of them is ready, the call is refused with this list.",
-    "An id that isn't loaded is refused while the runner is connected. A provider you name isn't checked for readiness: on one that isn't ready the session is created and then fails to start or fails its first turn, so pick one that is ready.",
-  ),
+  describeInput: async (services) => {
+    const provider = await describeProviderParam(
+      "provider",
+      "Leave it out to use the project's default provider when it is ready, else the default provider for agents in Settings when it is ready (when that is auto, the first ready provider in a fixed order); when none of them is ready, the call is refused with this list.",
+      "An id that isn't loaded is refused while the runner is connected. A provider you name isn't checked for readiness: on one that isn't ready the session is created and then fails to start or fails its first turn, so pick one that is ready.",
+    )(services);
+    return {
+      ...provider,
+      connectionId: connectionChoicesText(services),
+    };
+  },
   input: z.object({
     prompt: z
       .string()
       .min(1)
       .max(50_000)
+      .optional()
       .describe(
-        "The brief for the agent: goal, context, acceptance criteria, and the decisions you already made (defaults, scope, whether to open a pull request), so the agent doesn't have to ask",
+        "The brief for the agent: goal, context, acceptance criteria, and the decisions you already made (defaults, scope, whether to open a pull request), so the agent doesn't have to ask. Optional when `handoff` is provided.",
       ),
+    handoff: HandoffInput.optional().describe(
+      "Build a low-token structured brief (short-term by default) from existing reports and run state without an extra model call.",
+    ),
     purpose: z.string().trim().min(1).max(300),
     workKey: WorkKey.optional(),
     scope: z
@@ -71,6 +140,7 @@ export const startSession = defineTool({
       .optional(),
     title: z.string().trim().min(1).max(200).optional(),
     issueNumber: z.int().positive().optional(),
+    connectionId: z.string().min(1).optional(),
     provider: ProviderId.optional(),
     model: z.string().min(1).optional(),
     effort: ReasoningEffort.optional(),
@@ -85,13 +155,36 @@ export const startSession = defineTool({
   handler: async (input, { services, projectId, sessionId, caller }) => {
     const project = projectFor(services, projectId);
     await assertMayStartOnIssues(services, { caller, sessionId }, project, issuesNamed(input));
+    const handoffBuilt = input.handoff
+      ? buildShortTermHandoff(
+          { db: services.db, repo: services.sessionRepo, projects: services.projects },
+          {
+            projectId,
+            task: input.prompt ?? input.purpose,
+            workKey:
+              input.workKey ?? (input.issueNumber ? `issue:${input.issueNumber}` : undefined),
+            scope: input.scope,
+            ...input.handoff,
+          },
+        )
+      : null;
+    const promptText = handoffBuilt?.brief ?? input.prompt;
+    if (!promptText) {
+      throw new ToolError("Provide `prompt` or `handoff` for the agent's initial brief.");
+    }
     // `auto` names none, as for the session service. Joining or skipping starts nothing, so it
     // needs no provider.
     const named = input.provider === "auto" ? undefined : input.provider;
     const startsNothing =
       input.conflict?.resolution === "join" || input.conflict?.resolution === "skip";
-    const provider =
-      named ?? (startsNothing ? undefined : await fallbackProvider(services, project));
+    const hasRouting = routeList(services.settings?.get().routing.agent ?? []).length > 0;
+    const hasConnections = (services.connections?.list?.().length ?? 0) > 0;
+    const usePolicyFallback =
+      !startsNothing &&
+      Boolean(input.connectionId || input.model || hasRouting || (!named && hasConnections));
+    const provider = usePolicyFallback
+      ? named
+      : (named ?? (startsNothing ? undefined : await fallbackProvider(services, project)));
     const issue =
       input.issueNumber && project.kind === "github"
         ? {
@@ -103,6 +196,7 @@ export const startSession = defineTool({
       projectId,
       role: "agent",
       provider,
+      connectionId: input.connectionId,
       model: input.model,
       effort: input.effort,
       purpose: input.purpose,
@@ -114,15 +208,26 @@ export const startSession = defineTool({
       parentSessionId: sessionId ?? undefined,
       // The brief is the session's first message: no sender line, but the transcript shows
       // it as the PM's.
-      input: { text: input.prompt, from: "pm" },
+      input: { text: promptText, from: "pm" },
       conflict: input.conflict,
     });
-    const result = await services.sessions.start(req);
+    const result = await services.sessions.start(
+      req,
+      usePolicyFallback ? { pmPolicyFallback: true } : undefined,
+    );
+    const metrics = handoffBuilt ? { handoffMetrics: handoffBuilt.metrics } : {};
     switch (result.status) {
       case "started":
-        return { status: "started", sessionId: result.sessionId };
+        return { status: "started", sessionId: result.sessionId, ...metrics };
       case "queued":
-        return { status: "queued", sessionId: result.sessionId, behind: result.behind };
+        return {
+          status: "queued",
+          sessionId: result.sessionId,
+          behind: result.behind,
+          ...(result.waitingReason ? { waitingReason: result.waitingReason } : {}),
+          ...(result.heldBy?.length ? { heldBy: result.heldBy } : {}),
+          ...metrics,
+        };
       case "skipped":
         return { status: "skipped", message: "Nothing was started." };
       case "joined":

@@ -47,6 +47,25 @@ export function describeProviderParam(param: string, omitted: string, rules: str
   });
 }
 
+/** Human-readable summary of verified API connections and their models for `start_session`. */
+export function connectionChoicesText(services: AppServices): string {
+  const list = services.connections?.list?.() ?? [];
+  if (list.length === 0) {
+    return "Optional API connection id (from `list_model_choices`). No API connection is configured yet.";
+  }
+  const summary = list
+    .map((c) => {
+      const models = c.models
+        .slice(0, 6)
+        .map((m) => (m.toolCheck?.result === "passed" ? `${m.id} [tool-check passed]` : m.id))
+        .join(", ");
+      const state = c.level === "verified" ? "verified" : c.level;
+      return `\`${c.id}\` (${c.name}, ${c.provider}, ${state}${models ? `, models: ${models}` : ""})`;
+    })
+    .join("; ");
+  return `Optional API connection id (use \`list_model_choices\` for per-project policy and availability). Connections: ${summary}.`;
+}
+
 /**
  * Refuse a provider id the runner hasn't loaded, naming the loaded ones and their states. Not
  * checked while the runner reports no providers (not connected): nothing to check against.

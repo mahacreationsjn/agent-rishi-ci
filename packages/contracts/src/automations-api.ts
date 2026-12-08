@@ -2,8 +2,10 @@ import { z } from "zod";
 import { StartSessionResponse } from "./api";
 import { AutonomyLevel, Id, ProviderId, QuietHours, ReasoningEffort, Timestamp } from "./common";
 import {
+  ApprovedAutonomy,
   Automation,
   AutomationAction,
+  AutomationEventName,
   AutomationGuards,
   AutomationRun,
   AutomationRunStatus,
@@ -13,6 +15,7 @@ import {
 } from "./entities/automation";
 import { InboxItem } from "./entities/inbox";
 import { TriageDecision } from "./github";
+import { BudgetHold } from "./usage";
 import { ConflictDecision, OverlapPolicy, ScheduledRun, WorkSummary } from "./work";
 
 /**
@@ -282,3 +285,86 @@ export const TriageDecisionResponse = z.object({
   start: StartSessionResponse.nullable(),
 });
 export type TriageDecisionResponse = z.infer<typeof TriageDecisionResponse>;
+
+/** Sample trigger payload for dry-run `POST /api/automations/:id/test-run`. */
+export const AutomationTestSample = z.object({
+  event: AutomationEventName.optional(),
+  issueNumber: z.int().positive().optional(),
+  issueTitle: z.string().max(400).optional(),
+  issueAuthor: z.string().max(100).optional(),
+  prNumber: z.int().positive().optional(),
+  prTitle: z.string().max(400).optional(),
+  branch: z.string().max(200).optional(),
+  labels: z.array(z.string()).optional(),
+  author: z.string().max(100).optional(),
+  context: z.record(z.string(), z.string()).optional(),
+});
+export type AutomationTestSample = z.infer<typeof AutomationTestSample>;
+
+/** `POST /api/automations/:id/test-run`: simulate an automation without any side effects. */
+export const AutomationTestRunRequest = z.object({
+  projectId: Id,
+  triggeredBy: z.enum(["cron", "event", "manual", "catch_up"]).optional(),
+  sample: AutomationTestSample.optional(),
+  byPerson: z.boolean().optional(),
+  now: Timestamp.optional(),
+});
+export type AutomationTestRunRequest = z.input<typeof AutomationTestRunRequest>;
+
+export const AutomationTestRunResponse = z.strictObject({
+  automationId: Id,
+  projectId: Id,
+  triggeredBy: z.enum(["cron", "event", "manual", "catch_up"]),
+  outcome: z.enum([
+    "would_run",
+    "would_queue",
+    "would_hold",
+    "would_skip",
+    "would_conflict",
+    "would_fail_policy",
+  ]),
+  triggerMatched: z.boolean(),
+  skipReason: z.string().nullable(),
+  role: z.enum(["agent", "pm"]),
+  connection: z
+    .object({
+      source: z.string(),
+      id: z.string().nullable(),
+      name: z.string(),
+    })
+    .nullable(),
+  model: z
+    .object({
+      provider: z.string(),
+      model: z.string().nullable(),
+      allowedByPolicy: z.boolean(),
+      available: z.boolean(),
+      fallbackUsed: z.boolean(),
+      reason: z.string().nullable(),
+    })
+    .nullable(),
+  permissions: z.object({
+    autonomy: AutonomyLevel.nullable(),
+    approvedAutonomy: ApprovedAutonomy.nullable(),
+    toolKindRulesCount: z.int().nonnegative(),
+    toolKindsEnforced: z.boolean(),
+    warnings: z.array(z.string()),
+  }),
+  budget: z.object({
+    held: z.boolean(),
+    holds: z.array(BudgetHold),
+  }),
+  rendered: z.object({
+    workKey: z.string(),
+    title: z.string().nullable(),
+    promptPreview: z.string(),
+  }),
+  issues: z.array(z.string()),
+  sideEffects: z.strictObject({
+    githubWrites: z.literal(0),
+    externalMessages: z.literal(0),
+    modelCalls: z.literal(0),
+    persistedRuns: z.literal(0),
+  }),
+});
+export type AutomationTestRunResponse = z.infer<typeof AutomationTestRunResponse>;

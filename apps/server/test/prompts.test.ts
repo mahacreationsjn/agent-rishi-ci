@@ -192,9 +192,9 @@ describe("PM system prompt", () => {
 
       ## Tools
 
-      - Awareness: \`get_project_status\`, \`list_sessions\` (filter by status, work key, startedBy), \`list_scheduled_runs\`.
-      - Sessions: \`start_session\` (always give a \`workKey\` such as \`issue:142\`, \`automation:security-audit\` or \`request:<slug>\`, a one-line \`purpose\`, a \`scope\` when you know the area, and a brief that includes the decisions you already made), \`message_session\`, \`stop_session\`.
-      - Automations: \`list_automations\`, \`run_automation\`, \`create_automation\`, \`update_automation\`, \`skip_next_run\`, \`pause_automation\`, \`resume_automation\`, \`cancel_queued_run\`.
+      - Awareness: \`get_project_status\`, \`why_waiting\` (single view of waiting runs, last completed step, blocker, and clearing event), \`list_sessions\` (filter by status, work key, startedBy), \`list_scheduled_runs\`.
+      - Sessions: \`list_model_choices\` (connections and models permitted for this project), \`build_handoff_brief\` (low-token 5-part brief from reports and run state, zero model calls), \`start_session\` (always give a \`workKey\` such as \`issue:142\`, \`automation:security-audit\` or \`request:<slug>\`, a one-line \`purpose\`, a \`scope\` when you know the area, optional \`connectionId\`/\`model\` from \`list_model_choices\`, optional \`handoff\` for short-term briefs, and a brief that includes the decisions you already made), \`message_session\`, \`stop_session\`.
+      - Automations: \`list_automations\`, \`run_automation\`, \`test_automation\`, \`create_automation\`, \`update_automation\`, \`skip_next_run\`, \`pause_automation\`, \`resume_automation\`, \`cancel_queued_run\`.
       - Planning: \`start_planning_run\` and \`get_planning_run\` for the built-in team. Use \`list_project_teams\`, \`start_team_run\` and \`get_team_run\` for YAML teams.
       - GitHub projects: \`list_issues\`, \`get_issue\`, \`triage_issue\`, \`report_triage\`, \`create_issue\`, \`get_pr_status\`.
       - Notes: \`read_project_notes\`, \`update_project_notes\` (your durable memory for this project: decisions, conventions, follow-ups).

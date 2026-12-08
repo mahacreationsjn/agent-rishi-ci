@@ -45,6 +45,7 @@ import {
   ToolOutputResponse,
   TranscriptSearchResponse,
   UpdateStatus,
+  WaitingViewResponse,
 } from "@agent-rishi/contracts";
 import { httpAutomationsApi } from "./automations-api";
 import type { AgentRishiClient, SendMode } from "./client";
@@ -289,6 +290,10 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     speechSummary: (text) =>
       post("/utility/speech-summary", { text }, (v) => SpeechSummaryResponse.parse(v)),
 
+    getWaiting: (projectId) =>
+      get(`/waiting${projectId ? `?projectId=${enc(projectId)}` : ""}`, (v) =>
+        WaitingViewResponse.parse(v),
+      ),
     browser: httpBrowserApi(http, wsBase),
     agentConfig: httpAgentConfigApi(http),
     images: httpImagesApi(http),

@@ -218,6 +218,45 @@ export function mockAutomationsApi(world: MockWorld): AutomationsApi {
       world.emitDomain({ type: "automation_run.updated", sessionId: null, payload: { run } });
       return { status: "started", run, sessionId: run.sessionId };
     },
+    async testRun(id, req) {
+      const a = find(id);
+      const role = a.action.type === "start_session" ? "agent" : "pm";
+      return delay({
+        automationId: id,
+        projectId: req.projectId,
+        triggeredBy:
+          req.triggeredBy ??
+          (a.trigger.type === "cron" ? "cron" : a.trigger.type === "event" ? "event" : "manual"),
+        outcome: "would_run",
+        triggerMatched: true,
+        skipReason: null,
+        role,
+        connection: { source: "sign-in:claude", id: null, name: "Claude Code sign-in" },
+        model: {
+          provider: "claude",
+          model: null,
+          allowedByPolicy: true,
+          available: true,
+          fallbackUsed: false,
+          reason: null,
+        },
+        permissions: {
+          autonomy: a.action.type === "start_session" ? (a.action.autonomy ?? "auto") : null,
+          approvedAutonomy: a.approvedAutonomy ?? null,
+          toolKindRulesCount: 0,
+          toolKindsEnforced: true,
+          warnings: [],
+        },
+        budget: { held: false, holds: [] },
+        rendered: {
+          workKey: a.workKey ?? `automation:${id}`,
+          title: a.name,
+          promptPreview: a.action.type === "start_session" ? a.action.prompt : a.name,
+        },
+        issues: [],
+        sideEffects: { githubWrites: 0, externalMessages: 0, modelCalls: 0, persistedRuns: 0 },
+      });
+    },
     async pause(id, projectId) {
       paused.add(key(id, projectId));
       touched(id, projectId);
