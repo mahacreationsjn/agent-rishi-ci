@@ -31,5 +31,13 @@
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.1.0"
+  },
+  "pnpm": {
+    "overrides": {
+      "app-builder-lib>tar": ">=8.0.2",
+      "app-builder-lib>minimatch": ">=11.0.8",
+      "@electron/universal>minimatch": ">=11.0.8",
+      "@electron/asar>glob": ">=14.0.6"
+    }
   }
 }
