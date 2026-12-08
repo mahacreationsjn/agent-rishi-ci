@@ -2,7 +2,7 @@
  * The version written into the source; kept in sync with `apps/cli/package.json` and
  * `apps/desktop/package.json` (tested).
  */
-export const SOURCE_VERSION = "0.8.1";
+export const SOURCE_VERSION = "0.8.2";
 
 /**
  * Agent Rishi release version. Server and runner exchange it during the runner handshake to detect
