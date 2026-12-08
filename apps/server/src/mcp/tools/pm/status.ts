@@ -2,6 +2,18 @@ import { z } from "zod";
 import { renderProjectDigest } from "../../../services/orchestration/digest";
 import { defineTool, ToolError } from "../../define";
 
+/** `why_waiting`: single view of waiting runs, last completed step, blocker, and what clears it. */
+export const whyWaiting = defineTool({
+  name: "why_waiting",
+  description:
+    "Unified view of every waiting session, planning run, team run, and automation in this project: last completed step, current blocker, what event or person clears it, and grouped outage status.",
+  roles: ["pm"],
+  scope: "project",
+  alwaysLoad: true,
+  input: z.object({}),
+  handler: async (_input, { services, projectId }) => services.waiting.snapshot(projectId),
+});
+
 /** `get_project_status` (§8.4, always loaded): the PM's digest on demand. */
 export const getProjectStatus = defineTool({
   name: "get_project_status",

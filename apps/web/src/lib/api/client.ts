@@ -66,6 +66,7 @@ import type {
   UpdateSessionRequest,
   UpdateStatus,
   UserInputInit,
+  WaitingViewResponse,
 } from "@agent-rishi/contracts";
 import type { AutomationsApi } from "./automations-api";
 import type { FactoryApi } from "./factory-api";
@@ -212,6 +213,8 @@ export interface AgentRishiClient {
 
   // Conflicts (§8.4): persisted start requests that matched running work.
   listConflicts(query?: { projectId?: string }): Promise<ConflictRecord[]>;
+  /** Unified "Why is this waiting?" view across sessions, planning, teams, and automations. */
+  getWaiting(projectId?: string): Promise<WaitingViewResponse>;
   /** The decision, plus `start` to start that request instead of the saved one. */
   resolveConflict(
     conflictId: string,

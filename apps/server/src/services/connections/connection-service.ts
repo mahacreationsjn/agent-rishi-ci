@@ -90,6 +90,7 @@ export class ConnectionService {
   /** Tool-call checks running now, by connection, model and fingerprint: one at a time each. */
   private readonly toolChecks = new Map<string, Promise<void>>();
   private budgetGateFn: ((target: BudgetTarget) => BudgetHold[]) | undefined;
+  private onChangedFn: (() => void) | undefined;
 
   constructor(private readonly deps: ConnectionServiceDeps) {
     this.budgetGateFn = deps.budgetGate;
@@ -98,6 +99,11 @@ export class ConnectionService {
   /** Wire the budget gate after `UsageService` is built (§8, F10b). */
   setBudgetGate(fn: (target: BudgetTarget) => BudgetHold[]): void {
     this.budgetGateFn = fn;
+  }
+
+  /** Register a listener called after a connection changes state (verified, models, checks). */
+  setOnChanged(fn: () => void): void {
+    this.onChangedFn = fn;
   }
 
   private now(): string {
@@ -617,6 +623,7 @@ export class ConnectionService {
 
   private save(id: string, values: Partial<Row>): void {
     this.deps.db.update(connections).set(values).where(eq(connections.id, id)).run();
+    this.onChangedFn?.();
   }
 
   private row(id: string): Row {

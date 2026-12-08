@@ -134,6 +134,87 @@ export class RoutingService {
   }
 
   /**
+   * Evaluate one routing choice against runner readiness, connection verification, tool check,
+   * usage limits, model profile, `eligible`, and `budget`.
+   */
+  evaluateChoice(
+    choice: Pick<RouteChoice, "source" | "model">,
+    role: RoutedRole,
+    eligible?: (target: RouteTarget) => string | null,
+    budget?: (source: ModelSource) => BudgetHold[],
+  ): { choice: RouteChoice; target: RouteTarget } | (RouteSkip & { budgetHolds?: BudgetHold[] }) {
+    const capability = roleCapability(role);
+    const providers = this.deps.providers();
+    const connected = this.deps.connected();
+    const loaded = (id: string) => !connected || providers.some((p) => p.id === id);
+    const normalized: RouteChoice = { source: choice.source, model: choice.model };
+    const skip = (
+      reason: RouteSkipReason,
+      detail: string,
+      until: string | null = null,
+      budgetHolds?: BudgetHold[],
+    ) => ({
+      choice: normalized,
+      label: this.label(normalized),
+      reason,
+      detail,
+      until,
+      ...(budgetHolds ? { budgetHolds } : {}),
+    });
+    let target: RouteTarget;
+    if (choice.source.startsWith("connection:")) {
+      const id = choice.source.slice("connection:".length);
+      const c = this.deps.connections().find((x) => x.id === id);
+      if (!c) return skip("gone", "The connection is gone");
+      if (role === "utility") {
+        return skip("unsupported", "The utility model runs only on a CLI's own sign-in for now");
+      }
+      if (c.level !== "verified") return skip("not_verified", `${c.name} isn't verified`);
+      const model = c.models.find((m) => m.id === choice.model);
+      if (!model) return skip("not_listed", `${c.name} doesn't list it`);
+      if (model.toolCheck?.result === "failed") {
+        return skip("tool_check_failed", "it didn't pass the tool-call check");
+      }
+      const provider = connectionHarness(c.provider);
+      if (!loaded(provider))
+        return skip("gone", `${c.name} runs in ${provider}, which isn't loaded`);
+      target = { provider, model: choice.model, connectionId: c.id };
+    } else {
+      const provider = choice.source.slice("sign-in:".length);
+      if (!loaded(provider)) return skip("gone", `${provider} isn't loaded on this computer`);
+      // Readiness is known only once the runner is there; until then the launch decides.
+      const state = connected ? this.deps.runnable?.(provider) : undefined;
+      if (state && !state.runnable) {
+        const limited = /usage limit/i.test(state.reason ?? "");
+        return skip(
+          limited ? "usage_limit" : "not_ready",
+          `${this.label(normalized)} is ${state.reason ?? "not ready"}`,
+          state.until,
+        );
+      }
+      target = { provider, model: choice.model, connectionId: null };
+    }
+    // A limit its own sessions met: this sign-in or this connection, not its CLI as a whole.
+    const limit = this.deps.limited?.(choice.source);
+    if (limit) {
+      return skip("usage_limit", `${this.label(normalized)} is at its usage limit`, limit.until);
+    }
+    const refused = this.deps.refusal(target, capability, {
+      unnamedDefault: role === "utility",
+    });
+    if (refused) return skip("not_allowed", refused);
+    const unfit = eligible?.(target);
+    if (unfit) return skip("unsupported", unfit);
+    if (role !== "utility" && budget) {
+      const holds = budget(choice.source);
+      if (holds.length > 0) {
+        return skip("budget", holds[0]?.reason ?? "Stopped by a budget", null, holds);
+      }
+    }
+    return { choice: normalized, target };
+  }
+
+  /**
    * Every choice of the role's list in order, each as a target or why it is passed over. What
    * `route` and the utility model's attempts both read.
    */
@@ -144,76 +225,7 @@ export class RoutingService {
   ): Array<
     { choice: RouteChoice; target: RouteTarget } | (RouteSkip & { budgetHolds?: BudgetHold[] })
   > {
-    const capability = roleCapability(role);
-    const providers = this.deps.providers();
-    const connected = this.deps.connected();
-    const loaded = (id: string) => !connected || providers.some((p) => p.id === id);
-    return this.list(role).map((choice) => {
-      const skip = (
-        reason: RouteSkipReason,
-        detail: string,
-        until: string | null = null,
-        budgetHolds?: BudgetHold[],
-      ) => ({
-        choice,
-        label: this.label(choice),
-        reason,
-        detail,
-        until,
-        ...(budgetHolds ? { budgetHolds } : {}),
-      });
-      let target: RouteTarget;
-      if (choice.source.startsWith("connection:")) {
-        const id = choice.source.slice("connection:".length);
-        const c = this.deps.connections().find((x) => x.id === id);
-        if (!c) return skip("gone", "The connection is gone");
-        if (role === "utility") {
-          return skip("unsupported", "The utility model runs only on a CLI's own sign-in for now");
-        }
-        if (c.level !== "verified") return skip("not_verified", `${c.name} isn't verified`);
-        const model = c.models.find((m) => m.id === choice.model);
-        if (!model) return skip("not_listed", `${c.name} doesn't list it`);
-        if (model.toolCheck?.result === "failed") {
-          return skip("tool_check_failed", "it didn't pass the tool-call check");
-        }
-        const provider = connectionHarness(c.provider);
-        if (!loaded(provider))
-          return skip("gone", `${c.name} runs in ${provider}, which isn't loaded`);
-        target = { provider, model: choice.model, connectionId: c.id };
-      } else {
-        const provider = choice.source.slice("sign-in:".length);
-        if (!loaded(provider)) return skip("gone", `${provider} isn't loaded on this computer`);
-        // Readiness is known only once the runner is there; until then the launch decides.
-        const state = connected ? this.deps.runnable?.(provider) : undefined;
-        if (state && !state.runnable) {
-          const limited = /usage limit/i.test(state.reason ?? "");
-          return skip(
-            limited ? "usage_limit" : "not_ready",
-            `${this.label(choice)} is ${state.reason ?? "not ready"}`,
-            state.until,
-          );
-        }
-        target = { provider, model: choice.model, connectionId: null };
-      }
-      // A limit its own sessions met: this sign-in or this connection, not its CLI as a whole.
-      const limit = this.deps.limited?.(choice.source);
-      if (limit) {
-        return skip("usage_limit", `${this.label(choice)} is at its usage limit`, limit.until);
-      }
-      const refused = this.deps.refusal(target, capability, {
-        unnamedDefault: role === "utility",
-      });
-      if (refused) return skip("not_allowed", refused);
-      const unfit = eligible?.(target);
-      if (unfit) return skip("unsupported", unfit);
-      if (role !== "utility" && budget) {
-        const holds = budget(choice.source);
-        if (holds.length > 0) {
-          return skip("budget", holds[0]?.reason ?? "Stopped by a budget", null, holds);
-        }
-      }
-      return { choice, target };
-    });
+    return this.list(role).map((choice) => this.evaluateChoice(choice, role, eligible, budget));
   }
 
   /**

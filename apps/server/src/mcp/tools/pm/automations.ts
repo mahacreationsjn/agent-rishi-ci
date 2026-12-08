@@ -1,4 +1,4 @@
-import { ConflictDecision, TriageReport } from "@agent-rishi/contracts";
+import { AutomationTestRunRequest, ConflictDecision, TriageReport } from "@agent-rishi/contracts";
 import { z } from "zod";
 import { defineTool } from "../../define";
 import { inGithubProject } from "../github/available";
@@ -51,6 +51,20 @@ export const runAutomation = defineTool({
   }),
   handler: async ({ automationId, conflict }, { services, projectId }) =>
     services.automations.run(automationId, { projectId, conflict }),
+});
+
+/** `test_automation`: simulate an automation with a sample trigger without side effects. */
+export const testAutomation = defineTool({
+  name: "test_automation",
+  description:
+    "Simulate an automation with a sample trigger using real routing, policy, permissions, and budget checks without GitHub writes, external messages, model calls, or persisted runs.",
+  roles: ["pm"],
+  scope: "project",
+  input: AutomationTestRunRequest.omit({ projectId: true }).extend({
+    automationId: z.string().min(1),
+  }),
+  handler: async ({ automationId, ...req }, { services, projectId }) =>
+    services.automations.testRun(automationId, { ...req, projectId }),
 });
 
 /** `report_triage` (§10 issue triage): what the PM decided, so Agent Rishi can act on it. */

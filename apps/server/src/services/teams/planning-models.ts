@@ -1,5 +1,8 @@
 import {
   type Capability,
+  type Connection,
+  connectionHarness,
+  connectionSource,
   isActiveSession,
   type ModelPrice,
   type PlanningModelStage,
@@ -51,6 +54,7 @@ interface Dependencies {
   models: ModelService;
   toolKindsRequired: () => boolean;
   prices?: () => ModelPrice[];
+  connections?: () => readonly Connection[];
   integrationAccess?: (team: TeamSession, project: Project) => boolean | undefined;
   canUseConnection?: (team: TeamSession, projectId: string, connectionId: string | null) => boolean;
 }
@@ -142,6 +146,27 @@ export class SessionPlanningModels implements PlanningModels {
 
     let held = false;
     const fallback: RouteTarget[] = [];
+    for (const conn of this.deps.connections?.() ?? []) {
+      if (conn.level !== "verified") continue;
+      const provider = connectionHarness(conn.provider);
+      if (!runner.providers().some((p) => p.id === provider)) continue;
+      const source = connectionSource(conn.id);
+      const orderedModels = [
+        ...conn.models.filter((m) => m.toolCheck?.result === "passed"),
+        ...conn.models.filter(
+          (m) => m.toolCheck?.result !== "passed" && m.toolCheck?.result !== "failed",
+        ),
+      ];
+      for (const m of orderedModels) {
+        const target: RouteTarget = { provider, model: m.id, connectionId: conn.id };
+        if (eligible(target) || models.refusal(target, "code-agent")) continue;
+        if (budget(source).length) {
+          held = true;
+          continue;
+        }
+        fallback.push(target);
+      }
+    }
     for (const adapter of runner.providers()) {
       const target = { provider: adapter.id, model: null, connectionId: null };
       const source = signInSource(adapter.id);

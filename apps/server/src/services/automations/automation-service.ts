@@ -4,6 +4,8 @@ import type {
   AutomationListItem,
   AutomationListResponse,
   AutomationState,
+  AutomationTestRunRequest,
+  AutomationTestRunResponse,
   Project,
   RawEventEnvelope,
   RunAutomationRequest,
@@ -35,6 +37,7 @@ import { lastTurnStatus, RunStore } from "./runs";
 import { ScheduleStore } from "./schedule-store";
 import { CronScheduler, type SchedulePair } from "./scheduler";
 import { AutomationSources, type AutomationSourcesDeps } from "./sources";
+import { simulateAutomationRun } from "./test-run";
 import { type TriageGithub, TriageService } from "./triage";
 
 export interface AutomationServiceDeps {
@@ -393,6 +396,26 @@ export class AutomationService implements AutomationPort {
     const fire = this.fireRequest(automation, project, "manual", req.context);
     const autonomy = this.runAutonomy(automation, project, opts.byPerson);
     return this.fire({ ...fire, conflict: req.conflict, autonomy });
+  }
+
+  /** Dry-run simulation with a sample trigger; zero side effects. */
+  testRun(automationId: string, req: AutomationTestRunRequest): AutomationTestRunResponse {
+    const { automation, project } = this.inProject(automationId, req.projectId);
+    return simulateAutomationRun(
+      {
+        runs: this.runs,
+        repo: this.deps.repo,
+        sessions: this.deps.sessions,
+        schedules: this.schedules,
+        isEnabled: (a, p) => this.isEnabled(a, p),
+        runAutonomy: (a, p, byPerson) => this.runAutonomy(a, p, byPerson),
+        firesOnItsOwn: (p) => this.firesOnItsOwn(p),
+        now: this.now,
+      },
+      automation,
+      project,
+      req,
+    );
   }
 
   // ---------------------------------------------------------------- internals

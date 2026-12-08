@@ -6,6 +6,7 @@ import {
   AutomationImportSource,
   AutomationProjectRequest,
   type AutomationProjectSettings,
+  AutomationTestRunRequest,
   CreateAutomationRequest,
   DuplicateAutomationRequest,
   ExportAutomationsQuery,
@@ -152,6 +153,9 @@ export function automationRoutes(s: AppServices) {
     .post("/:id/run", jsonBody(RunAutomationRequest), async (c) =>
       // The user's "Run now": it runs at the permission level it asks for.
       c.json(await a.run(c.req.param("id"), c.req.valid("json"), { byPerson: true })),
+    )
+    .post("/:id/test-run", jsonBody(AutomationTestRunRequest), (c) =>
+      c.json(a.testRun(c.req.param("id"), c.req.valid("json"))),
     )
     .post("/:id/pause", jsonBody(AutomationProjectRequest), async (c) => {
       const { projectId } = c.req.valid("json");

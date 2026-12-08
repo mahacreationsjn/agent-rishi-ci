@@ -12,6 +12,7 @@ import type {
   JsonValue,
   ModelSource,
   NewEvent,
+  PmModelChoicesResponse,
   ProviderInfo,
   QueuedMessage,
   QueueSender,
@@ -38,6 +39,12 @@ import type { ConnectionService } from "../connections/connection-service";
 import { badRequest, conflict, errorMessage, ServiceError } from "../errors";
 import type { InboxService } from "../inbox-service";
 import type { ModelService } from "../models/model-service";
+import {
+  listProjectModelChoices,
+  type PmModelChoiceDeps,
+  type PmModelResolution,
+  resolvePmModelSelection,
+} from "../models/pm-choices";
 import {
   RouteBudgetHeldError,
   type RouteCheck,
@@ -109,17 +116,18 @@ export interface SessionServiceDeps extends RunnerDeps {
   projectChecks?: Pick<ProjectRedetector, "current">;
   /** API-key connections a start may name (`StartSessionRequest.connectionId`). */
   connections?: Pick<ConnectionService, "get"> &
-    Partial<Pick<ConnectionService, "ensureToolCheck">>;
+    Partial<Pick<ConnectionService, "list" | "ensureToolCheck">>;
   /**
    * The model profile (`docs/foundation.md` §5): a session's model must be one it allows for
    * agent sessions, at its start and before each new piece of model work. Absent: allow all.
    */
-  models?: Pick<ModelService, "assertAllowed">;
+  models?: Pick<ModelService, "assertAllowed"> & Partial<Pick<ModelService, "refusal">>;
   /**
    * Routing (`docs/foundation.md` §6): a start left to settings takes its role's first usable
    * choice. Absent, or an empty list: the role's provider setting, then Auto, as before.
    */
-  routing?: Pick<RoutingService, "route" | "ready">;
+  routing?: Pick<RoutingService, "route" | "ready"> &
+    Partial<Pick<RoutingService, "list" | "evaluateChoice" | "label">>;
   /** The owner's tool kinds (`docs/foundation.md` §7): each turn carries them. */
   toolKinds?: Pick<ToolKindsSync, "run" | "rules">;
   /** Shared per-session and per-operation dispatch claims (§8, F10b). */
@@ -385,6 +393,7 @@ export class SessionService {
     options?: {
       factoryAdmission?: boolean;
       roleAdmission?: boolean;
+      pmPolicyFallback?: boolean;
       reservedSessionId?: string;
       team?: NonNullable<Session["team"]>;
       teamModel?: string | null;
@@ -504,18 +513,58 @@ export class SessionService {
     let routed: Routed | null = null;
     let heldBy: BudgetHold[] | undefined;
     let routeWasBudgetHeld = false;
-    try {
-      routed = this.routeStart(req, project);
-    } catch (error) {
-      if (!(error instanceof RouteBudgetHeldError)) throw error;
-      heldBy = error.holds;
-      routeWasBudgetHeld = true;
+    let pmResolved: PmModelResolution | null = null;
+    let resolvedReq = req;
+    if (options?.pmPolicyFallback && req.role === "agent" && project) {
+      pmResolved = resolvePmModelSelection(this.pmChoiceDeps(project, req), project, {
+        connectionId: req.connectionId ?? null,
+        provider: req.provider ?? null,
+        model: req.model ?? null,
+      });
+      if (pmResolved.kind === "selected") {
+        resolvedReq = {
+          ...req,
+          provider: pmResolved.target.provider as StartSessionRequest["provider"],
+          connectionId: pmResolved.target.connectionId ?? undefined,
+          model: pmResolved.target.model ?? undefined,
+        };
+        if (pmResolved.route) {
+          routed = { target: pmResolved.target, route: pmResolved.route };
+        }
+      } else {
+        routeWasBudgetHeld = true;
+        if (pmResolved.heldBy.length > 0) heldBy = pmResolved.heldBy;
+      }
+    } else {
+      try {
+        routed = this.routeStart(req, project);
+      } catch (error) {
+        if (!(error instanceof RouteBudgetHeldError)) throw error;
+        heldBy = error.holds;
+        routeWasBudgetHeld = true;
+      }
     }
 
+    const waitingModel =
+      pmResolved?.kind === "queued"
+        ? {
+            requestedConnectionId: req.connectionId ?? null,
+            requestedProvider: req.provider ?? null,
+            requestedModel: req.model ?? null,
+            reason: pmResolved.reason,
+            blockerKey: pmResolved.blockerKey,
+          }
+        : undefined;
+
     let session = this.buildSession(
-      req,
+      resolvedReq,
       project,
-      { purpose, workKey, scope, queued: conflictWait || Boolean(heldBy?.length) },
+      {
+        purpose,
+        workKey,
+        scope,
+        queued: conflictWait || Boolean(heldBy?.length) || Boolean(waitingModel),
+      },
       routed,
       routeWasBudgetHeld,
     );
@@ -537,11 +586,12 @@ export class SessionService {
     if (options?.reservedSessionId) session = { ...session, id: options.reservedSessionId };
     if (options?.automationRunId)
       session = { ...session, automationRunId: options.automationRunId };
-    const queued = conflictWait || Boolean(heldBy?.length);
+    const queued = conflictWait || Boolean(heldBy?.length) || Boolean(waitingModel);
     const operationId = randomUUID();
     const orderKey = this.nextOrder();
     const storedInput = req.input && this.externalize(session, req.input);
-    const pendingRoutable = routable && (routeWasBudgetHeld || (this.deps.routing && !routed));
+    const pendingRoutable =
+      !waitingModel && routable && (routeWasBudgetHeld || (this.deps.routing && !routed));
     const meta: StoredStartMeta = {
       workspaceMode: workspace.mode,
       workspaceFallback: null,
@@ -556,6 +606,7 @@ export class SessionService {
             operationId,
             ...(heldBy?.length ? { heldBy } : {}),
             ...(pendingRoutable ? { routable } : {}),
+            ...(waitingModel ? { waitingModel, pmDelegation: true as const } : {}),
             ...(conflictWait ? { conflictWait: true } : {}),
             ...(factoryOwner && !conflictWait ? { factoryOwned: factoryOwner } : {}),
             ...(roleOwned ? { roleOwned } : {}),
@@ -578,6 +629,7 @@ export class SessionService {
         sessionId: session.id,
         behind: queuedBehind,
         ...(heldBy?.length ? { heldBy } : {}),
+        ...(waitingModel ? { waitingReason: waitingModel.reason } : {}),
       };
     }
     const dispatch = factoryOwner ? Promise.withResolvers<void>() : undefined;
@@ -816,7 +868,10 @@ export class SessionService {
         if (remaining.length > 0) return false;
       }
 
-      if (pending?.routable) {
+      if (pending?.waitingModel) {
+        const resolved = this.reResolveWaitingModel(current, meta, pending);
+        if (resolved !== "ok") return false;
+      } else if (pending?.routable) {
         const rerouted = this.reRoutePendingStart(current, meta, pending);
         if (rerouted === "held") return false;
         if (rerouted === "failed") return false;
@@ -2576,6 +2631,307 @@ export class SessionService {
       updatedAt: now,
       endedAt: null,
     };
+  }
+
+  /** List all connection and sign-in model choices evaluated against project policy. */
+  projectModelChoices(projectId: string): PmModelChoicesResponse {
+    const project = this.deps.projects.get(projectId);
+    return {
+      projectId: project.id,
+      choices: listProjectModelChoices(this.pmChoiceDeps(project), project),
+    };
+  }
+
+  /**
+   * Pure dry-run simulation of which connection, model, tool-kind enforcement, and budgets would
+   * apply if a session started right now. Makes zero DB writes, runner calls, or model calls.
+   */
+  simulateStartTarget(req: {
+    projectId: string;
+    role: "agent" | "pm";
+    provider?: string | null;
+    connectionId?: string | null;
+    model?: string | null;
+    autonomy?: AutonomyLevel;
+  }): {
+    connection: { source: string; id: string | null; name: string } | null;
+    model: {
+      provider: string;
+      model: string | null;
+      allowedByPolicy: boolean;
+      available: boolean;
+      fallbackUsed: boolean;
+      reason: string | null;
+    };
+    holds: BudgetHold[];
+    toolKindRulesCount: number;
+    toolKindsEnforced: boolean;
+    warnings: string[];
+  } {
+    const project = this.deps.projects.get(req.projectId);
+    const warnings: string[] = [];
+    const rulesCount = this.deps.toolKinds?.rules().length ?? 0;
+
+    if (req.role === "agent") {
+      const deps = this.pmChoiceDeps(project, { role: "agent", autonomy: req.autonomy });
+      const resolution = resolvePmModelSelection(deps, project, {
+        connectionId: req.connectionId ?? null,
+        provider: req.provider ?? null,
+        model: req.model ?? null,
+      });
+      if (resolution.kind === "selected") {
+        const t = resolution.target;
+        const conn = t.connectionId ? this.deps.connections?.get(t.connectionId) : undefined;
+        const source = t.connectionId ? `connection:${t.connectionId}` : `sign-in:${t.provider}`;
+        const label = conn?.name ?? `${t.provider} sign-in`;
+        const holds = this.budgetHolds({
+          projectId: project.id,
+          role: "agent",
+          connection: source,
+          sessionId: null,
+        });
+        const info = this.provider(t.provider);
+        const toolKindsEnforced = rulesCount === 0 || Boolean(info?.capabilities.toolKinds);
+        if (!toolKindsEnforced) {
+          warnings.push(`${t.provider} cannot enforce declared tool kinds.`);
+        }
+        if (resolution.fallbackFrom) {
+          warnings.push(
+            `Requested ${resolution.fallbackFrom.label} unavailable (${resolution.fallbackFrom.detail}); fell back to ${label}.`,
+          );
+        }
+        return {
+          connection: { source, id: t.connectionId, name: label },
+          model: {
+            provider: t.provider,
+            model: t.model,
+            allowedByPolicy: true,
+            available: holds.length === 0,
+            fallbackUsed: Boolean(resolution.fallbackFrom),
+            reason: holds[0]?.reason ?? null,
+          },
+          holds,
+          toolKindRulesCount: rulesCount,
+          toolKindsEnforced,
+          warnings,
+        };
+      }
+      return {
+        connection: null,
+        model: {
+          provider: req.provider ?? "auto",
+          model: req.model ?? null,
+          allowedByPolicy: false,
+          available: false,
+          fallbackUsed: false,
+          reason: resolution.reason,
+        },
+        holds: resolution.heldBy,
+        toolKindRulesCount: rulesCount,
+        toolKindsEnforced: rulesCount === 0,
+        warnings: [resolution.reason],
+      };
+    }
+
+    // PM role simulation
+    let routed: Routed | null = null;
+    let holds: BudgetHold[] = [];
+    let routeError: string | null = null;
+    try {
+      routed = this.routeStart(
+        { role: "pm", provider: (req.provider ?? undefined) as StartSessionRequest["provider"] },
+        project,
+      );
+    } catch (error) {
+      if (error instanceof RouteBudgetHeldError) {
+        holds = error.holds;
+        routeError = error.message;
+      } else {
+        routeError = errorMessage(error);
+      }
+    }
+    const targetProvider =
+      routed?.target.provider ??
+      this.configuredProvider("pm", projectDefaultProvider(project)) ??
+      autoOrder(this.deps.runner.providers().map((p) => p.id))[0] ??
+      "claude";
+    const targetConnId = routed?.target.connectionId ?? null;
+    const targetModel = routed?.target.model ?? this.deps.settings.get().providers.pm.model ?? null;
+    const source = targetConnId ? `connection:${targetConnId}` : `sign-in:${targetProvider}`;
+    const conn = targetConnId ? this.deps.connections?.get(targetConnId) : undefined;
+    const label = conn?.name ?? `${targetProvider} sign-in`;
+    if (holds.length === 0) {
+      holds = this.budgetHolds({
+        projectId: project.id,
+        role: "pm",
+        connection: source,
+        sessionId: null,
+      });
+    }
+    const refusal =
+      this.deps.models?.refusal?.(
+        { provider: targetProvider, model: targetModel, connectionId: targetConnId },
+        "code-agent",
+      ) ?? null;
+    const info = this.provider(targetProvider);
+    const toolKindsEnforced = rulesCount === 0 || Boolean(info?.capabilities.toolKinds);
+    if (!toolKindsEnforced) {
+      warnings.push(`${targetProvider} cannot enforce declared tool kinds.`);
+    }
+    if (refusal) warnings.push(refusal);
+    if (routeError) warnings.push(routeError);
+    return {
+      connection: { source, id: targetConnId, name: label },
+      model: {
+        provider: targetProvider,
+        model: targetModel,
+        allowedByPolicy: !refusal && !routeError,
+        available: !routeError && !refusal && holds.length === 0,
+        fallbackUsed: Boolean(routed?.route.skipped.length),
+        reason: routeError ?? refusal ?? holds[0]?.reason ?? null,
+      },
+      holds,
+      toolKindRulesCount: rulesCount,
+      toolKindsEnforced,
+      warnings,
+    };
+  }
+
+  /** Re-evaluate and release any queued PM starts waiting on an eligible model/connection. */
+  async releaseWaitingModels(): Promise<number> {
+    let released = 0;
+    const queued = this.deps.repo
+      .queuedWithMeta()
+      .filter(
+        ({ session, meta }) => session.status === "queued" && Boolean(meta?.pending?.waitingModel),
+      )
+      .sort(
+        (a, b) =>
+          (a.meta?.pending?.orderKey ?? Date.parse(a.session.createdAt)) -
+          (b.meta?.pending?.orderKey ?? Date.parse(b.session.createdAt)),
+      );
+    for (const { session } of queued) {
+      if (this.isClaimed(session.id)) continue;
+      if (await this.releaseHeldStart(session)) released++;
+    }
+    return released;
+  }
+
+  private pmChoiceDeps(
+    project: ReturnType<ProjectService["get"]> | null,
+    req?: Pick<StartSessionRequest, "role" | "autonomy" | "planMode">,
+  ): PmModelChoiceDeps {
+    const role = req?.role ?? "agent";
+    const settings = this.deps.settings.get();
+    const autonomy = req?.autonomy ?? project?.autonomy ?? settings.autonomy.default;
+    return {
+      connections: () => this.deps.connections?.list?.() ?? [],
+      providers: () => this.deps.runner.providers(),
+      connected: () => this.deps.runner.isConnected(),
+      roleDefaultProvider: settings.providers[role].provider,
+      routing:
+        this.deps.routing &&
+        "evaluateChoice" in this.deps.routing &&
+        this.deps.routing.evaluateChoice
+          ? (this.deps.routing as RoutingService)
+          : undefined,
+      models: this.deps.models?.refusal ? (this.deps.models as ModelService) : undefined,
+      budgetHolds: (source) =>
+        this.budgetHolds({
+          projectId: project?.id ?? null,
+          role,
+          connection: source,
+          sessionId: null,
+        }),
+      eligible: (t) => {
+        const info = this.provider(t.provider);
+        if (
+          (this.deps.toolKinds?.rules().length ?? 0) > 0 &&
+          info &&
+          !info.capabilities.toolKinds
+        ) {
+          return "It can't make the MCP tools you declared kinds for ask you first";
+        }
+        try {
+          this.deps.sandboxes?.assertStartable(role, project, info);
+          this.assertReadOnlySupported(role, t.provider, autonomy);
+          if (req?.planMode) this.assertPlanModeSupported(role, t.provider);
+          if (
+            t.connectionId &&
+            this.deps.runner.isConnected() &&
+            this.deps.runner.apiConnections?.() !== true
+          ) {
+            return "The runner is too old to run a session on an API-key connection";
+          }
+          return null;
+        } catch (error) {
+          return errorMessage(error);
+        }
+      },
+    };
+  }
+
+  private reResolveWaitingModel(
+    session: Session,
+    meta: StoredStartMeta,
+    pending: PendingStart,
+  ): "ok" | "waiting" {
+    const waiting = pending.waitingModel;
+    if (!waiting) return "ok";
+    const project = session.projectId ? this.deps.projects.get(session.projectId) : null;
+    const resolution = resolvePmModelSelection(
+      this.pmChoiceDeps(project, {
+        role: session.role,
+        autonomy: session.autonomy,
+        planMode: session.planMode,
+      }),
+      project,
+      {
+        connectionId: waiting.requestedConnectionId ?? null,
+        provider: waiting.requestedProvider ?? null,
+        model: waiting.requestedModel ?? null,
+      },
+    );
+    if (resolution.kind === "queued") {
+      const sameReason = waiting.reason === resolution.reason;
+      const sameHolds =
+        (pending.heldBy?.length ?? 0) === resolution.heldBy.length &&
+        (pending.heldBy ?? []).every((h, i) => h.budgetId === resolution.heldBy[i]?.budgetId);
+      if (!sameReason || !sameHolds) {
+        this.deps.repo.setStartMeta(session.id, (m) => {
+          const base = m ?? meta;
+          const prev = base.pending ?? pending;
+          return {
+            ...base,
+            pending: {
+              ...prev,
+              waitingModel: {
+                ...waiting,
+                reason: resolution.reason,
+                blockerKey: resolution.blockerKey,
+              },
+              ...(resolution.heldBy.length ? { heldBy: resolution.heldBy } : { heldBy: undefined }),
+            },
+          };
+        });
+        this.notifyHeldChanged();
+      }
+      return "waiting";
+    }
+    this.deps.repo.update(session.id, (s) => ({
+      ...s,
+      provider: resolution.target.provider,
+      connectionId: resolution.target.connectionId ?? null,
+      model: resolution.target.model,
+      effort: null,
+    }));
+    if (resolution.route) {
+      this.deps.repo.setStartMeta(session.id, (m) => ({
+        ...(m ?? meta),
+        routing: resolution.route ?? undefined,
+      }));
+    }
+    return "ok";
   }
 
   private routableSpec(req: StartSessionRequest): RoutableStart | undefined {

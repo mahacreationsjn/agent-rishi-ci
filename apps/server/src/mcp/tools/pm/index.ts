@@ -1,13 +1,20 @@
 import type { AnyServerTool } from "../../define";
 import { createAutomation, updateAutomation } from "./automation-edit";
-import { listAutomations, reportTriage, runAutomation } from "./automations";
+import { listAutomations, reportTriage, runAutomation, testAutomation } from "./automations";
 import { createIssue, getIssue, listIssues, triageIssue } from "./github";
 import { listProjectInbox, resolveInboxItem } from "./inbox";
 import { messageOrchestrator, readProjectNotes, updateProjectNotes } from "./notes";
 import { getPlanningRun, startPlanningRun } from "./planning";
 import { answerQuestion } from "./questions";
 import { getSession } from "./session-detail";
-import { listSessions, messageSession, startSession, stopSession } from "./sessions";
+import {
+  buildHandoffBriefTool,
+  listModelChoices,
+  listSessions,
+  messageSession,
+  startSession,
+  stopSession,
+} from "./sessions";
 import {
   cancelQueuedRun,
   getProjectStatus,
@@ -15,6 +22,7 @@ import {
   pauseAutomation,
   resumeAutomation,
   skipNextRun,
+  whyWaiting,
 } from "./status";
 import { getTeamRun, listProjectTeams, startTeamRun } from "./teams";
 
@@ -24,11 +32,14 @@ import { getTeamRun, listProjectTeams, startTeamRun } from "./teams";
  */
 export const pmTools: AnyServerTool[] = [
   getProjectStatus,
+  whyWaiting,
   startPlanningRun,
   getPlanningRun,
   listProjectTeams,
   startTeamRun,
   getTeamRun,
+  buildHandoffBriefTool,
+  listModelChoices,
   listSessions,
   getSession,
   startSession,
@@ -51,6 +62,7 @@ export const pmTools: AnyServerTool[] = [
   createIssue,
   listAutomations,
   runAutomation,
+  testAutomation,
   createAutomation,
   updateAutomation,
   reportTriage,

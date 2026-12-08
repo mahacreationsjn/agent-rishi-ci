@@ -237,6 +237,8 @@ export const StartSessionResponse = z.discriminatedUnion("status", [
     behind: z.array(Id),
     /** Budgets holding this start, when held by a budget (§8, F10b). */
     heldBy: z.array(BudgetHold).optional(),
+    /** Why this start is queued waiting for an eligible model or connection. */
+    waitingReason: z.string().optional(),
     uncertain: z.boolean().optional(),
   }),
   z.object({ status: z.literal("skipped") }),

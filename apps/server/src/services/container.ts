@@ -98,6 +98,7 @@ import { videoDelivery } from "./videos/delivery";
 import { VideoService } from "./videos/video-service";
 import { LocalSttService, type LocalSttServiceDeps } from "./voice/local/local-stt-service";
 import { ELEVENLABS_SPEECH_ENGINE, VoiceService } from "./voice/voice-service";
+import { WaitingService } from "./waiting/waiting-service";
 import { WorkbenchService } from "./workbench/workbench-service";
 import { remoteWorkspaceFs, type WorkspaceFs, workspaceFsFor } from "./workspace-fs/workspace-fs";
 
@@ -252,6 +253,8 @@ export interface AppServices {
   usage: UsageService;
   /** Releases held work once its budgets allow it (§8, F10b). */
   budgetRelease: BudgetRelease;
+  /** Unified "Why is this waiting?" view and grouped outage notices. */
+  waiting: WaitingService;
   /** Automations: definitions, scheduler, runs and issue triage (§10). */
   automations: AutomationService;
   /** Autonomy modes and the dark-factory loop (§10.1). */
@@ -566,9 +569,48 @@ export function createServices(opts: ServicesOptions): AppServices {
     ...(target.team ? teamLimits(target.team) : []),
     ...usage.budgetGate(target),
   ];
-  const onHeldChanged = () => usage.syncHeldSummaries();
-  const onReleaseDue = () => budgetRelease.wake();
+  const waiting = new WaitingService({
+    db: opts.db,
+    repo: sessionRepo,
+    projects,
+    inbox,
+    connections,
+  });
+  let syncingWaiting = false;
+  const syncWaiting = () => {
+    if (syncingWaiting) return;
+    syncingWaiting = true;
+    try {
+      waiting.syncOutageNotices();
+    } finally {
+      syncingWaiting = false;
+    }
+  };
+  const WAIT_EVENTS = new Set([
+    "session.created",
+    "session.updated",
+    "planning_run.updated",
+    "team_run.updated",
+    "automation_run.created",
+    "automation_run.updated",
+  ]);
+  opts.store.subscribe((events) => {
+    if (events.some((e) => WAIT_EVENTS.has(e.type))) {
+      queueMicrotask(syncWaiting);
+    }
+  });
+  const onHeldChanged = () => {
+    usage.syncHeldSummaries();
+    syncWaiting();
+  };
+  const onReleaseDue = () => {
+    budgetRelease.wake();
+    void (sessions as SessionService).releaseWaitingModels().then(syncWaiting);
+  };
   connections.setBudgetGate(budgetGate);
+  connections.setOnChanged(() => {
+    void (sessions as SessionService).releaseWaitingModels().then(syncWaiting);
+  });
   launcher.setBudgetGate(budgetGate, onHeldChanged);
   sessions.setBudgetGate(budgetGate, onHeldChanged, onReleaseDue, () => usage.enforced());
   // Dismissing a budget's stop keeps it stopped (§8, F10b).
@@ -586,6 +628,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     models,
     toolKindsRequired: () => toolKinds.rules().length > 0,
     prices: () => usage.settings().prices,
+    connections: () => connections.list(),
     integrationAccess: (team, project) => teamGithubIssuesAccess(vault, project, team),
     canUseConnection: (team, projectId, connectionId) =>
       connections.teamConnectionAllowed(team, projectId, connectionId),
@@ -834,6 +877,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     claudeSdk,
     usage,
     budgetRelease,
+    waiting,
     factory,
     worktreeCleanup,
     unwatchedApprovals,

@@ -29,7 +29,7 @@ const connection: GithubConnection = {
 
 type OrchestrationParts = Pick<
   AgentRishiClient,
-  "orchestration" | "github" | "updateSession" | "listConflicts" | "resolveConflict"
+  "orchestration" | "github" | "updateSession" | "listConflicts" | "resolveConflict" | "getWaiting"
 >;
 
 interface Deps {
@@ -139,6 +139,7 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
     },
     listConflicts: (q = {}) =>
       delay(world.conflicts.filter((c) => !q.projectId || c.projectId === q.projectId)),
+    getWaiting: () => delay({ items: [], groups: [], actionRequiredCount: 0, autoResumeCount: 0 }),
     async resolveConflict(id, request) {
       const record = world.conflicts.find((c) => c.id === id);
       if (!record) throw new Error("Conflict not found");

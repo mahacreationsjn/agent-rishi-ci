@@ -61,6 +61,14 @@ export interface RoutableStart {
   planMode?: boolean;
 }
 
+export interface WaitingModelMeta {
+  requestedConnectionId?: string | null;
+  requestedProvider?: string | null;
+  requestedModel?: string | null;
+  reason: string;
+  blockerKey: string;
+}
+
 /** What a queued session needs to start later (kept with its start metadata). */
 export interface PendingStart {
   input?: UserInput;
@@ -72,6 +80,9 @@ export interface PendingStart {
   operationId?: string;
   heldBy?: BudgetHold[];
   routable?: RoutableStart;
+  /** PM-delegated start waiting for an eligible connection/model under project policy. */
+  waitingModel?: WaitingModelMeta;
+  pmDelegation?: true;
   /** Only a new admission by the factory may launch this pending start. */
   factoryOwned?: { provider: string | null; model: string | null };
   /** A long-lived role's first session is started through role admission. */
