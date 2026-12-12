@@ -7,6 +7,9 @@ import {
   DisconnectGithubResponse,
   DismissInboxResponse,
   ExecutionBackendsResponse,
+  ExecutionTargetResponse,
+  ExecutionTargetsResponse,
+  ExecutionTargetTestResponse,
   ForkSessionResponse,
   FsListResponse,
   GitCommitResponse,
@@ -193,6 +196,19 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
       if (refresh) params.set("refresh", "true");
       return get(`/execution/backends?${params}`, (v) => ExecutionBackendsResponse.parse(v));
     },
+    executionTargets: () => get("/execution/targets", (v) => ExecutionTargetsResponse.parse(v)),
+    createExecutionTarget: (input) =>
+      call("POST", "/execution/targets", input, (v) => ExecutionTargetResponse.parse(v)),
+    updateExecutionTarget: (id, patch) =>
+      call("PATCH", `/execution/targets/${enc(id)}`, patch, (v) =>
+        ExecutionTargetResponse.parse(v),
+      ),
+    deleteExecutionTarget: (id) =>
+      call("DELETE", `/execution/targets/${enc(id)}`, undefined, (v) => v as { ok: boolean }),
+    testExecutionTarget: (id) =>
+      call("POST", `/execution/targets/${enc(id)}/test`, undefined, (v) =>
+        ExecutionTargetTestResponse.parse(v),
+      ),
     reorderProjects: (projectIds) =>
       call("PUT", "/projects/order", { projectIds }, (v) => ReorderProjectsResponse.parse(v)).then(
         (r) => r.projects,

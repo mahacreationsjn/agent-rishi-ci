@@ -41,8 +41,10 @@ export function createDesktopPlatform(
       folderPicker: true,
       osIntegration: true,
       nativeBrowser: Boolean(api.browser),
+      serverSwitcher: Boolean(api.servers),
     },
     nativeBrowser: api.browser ?? null,
+    servers: api.servers ?? null,
     notificationPermission: () => "granted",
     requestNotificationPermission: async () => "granted",
     notify(title, opts) {

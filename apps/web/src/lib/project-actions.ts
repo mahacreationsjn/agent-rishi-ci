@@ -1,4 +1,9 @@
-import type { Project, ProjectExecutionBackend, Snapshot } from "@agent-rishi/contracts";
+import type {
+  ExecutionTarget,
+  Project,
+  ProjectExecutionBackend,
+  Snapshot,
+} from "@agent-rishi/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { toast } from "sonner";
@@ -112,6 +117,37 @@ export function useProjectActions() {
           return true;
         } catch (error) {
           set(project.execution?.backend === "docker" ? "docker" : "local");
+          toast.error(`Couldn't change where ${project.name}'s sessions run`, {
+            description: message(error),
+          });
+          return false;
+        }
+      },
+      /**
+       * Assign a project's authoritative execution target (`targetId` + derived `backend`).
+       * Rolls back to the previous execution settings and shows a toast if the server rejects it.
+       */
+      setExecutionTarget: async (project: Project, target: ExecutionTarget) => {
+        const previous = project.execution;
+        const nextExecution = {
+          ...(previous ?? {}),
+          targetId: target.id,
+          backend: target.kind,
+        };
+        const setExecution = (execution: Project["execution"]) =>
+          setProjects((list) => list.map((p) => (p.id === project.id ? { ...p, execution } : p)));
+        setExecution(nextExecution);
+        try {
+          const updated = await client.updateProject(project.id, {
+            execution: {
+              targetId: target.id,
+              backend: target.kind,
+            },
+          });
+          setProjects((list) => list.map((p) => (p.id === project.id ? updated : p)));
+          return true;
+        } catch (error) {
+          setExecution(previous);
           toast.error(`Couldn't change where ${project.name}'s sessions run`, {
             description: message(error),
           });

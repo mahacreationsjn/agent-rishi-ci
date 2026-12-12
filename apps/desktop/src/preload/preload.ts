@@ -30,6 +30,15 @@ const api: AgentRishiDesktopApi = {
     inspect: (sessionId) => ipcRenderer.send(CHANNELS.browserInspect, sessionId),
     onShortcut: (listener) => subscribe(CHANNELS.browserShortcut, listener),
   },
+  servers: {
+    list: () => ipcRenderer.invoke(CHANNELS.serversList),
+    add: (input) => ipcRenderer.invoke(CHANNELS.serversAdd, input),
+    update: (id, patch) => ipcRenderer.invoke(CHANNELS.serversUpdate, { id, patch }),
+    remove: (id) => ipcRenderer.invoke(CHANNELS.serversRemove, id),
+    test: (id) => ipcRenderer.invoke(CHANNELS.serversTest, id),
+    switchTo: (id) => ipcRenderer.invoke(CHANNELS.serversSwitch, id),
+    onChange: (listener) => subscribe(CHANNELS.serversChanged, listener),
+  },
 };
 
 contextBridge.exposeInMainWorld("agentRishiDesktop", api);

@@ -23,6 +23,7 @@ import { appMenuTemplate } from "./menu";
 import { loadAfterReady, waitForServer } from "./recovery";
 import { homeFiles, mayReconnect, serverHealthy } from "./server-plan";
 import { ServerStartError } from "./server-process";
+import { ServerConnectionRegistryStore } from "./server-registry";
 import {
   applyLaunchAtLogin,
   fileLogger,
@@ -79,6 +80,7 @@ export class DesktopApp {
   /** Set by "Quit and Stop Agents": quitting stops the runner too. */
   private stopRunnerOnQuit = false;
   private readonly diagnostics: Diagnostics;
+  private readonly serverRegistry: ServerConnectionRegistryStore;
   private uiLoad: Connection | undefined;
   private connecting = false;
   private quitReady = false;
@@ -98,6 +100,7 @@ export class DesktopApp {
     const { logs } = homeFiles(args.home);
     this.log = fileLogger(join(logs, "desktop.log"));
     this.diagnostics = new Diagnostics(join(logs, "desktop-diagnostics.json"));
+    this.serverRegistry = new ServerConnectionRegistryStore({ homeDir: args.home });
     if (args.deepLink) this.pendingPath = this.pathFor(args.deepLink);
   }
 
@@ -180,6 +183,30 @@ export class DesktopApp {
       icon: this.asset("icon.png"),
       log: this.log,
       browser: this.browser.browsers,
+      servers: {
+        list: () => this.serverRegistry.list(),
+        add: (input) => {
+          const created = this.serverRegistry.add(input);
+          this.notifyServerRegistryChanged();
+          return created;
+        },
+        update: (id, patch) => {
+          const updated = this.serverRegistry.update(id, patch);
+          this.notifyServerRegistryChanged();
+          return updated;
+        },
+        remove: (id) => {
+          const res = this.serverRegistry.remove(id);
+          this.notifyServerRegistryChanged();
+          return res;
+        },
+        test: async (id) => {
+          const res = await this.serverRegistry.test(id);
+          this.notifyServerRegistryChanged();
+          return res;
+        },
+        switchTo: (id) => this.switchServerConnection(id),
+      },
     });
     this.exposeForTests();
     await this.open();
@@ -239,6 +266,7 @@ export class DesktopApp {
       return;
     }
     if (!this.conn) return;
+    this.serverRegistry.setLocalUrl(this.conn.url);
     if (this.quitting) {
       await this.conn.server?.stop({ stopRunner: false });
       return;
@@ -300,6 +328,66 @@ export class DesktopApp {
     }
     if (this.conn) await this.loadUi();
     else await this.open();
+  }
+
+  private notifyServerRegistryChanged(): void {
+    this.window?.window?.webContents.send(CHANNELS.serversChanged, this.serverRegistry.list());
+  }
+
+  private async switchServerConnection(
+    id: string,
+  ): Promise<{ ok: boolean; activeConnectionId: string; error: string | null }> {
+    const currentActive = this.serverRegistry.list().activeConnectionId ?? "local";
+    const target = this.serverRegistry.get(id);
+    if (!target) {
+      return { ok: false, activeConnectionId: currentActive, error: `Unknown server "${id}"` };
+    }
+
+    if (target.kind === "local") {
+      this.serverRegistry.setActive("local");
+      this.notifyServerRegistryChanged();
+      if (this.conn) {
+        this.monitor?.stop();
+        this.monitor = new ActivityMonitor({
+          baseUrl: this.conn.url,
+          token: this.conn.token,
+          onChange: (status) => this.onStatus(status),
+        });
+        this.monitor.start();
+        await this.window.load(launchUrl(this.conn, "/"));
+      } else {
+        await this.open();
+      }
+      return { ok: true, activeConnectionId: "local", error: null };
+    }
+
+    const probe = await this.serverRegistry.test(id);
+    this.notifyServerRegistryChanged();
+    if (!probe.ok) {
+      return { ok: false, activeConnectionId: currentActive, error: probe.error };
+    }
+
+    const targetUrl =
+      target.kind === "wsl" && target.wsl
+        ? `http://127.0.0.1:${target.wsl.remotePort}`
+        : target.url;
+    if (!targetUrl) {
+      return { ok: false, activeConnectionId: currentActive, error: "Server URL is missing" };
+    }
+
+    const token = this.serverRegistry.getCredential(id) ?? "";
+    this.serverRegistry.setActive(id);
+    this.notifyServerRegistryChanged();
+    this.monitor?.stop();
+    this.monitor = new ActivityMonitor({
+      baseUrl: targetUrl,
+      token,
+      onChange: (status) => this.onStatus(status),
+    });
+    this.monitor.start();
+    const nextUrl = token ? launchUrl({ url: targetUrl, token }, "/") : targetUrl;
+    await this.window.load(nextUrl);
+    return { ok: true, activeConnectionId: id, error: null };
   }
 
   private quit(reason: QuitInitiator): void {

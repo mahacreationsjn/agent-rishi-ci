@@ -1,6 +1,7 @@
 import type {
   AgentRishiDesktopApi,
   AgentRishiDesktopBrowserApi,
+  AgentRishiDesktopServersApi,
   DesktopInfo,
 } from "@agent-rishi/contracts";
 import { copyText } from "./clipboard";
@@ -23,9 +24,13 @@ export interface PlatformBridge {
     osIntegration: boolean;
     /** Session browsers can show as native views over the panel (`nativeBrowser`). */
     nativeBrowser: boolean;
+    /** Client-side server connection switcher (`servers`). */
+    serverSwitcher: boolean;
   };
   /** Places the desktop app's native browser views (§17 Phase 2); null elsewhere. */
   readonly nativeBrowser: AgentRishiDesktopBrowserApi | null;
+  /** Desktop client-side ServerConnection registry & switcher (Phase 7); null elsewhere. */
+  readonly servers: AgentRishiDesktopServersApi | null;
   notificationPermission(): NotificationPermission | "unsupported";
   requestNotificationPermission(): Promise<NotificationPermission | "unsupported">;
   notify(title: string, opts?: { body?: string; tag?: string; onClick?: () => void }): void;
@@ -67,8 +72,10 @@ export function createWebPlatform(): PlatformBridge {
       folderPicker: false,
       osIntegration: false,
       nativeBrowser: false,
+      serverSwitcher: false,
     },
     nativeBrowser: null,
+    servers: null,
     notificationPermission: () => (hasNotifications ? Notification.permission : "unsupported"),
     async requestNotificationPermission() {
       if (!hasNotifications) return "unsupported";
