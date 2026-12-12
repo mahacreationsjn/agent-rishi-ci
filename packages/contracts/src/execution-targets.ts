@@ -40,6 +40,42 @@ export type WorkspaceIsolationLevel = z.infer<typeof WorkspaceIsolationLevel>;
 export const SandboxCapabilityStatus = z.enum(["supported", "degraded", "unsupported"]);
 export type SandboxCapabilityStatus = z.infer<typeof SandboxCapabilityStatus>;
 
+/** Independent network isolation mode enforced for an execution target. */
+export const NetworkIsolationMode = z.enum([
+  "unrestricted",
+  "restricted",
+  "isolated",
+  "unsupported",
+]);
+export type NetworkIsolationMode = z.infer<typeof NetworkIsolationMode>;
+
+export const NetworkIsolationCapability = z.object({
+  mode: NetworkIsolationMode,
+  status: SandboxCapabilityStatus,
+  mechanism: z.string().nullable().default(null),
+  limitations: z.array(z.string()).default([]),
+  reason: z.string().nullable().default(null),
+});
+export type NetworkIsolationCapability = z.infer<typeof NetworkIsolationCapability>;
+
+/** Independent process/PID namespace isolation level enforced for an execution target. */
+export const ProcessIsolationLevel = z.enum([
+  "pid_namespace",
+  "container_pid",
+  "shared_host",
+  "unsupported",
+]);
+export type ProcessIsolationLevel = z.infer<typeof ProcessIsolationLevel>;
+
+export const ProcessIsolationCapability = z.object({
+  level: ProcessIsolationLevel,
+  status: SandboxCapabilityStatus,
+  mechanism: z.string().nullable().default(null),
+  limitations: z.array(z.string()).default([]),
+  reason: z.string().nullable().default(null),
+});
+export type ProcessIsolationCapability = z.infer<typeof ProcessIsolationCapability>;
+
 export const RuntimeSandboxCapability = z.object({
   status: SandboxCapabilityStatus,
   isolationLevel: WorkspaceIsolationLevel,
@@ -48,6 +84,10 @@ export const RuntimeSandboxCapability = z.object({
   /** Plain-language summary of what this target cannot isolate (shown in UI/API). */
   limitations: z.array(z.string()).default([]),
   reason: z.string().nullable().default(null),
+  /** Independent network isolation capability (never merged into filesystem badge). */
+  network: NetworkIsolationCapability.nullable().optional(),
+  /** Independent process/PID isolation capability (never merged into filesystem badge). */
+  process: ProcessIsolationCapability.nullable().optional(),
 });
 export type RuntimeSandboxCapability = z.infer<typeof RuntimeSandboxCapability>;
 

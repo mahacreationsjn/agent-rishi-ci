@@ -101,8 +101,8 @@ export function isVersionCompatible(
   return r[0] === s[0];
 }
 
-/** Build the deterministic per-project, per-target runner home path. */
-export function remoteRunnerHome(
+/** Build the deterministic per-project, per-target isolated workspace root. */
+export function projectWorkspaceRoot(
   target: ExecutionTarget,
   projectSlug: string,
   projectId: string,
@@ -110,5 +110,14 @@ export function remoteRunnerHome(
   const safeSlug = assertSafeRemoteToken(projectSlug, "projectSlug");
   const safeId = assertSafeRemoteToken(projectId.slice(0, 8), "projectId");
   const base = assertSafeRemoteToken(target.workspaceRoot.replace(/\/+$/, ""), "workspaceRoot");
-  return `${base}/${safeSlug}--${safeId}/.runner`;
+  return `${base}/${safeSlug}--${safeId}`;
+}
+
+/** Build the deterministic per-project, per-target runner home path. */
+export function remoteRunnerHome(
+  target: ExecutionTarget,
+  projectSlug: string,
+  projectId: string,
+): string {
+  return `${projectWorkspaceRoot(target, projectSlug, projectId)}/.runner`;
 }

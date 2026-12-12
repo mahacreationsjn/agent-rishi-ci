@@ -218,6 +218,7 @@ export function runArgs(
   spec: SandboxSpec,
   install: string,
   version: string,
+  opts: { networkIsolated?: boolean } = {},
 ): string[] {
   return [
     "run",
@@ -239,6 +240,10 @@ export function runArgs(
     "ALL",
     "--security-opt",
     "no-new-privileges",
+    "--read-only",
+    "--tmpfs",
+    "/tmp:rw,noexec,nosuid,size=512m",
+    ...(opts.networkIsolated ? ["--network", "none"] : []),
     "--restart",
     "unless-stopped",
     "--mount",
