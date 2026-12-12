@@ -6,6 +6,17 @@ All notable changes to Agent Rishi are documented here. The format follows [Keep
 
 The notes for the next release are in [`changes/`](changes/README.md), one file per change. The release moves them into a version section here.
 
+## [0.9.0] - 2026-12-12
+
+### Added
+
+- **Unified Server & Workspace Management (Phases 1–8, #75).** Added separate `ServerConnection` and `ExecutionTarget` contracts, `execution_targets` registry with legacy Local/Docker migration, WSL2 and hardened SSH runner adapters, Bubblewrap allowlist workspace isolation and runtime capability probing, Project Execution Settings UI with three independent isolation indicators, Settings → Execution Targets CRUD UI, Desktop Remote Server Switcher (`servers.json` + OS Keychain/`safeStorage`), and end-to-end security/integration tests.
+
+### Fixed
+
+- **Electron packaging transitive advisories (#63).** Scoped `pnpm.overrides` to update `app-builder-lib > tar` (`>=8.0.2`), `app-builder-lib > minimatch` and `@electron/universal > minimatch` (`>=11.0.8`), and `@electron/asar > glob` (`>=14.0.6`), and updated `ws` to `^8.23.1`.
+- **Runner MCP stdio `cross-spawn` 8 migration (#62).** Upgraded `@agent-rishi/runner` from `cross-spawn` 7.0.6 to `^8.0.0`, switched `McpStdioTransport` to the named `spawn` export with native types, and added Windows/spaced-path stdio tests.
+
 ## [0.8.2] - 2026-12-08
 
 ### Added
