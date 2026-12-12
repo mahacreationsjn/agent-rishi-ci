@@ -10,6 +10,7 @@ import { isTransientRunnerError, isTurnRunningError } from "../sessions/outbox-h
 import { CI_KICK_NUDGE } from "./ci-kick";
 import { letGoReviewer } from "./cleanup";
 import type { FactoryContext } from "./context";
+import { heldNote } from "./held";
 import { markStuck } from "./outcomes";
 import { continuePrompt } from "./prompts-integration";
 import { awaitedProvider, noteProviderWaits, type ProviderWait } from "./provider-wait";
@@ -290,7 +291,15 @@ async function resumeBuilder(
     nudges: freshNudges(i.nudges, at),
   }));
   try {
-    await ctx.sessions.startTurn(builder.id, continuePrompt(item));
+    const turn = await ctx.sessions.startTurn(builder.id, continuePrompt(item));
+    if (turn.status === "held") {
+      ctx.store.updateItem(item.id, (i) =>
+        i.stage !== "building" || i.builderSessionId !== builder.id
+          ? i
+          : { ...item, note: heldNote(turn.heldBy) },
+      );
+      return loop;
+    }
   } catch (error) {
     const passing = isTransientRunnerError(error) || isTurnRunningError(error);
     ctx.store.updateItem(item.id, (i) =>

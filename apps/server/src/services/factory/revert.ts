@@ -8,6 +8,7 @@ import { errorMessage } from "../errors";
 import { withVerdictHead } from "./approval";
 import { baseBranchOf, type FactoryContext, factoryNotice } from "./context";
 import type { FactoryPr } from "./github-port";
+import { heldNote } from "./held";
 import { failItem } from "./outcomes";
 import { revertedPrompt } from "./prompts-revert";
 import { isReReviewRecord } from "./rereview";
@@ -348,14 +349,13 @@ async function reviseAfterRevert(
     ctx.store.updateItem(item.id, (i) => ({ ...i, note }), { touch: false });
     return;
   }
+  if (ctx.sessions.hasPendingMessage(builder.id)) return;
   const revert = ctx.store.items(project.id, ["merged"]).find((i) => i.revertOf === item.id);
   const failed = failedOnMain(item);
-  const at = ctx.now().toISOString();
-  const n = item.attempts + 1;
   const prNumber = item.pr?.number ?? 0;
   const revertPr = revert?.pr ? ` #${revert.pr.number}` : "";
   // Told first: a message that fails is sent again on the next tick, with the item unchanged.
-  await ctx.sessions.message(
+  const msg = await ctx.sessions.message(
     builder.id,
     revertedPrompt({
       branch,
@@ -366,27 +366,39 @@ async function reviseAfterRevert(
       revertSha: revert?.mergeSha ?? null,
     }),
   );
-  ctx.store.updateItem(item.id, (i) => ({
-    ...i,
-    stage: "building",
-    attempts: n,
-    review: null,
-    checks: [],
-    reason: null,
-    failureKind: null,
-    // A stop recorded before it merged (`stops.ts`) is over: the builder is told to carry on.
-    stop: null,
-    note: `Revise round ${n} after the revert: CI on ${branch} failed after #${prNumber} merged${failed.length ? ` (${failed.join(", ")})` : ""}; reverted in${revertPr || " a revert"}`,
-    // The reverted merge's record (`mergeSha`, `mergedAt`, `mergePath`) stays until it merges
-    // again, so the figures and the digest still count that merge and its revert (`stats.ts`).
-    finishedAt: null,
-    // Archived again by cleanup once it finishes.
-    sessionsArchivedAt: null,
-    nudges: {
-      ...reviseNudges(i.nudges),
-      [`fix_${n}`]: at,
-      [AFTER_REVERT]: at,
-      ...(i.reviewerSessionId ? { rereview_pending: at } : {}),
-    },
-  }));
+  const applyReverted = () => {
+    const at = ctx.now().toISOString();
+    const n = item.attempts + 1;
+    ctx.store.updateItem(item.id, (i) => ({
+      ...i,
+      stage: "building",
+      attempts: n,
+      review: null,
+      checks: [],
+      reason: null,
+      failureKind: null,
+      // A stop recorded before it merged (`stops.ts`) is over: the builder is told to carry on.
+      stop: null,
+      note: `Revise round ${n} after the revert: CI on ${branch} failed after #${prNumber} merged${failed.length ? ` (${failed.join(", ")})` : ""}; reverted in${revertPr || " a revert"}`,
+      // The reverted merge's record (`mergeSha`, `mergedAt`, `mergePath`) stays until it merges
+      // again, so the figures and the digest still count that merge and its revert (`stats.ts`).
+      finishedAt: null,
+      // Archived again by cleanup once it finishes.
+      sessionsArchivedAt: null,
+      nudges: {
+        ...reviseNudges(i.nudges),
+        [`fix_${n}`]: at,
+        [AFTER_REVERT]: at,
+        ...(i.reviewerSessionId ? { rereview_pending: at } : {}),
+      },
+    }));
+  };
+  if (msg.status === "held") {
+    if (msg.messageId) ctx.intents?.onMessageAdmit(msg.messageId, applyReverted);
+    ctx.store.updateItem(item.id, (i) => ({ ...i, note: heldNote(msg.heldBy) }), {
+      touch: false,
+    });
+    return;
+  }
+  applyReverted();
 }

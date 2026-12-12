@@ -12,6 +12,7 @@ import { conflict, errorMessage } from "../errors";
 import { type ScoutAgent, scoutAgent } from "./agent-choice";
 import { budgetSpend, type FactoryContext, visionOf } from "./context";
 import { heldFollowUps } from "./follow-ups-held";
+import { heldNote, isHeldStart } from "./held";
 import { itemHeld } from "./hold";
 import { awaitingStart } from "./late-start";
 import { budgetExceeded, freeSlots, localDay } from "./policy";
@@ -116,6 +117,12 @@ export async function advanceScout(
   const stored = ctx.store.loop(project.id)?.scout;
   const loop = { ...current, scout: keepScoutReports(current.scout, stored) };
   if (loop.scout.round) return { ...loop, scout: await advanceRound(ctx, project, loop, now) };
+  if (loop.scout.sessionId) {
+    const existing = ctx.repo.find(loop.scout.sessionId)?.session;
+    if (existing && (existing.status === "queued" || ctx.sessions.hasPendingMessage(existing.id))) {
+      return loop;
+    }
+  }
   // Parked items (`hold.ts`) can't run, so they don't fill the queue the scout keeps up.
   const waiting = ctx.store
     .items(project.id, WAITING_STAGES)
@@ -218,6 +225,9 @@ export async function runScoutNow(
   }
   retireScoutSession(ctx, replaces);
   const scout = await startRound(ctx, project, loop, ctx.now(), agent, reuse);
+  if (!scout.round && scout.lastRoundNote?.startsWith("Held by budget")) {
+    return { ...loop, scout };
+  }
   if (!scout.round) throw conflict("The scout's session couldn't start.", SCOUT_UNAVAILABLE);
   // As the next tick derives it: a round with nothing further along is "discovering".
   return { ...loop, scout, state: loop.state === "idle" ? "discovering" : loop.state };
@@ -247,10 +257,44 @@ async function startRound(
     firstRound: !reuse,
     followUps: heldFollowUps(ctx, project.id),
   });
+  const makeRound = (at: string): ScoutRound => ({
+    id: randomUUID(),
+    phase: "planning",
+    startedAt: at,
+    sentAt: at,
+    nudgedAt: null,
+    plan: null,
+    lenses: [],
+    findings: [],
+    filed: 0,
+    heldSince: null,
+    heldMs: 0,
+  });
   let sessionId: string;
   if (reuse) {
     // Compacted first when its context has grown over earlier rounds (`scout-compact.ts`).
-    await wakeForRound(ctx, reuse, text, "scout");
+    const msg = await wakeForRound(ctx, reuse, text, "scout");
+    if (msg.status === "held") {
+      if (msg.messageId) {
+        ctx.intents?.onMessageAdmit(msg.messageId, () => {
+          const l = ctx.store.loop(project.id);
+          if (!l || l.scout.round) return;
+          const at = ctx.now().toISOString();
+          ctx.store.saveLoop({
+            ...l,
+            state: l.state === "idle" ? "discovering" : l.state,
+            scout: {
+              ...l.scout,
+              sessionId: reuse.id,
+              rounds: l.scout.rounds + 1,
+              round: makeRound(at),
+              lastRoundNote: null,
+            },
+          });
+        });
+      }
+      return { ...scout, lastRoundNote: heldNote(msg.heldBy) };
+    }
     sessionId = reuse.id;
   } else {
     if ("waiting" in agent.choice) {
@@ -258,6 +302,25 @@ async function startRound(
       return scout;
     }
     const res = await ctx.sessions.startScout(project.id, text, agent.choice);
+    if (isHeldStart(res)) {
+      ctx.intents?.onStartAdmit(res.sessionId, () => {
+        const l = ctx.store.loop(project.id);
+        if (!l || l.scout.round) return;
+        const at = ctx.now().toISOString();
+        ctx.store.saveLoop({
+          ...l,
+          state: l.state === "idle" ? "discovering" : l.state,
+          scout: {
+            ...l.scout,
+            sessionId: res.sessionId,
+            rounds: l.scout.rounds + 1,
+            round: makeRound(at),
+            lastRoundNote: null,
+          },
+        });
+      });
+      return { ...scout, sessionId: res.sessionId, lastRoundNote: heldNote(res.heldBy) };
+    }
     if (res.status !== "started" && res.status !== "queued") return scout;
     sessionId = res.sessionId;
   }
@@ -266,19 +329,7 @@ async function startRound(
     ...scout,
     sessionId,
     rounds: scout.rounds + 1,
-    round: {
-      id: randomUUID(),
-      phase: "planning",
-      startedAt: at,
-      sentAt: at,
-      nudgedAt: null,
-      plan: null,
-      lenses: [],
-      findings: [],
-      filed: 0,
-      heldSince: null,
-      heldMs: 0,
-    },
+    round: makeRound(at),
   };
 }
 
@@ -349,8 +400,24 @@ async function advanceRound(
     if (now.getTime() - Date.parse(s.updatedAt) > LENS_START_TIMEOUT_MS) {
       return endRound(scout, now, "Closed: the scout ended its turn without planning the round.");
     }
-    await ctx.sessions.message(s.id, SCOUT_PLAN_NUDGE);
-    return { ...scout, round: { ...round, nudgedAt: at, sentAt: at } };
+    if (!ctx.sessions.hasPendingMessage(s.id)) {
+      const msg = await ctx.sessions.message(s.id, SCOUT_PLAN_NUDGE);
+      if (msg.status !== "held") {
+        return { ...scout, round: { ...round, nudgedAt: at, sentAt: at } };
+      }
+      if (msg.messageId) {
+        ctx.intents?.onMessageAdmit(msg.messageId, () => {
+          const sentAt = ctx.now().toISOString();
+          const l = ctx.store.loop(project.id);
+          if (!l?.scout.round) return;
+          ctx.store.saveLoop({
+            ...l,
+            scout: { ...l.scout, round: { ...l.scout.round, nudgedAt: sentAt, sentAt } },
+          });
+        });
+      }
+    }
+    return scout;
   }
 
   // Reviewing: wait for every lens; remind one that ends its turn without reporting, once.
@@ -371,8 +438,34 @@ async function advanceRound(
       const lost = !isBusy(ls) && now.getTime() - Date.parse(lens.sentAt) > LENS_START_TIMEOUT_MS;
       lenses.push(lost ? { ...lens, reported: true } : lens);
     } else if (!lens.nudgedAt) {
-      await ctx.sessions.message(ls.id, LENS_NUDGE);
-      lenses.push({ ...lens, nudgedAt: at, sentAt: at });
+      if (!ctx.sessions.hasPendingMessage(ls.id)) {
+        const msg = await ctx.sessions.message(ls.id, LENS_NUDGE);
+        if (msg.status !== "held") {
+          lenses.push({ ...lens, nudgedAt: at, sentAt: at });
+          continue;
+        }
+        if (msg.messageId) {
+          const area = lens.area;
+          ctx.intents?.onMessageAdmit(msg.messageId, () => {
+            const sentAt = ctx.now().toISOString();
+            const l = ctx.store.loop(project.id);
+            if (!l?.scout.round) return;
+            ctx.store.saveLoop({
+              ...l,
+              scout: {
+                ...l.scout,
+                round: {
+                  ...l.scout.round,
+                  lenses: l.scout.round.lenses.map((x) =>
+                    x.area === area ? { ...x, nudgedAt: sentAt, sentAt } : x,
+                  ),
+                },
+              },
+            });
+          });
+        }
+      }
+      lenses.push(lens);
     } else {
       lenses.push({ ...lens, reported: true });
     }
@@ -390,12 +483,30 @@ async function advanceRound(
   // Review follow-ups held for the scout compete with the findings for the round's issues.
   const followUps = heldFollowUps(ctx, project.id);
   // A round planned without area reviewers while the limit held: the scout reviews by itself now.
-  await ctx.sessions.message(
+  if (ctx.sessions.hasPendingMessage(s.id)) {
+    return { ...scout, round: { ...round, lenses } };
+  }
+  const msg = await ctx.sessions.message(
     s.id,
     lenses.length === 0
       ? scoutSelfReviewPrompt({ maxIssues, known, followUps })
       : scoutFilePrompt({ findings: round.findings, maxIssues, known, followUps }),
   );
+  if (msg.status === "held") {
+    if (msg.messageId) {
+      ctx.intents?.onMessageAdmit(msg.messageId, () => {
+        const sentAt = ctx.now();
+        const l = ctx.store.loop(project.id);
+        if (!l?.scout.round) return;
+        const rel = releaseRound(l.scout.round, sentAt);
+        ctx.store.saveLoop({
+          ...l,
+          scout: { ...l.scout, round: { ...rel, phase: "filing", sentAt: sentAt.toISOString() } },
+        });
+      });
+    }
+    return { ...scout, round: { ...round, lenses } };
+  }
   const released = releaseRound({ ...round, lenses }, now);
   return { ...scout, round: { ...released, phase: "filing", sentAt: at } };
 }

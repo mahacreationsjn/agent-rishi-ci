@@ -61,6 +61,7 @@ import { advanceDrain, drainInboxId, drainStatus, startDrain } from "./drain";
 import { fileFollowUp } from "./follow-ups";
 import { dismissFollowUp } from "./follow-ups-held";
 import type { FactoryGithub } from "./github-port";
+import { createFactoryAdmission, type FactoryAdmission, FactoryHeldIntents } from "./held";
 import { holdIssue, releaseIssue } from "./hold";
 import { itemCosts } from "./item-cost";
 import { allowLargeChange } from "./large-change";
@@ -197,8 +198,18 @@ export class FactoryService {
       setKillSwitch: (projectId, on) => this.writeKillSwitch(projectId, on),
       now: deps.options?.now ?? (() => new Date()),
       ciGraceMs: deps.options?.ciGraceMs ?? 10 * 60_000,
+      intents: new FactoryHeldIntents(),
       log: deps.log,
     };
+  }
+
+  /** Admission gate for `BudgetRelease` when held factory work is eligible to run (§8, F10b2). */
+  admission(): FactoryAdmission {
+    return createFactoryAdmission(this.ctx, this.ctx.intents as FactoryHeldIntents, () => {
+      for (const p of this.deps.projects.list()) {
+        if (isFactoryMode(p.autonomyMode) || this.data.loop(p.id)) this.soon(p.id, 0);
+      }
+    });
   }
 
   start(): void {

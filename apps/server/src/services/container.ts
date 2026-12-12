@@ -582,6 +582,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     options: opts.factory,
     log: opts.log,
   });
+  budgetRelease.setFactoryAdmission(factory.admission());
   runnable = (provider) => factory.providerReady(provider);
   const unwatchedApprovals = new UnwatchedApprovals({
     store: opts.store,

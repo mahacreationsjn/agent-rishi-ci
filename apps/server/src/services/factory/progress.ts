@@ -7,6 +7,7 @@ import {
 } from "@agent-rishi/contracts";
 import { errorMessage } from "../errors";
 import { type FactoryContext, factoryNotice, pauseLoop, raiseInbox } from "./context";
+import { heldNote } from "./held";
 import { stoppedSinceNudge } from "./idle";
 import { awaitingStart, awaitingStartNote } from "./late-start";
 import { MERGED_AFTER } from "./merge";
@@ -115,12 +116,27 @@ export async function advanceBuilding(
     const step = item.type === "bug" ? "reproduction" : "analysis";
     const asked = item.nudges.builder_investigate;
     if (!asked) {
-      const at = ctx.now().toISOString();
-      ctx.store.updateItem(item.id, (i) => ({
-        ...i,
-        nudges: { ...i.nudges, builder_investigate: at },
-      }));
-      await ctx.sessions.message(s.id, item.type === "bug" ? REPRODUCE_NUDGE : ANALYZE_NUDGE);
+      if (ctx.sessions.hasPendingMessage(s.id)) return loop;
+      const msg = await ctx.sessions.message(
+        s.id,
+        item.type === "bug" ? REPRODUCE_NUDGE : ANALYZE_NUDGE,
+      );
+      const applyInvestigate = () => {
+        const at = ctx.now().toISOString();
+        ctx.store.updateItem(item.id, (i) => ({
+          ...i,
+          ...(i.note?.startsWith("Held by budget") ? { note: null } : {}),
+          nudges: { ...i.nudges, builder_investigate: at },
+        }));
+      };
+      if (msg.status === "held") {
+        if (msg.messageId) ctx.intents?.onMessageAdmit(msg.messageId, applyInvestigate);
+        ctx.store.updateItem(item.id, (i) => ({ ...i, note: heldNote(msg.heldBy) }), {
+          touch: false,
+        });
+        return loop;
+      }
+      applyInvestigate();
       return loop;
     }
     if (stoppedSinceNudge(s, asked, ctx.now(), loop.tuning)) {
@@ -130,9 +146,24 @@ export async function advanceBuilding(
   }
   const nudged = item.nudges.builder_no_pr;
   if (!nudged) {
-    const at = ctx.now().toISOString();
-    ctx.store.updateItem(item.id, (i) => ({ ...i, nudges: { ...i.nudges, builder_no_pr: at } }));
-    await ctx.sessions.message(s.id, BUILDER_NUDGE);
+    if (ctx.sessions.hasPendingMessage(s.id)) return loop;
+    const msg = await ctx.sessions.message(s.id, BUILDER_NUDGE);
+    const applyNoPr = () => {
+      const at = ctx.now().toISOString();
+      ctx.store.updateItem(item.id, (i) => ({
+        ...i,
+        ...(i.note?.startsWith("Held by budget") ? { note: null } : {}),
+        nudges: { ...i.nudges, builder_no_pr: at },
+      }));
+    };
+    if (msg.status === "held") {
+      if (msg.messageId) ctx.intents?.onMessageAdmit(msg.messageId, applyNoPr);
+      ctx.store.updateItem(item.id, (i) => ({ ...i, note: heldNote(msg.heldBy) }), {
+        touch: false,
+      });
+      return loop;
+    }
+    applyNoPr();
     return loop;
   }
   if (stoppedSinceNudge(s, nudged, ctx.now(), loop.tuning)) {
@@ -298,11 +329,22 @@ async function regression(
       builderSessionId: sessionId,
       builderProvider: "sessionId" in started ? started.provider : null,
       note: sessionId
-        ? "An agent is writing the revert"
+        ? "heldBy" in started && started.heldBy?.length
+          ? heldNote(started.heldBy)
+          : "An agent is writing the revert"
         : "waiting" in started
           ? started.waiting
           : null,
     });
+    if ("heldBy" in started && started.heldBy?.length && sessionId) {
+      ctx.intents?.onStartAdmit(sessionId, (launched) => {
+        ctx.store.updateItem(revert.id, (i) =>
+          i.builderSessionId !== sessionId
+            ? i
+            : { ...i, builderProvider: launched.provider, note: "An agent is writing the revert" },
+        );
+      });
+    }
     if ("why" in started) unstarted = { revert, why: started.why };
     revertNote = sessionId
       ? "an agent is writing the revert PR"

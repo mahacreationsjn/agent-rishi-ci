@@ -9,6 +9,7 @@ import {
 } from "@agent-rishi/contracts";
 import { conflict, errorMessage, notFound } from "../errors";
 import { type FactoryContext, raiseInbox } from "./context";
+import { heldNote } from "./held";
 import { implementStep } from "./prompts";
 import { specRevisionStep } from "./prompts-spec";
 import { isBusy } from "./sessions";
@@ -272,10 +273,14 @@ export async function advanceSpec(
     return loop;
   }
   try {
-    await ctx.sessions.startTurn(
+    const turn = await ctx.sessions.startTurn(
       builder.id,
       approved ? implementStep(item) : specRevisionStep(item),
     );
+    if (turn.status === "held") {
+      note(ctx, item, heldNote(turn.heldBy));
+      return loop;
+    }
   } catch (error) {
     note(ctx, item, `Could not send the spec decision to its builder: ${errorMessage(error)}`);
     return loop;

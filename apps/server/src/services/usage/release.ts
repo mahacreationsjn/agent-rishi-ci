@@ -11,12 +11,24 @@ const DEFAULT_META: StoredStartMeta = {
   queuedBehind: [],
 };
 
+import { isFactorySession } from "../factory/starter";
 import type { ProjectService } from "../projects/project-service";
 import { type RunnerDeps, runnerForSession } from "../runner-port";
 import type { Outbox } from "../sessions/outbox";
 import type { SessionRepo, StoredStartMeta } from "../sessions/repo";
 import type { SessionService } from "../sessions/session-service";
 import { summarizeHeldWork } from "./budgets";
+
+export type FactoryAdmitDecision = "admit" | "defer" | "drop";
+
+export interface FactoryAdmission {
+  admitStart(session: Session): Promise<FactoryAdmitDecision> | FactoryAdmitDecision;
+  admitMessage(
+    session: Session,
+    messageId: string,
+  ): Promise<FactoryAdmitDecision> | FactoryAdmitDecision;
+  onReleased?(): void;
+}
 
 const FLUSHABLE = new Set(["idle", "interrupted", "failed", "stopped", "completed"]);
 
@@ -47,8 +59,14 @@ export class BudgetRelease {
   private wakeAgain = false;
   private stopped = false;
   private activePromise: Promise<void> | null = null;
+  private factoryAdmission: FactoryAdmission | undefined;
 
   constructor(private readonly deps: BudgetReleaseDeps) {}
+
+  /** Wire factory admission checks before releasing held factory work (§8, F10b2). */
+  setFactoryAdmission(admission: FactoryAdmission | undefined): void {
+    this.factoryAdmission = admission;
+  }
 
   /** Stop scheduling new sweeps and wait for any in-flight sweep to finish. */
   async stop(): Promise<void> {
@@ -150,11 +168,16 @@ export class BudgetRelease {
 
     candidates.sort((a, b) => a.orderKey - b.orderKey || a.createdAt.localeCompare(b.createdAt));
 
+    let releasedAny = false;
     for (const c of candidates) {
       const runner = runnerForSession(this.deps, c.session.id);
       if (c.kind === "start") {
         if (!runner.isConnected()) {
-          if (c.meta?.pending?.heldBy?.length && !c.meta.pending.routable) {
+          if (
+            c.meta?.pending?.heldBy?.length &&
+            !c.meta.pending.routable &&
+            !isFactorySession(c.session)
+          ) {
             const holds = this.budgetHolds(sessionBudgetTarget(c.session, c.session.id));
             if (holds.length === 0) {
               this.clearStartHoldWhileDisconnected(c.session.id, c.meta);
@@ -162,12 +185,32 @@ export class BudgetRelease {
           }
           continue;
         }
+        if (isFactorySession(c.session) && this.factoryAdmission) {
+          const holds = this.budgetHolds(sessionBudgetTarget(c.session, c.session.id));
+          if (holds.length > 0) {
+            if (c.meta) this.updateStartHold(c.session.id, c.meta, holds);
+            continue;
+          }
+          const decision = await this.factoryAdmission.admitStart(c.session);
+          if (decision === "drop") {
+            this.withdrawHeldStart(c.session.id, c.meta);
+            releasedAny = true;
+            continue;
+          }
+          if (decision === "defer") {
+            if (c.meta?.pending?.heldBy?.length) {
+              this.clearStartHoldWhileDisconnected(c.session.id, c.meta);
+            }
+            continue;
+          }
+        }
+        releasedAny = true;
         await this.deps.sessions.releaseHeldStart(c.session);
         continue;
       }
       if (!runner.isConnected()) {
         const head = this.deps.outbox.peek(c.session.id);
-        if (head?.id === c.messageId && head.heldBy?.length) {
+        if (head?.id === c.messageId && head.heldBy?.length && head.from !== "factory") {
           const holds = this.budgetHolds(sessionBudgetTarget(c.session));
           if (holds.length === 0) {
             this.deps.outbox.setHold(c.session.id, head.id, { heldBy: null, uncertain: false });
@@ -175,10 +218,32 @@ export class BudgetRelease {
         }
         continue;
       }
+      const head = this.deps.outbox.peek(c.session.id);
+      if (head?.id === c.messageId && head.from === "factory" && this.factoryAdmission) {
+        const holds = this.budgetHolds(sessionBudgetTarget(c.session));
+        if (holds.length > 0) {
+          this.deps.outbox.setHold(c.session.id, head.id, { heldBy: holds, uncertain: false });
+          continue;
+        }
+        const decision = await this.factoryAdmission.admitMessage(c.session, head.id);
+        if (decision === "drop") {
+          this.deps.outbox.remove(head, "dropped");
+          releasedAny = true;
+          continue;
+        }
+        if (decision === "defer") {
+          if (head.heldBy?.length) {
+            this.deps.outbox.setHold(c.session.id, head.id, { heldBy: null, uncertain: false });
+          }
+          continue;
+        }
+      }
+      releasedAny = true;
       await this.deps.sessions.flushOutbox(c.session.id);
     }
 
     this.deps.syncHeldSummaries?.();
+    if (releasedAny) this.factoryAdmission?.onReleased?.();
   }
 
   private budgetHolds(target: BudgetTarget) {
@@ -193,6 +258,28 @@ export class BudgetRelease {
       const { heldBy: _drop, ...rest } = pending;
       return { ...base, pending: rest };
     });
+  }
+
+  private updateStartHold(
+    sessionId: string,
+    meta: StoredStartMeta,
+    heldBy: NonNullable<NonNullable<StoredStartMeta["pending"]>["heldBy"]>,
+  ): void {
+    this.deps.repo.setStartMeta(sessionId, (m) => {
+      const base = m ?? meta ?? DEFAULT_META;
+      if (!base.pending) return base;
+      return { ...base, pending: { ...base.pending, heldBy } };
+    });
+  }
+
+  private withdrawHeldStart(sessionId: string, meta: StoredStartMeta | null): void {
+    this.deps.repo.setStartMeta(sessionId, (m) => ({
+      ...(m ?? meta ?? DEFAULT_META),
+      pending: null,
+    }));
+    this.deps.repo.update(sessionId, (s) =>
+      s.status === "queued" ? { ...s, status: "stopped", endedAt: new Date().toISOString() } : s,
+    );
   }
 
   private async runLoop(): Promise<void> {

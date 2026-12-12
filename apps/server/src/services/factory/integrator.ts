@@ -2,6 +2,7 @@ import type { FactoryItem, FactoryLoop, Project } from "@agent-rishi/contracts";
 import { builderWanted, chooseAgent } from "./agent-choice";
 import { baseBranchOf, type FactoryContext } from "./context";
 import type { FactoryPr } from "./github-port";
+import { heldNote, isHeldStart } from "./held";
 import { prGone } from "./pr-gone";
 import { type IntegratorTask, integratorPrompt } from "./prompts-integration";
 import { claimSlot } from "./slots";
@@ -58,6 +59,32 @@ export async function startIntegrator(
     ),
     agent,
   );
+  if (isHeldStart(res)) {
+    const session = ctx.repo.find(res.sessionId)?.session;
+    const chosen = agent.provider === "auto" ? null : agent.provider;
+    ctx.intents?.onStartAdmit(res.sessionId, (launched) => {
+      const at = ctx.now().toISOString();
+      ctx.store.updateItem(item.id, (i) =>
+        i.builderSessionId !== res.sessionId
+          ? i
+          : {
+              ...i,
+              builderProvider: launched.provider ?? i.builderProvider,
+              note: `${what}: an integrator took the pull request over`,
+              nudges: { ...i.nudges, ...Object.fromEntries(marks.map((k) => [k, at])) },
+              sessionsArchivedAt: FINISHED_STAGES.includes(i.stage) ? null : i.sessionsArchivedAt,
+            },
+      );
+    });
+    ctx.store.updateItem(item.id, (i) => ({
+      ...i,
+      builderSessionId: res.sessionId,
+      builderProvider: session?.provider ?? chosen ?? i.builderProvider,
+      note: heldNote(res.heldBy),
+      sessionsArchivedAt: FINISHED_STAGES.includes(i.stage) ? null : i.sessionsArchivedAt,
+    }));
+    return true;
+  }
   if (res.status !== "started") {
     ctx.store.updateItem(item.id, (i) => ({
       ...i,

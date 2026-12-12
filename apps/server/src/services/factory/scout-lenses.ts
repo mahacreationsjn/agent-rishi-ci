@@ -8,6 +8,7 @@ import type {
 import { errorMessage } from "../errors";
 import { needsFreshSession, type ScoutAgent } from "./agent-choice";
 import type { FactoryContext } from "./context";
+import { isHeldStart } from "./held";
 import { wakeForRoundInBackground } from "./scout-compact";
 import { isBusy } from "./sessions";
 import { claimSlot, SCOUT_SLOT } from "./slots";
@@ -54,20 +55,61 @@ export async function startPlannedLenses(
   const waiting: DiscoveryArea[] = [];
   const failed: DiscoveryArea[] = [];
   for (const lens of plan.lenses.filter((l) => plan.pending.includes(l.area))) {
-    const { reuse, replaces } = scoutSessionPlan(ctx, lensSessions[lens.area], agent);
+    const existingId = lensSessions[lens.area];
+    const existingSession = existingId ? ctx.repo.find(existingId)?.session : undefined;
+    if (
+      existingSession &&
+      (existingSession.status === "queued" || ctx.sessions.hasPendingMessage(existingSession.id))
+    ) {
+      waiting.push(lens.area);
+      continue;
+    }
+    const { reuse, replaces } = scoutSessionPlan(ctx, existingId, agent);
     if (!claimSlot(ctx, project, "scout", SCOUT_SLOT, { wake: reuse?.id })) {
       waiting.push(lens.area);
       continue;
     }
     retireScoutSession(ctx, replaces);
     const text = brief(lens, !reuse);
-    const sessionId = await startLens(ctx, project.id, lens.area, text, reuse, agent.choice);
-    if (!sessionId) {
+    const res = await startLens(ctx, project.id, lens.area, text, reuse, agent.choice);
+    if (!res) {
       failed.push(lens.area);
       continue;
     }
-    lensSessions[lens.area] = sessionId;
-    lenses.push({ ...lens, sessionId, sentAt: at, reported: false, nudgedAt: null });
+    lensSessions[lens.area] = res.sessionId;
+    if (res.held) {
+      waiting.push(lens.area);
+      const area = lens.area;
+      const sid = res.sessionId;
+      ctx.intents?.onStartAdmit(sid, () => {
+        const sentAt = ctx.now().toISOString();
+        const l = ctx.store.loop(project.id);
+        if (!l?.scout.round?.plan) return;
+        const already = l.scout.round.lenses.some((x) => x.area === area);
+        ctx.store.saveLoop({
+          ...l,
+          scout: {
+            ...l.scout,
+            round: {
+              ...l.scout.round,
+              phase: "reviewing",
+              plan: {
+                ...l.scout.round.plan,
+                pending: l.scout.round.plan.pending.filter((a) => a !== area),
+              },
+              lenses: already
+                ? l.scout.round.lenses
+                : [
+                    ...l.scout.round.lenses,
+                    { ...lens, sessionId: sid, sentAt, reported: false, nudgedAt: null },
+                  ],
+            },
+          },
+        });
+      });
+      continue;
+    }
+    lenses.push({ ...lens, sessionId: res.sessionId, sentAt: at, reported: false, nudgedAt: null });
   }
   const late = now.getTime() - Date.parse(plan.at) > LENS_START_TIMEOUT_MS;
   const dropped = late ? waiting : [];
@@ -135,18 +177,21 @@ async function startLens(
   text: string,
   reuse: Session | undefined,
   choice: ScoutAgent["choice"],
-): Promise<string | null> {
+): Promise<{ sessionId: string; held: boolean } | null> {
   try {
     if (reuse) {
       wakeForRoundInBackground(ctx, reuse, text, `area reviewer ${area}`);
-      return reuse.id;
+      return { sessionId: reuse.id, held: false };
     }
     if ("waiting" in choice) {
       ctx.log?.(`factory: area reviewer ${area}: ${choice.waiting}`);
       return null;
     }
     const res = await ctx.sessions.startLens(projectId, area, text, choice);
-    return res.status === "started" || res.status === "queued" ? res.sessionId : null;
+    if (isHeldStart(res)) return { sessionId: res.sessionId, held: true };
+    return res.status === "started" || res.status === "queued"
+      ? { sessionId: res.sessionId, held: false }
+      : null;
   } catch (error) {
     ctx.log?.(`factory: area reviewer ${area}: ${errorMessage(error)}`);
     return null;

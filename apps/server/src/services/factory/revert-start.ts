@@ -1,7 +1,14 @@
-import type { FactoryItem, FactoryLoop, Project, Session } from "@agent-rishi/contracts";
+import type {
+  BudgetHold,
+  FactoryItem,
+  FactoryLoop,
+  Project,
+  Session,
+} from "@agent-rishi/contracts";
 import { errorMessage } from "../errors";
 import { type AgentChoice, type AgentWait, builderWanted, chooseAgent } from "./agent-choice";
 import { baseBranchOf, type FactoryContext } from "./context";
+import { heldNote, isHeldStart } from "./held";
 import { revertBlocked, revertedName } from "./revert-blocked";
 import { claimSlot } from "./slots";
 
@@ -57,6 +64,7 @@ export function revertAgent(
 export interface StartedRevert {
   sessionId: string;
   provider: string | null;
+  heldBy?: BudgetHold[];
 }
 
 /** Start the agent writing the revert on `agent` (`revertAgent`): its session, or why none started. */
@@ -68,6 +76,15 @@ export async function startRevertAgent(
 ): Promise<StartedRevert | { why: string }> {
   try {
     const res = await ctx.sessions.startRevert(projectId, merge, agent);
+    if (isHeldStart(res)) {
+      const session = ctx.repo.find(res.sessionId)?.session;
+      const chosen = agent.provider === "auto" ? null : agent.provider;
+      return {
+        sessionId: res.sessionId,
+        provider: session?.provider ?? chosen,
+        heldBy: res.heldBy,
+      };
+    }
     if (res.status !== "started")
       return { why: `no agent could start to write it (${res.status})` };
     const session = ctx.repo.find(res.sessionId)?.session;
@@ -174,8 +191,17 @@ export async function startQueuedReverts(
       stage: "building",
       builderSessionId: started.sessionId,
       builderProvider: started.provider,
-      note: "An agent is writing the revert",
+      note: started.heldBy?.length ? heldNote(started.heldBy) : "An agent is writing the revert",
     }));
+    if (started.heldBy?.length) {
+      ctx.intents?.onStartAdmit(started.sessionId, (launched) => {
+        ctx.store.updateItem(item.id, (i) =>
+          i.builderSessionId !== started.sessionId
+            ? i
+            : { ...i, builderProvider: launched.provider, note: "An agent is writing the revert" },
+        );
+      });
+    }
   }
   return next;
 }

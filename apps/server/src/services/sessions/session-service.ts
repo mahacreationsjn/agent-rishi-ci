@@ -1291,6 +1291,11 @@ export class SessionService {
     return this.deps.outbox.count(id) > 0;
   }
 
+  /** Id of the newest message currently queued for `id`, if any. */
+  latestQueuedId(id: string): string | undefined {
+    return this.deps.outbox.list(id).at(-1)?.id;
+  }
+
   /**
    * Drop a session's queued messages from one sender (the factory withdrawing requests that no
    * longer apply). A message already taken out for delivery is gone from the queue and stays sent.

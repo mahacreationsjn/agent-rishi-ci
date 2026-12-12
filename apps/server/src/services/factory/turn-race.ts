@@ -6,6 +6,7 @@ import {
   TURN_RUNNING_TEXT,
 } from "../sessions/outbox-holds";
 import type { FactoryContext } from "./context";
+import { heldNote } from "./held";
 import { builderResume } from "./prompts";
 import { isBusy } from "./sessions";
 import { claimSlot } from "./slots";
@@ -210,7 +211,13 @@ async function resumeBuilder(
     [TOLD_PREFIX + failure.id]: at,
   });
   try {
-    await ctx.sessions.startTurn(s.id, builderResume(item));
+    const turn = await ctx.sessions.startTurn(s.id, builderResume(item));
+    if (turn.status === "held") {
+      ctx.store.updateItem(item.id, (i) => ({ ...i, note: heldNote(turn.heldBy) }), {
+        touch: false,
+      });
+      return "retry";
+    }
   } catch (error) {
     const why = errorMessage(error);
     ctx.log?.(`factory: ${item.id}: could not tell the builder to carry on: ${why}`);

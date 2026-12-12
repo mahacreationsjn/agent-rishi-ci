@@ -1,10 +1,17 @@
-import type { FactoryItem, FactoryLoop, Project, Session } from "@agent-rishi/contracts";
+import type {
+  BudgetHold,
+  FactoryItem,
+  FactoryLoop,
+  Project,
+  Session,
+} from "@agent-rishi/contracts";
 import { withAskedHead } from "./approval";
 import { type ProviderCause, unavailableText } from "./availability";
 import { letGoReviewer } from "./cleanup";
 import type { FactoryContext } from "./context";
 import { failReview } from "./failures";
 import type { FactoryPr } from "./github-port";
+import { heldNote, isHeldStart } from "./held";
 import { stoppedSinceNudge } from "./idle";
 import { awaitingStart, awaitingStartNote } from "./late-start";
 import { briefLessons } from "./lessons";
@@ -108,7 +115,7 @@ async function startReviewer(
   pr: FactoryPr,
   text?: string,
 ): Promise<
-  | { sessionId: string; provider: string; note: string | null }
+  | { sessionId: string; provider: string; note: string | null; heldBy?: BudgetHold[] }
   | { status: string }
   | { waiting: string }
 > {
@@ -127,6 +134,14 @@ async function startReviewer(
     text,
     text ? undefined : await briefLessons(ctx, item),
   );
+  if (isHeldStart(res)) {
+    return {
+      sessionId: res.sessionId,
+      provider: choice.provider,
+      note: choice.note,
+      heldBy: res.heldBy,
+    };
+  }
   if (res.status !== "started") return { status: res.status };
   return { sessionId: res.sessionId, provider: choice.provider, note: choice.note };
 }
@@ -188,6 +203,7 @@ export async function ensureReviewer(
     : undefined;
   if (item.reviewerSessionId && (!item.nudges.rereview_pending || canReviewHead(reviewer, pr))) {
     if (!item.nudges.rereview_pending) return item;
+    if (ctx.sessions.hasPendingMessage(item.reviewerSessionId)) return item;
     if (!reviewSlot(ctx, project, item, reviewer)) {
       return ctx.store.updateItem(
         item.id,
@@ -195,12 +211,24 @@ export async function ensureReviewer(
         { touch: false },
       );
     }
-    await ctx.sessions.message(item.reviewerSessionId, reReviewPrompt(item));
-    return ctx.store.updateItem(item.id, (i) => {
-      const { rereview_pending: _p, ...rest } = i.nudges;
-      const at = ctx.now().toISOString();
-      return { ...i, nudges: withAskedHead({ ...rest, rereview_sent: at }, pr.headSha, at) };
-    });
+    const msg = await ctx.sessions.message(item.reviewerSessionId, reReviewPrompt(item));
+    const applyReReview = () =>
+      ctx.store.updateItem(item.id, (i) => {
+        const { rereview_pending: _p, ...rest } = i.nudges;
+        const at = ctx.now().toISOString();
+        return {
+          ...i,
+          ...(i.note?.startsWith("Held by budget") ? { note: null } : {}),
+          nudges: withAskedHead({ ...rest, rereview_sent: at }, pr.headSha, at),
+        };
+      });
+    if (msg.status === "held") {
+      if (msg.messageId) ctx.intents?.onMessageAdmit(msg.messageId, () => applyReReview());
+      return ctx.store.updateItem(item.id, (i) => ({ ...i, note: heldNote(msg.heldBy) }), {
+        touch: false,
+      });
+    }
+    return applyReReview();
   }
   if (!reviewSlot(ctx, project, item)) {
     return ctx.store.updateItem(item.id, (i) => ({
@@ -214,6 +242,20 @@ export async function ensureReviewer(
     return ctx.store.updateItem(item.id, (i) => ({
       ...i,
       note: `Review not started (${res.status})`,
+    }));
+  }
+  if (res.heldBy?.length) {
+    ctx.intents?.onStartAdmit(res.sessionId, (launched) => {
+      ctx.store.updateItem(item.id, (i) => {
+        if (i.reviewerSessionId !== res.sessionId) return i;
+        const { rereview_pending: _pending, ...rest } = i.nudges;
+        const nudges = withAskedHead(rest, pr.headSha, ctx.now().toISOString());
+        return { ...i, reviewerProvider: launched.provider, note: null, nudges };
+      });
+    });
+    return ctx.store.updateItem(item.id, (i) => ({
+      ...withReviewer(i, res),
+      note: heldNote(res.heldBy ?? []),
     }));
   }
   return ctx.store.updateItem(item.id, (i) => {
@@ -260,19 +302,30 @@ async function requestRecheck(
     !reviewer.archivedAt &&
     canReviewHead(reviewer, pr)
   ) {
+    if (ctx.sessions.hasPendingMessage(reviewer.id)) return item;
     if (!reviewSlot(ctx, project, item, reviewer)) {
       const note = `${why}: waiting for a free agent to ${job}`;
       return ctx.store.updateItem(item.id, (i) => ({ ...i, note }), { touch: false });
     }
-    await ctx.sessions.message(reviewer.id, prompt(false));
-    return ctx.store.updateItem(item.id, (i) => {
-      const { reviewer: _nudged, ...nudges } = i.nudges;
-      return {
-        ...i,
-        note: `${why}: ${commits ? "re-review running" : "the reviewer re-checks the conflict resolution"}`,
-        nudges: { ...nudges, ...sent },
-      };
-    });
+    const msg = await ctx.sessions.message(reviewer.id, prompt(false));
+    const applyRecheck = () =>
+      ctx.store.updateItem(item.id, (i) => {
+        const { reviewer: _nudged, ...nudges } = i.nudges;
+        const sentAt = ctx.now().toISOString();
+        const sentNow = withAskedHead(recheckSent(pr.headSha, sentAt), pr.headSha, sentAt);
+        return {
+          ...i,
+          note: `${why}: ${commits ? "re-review running" : "the reviewer re-checks the conflict resolution"}`,
+          nudges: { ...nudges, ...sentNow },
+        };
+      });
+    if (msg.status === "held") {
+      if (msg.messageId) ctx.intents?.onMessageAdmit(msg.messageId, () => applyRecheck());
+      return ctx.store.updateItem(item.id, (i) => ({ ...i, note: heldNote(msg.heldBy) }), {
+        touch: false,
+      });
+    }
+    return applyRecheck();
   }
   if (!reviewSlot(ctx, project, item)) {
     return ctx.store.updateItem(item.id, (i) => ({
@@ -291,6 +344,25 @@ async function requestRecheck(
     return ctx.store.updateItem(item.id, (i) => ({
       ...i,
       note: `${commits ? "Re-review of the new commits" : "Re-check of the conflict resolution"} not started (${res.status})`,
+    }));
+  }
+  if (res.heldBy?.length) {
+    ctx.intents?.onStartAdmit(res.sessionId, (launched) => {
+      ctx.store.updateItem(item.id, (i) => {
+        if (i.reviewerSessionId !== res.sessionId) return i;
+        const sentAt = ctx.now().toISOString();
+        const sentNow = withAskedHead(recheckSent(pr.headSha, sentAt), pr.headSha, sentAt);
+        return {
+          ...i,
+          reviewerProvider: launched.provider,
+          note: `${why}: a fresh reviewer ${commits ? "re-reviews them" : "re-checks the conflict resolution"}`,
+          nudges: { ...i.nudges, ...sentNow },
+        };
+      });
+    });
+    return ctx.store.updateItem(item.id, (i) => ({
+      ...withReviewer(i, res),
+      note: heldNote(res.heldBy ?? []),
     }));
   }
   return ctx.store.updateItem(item.id, (i) => {
@@ -347,9 +419,24 @@ export async function reviewerStalled(
   }
   const nudged = item.nudges.reviewer;
   if (!nudged) {
-    const at = ctx.now().toISOString();
-    ctx.store.updateItem(item.id, (i) => ({ ...i, nudges: { ...i.nudges, reviewer: at } }));
-    await ctx.sessions.message(s.id, REVIEWER_NUDGE);
+    if (ctx.sessions.hasPendingMessage(s.id)) return loop;
+    const msg = await ctx.sessions.message(s.id, REVIEWER_NUDGE);
+    const applyNudge = () => {
+      const at = ctx.now().toISOString();
+      ctx.store.updateItem(item.id, (i) => ({
+        ...i,
+        ...(i.note?.startsWith("Held by budget") ? { note: null } : {}),
+        nudges: { ...i.nudges, reviewer: at },
+      }));
+    };
+    if (msg.status === "held") {
+      if (msg.messageId) ctx.intents?.onMessageAdmit(msg.messageId, applyNudge);
+      ctx.store.updateItem(item.id, (i) => ({ ...i, note: heldNote(msg.heldBy) }), {
+        touch: false,
+      });
+      return loop;
+    }
+    applyNudge();
     return loop;
   }
   if (stoppedSinceNudge(s, nudged, ctx.now(), loop.tuning)) {

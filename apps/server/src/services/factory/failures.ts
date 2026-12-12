@@ -2,6 +2,7 @@ import type { FactoryItem, FactoryLoop, Project } from "@agent-rishi/contracts";
 import { errorMessage } from "../errors";
 import { failedChecks, notAuthorFixable } from "./checks";
 import { type FactoryContext, factoryNotice } from "./context";
+import { heldNote } from "./held";
 import { stopBeforeAgentTurn } from "./item-budget";
 import { failItem, markStuck } from "./outcomes";
 import { prGone } from "./pr-gone";
@@ -86,23 +87,34 @@ export async function handleFailure(
       );
       return loop;
     }
-    const at = ctx.now().toISOString();
-    ctx.store.updateItem(item.id, (i) => {
-      const { ready: _ready, [MERGE_QUEUED]: _queued, ...nudges } = i.nudges;
-      return {
-        ...i,
-        stage: "building",
-        attempts: i.attempts + 1,
-        review: null,
-        note: `Revise round ${i.attempts + 1}: ${failed.map((c) => c.name).join(", ")}`,
-        nudges: {
-          ...nudges,
-          [`fix_${i.attempts + 1}`]: at,
-          ...(i.reviewerSessionId ? { rereview_pending: at } : {}),
-        },
-      };
-    });
-    await ctx.sessions.message(builder.id, fixPrompt(item, failed, conflictsWith));
+    if (ctx.sessions.hasPendingMessage(builder.id)) return loop;
+    const msg = await ctx.sessions.message(builder.id, fixPrompt(item, failed, conflictsWith));
+    const applyRevise = () => {
+      const at = ctx.now().toISOString();
+      ctx.store.updateItem(item.id, (i) => {
+        const { ready: _ready, [MERGE_QUEUED]: _queued, ...nudges } = i.nudges;
+        return {
+          ...i,
+          stage: "building",
+          attempts: i.attempts + 1,
+          review: null,
+          note: `Revise round ${i.attempts + 1}: ${failed.map((c) => c.name).join(", ")}`,
+          nudges: {
+            ...nudges,
+            [`fix_${i.attempts + 1}`]: at,
+            ...(i.reviewerSessionId ? { rereview_pending: at } : {}),
+          },
+        };
+      });
+    };
+    if (msg.status === "held") {
+      if (msg.messageId) ctx.intents?.onMessageAdmit(msg.messageId, applyRevise);
+      ctx.store.updateItem(item.id, (i) => ({ ...i, note: heldNote(msg.heldBy) }), {
+        touch: false,
+      });
+      return loop;
+    }
+    applyRevise();
     return loop;
   }
   if (failed.length > 0 && failed.every(notAuthorFixable)) return ciNeverStarted(ctx, loop, item);

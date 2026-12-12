@@ -679,6 +679,15 @@ F10b must cover, so nothing is left behind:
   - A running turn finishes and takes live answers while its next message and a checks repair wait.
   - For F10b2–4, each caller above neither loses work nor spends attempts while held.
 
+**Built (F10b2: the factory).** Still behind the enforcement switch (`budgets.enforce`, off until F10b4).
+
+- **Held intents & outcomes (`services/factory/held.ts`, `sessions.ts`):**
+  - `FactorySessions.startTurn` (catches `budget_held`), `message` (`{ status: "held", heldBy, messageId }`), and `compact` return held outcomes instead of throwing or treating held dispatches as launched.
+  - `FactoryHeldIntents` links held starts (`onStartAdmit`) and held outbox messages (`onMessageAdmit`) to their item stage or scout round before dispatch without spending `attempts`, starting `nudges.*` / `sentAt` / `round` deadlines, or advancing `scout.rounds`, while duplicate-tick guards (`hasPendingMessage`, `isBusy`, held session ids) prevent re-queuing.
+- **Admission gate on release (`createFactoryAdmission`, `BudgetRelease.setFactoryAdmission`):**
+  - Before `BudgetRelease` launches a held factory start or flushes a held factory outbox message, `FactoryAdmission` re-checks mode, kill switch, loop state (allowing `revert` starts even when paused/over daily budget), daily budget, concurrency slots, and item/PR validity (dropping stale reviewer/integrator/builder/scout work if already closed, merged, or finished, and attaching `builderProvider`/`reviewerProvider` on release).
+  - Non-model work (CI checks, merge checks) continues normally, and the factory's own daily budget pause behaviour stays unchanged.
+
 **Built (F10b1b: held work, dispatch gate, operation ids, routing, release, and UI).** Still behind the enforcement switch (`budgets.enforce`, off until F10b4).
 
 - **Operation ids, runner receipts and claims:**

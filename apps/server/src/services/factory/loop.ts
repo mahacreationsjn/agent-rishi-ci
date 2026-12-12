@@ -12,6 +12,7 @@ import { closedIssueOf, settleClosedIssues } from "./closed-issues";
 import { budgetSpend, type FactoryContext, visionOf } from "./context";
 import { advanceDrain } from "./drain";
 import { fileDueFollowUps } from "./follow-ups";
+import { heldNote, isHeldStart } from "./held";
 import { itemHeld, settleHolds } from "./hold";
 import { classifyPending, intakeFailedChecks, intakeIssues } from "./intake";
 import { enforceItemBudgets } from "./item-budget";
@@ -342,14 +343,24 @@ async function startBuilder(
       return false;
     }
     if (res.status !== "started" && res.status !== "queued") return false;
+    const held = isHeldStart(res);
     const session = ctx.repo.find(res.sessionId)?.session;
     ctx.store.updateItem(item.id, (i) => ({
       ...i,
       stage: "building",
       builderSessionId: res.sessionId,
       builderProvider: session?.provider ?? (provider === "auto" ? null : provider),
-      note: null,
+      note: held ? heldNote(res.heldBy) : null,
     }));
+    if (held) {
+      ctx.intents?.onStartAdmit(res.sessionId, (launched) => {
+        ctx.store.updateItem(item.id, (i) =>
+          i.builderSessionId !== res.sessionId
+            ? i
+            : { ...i, builderProvider: launched.provider, note: null },
+        );
+      });
+    }
     return true;
   } catch (error) {
     ctx.store.updateItem(item.id, (i) => ({

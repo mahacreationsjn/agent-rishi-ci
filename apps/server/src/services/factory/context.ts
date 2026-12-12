@@ -17,6 +17,7 @@ import type { ProjectService } from "../projects/project-service";
 import type { SessionRepo } from "../sessions/repo";
 import type { RateLimitReading } from "./availability";
 import type { FactoryGithub } from "./github-port";
+import type { FactoryHeldIntents } from "./held";
 import type { LedgerTurn } from "./item-cost";
 import type { MainCiReads } from "./main-ci";
 import type { PrFiles } from "./overlap";
@@ -81,6 +82,8 @@ export interface FactoryContext {
    * before "no checks" counts as never started (default 10 minutes).
    */
   ciGraceMs: number;
+  /** Deferred stage/attempt/deadline hooks for held factory starts and messages (F10b2). */
+  intents?: FactoryHeldIntents;
   log?: (message: string) => void;
 }
 

@@ -1,6 +1,7 @@
 import type { Session, Usage } from "@agent-rishi/contracts";
 import { errorMessage } from "../errors";
 import type { FactoryContext } from "./context";
+import type { MessageOutcome } from "./held";
 import { isBusy } from "./sessions";
 
 /**
@@ -41,14 +42,14 @@ export async function wakeForRound(
   session: Session,
   text: string,
   who: string,
-): Promise<void> {
+): Promise<MessageOutcome & { messageId?: string }> {
   const usage = ctx.repo.find(session.id)?.usage;
   if (!isBusy(session) && compactBeforeRound(usage)) {
     if (await ctx.sessions.compact(session.id)) {
       ctx.log?.(`factory: ${who}: compacting its context (${usage?.contextTokens} tokens) first`);
     }
   }
-  await ctx.sessions.message(session.id, text);
+  return ctx.sessions.message(session.id, text);
 }
 
 /**

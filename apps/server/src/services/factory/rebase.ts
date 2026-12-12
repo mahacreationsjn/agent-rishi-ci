@@ -1,6 +1,7 @@
 import type { FactoryItem, FactoryLoop, Project, Session } from "@agent-rishi/contracts";
 import { baseBranchOf, type FactoryContext } from "./context";
 import type { FactoryPr } from "./github-port";
+import { heldNote } from "./held";
 import { startIntegrator } from "./integrator";
 import { awaitingStart, awaitingStartNote } from "./late-start";
 import { failItem } from "./outcomes";
@@ -243,17 +244,31 @@ async function askToRebase(
   also: string[] = [],
 ): Promise<void> {
   if (prGone(ctx, item)) return;
+  if (ctx.sessions.hasPendingMessage(agent.id)) return;
   const ask = rebaseAsks(item) + 1;
-  const at = ctx.now().toISOString();
-  await ctx.sessions.message(agent.id, rebasePrompt(item, baseBranchOf(project), why, ask));
-  const marks = Object.fromEntries([`${REBASE}${ask}`, ...also].map((k) => [k, at]));
-  ctx.store.updateItem(item.id, (i) => ({
-    ...i,
-    note,
-    nudges: { ...i.nudges, ...marks },
-    sessionsArchivedAt:
-      agent.archivedAt && FINISHED_STAGES.includes(i.stage) ? null : i.sessionsArchivedAt,
-  }));
+  const msg = await ctx.sessions.message(
+    agent.id,
+    rebasePrompt(item, baseBranchOf(project), why, ask),
+  );
+  const applyRebase = () => {
+    const at = ctx.now().toISOString();
+    const marks = Object.fromEntries([`${REBASE}${ask}`, ...also].map((k) => [k, at]));
+    ctx.store.updateItem(item.id, (i) => ({
+      ...i,
+      note,
+      nudges: { ...i.nudges, ...marks },
+      sessionsArchivedAt:
+        agent.archivedAt && FINISHED_STAGES.includes(i.stage) ? null : i.sessionsArchivedAt,
+    }));
+  };
+  if (msg.status === "held") {
+    if (msg.messageId) ctx.intents?.onMessageAdmit(msg.messageId, applyRebase);
+    ctx.store.updateItem(item.id, (i) => ({ ...i, note: heldNote(msg.heldBy) }), {
+      touch: false,
+    });
+    return;
+  }
+  applyRebase();
 }
 
 /**
@@ -284,8 +299,9 @@ export async function advanceConflicting(
   item = ctx.store.item(item.id) ?? item;
   const asked = rebaseAsks(item);
   const last = lastRebaseAsk(item);
-  // Wait until the agent has taken a turn since the last request.
-  if (last && agent && (isBusy(agent) || Date.parse(agent.updatedAt) <= Date.parse(last))) {
+  // Wait while an integrator/agent is busy (including queued/held) or since the last ask.
+  if (agent && isBusy(agent)) return loop;
+  if (last && agent && Date.parse(agent.updatedAt) <= Date.parse(last)) {
     return loop;
   }
   if (asked >= MAX_REBASE_ASKS) {

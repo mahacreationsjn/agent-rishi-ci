@@ -2,6 +2,7 @@ import type { FactoryItem, FactoryLoop, Project } from "@agent-rishi/contracts";
 import { errorMessage } from "../errors";
 import type { FactoryContext } from "./context";
 import type { FactoryPr } from "./github-port";
+import { heldNote } from "./held";
 import { startIntegrator } from "./integrator";
 import { prGone } from "./pr-gone";
 import { ciKickPrompt } from "./prompts-integration";
@@ -93,15 +94,24 @@ export async function kickCi(
     }
     // Nothing for a PR that merged or closed since the step read it (`pr-gone.ts`).
     if (prGone(ctx, item)) return true;
-    await ctx.sessions.message(agent.id, ciKickPrompt(item));
-    ctx.store.updateItem(item.id, (i) => {
-      const { [KICK]: _kick, ...nudges } = i.nudges;
-      return {
-        ...i,
-        note: "CI never started: the author pushes an empty commit to start it",
-        nudges: { ...nudges, [`${KICKED}${sha}`]: at },
-      };
-    });
+    if (ctx.sessions.hasPendingMessage(agent.id)) return true;
+    const msg = await ctx.sessions.message(agent.id, ciKickPrompt(item));
+    const applyKick = () => {
+      ctx.store.updateItem(item.id, (i) => {
+        const { [KICK]: _kick, ...nudges } = i.nudges;
+        return {
+          ...i,
+          note: "CI never started: the author pushes an empty commit to start it",
+          nudges: { ...nudges, [`${KICKED}${sha}`]: at },
+        };
+      });
+    };
+    if (msg.status === "held") {
+      if (msg.messageId) ctx.intents?.onMessageAdmit(msg.messageId, applyKick);
+      note(ctx, item, heldNote(msg.heldBy));
+      return true;
+    }
+    applyKick();
     return true;
   }
   // The author's session is gone: an integrator takes the PR over and pushes the commit, on a

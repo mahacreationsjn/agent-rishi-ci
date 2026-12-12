@@ -22,6 +22,7 @@ import type {
   ProviderRunnable,
   Unavailable,
 } from "./availability";
+import { isHeldSend, type MessageOutcome, type StartTurnOutcome } from "./held";
 import { type BriefLessons, builderPrompt, NO_LESSONS, reviewerPrompt } from "./prompts";
 import { revertPrompt } from "./prompts-revert";
 import { FACTORY_STARTER, isFactorySession } from "./starter";
@@ -396,20 +397,29 @@ export class FactorySessions {
     });
   }
 
-  /** Send a follow-up to a session (queued behind a running turn). */
-  async message(sessionId: string, text: string): Promise<void> {
-    await this.deps.sessions.send(sessionId, { input: brief(text), whenBusy: "queue" }, "factory");
+  /** Send a follow-up to a session (queued behind a running turn, or held by budget). */
+  async message(sessionId: string, text: string): Promise<MessageOutcome & { messageId?: string }> {
+    const res = await this.deps.sessions.send(
+      sessionId,
+      { input: brief(text), whenBusy: "queue" },
+      "factory",
+    );
+    if (isHeldSend(res)) {
+      const messageId = this.deps.sessions.latestQueuedId?.(sessionId);
+      return { status: "held", heldBy: res.heldBy, ...(messageId ? { messageId } : {}) };
+    }
+    return { status: res.status };
   }
 
   /**
    * Compact a session's conversation now ("Compact now", `SessionService.compact`), so the next
    * message queues behind the compaction. False when it can't now (a provider that can't compact
-   * on demand, a turn running, the runner away); never throws.
+   * on demand, a turn running, the runner away, held by budget); never throws.
    */
   async compact(sessionId: string): Promise<boolean> {
     try {
-      await this.deps.sessions.compact(sessionId);
-      return true;
+      const res = await this.deps.sessions.compact(sessionId);
+      return res.status === "compacting";
     } catch (error) {
       // A provider that can't compact on demand is no news: its own compaction still runs.
       if (!(error instanceof ServiceError && error.code === "unsupported")) {
@@ -447,13 +457,34 @@ export class FactorySessions {
    * turn is running or the runner can't take it (away, timed out). For a session that is not
    * busy (the queue is only used for one that hasn't started yet).
    */
-  async startTurn(sessionId: string, text: string): Promise<void> {
-    const res = await this.deps.sessions.send(
-      sessionId,
-      { input: brief(text), whenBusy: "reject" },
-      "factory",
-    );
-    if (res.status !== "sent") throw new Error(`The message was ${res.status}, not sent`);
+  async startTurn(sessionId: string, text: string): Promise<StartTurnOutcome> {
+    try {
+      const res = await this.deps.sessions.send(
+        sessionId,
+        { input: brief(text), whenBusy: "reject" },
+        "factory",
+      );
+      if (isHeldSend(res)) return { status: "held", heldBy: res.heldBy };
+      if (res.status !== "sent") throw new Error(`The message was ${res.status}, not sent`);
+      return { status: "sent" };
+    } catch (error) {
+      if (error instanceof ServiceError && error.code === "budget_held") {
+        return {
+          status: "held",
+          heldBy: [
+            {
+              budgetId: "budget",
+              periodStart: new Date().toISOString().slice(0, 10),
+              sessionId,
+              spentUsd: 0,
+              limitUsd: 1,
+              reason: error.message,
+            },
+          ],
+        };
+      }
+      throw error;
+    }
   }
 
   /** Stop every live factory session of a project (kill switch). Returns the stopped ids. */
