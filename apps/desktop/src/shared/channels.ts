@@ -12,4 +12,11 @@ export const CHANNELS = {
   browserCapture: "agent-rishi:browser-capture",
   browserInspect: "agent-rishi:browser-inspect",
   browserShortcut: "agent-rishi:browser-shortcut",
+  serversList: "agent-rishi:servers-list",
+  serversAdd: "agent-rishi:servers-add",
+  serversUpdate: "agent-rishi:servers-update",
+  serversRemove: "agent-rishi:servers-remove",
+  serversTest: "agent-rishi:servers-test",
+  serversSwitch: "agent-rishi:servers-switch",
+  serversChanged: "agent-rishi:servers-changed",
 } as const;

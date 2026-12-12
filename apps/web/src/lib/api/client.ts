@@ -5,6 +5,7 @@ import type {
   ClaudeSdkStatus,
   CompactSessionResponse,
   ConflictRecord,
+  CreateExecutionTargetRequest,
   CreateProjectRequest,
   CreateProjectResponse,
   DiffResult,
@@ -12,6 +13,9 @@ import type {
   DisconnectGithubResponse,
   DismissInboxResponse,
   ExecutionBackendsResponse,
+  ExecutionTargetResponse,
+  ExecutionTargetsResponse,
+  ExecutionTargetTestResponse,
   ForkSessionRequest,
   ForkSessionResponse,
   FsListResponse,
@@ -62,6 +66,7 @@ import type {
   TranscriptMessage,
   TranscriptSearchResponse,
   UiServerMessage,
+  UpdateExecutionTargetRequest,
   UpdateProjectRequest,
   UpdateSessionRequest,
   UpdateStatus,
@@ -249,6 +254,19 @@ export interface AgentRishiClient {
     projectId?: string;
     refresh?: boolean;
   }): Promise<ExecutionBackendsResponse>;
+  /** Configured execution targets (`local`, `docker`, `wsl`, `ssh`) and their probed capabilities. */
+  executionTargets(): Promise<ExecutionTargetsResponse>;
+  /** Register a new `wsl` or `ssh` execution target on this server. */
+  createExecutionTarget(input: CreateExecutionTargetRequest): Promise<ExecutionTargetResponse>;
+  /** Update an execution target's name, workspace root, or runner configuration. */
+  updateExecutionTarget(
+    id: string,
+    patch: UpdateExecutionTargetRequest,
+  ): Promise<ExecutionTargetResponse>;
+  /** Remove a custom execution target (refused if built-in or referenced by projects/sessions). */
+  deleteExecutionTarget(id: string): Promise<{ ok: boolean }>;
+  /** Probe/test an execution target and return updated health and capability state. */
+  testExecutionTarget(id: string): Promise<ExecutionTargetTestResponse>;
   /**
    * Save the manual project order (§13): every non-archived project id, exactly once.
    * Resolves with the projects in their new order.

@@ -13,6 +13,7 @@ import {
   type LucideIcon,
   Mic,
   Plug,
+  Server,
   Settings2,
   ShieldCheck,
   SlidersHorizontal,
@@ -23,6 +24,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
+import { ExecutionTargetsSettings } from "@/components/settings/execution-targets-settings";
 import { ConnectionSettings } from "@/components/settings/sections-connections";
 import {
   AutonomySettings,
@@ -117,6 +119,12 @@ const SECTIONS: { id: string; label: string; icon: LucideIcon; render: () => Rea
     label: "Connections",
     icon: Plug,
     render: () => <ConnectionSettings />,
+  },
+  {
+    id: "execution-targets",
+    label: "Execution targets",
+    icon: Server,
+    render: () => <ExecutionTargetsSettings />,
   },
   { id: "models", label: "Models", icon: Boxes, render: () => <ModelSettings /> },
   { id: "github", label: "GitHub", icon: GitPullRequest, render: () => <GithubSettings /> },

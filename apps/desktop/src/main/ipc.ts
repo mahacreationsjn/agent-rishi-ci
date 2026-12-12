@@ -1,9 +1,14 @@
 import {
+  CreateServerConnectionRequest,
   type DesktopInfo,
   DesktopNotification,
   Id,
   type NativeBrowserBounds,
   NativeBrowserShow,
+  type ServerConnection,
+  type ServerConnectionRegistry,
+  type ServerConnectionStatus,
+  UpdateServerConnectionRequest,
 } from "@agent-rishi/contracts";
 import {
   BrowserWindow,
@@ -35,6 +40,19 @@ export interface BridgeHost {
     hide(sessionId: string): void;
     capture(sessionId: string): Promise<string | null>;
     inspect(sessionId: string): void;
+  };
+  /** Client-side server connection registry & switcher (Phase 7). */
+  servers?: {
+    list(): ServerConnectionRegistry;
+    add(input: CreateServerConnectionRequest): ServerConnection;
+    update(id: string, patch: UpdateServerConnectionRequest): ServerConnection;
+    remove(id: string): { ok: boolean };
+    test(
+      id: string,
+    ): Promise<{ ok: boolean; status: ServerConnectionStatus; error: string | null }>;
+    switchTo(
+      id: string,
+    ): Promise<{ ok: boolean; activeConnectionId: string; error: string | null }>;
   };
 }
 
@@ -126,5 +144,45 @@ export function registerBridge(host: BridgeHost): void {
     if (!trusted(event)) return;
     const sessionId = Id.safeParse(raw);
     if (sessionId.success) host.browser.inspect(sessionId.data);
+  });
+
+  ipcMain.handle(CHANNELS.serversList, (event) => {
+    if (!trusted(event) || !host.servers) return null;
+    return host.servers.list();
+  });
+  ipcMain.handle(CHANNELS.serversAdd, (event, raw) => {
+    if (!trusted(event) || !host.servers) {
+      throw new Error("Unauthorized");
+    }
+    const parsed = CreateServerConnectionRequest.parse(raw);
+    return host.servers.add(parsed);
+  });
+  ipcMain.handle(CHANNELS.serversUpdate, (event, raw) => {
+    if (!trusted(event) || !host.servers) {
+      throw new Error("Unauthorized");
+    }
+    const payload = z.object({ id: Id, patch: UpdateServerConnectionRequest }).parse(raw);
+    return host.servers.update(payload.id, payload.patch);
+  });
+  ipcMain.handle(CHANNELS.serversRemove, (event, raw) => {
+    if (!trusted(event) || !host.servers) {
+      throw new Error("Unauthorized");
+    }
+    const id = Id.parse(raw);
+    return host.servers.remove(id);
+  });
+  ipcMain.handle(CHANNELS.serversTest, (event, raw) => {
+    if (!trusted(event) || !host.servers) {
+      throw new Error("Unauthorized");
+    }
+    const id = Id.parse(raw);
+    return host.servers.test(id);
+  });
+  ipcMain.handle(CHANNELS.serversSwitch, (event, raw) => {
+    if (!trusted(event) || !host.servers) {
+      throw new Error("Unauthorized");
+    }
+    const id = Id.parse(raw);
+    return host.servers.switchTo(id);
   });
 }

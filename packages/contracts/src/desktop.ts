@@ -4,6 +4,13 @@ import { type EditionId, EditionIdentity } from "./edition";
 import type { InboxItem } from "./entities/inbox";
 import type { Session } from "./entities/session";
 import { BrowserCookie, BrowserHandoffTab, BrowserRelayEndpoint } from "./runner/browser";
+import type {
+  CreateServerConnectionRequest,
+  ServerConnection,
+  ServerConnectionRegistry,
+  ServerConnectionStatus,
+  UpdateServerConnectionRequest,
+} from "./server-connections";
 
 /**
  * The desktop app (§17): an Electron shell around the same server and UI. Everything that
@@ -269,6 +276,19 @@ export interface AgentRishiDesktopApi {
   onNavigate(listener: (path: string) => void): () => void;
   /** Native browser views (§17 Phase 2); absent from older apps. */
   browser?: AgentRishiDesktopBrowserApi;
+  /** Client-side ServerConnection registry and switcher (Phase 7); absent from older apps. */
+  servers?: AgentRishiDesktopServersApi;
+}
+
+/** Client-side Agent Rishi Server connection switcher exposed by Desktop preload. */
+export interface AgentRishiDesktopServersApi {
+  list(): Promise<ServerConnectionRegistry>;
+  add(input: CreateServerConnectionRequest): Promise<ServerConnection>;
+  update(id: string, patch: UpdateServerConnectionRequest): Promise<ServerConnection>;
+  remove(id: string): Promise<{ ok: boolean }>;
+  test(id: string): Promise<{ ok: boolean; status: ServerConnectionStatus; error: string | null }>;
+  switchTo(id: string): Promise<{ ok: boolean; activeConnectionId: string; error: string | null }>;
+  onChange(listener: (registry: ServerConnectionRegistry) => void): () => void;
 }
 
 // ---------------------------------------------------------------- native browser views

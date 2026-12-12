@@ -111,3 +111,51 @@ export const ServerConnectionRegistry = z.object({
   connections: z.array(ServerConnection).default([]),
 });
 export type ServerConnectionRegistry = z.infer<typeof ServerConnectionRegistry>;
+
+/** Request payload to add a Desktop ServerConnection (credential goes to OS Keychain only). */
+export const CreateServerConnectionRequest = z
+  .object({
+    name: z.string().trim().min(1).max(80),
+    kind: ServerConnectionKind,
+    url: z.string().url().nullable().optional(),
+    ssh: SshServerConnectionConfig.nullable().optional(),
+    wsl: WslServerConnectionConfig.nullable().optional(),
+    terminalShell: TerminalShellPreference.default("auto"),
+    /** Write-only secret/token stored in Desktop OS Keychain; never persisted in servers.json. */
+    credential: z.string().min(1).optional(),
+  })
+  .superRefine((val, ctx) => {
+    if ((val.kind === "local" || val.kind === "http") && !val.url) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["url"],
+        message: `${val.kind} server connection requires url`,
+      });
+    }
+    if (val.kind === "ssh" && !val.ssh) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["ssh"],
+        message: "ssh server connection requires ssh configuration",
+      });
+    }
+    if (val.kind === "wsl" && !val.wsl) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["wsl"],
+        message: "wsl server connection requires wsl configuration",
+      });
+    }
+  });
+export type CreateServerConnectionRequest = z.infer<typeof CreateServerConnectionRequest>;
+
+/** Request payload to update a Desktop ServerConnection. */
+export const UpdateServerConnectionRequest = z.object({
+  name: z.string().trim().min(1).max(80).optional(),
+  url: z.string().url().nullable().optional(),
+  ssh: SshServerConnectionConfig.nullable().optional(),
+  wsl: WslServerConnectionConfig.nullable().optional(),
+  terminalShell: TerminalShellPreference.optional(),
+  credential: z.string().min(1).nullable().optional(),
+});
+export type UpdateServerConnectionRequest = z.infer<typeof UpdateServerConnectionRequest>;
