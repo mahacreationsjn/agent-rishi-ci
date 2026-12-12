@@ -5,12 +5,14 @@ import {
   type BudgetRunStatus,
   type BudgetStatus,
   type BudgetTarget,
+  type ModelPrice,
   type Role,
   type UsageBudget,
   ZERO_BUDGET_HELD,
 } from "@agent-rishi/contracts";
 import { type PricedRow, sourceKey } from "./aggregate";
 import { atLimit, budgetStatus, periodStart } from "./alerts";
+import { findPrice } from "./prices";
 
 /**
  * Budgets that stop work (§8, F10b): which work a budget counts, what it has spent in its
@@ -285,6 +287,39 @@ export function budgetScopeLabel(budget: UsageBudget, names: BudgetNames): strin
 
 const usd = (n: number) => `$${n.toFixed(2)}`;
 
+function matchesPremiumModel(model: string, premiumModels: readonly string[]): boolean {
+  if (premiumModels.length === 0) return false;
+  const normalized = model.trim().toLowerCase();
+  return premiumModels.some((entry) => {
+    const p = entry.trim().toLowerCase();
+    return (
+      p.length > 0 &&
+      (normalized === p || normalized.startsWith(`${p}-`) || normalized.endsWith(`/${p}`))
+    );
+  });
+}
+
+/**
+ * Fail-closed hold when `failClosedUnpriced` is enabled and the target specifies a concrete model
+ * with neither a `ModelPrice` override nor a bundled table entry.
+ */
+export function unpricedModelHold(
+  target: BudgetTarget,
+  prices: readonly ModelPrice[],
+  today: string,
+): BudgetHold | null {
+  if (!target.provider || !target.model) return null;
+  if (findPrice(target.provider, target.model, [...prices])) return null;
+  return {
+    budgetId: `unpriced:${target.provider}:${target.model}`,
+    periodStart: today,
+    sessionId: target.sessionId,
+    spentUsd: 0,
+    limitUsd: 0,
+    reason: `Unpriced model ${target.provider}/${target.model}: configure a ModelPrice override before paid dispatch`,
+  };
+}
+
 /**
  * The budgets that stop a target's new work now, in the order they are saved, so clearing one
  * shows the next (§8, F10b). Nothing while budgets aren't enforced. A run budget counts the
@@ -306,17 +341,35 @@ export function budgetHolds(
     const start = periodStart(b.period, clock.today);
     const sessionId = b.perRun ? target.sessionId : null;
     const { total } = spendOf(b, list, start, clock.today, sessionId ?? undefined);
-    if (!atLimit(total, b.limitUsd)) continue;
     if (isAllowed(clock.allowances, b.id, start, clock.timezone, sessionId)) continue;
     const period = b.period === "daily" ? "Daily" : "Monthly";
-    holds.push({
-      budgetId: b.id,
-      periodStart: start,
-      sessionId,
-      spentUsd: round(total),
-      limitUsd: b.limitUsd,
-      reason: `${period} budget for ${budgetScopeLabel(b, names)}: ${usd(total)} of ${usd(b.limitUsd)}`,
-    });
+    if (atLimit(total, b.limitUsd)) {
+      holds.push({
+        budgetId: b.id,
+        periodStart: start,
+        sessionId,
+        spentUsd: round(total),
+        limitUsd: b.limitUsd,
+        reason: `${period} budget for ${budgetScopeLabel(b, names)}: ${usd(total)} of ${usd(b.limitUsd)}`,
+      });
+      continue;
+    }
+    const escLimit = b.escalationLimitUsd ?? null;
+    if (
+      escLimit !== null &&
+      target.model &&
+      matchesPremiumModel(target.model, b.premiumModels ?? []) &&
+      atLimit(total, escLimit)
+    ) {
+      holds.push({
+        budgetId: b.id,
+        periodStart: start,
+        sessionId,
+        spentUsd: round(total),
+        limitUsd: escLimit,
+        reason: `Premium escalation limit for ${budgetScopeLabel(b, names)}: ${usd(total)} of ${usd(escLimit)} (budget ${usd(b.limitUsd)})`,
+      });
+    }
   }
   return holds;
 }

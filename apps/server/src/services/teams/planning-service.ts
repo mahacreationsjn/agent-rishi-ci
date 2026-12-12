@@ -126,6 +126,7 @@ export class PlanningService {
       reports: [],
       planProvider: null,
       reviewsDispatched: 0,
+      ...(input.maxReviewCycles !== undefined ? { maxReviewCycles: input.maxReviewCycles } : {}),
       automaticCycles: 0,
       active: null,
       approval: null,

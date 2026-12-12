@@ -650,6 +650,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     inbox,
     log: opts.log,
     models: teamModels,
+    availableModels: (provider) =>
+      opts.runner.providers().find((p) => p.id === provider)?.models ?? [],
     limits: teamLimits,
     catalog: new TeamCatalog(opts.paths.home, projects, roleTemplates),
     release: onReleaseDue,

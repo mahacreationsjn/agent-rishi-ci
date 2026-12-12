@@ -108,6 +108,12 @@ export const UsageBudget = z.object({
   teamRoleId: Id.nullable().optional(),
   /** The limit applies to each session (run) on its own, per period. */
   perRun: z.boolean().default(false),
+  /** Optional lower threshold (e.g. $8 below $9 local stop) that blocks `premiumModels`. */
+  escalationLimitUsd: z.number().positive().nullable().optional(),
+  /** Model IDs (or prefixes) blocked once spend reaches `escalationLimitUsd`. */
+  premiumModels: z.array(z.string().min(1)).optional(),
+  /** Display currency for this budget scope (`USD` default, or `INR` for Sarvam BYOK). */
+  currency: z.enum(["USD", "INR"]).optional(),
   /**
    * Reaching the limit stops new work. A budget saved without it (before F10b) only alerts; the
    * editor and `POST /api/usage/budgets` add budgets with it on.
@@ -140,6 +146,9 @@ export const BudgetPatch = z
     teamRunId: Id.nullable(),
     teamRoleId: Id.nullable(),
     perRun: z.boolean(),
+    escalationLimitUsd: z.number().positive().nullable(),
+    premiumModels: z.array(z.string().min(1)),
+    currency: z.enum(["USD", "INR"]),
     stop: z.boolean(),
   })
   .partial();
@@ -254,6 +263,10 @@ export const UsageSettings = z.object({
   allowances: z.array(BudgetAllowance).default([]),
   /** Kept by the server (`BudgetStopEpisode`). */
   episodes: z.array(BudgetStopEpisode).default([]),
+  /** When true, paid dispatch to unpriced models (no reported cost or ModelPrice) fails closed. */
+  failClosedUnpriced: z.boolean().default(false),
+  /** Reference INR-per-USD rate for displaying Sarvam INR alongside USD. */
+  inrPerUsd: z.number().positive().default(85),
 });
 export type UsageSettings = z.infer<typeof UsageSettings>;
 export type UsageSettingsInit = z.input<typeof UsageSettings>;
@@ -272,6 +285,8 @@ export const UsageSettingsUpdate = z.object({
     .string()
     .refine(isTimeZone, { message: "Not a timezone this machine knows" })
     .nullable(),
+  failClosedUnpriced: z.boolean().optional(),
+  inrPerUsd: z.number().positive().optional(),
   revision: z.int().nonnegative(),
 });
 export type UsageSettingsUpdate = z.input<typeof UsageSettingsUpdate>;
@@ -507,6 +522,8 @@ export function totalBudgetHeld(held: BudgetHeldCounts | undefined): number {
 export const BudgetRunStatus = z.object({
   sessionId: Id,
   spentUsd: z.number().nonnegative(),
+  /** INR equivalent when budget currency is INR (or FX conversion is surfaced). */
+  spentInr: z.number().nonnegative().optional(),
   percent: z.number().nonnegative(),
   state: z.enum(["ok", "warning", "exceeded"]),
   /** It stops this session's new work now. */
@@ -524,6 +541,8 @@ export const BudgetStatus = z.object({
   budget: UsageBudget,
   periodStart: z.iso.date(),
   spentUsd: z.number().nonnegative(),
+  /** INR equivalent when budget currency is INR (or FX conversion is surfaced). */
+  spentInr: z.number().nonnegative().optional(),
   percent: z.number().nonnegative(),
   state: z.enum(["ok", "warning", "exceeded"]),
   /** It stops new work now (only once budgets that stop work are enforced). */
@@ -546,6 +565,8 @@ export const BudgetTarget = z.object({
   connection: BudgetConnection,
   sessionId: Id.nullable(),
   team: TeamSession.optional(),
+  provider: ProviderId.optional(),
+  model: z.string().min(1).nullable().optional(),
 });
 export type BudgetTarget = z.infer<typeof BudgetTarget>;
 
@@ -555,6 +576,8 @@ export const BudgetHold = z.object({
   periodStart: z.iso.date(),
   sessionId: Id.nullable(),
   spentUsd: z.number().nonnegative(),
+  /** INR equivalent when budget currency is INR (or FX conversion is surfaced). */
+  spentInr: z.number().nonnegative().optional(),
   limitUsd: z.number().positive(),
   /** Why, in words: "Monthly budget for Shop: $52.10 of $50.00". */
   reason: z.string(),

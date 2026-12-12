@@ -68,8 +68,9 @@ import {
   evaluateBudget,
   type HeldByBudget,
   liveAllowances,
+  unpricedModelHold,
 } from "./budgets";
-import { BUNDLED_PRICES } from "./prices";
+import { BUNDLED_PRICES, findPrice } from "./prices";
 import { buildReport, type ReportNames, toCsv } from "./report";
 import { subagentCosts } from "./subagents";
 
@@ -463,7 +464,8 @@ export class UsageService {
    */
   private withOwnerFields(
     current: UsageSettings,
-    fields: Pick<UsageSettings, "prices" | "budgets" | "rateLimitWarnPercent" | "timezone">,
+    fields: Pick<UsageSettings, "prices" | "budgets" | "rateLimitWarnPercent" | "timezone"> &
+      Partial<Pick<UsageSettings, "failClosedUnpriced" | "inrPerUsd">>,
   ): UsageSettings {
     const keeps = (budgetId: string) => {
       const before = current.budgets.find((b) => b.id === budgetId);
@@ -480,6 +482,8 @@ export class UsageService {
       budgets: fields.budgets,
       rateLimitWarnPercent: fields.rateLimitWarnPercent,
       timezone: fields.timezone,
+      failClosedUnpriced: fields.failClosedUnpriced ?? current.failClosedUnpriced,
+      inrPerUsd: fields.inrPerUsd ?? current.inrPerUsd,
       allowances: sameZone ? current.allowances.filter((a) => keeps(a.budgetId)) : [],
       episodes: current.episodes.map((e) =>
         e.state !== "cleared" && (!sameZone || !keeps(e.budgetId) || !sameLimit(e.budgetId))
@@ -658,6 +662,11 @@ export class UsageService {
     return { budgets: this.budgetStatuses(), revision: this.settings().revision };
   }
 
+  /** Whether `provider/model` has either a user override or bundled `ModelPrice`. */
+  isModelPriced(provider: string, model: string): boolean {
+    return findPrice(provider, model, this.settings().prices) !== null;
+  }
+
   /**
    * The budgets that stop a target's new work now (§8, F10b), in the order they are saved.
    * Nothing, without reading settings, while budgets aren't enforced.
@@ -665,15 +674,21 @@ export class UsageService {
   budgetGate(target: BudgetTarget): BudgetHold[] {
     if (!this.enforced()) return [];
     const settings = this.reload(); // A hand edit is what holds are judged on.
-    if (!settings.budgets.some((budget) => budget.stop)) return [];
     const clock = this.clock(settings);
-    return budgetHolds(
+    const unpriced = settings.failClosedUnpriced
+      ? unpricedModelHold(target, settings.prices, clock.today)
+      : null;
+    if (!settings.budgets.some((budget) => budget.stop)) {
+      return unpriced ? [unpriced] : [];
+    }
+    const holds = budgetHolds(
       settings.budgets,
       this.monthRows(clock, settings),
       target,
       clock,
       this.budgetNames(),
     );
+    return unpriced ? [unpriced, ...holds] : holds;
   }
 
   /**
@@ -1186,7 +1201,14 @@ export class UsageService {
     const rows = [...this.monthRows(clock, settings)];
     const heldMap = this.enforced() ? this.releaseHook?.heldByBudget() : undefined;
     return settings.budgets.map((b) => {
-      const status = evaluateBudget(b, rows, clock);
+      const evaluated = evaluateBudget(b, rows, clock);
+      const status =
+        b.currency === "INR"
+          ? {
+              ...evaluated,
+              spentInr: Math.round(evaluated.spentUsd * settings.inrPerUsd * 100) / 100,
+            }
+          : evaluated;
       const entry = heldMap?.get(b.id);
       if (!entry) return status;
       return {

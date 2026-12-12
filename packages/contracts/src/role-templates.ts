@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Id, Role } from "./common";
+import { ApiProvider } from "./connections";
 import { Capability } from "./model-profiles";
 import { Ownership } from "./ownership";
 import { VaultItemId, VaultRole } from "./vault";
@@ -16,6 +17,7 @@ export const RoleTemplateModel = z.strictObject({
       z.strictObject({ kind: z.literal("cheaper") }),
       z.strictObject({ kind: z.literal("stronger") }),
       z.strictObject({ kind: z.literal("different-provider"), from: RoleTemplateId }),
+      z.strictObject({ kind: z.literal("connection"), provider: ApiProvider }),
     ])
     .optional(),
 });
