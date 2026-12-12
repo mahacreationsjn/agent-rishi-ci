@@ -96,9 +96,6 @@ async function setupUsageEnv() {
       if (command.name === "workspace.prepare") return { cwd: projectDir, branch: "feat/x" };
       if (command.name === "session.start") return { resumeToken: `rt-${commands.length}` };
       if (command.name === "operation.status") return { found: false, instanceId: "inst-1" };
-      if (command.name === "connection.verify" || command.name === "connection.check") {
-        return { ok: true, models: [{ id: "sarvam-m", label: "Sarvam M" }] };
-      }
       return {};
     }) as RunnerPort["request"],
   };

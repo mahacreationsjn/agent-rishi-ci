@@ -161,6 +161,8 @@ let settings: UsageSettings = {
   revision: 0,
   allowances: [],
   episodes: [],
+  failClosedUnpriced: false,
+  inrPerUsd: 85,
 };
 
 /** The mock's settings after a change, one revision on. */

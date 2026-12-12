@@ -47,6 +47,8 @@ describe("usage contracts", () => {
       revision: 0,
       allowances: [],
       episodes: [],
+      failClosedUnpriced: false,
+      inrPerUsd: 85,
     });
     // A budget saved before F10b only alerts; one added from then on stops work.
     expect(

@@ -24,9 +24,9 @@ afterEach(() => {
 });
 
 const catalog: ModelInfo[] = [
-  { id: "gpt-6-luna", label: "GPT 6 Luna", isDefault: true },
-  { id: "claude-haiku-5-5", label: "Claude Haiku 5.5", isDefault: false },
-  { id: "glm-5.3-flash", label: "GLM 5.3 Flash", isDefault: false },
+  { id: "gpt-6-luna", label: "GPT 6 Luna", efforts: [], isDefault: true },
+  { id: "claude-haiku-5-5", label: "Claude Haiku 5.5", efforts: [], isDefault: false },
+  { id: "glm-5.3-flash", label: "GLM 5.3 Flash", efforts: [], isDefault: false },
 ];
 
 const validatorRole = RoleTemplateFile.parse({

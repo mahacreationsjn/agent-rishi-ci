@@ -269,14 +269,15 @@ export async function driveParallelValidation(
       await deps.models.retire(slot.sessionId);
       continue;
     }
-    // observed.state === "failed"
-    slots[i] = {
-      ...slot,
-      status: "failed",
-      error: observed.reason,
-      counted: slot.counted || observed.counted,
-    };
-    await deps.models.retire(slot.sessionId);
+    if (observed.state === "failed") {
+      slots[i] = {
+        ...slot,
+        status: "failed",
+        error: observed.reason,
+        counted: slot.counted || observed.counted,
+      };
+      await deps.models.retire(slot.sessionId);
+    }
   }
 
   if (heldCount > 0 && slots.every((s) => s.status !== "pending")) {
