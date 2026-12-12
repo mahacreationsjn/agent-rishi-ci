@@ -336,7 +336,8 @@ export class PlanningService {
   private failedStep(run: PlanningRun, reason: string): PlanningRun {
     if (
       run.stage === "review" &&
-      run.reviewsDispatched >= BUILT_IN_PLANNING_TEAM.steps[1].roundsPerCycle
+      run.reviewsDispatched >=
+        (run.maxReviewCycles ?? BUILT_IN_PLANNING_TEAM.steps[1].roundsPerCycle)
     ) {
       return {
         ...run,
