@@ -15,6 +15,7 @@ import type { Db } from "../../db/client";
 import { projects, sessions, vaultItems } from "../../db/schema";
 import { executionTargets } from "../../db/schema-execution";
 import type { RemoteTargetAdapter } from "../../execution/remote-adapter";
+import { probeDockerHardened, probeLocalRuntime } from "../../execution/sandbox-probe";
 import { SshBackend, validateLocalIdentityFile } from "../../execution/ssh/backend";
 import { WslBackend } from "../../execution/wsl/backend";
 import { badRequest, conflict, notFound } from "../errors";
@@ -396,36 +397,21 @@ export class ExecutionTargetService {
       }
     }
 
-    const platform =
-      process.platform === "linux" || process.platform === "darwin" || process.platform === "win32"
-        ? process.platform
-        : "unknown";
-
     let capability: RuntimeSandboxCapability;
     let state: ExecutionTarget["state"] = "ready";
     let ok = true;
     let reason: string | null = null;
 
     if (target.kind === "docker") {
-      capability = {
-        status: "supported",
-        isolationLevel: "container_isolation",
-        platform,
-        mechanism: "docker_container",
-        limitations: ["Container isolation shares the host kernel (not full OS/VM isolation)."],
-        reason: null,
-      };
+      capability = await probeDockerHardened();
+      ok = capability.status !== "unsupported";
+      reason = capability.reason;
+      state = ok ? "ready" : "unsupported";
     } else if (target.kind === "local") {
-      capability = {
-        status: "degraded",
-        isolationLevel: "app_guard_only",
-        platform,
-        mechanism: "app_path_guard",
-        limitations: [
-          "Application-level path checks only; shell/Bash commands can read outside the workspace unless an OS sandbox is enabled.",
-        ],
-        reason: "No OS filesystem sandbox verified for local execution.",
-      };
+      capability = await probeLocalRuntime();
+      ok = capability.status !== "unsupported";
+      reason = capability.reason;
+      state = capability.status === "supported" ? "ready" : "degraded";
     } else {
       const det = await this.adapterFor(target.kind).detect(target);
       capability = det.capability;

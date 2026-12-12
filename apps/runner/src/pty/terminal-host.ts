@@ -15,6 +15,7 @@ import { childEnv } from "../process/env";
 import type { ProcessSupervisor } from "../process/supervisor";
 import { killTree } from "../process/tree";
 import { isInside } from "../util/paths";
+import { assertInsideWorkspaceRoot, wrapCommandWithBwrap } from "../workspace/sandbox";
 import { Scrollback } from "./scrollback";
 
 type PtyModule = typeof NodePty;
@@ -102,18 +103,42 @@ export class TerminalHost {
     return [...this.terminals.keys()];
   }
 
-  open(cmd: RunnerCommandOf<"pty.open">): RunnerCommandResult<"pty.open"> {
+  open(
+    cmd: RunnerCommandOf<"pty.open">,
+    sandbox?: { projectWorkspaceRoot?: string; useBwrap?: boolean; networkIsolated?: boolean },
+  ): RunnerCommandResult<"pty.open"> {
     const ptyModule = loadPty();
     if (!ptyModule) throw new CommandError("pty_unavailable", "node-pty is not available");
     if (this.terminals.has(cmd.ptyId)) {
       throw new CommandError("pty_exists", `Terminal ${cmd.ptyId} already exists`);
     }
     if (!existsSync(cmd.cwd)) throw cwdMissing(cmd.cwd);
-    const pty = ptyModule.spawn(cmd.shell ?? defaultShell(), cmd.args ?? [], {
+
+    let spawnCmd = cmd.shell ?? defaultShell();
+    let spawnArgs = cmd.args ?? [];
+    let spawnCwd = cmd.cwd;
+
+    if (sandbox?.projectWorkspaceRoot) {
+      const checked = assertInsideWorkspaceRoot(cmd.cwd, sandbox.projectWorkspaceRoot);
+      spawnCwd = checked.resolvedPath;
+      if (sandbox.useBwrap) {
+        const wrapped = wrapCommandWithBwrap({
+          projectWorkspaceRoot: sandbox.projectWorkspaceRoot,
+          cwd: spawnCwd,
+          command: spawnCmd,
+          args: spawnArgs,
+          networkMode: sandbox.networkIsolated ? "isolated" : "unrestricted",
+        });
+        spawnCmd = wrapped.command;
+        spawnArgs = wrapped.args;
+      }
+    }
+
+    const pty = ptyModule.spawn(spawnCmd, spawnArgs, {
       name: "xterm-256color",
       cols: cmd.cols,
       rows: cmd.rows,
-      cwd: cmd.cwd,
+      cwd: spawnCwd,
       env: childEnv({ TERM: "xterm-256color", COLORTERM: "truecolor", ...cmd.env }),
     });
     const term: Terminal = {
