@@ -15,7 +15,7 @@ import { ConnectionLevel } from "./connection-level";
 import { InboxItem, InboxItemKind, InboxItemStatus } from "./entities/inbox";
 import { GitHubRepo, Project } from "./entities/project";
 import { ItemRecord, Session, SessionStatus, Thread, Turn } from "./entities/session";
-import { ProjectExecutionBackend } from "./execution";
+import { ExecutionTargetKind } from "./execution-targets";
 import { UserInput } from "./input";
 import { IntegrationApprovalDecision } from "./integrations";
 import { FollowupsItem } from "./items";
@@ -110,10 +110,16 @@ export const UpdateProjectRequest = z.object({
   /** Run this project's agent sessions with `CI=true`, or not (`Project.agentCiEnv`, §4.2). */
   agentCiEnv: z.boolean().optional(),
   /**
-   * Where new agent sessions run (`Project.execution`). `docker` is refused for a project that
-   * isn't on GitHub and while Docker isn't available, with the reason.
+   * Where new agent sessions run (`Project.execution`). `targetId` is authoritative; `backend`
+   * must match `target.kind` when both are given.
    */
-  execution: z.object({ backend: ProjectExecutionBackend }).optional(),
+  execution: z
+    .object({
+      backend: ExecutionTargetKind.optional(),
+      targetId: Id.optional(),
+      workspaceRootOverride: z.string().min(1).nullable().optional(),
+    })
+    .optional(),
 });
 export type UpdateProjectRequest = z.infer<typeof UpdateProjectRequest>;
 

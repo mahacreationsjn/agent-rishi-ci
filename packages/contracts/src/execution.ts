@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Id } from "./common";
+import { ExecutionTargetKind } from "./execution-targets";
 
 /**
  * Execution backends (`docs/remote-runners.md` §5): where a project's agent sessions run. The
@@ -17,11 +18,26 @@ import { Id } from "./common";
 export const ProjectExecutionBackend = z.enum(["local", "docker"]);
 export type ProjectExecutionBackend = z.infer<typeof ProjectExecutionBackend>;
 
-/** A project's execution settings. Defaults to `local`, so projects from before it still parse. */
+/**
+ * A project's execution settings. Defaults to `local`, so projects from before it still parse.
+ * `targetId` is the authoritative reference to `ExecutionTarget.id` (falling back to `backend`
+ * for legacy `{ backend: "local" | "docker" }` payloads).
+ */
 export const ProjectExecution = z.object({
-  backend: ProjectExecutionBackend.default("local"),
+  backend: ExecutionTargetKind.default("local"),
+  /** Authoritative execution target id (`execution_targets.id`); defaults to `backend` when omitted. */
+  targetId: Id.optional(),
+  /** Optional per-project workspace root override inside the target's allowed workspace base. */
+  workspaceRootOverride: z.string().min(1).nullable().optional(),
 });
 export type ProjectExecution = z.infer<typeof ProjectExecution>;
+
+/** Resolve the authoritative target id for a `ProjectExecution`, preserving legacy `backend` payloads. */
+export function resolveProjectExecutionTargetId(
+  execution: Pick<ProjectExecution, "backend" | "targetId">,
+): string {
+  return execution.targetId ?? execution.backend;
+}
 
 /**
  * Why a backend can or can't be used:

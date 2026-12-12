@@ -12,6 +12,13 @@ import WebSocket from "ws";
 import { readLock } from "../lock";
 import { isAlive } from "../process/tree";
 
+export {
+  getRunnerStatus,
+  type RunnerLockState,
+  type RunnerStatusOptions,
+  type RunnerStatusReport,
+} from "./runner-status";
+
 export interface RunnerLinkOptions {
   /** The runner's data directory; its lock file is `<home>/runner/runner.json`. */
   home: string;

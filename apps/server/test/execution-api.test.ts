@@ -127,7 +127,7 @@ describe("execution backends over the API", () => {
       .listAfter(0, 1000)
       .filter((e) => e.type === "project.updated")
       .at(-1)?.payload as { project: Project };
-    expect(stored.project.execution).toEqual({ backend: "docker" });
+    expect(stored.project.execution).toEqual({ backend: "docker", targetId: "docker" });
 
     // Docker going away: switching back to local still works, switching to it doesn't.
     backend.status = {

@@ -79,10 +79,14 @@ export const projects = sqliteTable(
     timezone: text("timezone"),
     /** Agent sessions run with `CI=true` (§4.2); the migration keeps it on for every project. */
     agentCiEnv: integer("agent_ci_env", { mode: "boolean" }).notNull().default(true),
-    /** Where new agent sessions run (`Project.execution.backend`); `local` for older projects. */
-    executionBackend: text("execution_backend", { enum: ["local", "docker"] })
+    /** Derived from the referenced execution target's `kind` (`local`, `docker`, `wsl`, `ssh`). */
+    executionBackend: text("execution_backend", { enum: ["local", "docker", "wsl", "ssh"] })
       .notNull()
       .default("local"),
+    /** Authoritative execution target id (`execution_targets.id`); defaults to `local`. */
+    executionTargetId: text("execution_target_id").notNull().default("local"),
+    /** Optional per-project workspace root override inside the target's workspace base. */
+    workspaceRootOverride: text("workspace_root_override"),
     pinned: integer("pinned", { mode: "boolean" }).notNull().default(false),
     /** Manual list position (§13); the migration backfills it from the alphabetical order. */
     sortOrder: integer("sort_order").notNull().default(0),

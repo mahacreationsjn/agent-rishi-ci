@@ -6,6 +6,7 @@
 export * from "./schema-automations";
 export * from "./schema-connections";
 export * from "./schema-core";
+export * from "./schema-execution";
 export * from "./schema-factory";
 export * from "./schema-github";
 export * from "./schema-orchestration";

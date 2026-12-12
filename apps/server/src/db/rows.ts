@@ -53,6 +53,8 @@ export function projectToRow(p: Project): ProjectRow {
     agentCiEnv: p.agentCiEnv,
     // Events written before the setting existed carry none: those projects run locally.
     executionBackend: p.execution?.backend ?? "local",
+    executionTargetId: p.execution?.targetId ?? p.execution?.backend ?? "local",
+    workspaceRootOverride: p.execution?.workspaceRootOverride ?? null,
     pinned: p.pinned,
     sortOrder: p.sortOrder,
     github: p.kind === "github" ? p.github : null,
@@ -64,10 +66,22 @@ export function projectToRow(p: Project): ProjectRow {
 }
 
 export function rowToProject(r: ProjectRow): Project {
-  const { github, factoryLimits, remoteWarning, executionBackend, ...rest } = r;
+  const {
+    github,
+    factoryLimits,
+    remoteWarning,
+    executionBackend,
+    executionTargetId,
+    workspaceRootOverride,
+    ...rest
+  } = r;
   return Project.parse({
     ...rest,
-    execution: { backend: executionBackend },
+    execution: {
+      backend: executionBackend,
+      targetId: executionTargetId,
+      ...(workspaceRootOverride ? { workspaceRootOverride } : {}),
+    },
     factoryLimits: factoryLimits ?? undefined,
     ...(r.kind === "github" ? { github } : {}),
     ...(remoteWarning ? { remoteWarning } : {}),

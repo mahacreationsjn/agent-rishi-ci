@@ -19,6 +19,7 @@ Usage:
                          HTTPS addresses of a proxy on this computer that Agent Rishi trusts
   agent-rishi runner-link    Connect stdin/stdout to the runner in --home (run by the server
                          inside a sandbox; stdout carries only protocol frames)
+  agent-rishi runner-status  Print machine-readable JSON status of the runner in --home
 
 Options:
   --port <n>     Port to listen on (default ${DEFAULT_PORT})

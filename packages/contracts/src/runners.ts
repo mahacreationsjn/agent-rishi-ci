@@ -15,9 +15,11 @@ export const HOME_RUNNER_ID = "home";
  * Where a runner runs (its execution backend):
  * - `local`: a process on this machine with worktrees in `<home>/wt` (the home runner);
  * - `docker`: inside a container on this machine (or the Docker host the CLI points at);
- * - `upstash-box`: inside an Upstash Box in the cloud.
+ * - `upstash-box`: inside an Upstash Box in the cloud;
+ * - `wsl`: inside a local Windows Subsystem for Linux 2 distribution (`wsl.exe`);
+ * - `ssh`: on a remote host reached over stdio `ssh -T` without port forwarding.
  */
-export const RunnerBackendId = z.enum(["local", "docker", "upstash-box"]);
+export const RunnerBackendId = z.enum(["local", "docker", "upstash-box", "wsl", "ssh"]);
 export type RunnerBackendId = z.infer<typeof RunnerBackendId>;
 
 /**
