@@ -22,7 +22,8 @@ export function ProjectExecution({ project }: { project: Project }) {
   });
   const docker = backends.data?.backends.find((b) => b.backend === "docker");
   // A project from an older server has no setting: it runs locally.
-  const current = project.execution?.backend ?? "local";
+  const rawBackend = project.execution?.backend ?? "local";
+  const current: ProjectExecutionBackend = rawBackend === "docker" ? "docker" : "local";
   const blocked = !docker?.available;
   const reason = docker
     ? [docker.reason, docker.fix].filter(Boolean).join(". ")

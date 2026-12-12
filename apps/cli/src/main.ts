@@ -66,6 +66,24 @@ async function main(): Promise<number> {
   if (positionals[0] === "runner-link") {
     return runnerLinkCommand(homeFromArgs(args), positionals.length > 1);
   }
+  if (positionals[0] === "runner-status") {
+    if (positionals.length > 1) {
+      console.error("Usage: agent-rishi runner-status [--home <dir>]");
+      return RunnerLinkExit.usage;
+    }
+    const { getRunnerStatus } = await import("@agent-rishi/runner/link");
+    const report = await getRunnerStatus({ home: homeFromArgs(args) });
+    console.log(JSON.stringify(report));
+    return report.status === "running" ? 0 : 1;
+  }
+  if (positionals[0] === "runner-start") {
+    if (positionals.length > 1) {
+      console.error("Usage: agent-rishi runner-start [--home <dir>]");
+      return RunnerLinkExit.usage;
+    }
+    const { runnerStartCommand } = await import("./runner-start");
+    return runnerStartCommand(homeFromArgs(args));
+  }
   const { runCommand } = await import("./commands");
   return runCommand(args, parsed);
 }

@@ -142,7 +142,8 @@ beforeEach(async () => {
     execution: { backend: "docker" },
   });
   expect(patched.status).toBe(200);
-  expect(patched.body.execution).toEqual({ backend: "docker" });
+  // Normalized ProjectExecution includes authoritative targetId alongside derived backend.
+  expect(patched.body.execution).toEqual({ backend: "docker", targetId: "docker" });
   backend.calls = [];
 });
 

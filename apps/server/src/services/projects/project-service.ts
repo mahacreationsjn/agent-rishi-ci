@@ -22,6 +22,7 @@ import { projects, sessions } from "../../db/schema";
 import type { EventStore } from "../../events/store";
 import { badRequest, conflict, notFound, ServiceError } from "../errors";
 import type { Exec } from "../exec";
+import type { ExecutionTargetService } from "../execution/target-service";
 import {
   detectPlainFolder,
   detectProject,
@@ -40,6 +41,8 @@ export interface ProjectServiceDeps {
   exec: Exec;
   /** Where clones go when the user doesn't pick a folder (`~/agent-rishi-projects`). */
   projectsDir: string;
+  /** Execution target registry for validating `execution.targetId` invariants. */
+  targets?: ExecutionTargetService;
 }
 
 const CLONE_TIMEOUT_MS = 10 * 60_000;
@@ -143,13 +146,55 @@ export class ProjectService {
     if (patch.agentCiEnv !== undefined) next.agentCiEnv = patch.agentCiEnv;
     // Applies to sessions started from now on; running ones stay where they run.
     if (patch.execution !== undefined) {
-      if (patch.execution.backend === "docker" && current.kind !== "github") {
+      const requestedTargetId =
+        patch.execution.targetId ??
+        patch.execution.backend ??
+        current.execution?.targetId ??
+        current.execution?.backend ??
+        "local";
+
+      let resolvedBackend = patch.execution.backend ?? current.execution?.backend ?? "local";
+      let resolvedTargetId = requestedTargetId;
+
+      if (this.deps.targets) {
+        const target = this.deps.targets.find(requestedTargetId);
+        if (!target) {
+          throw badRequest(`Execution target not found: ${requestedTargetId}`, "target_not_found");
+        }
+        if (patch.execution.backend !== undefined && patch.execution.backend !== target.kind) {
+          throw badRequest(
+            `Execution backend "${patch.execution.backend}" does not match target "${target.id}" kind "${target.kind}"`,
+            "target_kind_mismatch",
+          );
+        }
+        resolvedBackend = target.kind;
+        resolvedTargetId = target.id;
+      }
+
+      if (resolvedBackend === "docker" && current.kind !== "github") {
         throw badRequest(
           "Docker sandboxes need a GitHub project: each container clones the repository from GitHub",
           "backend_unavailable",
         );
       }
-      next.execution = { backend: patch.execution.backend };
+
+      const workspaceRootOverride =
+        patch.execution.workspaceRootOverride !== undefined
+          ? patch.execution.workspaceRootOverride
+          : (current.execution?.workspaceRootOverride ?? null);
+
+      if (workspaceRootOverride && workspaceRootOverride.split(/[/\\]/).includes("..")) {
+        throw badRequest(
+          "workspaceRootOverride cannot contain '..' path traversal segments",
+          "invalid_workspace_root",
+        );
+      }
+
+      next.execution = {
+        backend: resolvedBackend,
+        targetId: resolvedTargetId,
+        ...(workspaceRootOverride ? { workspaceRootOverride } : {}),
+      };
     }
     this.deps.store.append([
       { type: "project.updated", sessionId: null, payload: { project: next } },

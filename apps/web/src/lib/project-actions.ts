@@ -111,7 +111,7 @@ export function useProjectActions() {
           await client.updateProject(project.id, { execution: { backend } });
           return true;
         } catch (error) {
-          set(project.execution?.backend ?? "local");
+          set(project.execution?.backend === "docker" ? "docker" : "local");
           toast.error(`Couldn't change where ${project.name}'s sessions run`, {
             description: message(error),
           });

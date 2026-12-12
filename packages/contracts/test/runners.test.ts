@@ -56,9 +56,11 @@ describe("runner records", () => {
     roundTrip(RunnerRecord, sandbox);
   });
 
-  it("knows the three backends and refuses others", () => {
-    expect(RunnerBackendId.options).toEqual(["local", "docker", "upstash-box"]);
-    expect(RunnerRecord.safeParse({ ...sandbox, backend: "ssh" }).success).toBe(false);
+  it("knows the supported backends and refuses others", () => {
+    expect(RunnerBackendId.options).toEqual(["local", "docker", "upstash-box", "wsl", "ssh"]);
+    expect(RunnerRecord.safeParse({ ...sandbox, backend: "wsl" }).success).toBe(true);
+    expect(RunnerRecord.safeParse({ ...sandbox, backend: "ssh" }).success).toBe(true);
+    expect(RunnerRecord.safeParse({ ...sandbox, backend: "invalid-backend" }).success).toBe(false);
     expect(RunnerRecord.safeParse({ ...sandbox, state: "sleeping" }).success).toBe(false);
   });
 

@@ -45,7 +45,13 @@ export function projectRoutes(s: AppServices) {
       const patch = c.req.valid("json");
       // Docker must be there to switch a project to it (checked now, not cached).
       if (patch.execution) {
-        await s.sandboxes.assertUsable(s.projects.get(c.req.param("id")), patch.execution.backend);
+        const target = patch.execution.targetId
+          ? s.executionTargets.find(patch.execution.targetId)
+          : undefined;
+        const resolvedBackend = target?.kind ?? patch.execution.backend;
+        if (resolvedBackend === "local" || resolvedBackend === "docker") {
+          await s.sandboxes.assertUsable(s.projects.get(c.req.param("id")), resolvedBackend);
+        }
       }
       return c.json(s.projects.update(c.req.param("id"), patch));
     })

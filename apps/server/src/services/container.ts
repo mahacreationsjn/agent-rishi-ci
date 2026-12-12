@@ -33,6 +33,7 @@ import { BrowserService } from "./browser/browser-service";
 import { ConnectionService } from "./connections/connection-service";
 import { ServiceError } from "./errors";
 import { type Exec, runTool } from "./exec";
+import { ExecutionTargetService } from "./execution/target-service";
 import { type FactoryOptions, FactoryService } from "./factory/factory-service";
 import { type FactoryGithub, GithubFactoryPort } from "./factory/github-port";
 import { FILE_RESET_NOTICES, reportFileReset } from "./file-reset-notice";
@@ -196,6 +197,8 @@ export interface AppServices {
   toolKinds: ToolKindsSync;
   /** Execution backends and the sandboxes of projects whose sessions run in containers. */
   sandboxes: SandboxService;
+  /** Server-side registry of execution targets (`local`, `docker`, `wsl`, `ssh`). */
+  executionTargets: ExecutionTargetService;
   secrets: SecretStore;
   /** Secrets agents use, applied for them (`docs/foundation.md` §3). */
   vault: VaultService;
@@ -311,11 +314,17 @@ export function createServices(opts: ServicesOptions): AppServices {
         };
       },
     });
+  const executionTargets = new ExecutionTargetService({
+    db: opts.db,
+    home: opts.paths.home,
+  });
+  executionTargets.ensureBuiltins();
   const projects = new ProjectService({
     db: opts.db,
     store: opts.store,
     exec,
     projectsDir: opts.projectsDir ?? join(userHome, "agent-rishi-projects"),
+    targets: executionTargets,
   });
   const sessionRepo = new SessionRepo(opts.db, opts.store);
   const artifacts = new ArtifactService(opts.db, opts.store, opts.paths.artifacts);
@@ -939,6 +948,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     roleTemplates,
     teams,
     planning,
+    executionTargets,
     userHome,
     questions,
     mcpTokens,
