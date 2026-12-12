@@ -253,10 +253,11 @@ describe("F11.2 & F11.3 Research Evidence, Sarvam Review, and 2-Cycle Cap", () =
       report: {
         planVersion: 1,
         estimateVersion: 1,
-        costByTaskUsd: [{ taskKey: "parse-pdf", lowUsd: 0.5, highUsd: 1.5 }],
+        costByTaskUsd: [{ taskKey: "parse-pdf", costUsd: 1.5 }],
         estimatedRangeUsd: { low: 0.5, high: 1.5 },
         requestedCapUsd: 2,
         assumptions: ["Standard runs"],
+        modelPlan: [],
       },
     };
 

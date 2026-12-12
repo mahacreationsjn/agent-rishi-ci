@@ -90,7 +90,7 @@ async function setupE2EEnv(opts?: { failSendWithTimeout?: boolean }) {
       if (command.name === "session.start") return { resumeToken: `rt-${commands.length}` };
       if (command.name === "session.send" && failSend) {
         instanceId = "inst-2";
-        throw new ServiceError(504, "timeout", "Runner request timed out");
+        throw new ServiceError(502, "timeout", "Runner request timed out");
       }
       if (command.name === "operation.status") return opStatusResult;
       return {};
@@ -203,7 +203,7 @@ describe("F11.5–F11.7 End-to-End Acceptance Suite", () => {
     // Once runner confirms via operation.status that it succeeded, recovery clears it without duplicate send.
     env.setFailSend(false);
     env.setOpStatus({ found: true, status: "succeeded", instanceId: "inst-2" });
-    await env.services.recovery.recover();
+    await env.services.recovery.onRunnerReady();
     await env.services.budgetRelease.drain();
     expect(env.commands.filter((c) => c.name === "session.send")).toHaveLength(1);
   });
@@ -218,7 +218,6 @@ describe("F11.5–F11.7 End-to-End Acceptance Suite", () => {
       limits: { ...factoryEnv.project.factoryLimits, maxConcurrentSessions: 1 },
       tuning: {
         specApproval: true,
-        autoMerge: false,
         builderProvider: "opencode",
         builderModel: "gpt-6-luna",
         reviewerProvider: "opencode",
@@ -261,7 +260,7 @@ describe("F11.5–F11.7 End-to-End Acceptance Suite", () => {
       sessionId: b1?.builderSessionId ?? null,
       title: "Add auth",
       files: ["src/auth.ts", "test/auth.test.ts"],
-      checks: "passing",
+      checks: "success",
     });
     factoryEnv.factory.data.updateItem(i1.id, (it) => ({
       ...it,
@@ -278,7 +277,7 @@ describe("F11.5–F11.7 End-to-End Acceptance Suite", () => {
     // 3. Reviewer approves + CI green, but autoMerge is OFF -> stops at manual merge gate!
     await factoryEnv.setStatus(v1?.reviewerSessionId as string, "idle");
     const fakePr = factoryEnv.gh.prs.get(pr.ref.number);
-    if (fakePr) fakePr.checks = "passing";
+    if (fakePr) fakePr.checks = "success";
     factoryEnv.factory.data.updateItem(i1.id, (it) => ({
       ...it,
       review: {
