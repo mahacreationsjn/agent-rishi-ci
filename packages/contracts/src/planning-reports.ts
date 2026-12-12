@@ -26,6 +26,15 @@ const ResearchQuestion = z.strictObject({
   blocking: z.boolean(),
 });
 
+export const ResearchEvidenceSource = z.strictObject({
+  id: Id,
+  url: z.url(),
+  date: Text,
+  source: Text,
+  claim: Text,
+});
+export type ResearchEvidenceSource = z.infer<typeof ResearchEvidenceSource>;
+
 /** What Planner reads before proposing work. Evidence is referenced by ID, path or URL. */
 export const ResearchReport = z
   .strictObject({
@@ -33,6 +42,7 @@ export const ResearchReport = z
     findings: z.array(ResearchFinding),
     constraints: z.array(Text),
     openQuestions: z.array(ResearchQuestion),
+    sources: z.array(ResearchEvidenceSource).optional(),
   })
   .refine((report) => unique(report.findings.map((finding) => finding.id)), {
     path: ["findings"],
@@ -41,6 +51,10 @@ export const ResearchReport = z
   .refine((report) => unique(report.openQuestions.map((question) => question.id)), {
     path: ["openQuestions"],
     message: "Research questions must have unique IDs",
+  })
+  .refine((report) => !report.sources || unique(report.sources.map((entry) => entry.id)), {
+    path: ["sources"],
+    message: "Research evidence sources must have unique IDs",
   });
 export type ResearchReport = z.infer<typeof ResearchReport>;
 

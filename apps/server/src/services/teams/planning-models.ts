@@ -103,8 +103,16 @@ export class SessionPlanningModels implements PlanningModels {
         sessionId: null,
         team: request.team,
       });
+    const wantedConnProvider =
+      request.model?.preference?.kind === "connection" ? request.model.preference.provider : null;
     let vaultRefused = false;
     const eligible = (target: RouteTarget) => {
+      if (wantedConnProvider) {
+        const conn = target.connectionId
+          ? this.deps.connections?.().find((c) => c.id === target.connectionId)
+          : undefined;
+        if (!conn || conn.provider !== wantedConnProvider) return "connection_provider_mismatch";
+      }
       if (request.excluded.includes(target.provider)) return "same_provider";
       const adapter = runner.providers().find(({ id }) => id === target.provider);
       if (!adapter?.capabilities.readOnly) return "read_only_required";

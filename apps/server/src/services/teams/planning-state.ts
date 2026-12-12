@@ -50,6 +50,26 @@ function invalid(reason: string): never {
   throw conflict(reason, "invalid_planning_report");
 }
 
+/**
+ * Verify that when structured `sources` are attached to a ResearchReport (F11.2), every finding
+ * reference maps to a persisted source entry with URL, date, source name, and claim.
+ */
+export function validateResearchEvidence(report: ResearchReport): void {
+  if (!report.sources) return;
+  const known = new Set<string>();
+  for (const s of report.sources) {
+    known.add(s.id);
+    known.add(s.url);
+  }
+  for (const finding of report.findings) {
+    for (const ref of finding.evidenceRefs) {
+      if (!known.has(ref)) {
+        invalid(`Research finding "${finding.id}" cites unknown evidence ref "${ref}".`);
+      }
+    }
+  }
+}
+
 export function acceptReport(run: PlanningRun, text: unknown, provider: string): PlanningRun {
   const stage = modelStage(run);
   if (!stage || !run.active?.counted) return invalid("This step has no active dispatch.");
@@ -73,11 +93,11 @@ export function acceptReport(run: PlanningRun, text: unknown, provider: string):
   });
 
   switch (stage) {
-    case "research":
-      return add(
-        { stage: "plan" },
-        { ...meta, kind: "research", report: ResearchReport.parse(text) },
-      );
+    case "research": {
+      const report = ResearchReport.parse(text);
+      validateResearchEvidence(report);
+      return add({ stage: "plan" }, { ...meta, kind: "research", report });
+    }
     case "plan": {
       const report = PlanReport.parse(text);
       if (report.planVersion !== (plan?.report.planVersion ?? 0) + 1) {
@@ -121,10 +141,11 @@ export function acceptReport(run: PlanningRun, text: unknown, provider: string):
         )
       )
         return invalid("Blocking research questions remain open.");
+      const maxRounds = run.maxReviewCycles ?? policy.roundsPerCycle;
       const state: Partial<PlanningRun> =
         report.verdict === "approved"
           ? { stage: "estimate" }
-          : run.reviewsDispatched >= policy.roundsPerCycle
+          : run.reviewsDispatched >= maxRounds
             ? { stage: "research", status: "queued", reason: "review_cycle_complete" }
             : report.blockingFindings.some(({ researchQuestion }) => researchQuestion)
               ? { stage: "research" }

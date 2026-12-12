@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type {
   BudgetHold,
+  ModelInfo,
   Session,
   TeamBudgetRaise,
   TeamGateDecision,
@@ -15,6 +16,7 @@ import type { EventStore } from "../../events/store";
 import { conflict, errorMessage, notFound } from "../errors";
 import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
+import { driveParallelValidation } from "./parallel-validate";
 import type { SessionPlanningModels } from "./planning-models";
 import type { TeamCatalog } from "./team-catalog";
 import { syncTeamModelNotices, teamGateEvents } from "./team-notices";
@@ -35,6 +37,7 @@ interface Dependencies {
   catalog: TeamCatalog;
   inbox: InboxService;
   models: Pick<SessionPlanningModels, "chooseRole" | "startRole" | "retire" | "observe">;
+  availableModels?: (provider: string, connectionId: string | null) => readonly ModelInfo[];
   release: () => void;
   limits: (team: TeamSession) => BudgetHold[];
   log?: (line: string) => void;
@@ -305,6 +308,23 @@ export class TeamService {
     }
     const role = teamRole(run, step);
     if (!role) throw new Error("Missing snapshotted team role");
+    if (step.kind === "parallel_validate") {
+      await driveParallelValidation(
+        {
+          models: this.deps.models,
+          availableModels: this.deps.availableModels,
+          limits: this.deps.limits,
+          save: (nextRun) => this.save(nextRun),
+          get: (runId) => this.get(runId),
+          log: this.deps.log,
+        },
+        run,
+        step,
+        role,
+        project,
+      );
+      return;
+    }
     if (run.active) {
       await this.observe(run, step, role);
       return;

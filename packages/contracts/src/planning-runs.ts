@@ -12,6 +12,7 @@ export const isPlanningStep = (workKey: string) => workKey.startsWith(planningSt
 export const StartPlanningRun = z.strictObject({
   goal: z.string().trim().min(1).max(12_000),
   targetBudgetUsd: z.number().finite().nonnegative().optional(),
+  maxReviewCycles: z.int().min(1).max(10).optional(),
 });
 export const ResumePlanningRun = z.strictObject({
   evidence: z.string().trim().min(1).max(12_000).optional(),
@@ -42,6 +43,7 @@ export const PlanningRun = z.strictObject({
   context: z.array(z.string()),
   planProvider: z.string().nullable(),
   reviewsDispatched: z.int().nonnegative(),
+  maxReviewCycles: z.int().min(1).max(10).optional(),
   automaticCycles: z.int().nonnegative(),
   active: z.strictObject({ sessionId: Id, counted: z.boolean() }).nullable(),
   approval: z

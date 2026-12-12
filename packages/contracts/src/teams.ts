@@ -17,6 +17,13 @@ const TeamStep = z.discriminatedUnion("kind", [
     inputs: z.array(StepId).max(30).default([]),
   }),
   z.strictObject({
+    kind: z.literal("parallel_validate"),
+    id: StepId,
+    role: RoleTemplateId,
+    families: z.array(z.string().min(1)).min(2).max(5).default(["gpt", "claude", "glm"]),
+    inputs: z.array(StepId).max(30).default([]),
+  }),
+  z.strictObject({
     kind: z.literal("review_loop"),
     id: StepId,
     planner: RoleTemplateId,
@@ -114,6 +121,18 @@ export const TeamBudgetRaise = z.strictObject({
 });
 export type TeamBudgetRaise = z.infer<typeof TeamBudgetRaise>;
 
+export const ParallelSlotState = z.strictObject({
+  family: z.string().min(1),
+  model: z.string().min(1).nullable(),
+  provider: z.string().nullable(),
+  sessionId: Id.nullable(),
+  status: z.enum(["pending", "running", "completed", "failed"]),
+  report: z.record(ROLE_FIELDS, TeamReportValue).nullable().default(null),
+  error: z.string().nullable().default(null),
+  counted: z.boolean().default(false),
+});
+export type ParallelSlotState = z.infer<typeof ParallelSlotState>;
+
 export const TeamRun = z.strictObject({
   id: Id,
   projectId: Id,
@@ -140,6 +159,7 @@ export const TeamRun = z.strictObject({
   active: z
     .strictObject({ sessionId: Id, inputReportIds: z.array(Id), counted: z.boolean() })
     .nullable(),
+  parallel: z.array(ParallelSlotState).nullable().optional(),
   gateId: Id.nullable(),
   /** Permission confirmation covers this run’s immutable role definitions. */
   permissionApproval: z.strictObject({ gateId: Id, approvedAt: Timestamp }).optional(),

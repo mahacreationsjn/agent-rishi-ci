@@ -10,7 +10,7 @@ import { z } from "zod";
 
 export function teamRole(run: TeamRun, step: TeamStep) {
   const id =
-    step.kind === "role"
+    step.kind === "role" || step.kind === "parallel_validate"
       ? step.role
       : step.kind === "review_loop"
         ? run.loop.phase === "plan"
