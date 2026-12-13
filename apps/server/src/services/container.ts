@@ -620,7 +620,7 @@ export function createServices(opts: ServicesOptions): AppServices {
   connections.setOnChanged(() => {
     void (sessions as SessionService).releaseWaitingModels().then(syncWaiting);
   });
-  launcher.setBudgetGate(budgetGate, onHeldChanged);
+  launcher.setBudgetGate(budgetGate, onHeldChanged, usage);
   sessions.setBudgetGate(budgetGate, onHeldChanged, onReleaseDue, () => usage.enforced());
   // Dismissing a budget's stop keeps it stopped (§8, F10b).
   inbox.setBudgetStops({

@@ -1,13 +1,14 @@
-import type {
-  FactoryLimits,
-  FactoryTuning,
-  Investigation,
-  MergeCheck,
-  MergeCheckName,
-  MergeCheckState,
-  ProtectedAreas,
-  ReviewVerdict,
-  WorkType,
+import {
+  analyzeTestIntegrity,
+  type FactoryLimits,
+  type FactoryTuning,
+  type Investigation,
+  type MergeCheck,
+  type MergeCheckName,
+  type MergeCheckState,
+  type ProtectedAreas,
+  type ReviewVerdict,
+  type WorkType,
 } from "@agent-rishi/contracts";
 import type { FactoryPr } from "./github-port";
 import {
@@ -249,7 +250,9 @@ export function evaluateChecks(i: CheckInputs): { checks: MergeCheck[]; outcome:
   else set("review", "fail", `${i.review.verdict}: ${i.review.summary}`);
 
   const tests = files.filter(isTestFile);
-  if (code.length === 0) set("tests", "pass", "No code changed");
+  const integrity = analyzeTestIntegrity(i.pr.testPatches ?? []);
+  if (!integrity.clean) set("tests", "fail", integrity.summary);
+  else if (code.length === 0) set("tests", "pass", "No code changed");
   else if (!i.review)
     set(
       "tests",

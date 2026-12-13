@@ -126,6 +126,9 @@ describe("the pipelines (§10.1)", () => {
     const res = await env.factory.reportReproduction(builderOf(id), {
       reproduced: true,
       summary: "save('') throws",
+      command: "pnpm test test/save.test.ts",
+      exitCode: 1,
+      evidence: "FAIL test/save.test.ts: TypeError on empty string",
       testPath: "test/save.test.ts",
     });
     expect(res.next).toMatch(/Create fix/);

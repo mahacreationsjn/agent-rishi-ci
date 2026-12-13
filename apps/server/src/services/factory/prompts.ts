@@ -176,7 +176,7 @@ function reproduceStep(): string {
     "**Reproduce** (step 1): don't assume the report is right.",
     "- Write an automated test (preferred) or a small probe script that shows the bug, and run it. It must fail for the reason the issue describes.",
     "- Don't fix anything yet and don't open a pull request.",
-    "- Call `factory_report_reproduction`: `reproduced: true` with the steps, the failing output and the test's path; or `reproduced: false` with what you tried and what information is missing.",
+    "- Call `factory_report_reproduction`: `reproduced: true` with `steps`, `command`, non-zero `exitCode`, failing `evidence`, and `testPath`; or `reproduced: false` with what you tried and what information is missing.",
     "Agent Rishi then gives you the next step.",
   ].join("\n");
 }

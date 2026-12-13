@@ -9,6 +9,7 @@ import {
 } from "@agent-rishi/contracts";
 import type { FactoryContext } from "./context";
 import { capSpendOf, itemTurns } from "./item-cost";
+import { itemOperationalCapBreach } from "./operational-caps";
 import { markStuck } from "./outcomes";
 import { recoverable } from "./recover";
 import { isBusy } from "./sessions";
@@ -62,15 +63,28 @@ export async function enforceItemBudgets(
   loop: FactoryLoop,
 ): Promise<FactoryLoop> {
   const limits = project.factoryLimits;
-  if (!hasItemBudget(limits) || !ctx.usage.turnsOf) return loop;
+  const checkSpend = hasItemBudget(limits) && Boolean(ctx.usage.turnsOf);
   const items = [
     ...ctx.store.items(project.id, BUDGETED_STAGES),
     // Failures the loop puts back by itself would start another turn: they stop here too.
     ...ctx.store.items(project.id, ["failed"]).filter(putBackByItself),
   ];
   if (items.length === 0) return loop;
-  const turns = itemTurns(ctx, project.id, items);
+  const turns = checkSpend ? itemTurns(ctx, project.id, items) : new Map();
   for (const item of items) {
+    const capBreach = itemOperationalCapBreach(ctx, project, item);
+    if (capBreach) {
+      await stopBusySessions(ctx, item, capBreach);
+      loop = await markStuck(
+        ctx,
+        loop,
+        item,
+        capBreach,
+        "Raise `operationalCaps` in the factory settings, or retry the item to reset its sessions.",
+      );
+      continue;
+    }
+    if (!checkSpend) continue;
     const spent = capSpendOf(turns.get(item.id) ?? [], item.itemBudgetSince);
     const over = itemBudgetReached(spent, limits);
     if (!over) continue;
@@ -147,6 +161,8 @@ export function overItemBudget(
   project: Project,
   item: FactoryItem,
 ): string | null {
+  const capBreach = itemOperationalCapBreach(ctx, project, item);
+  if (capBreach) return capBreach;
   const limits = project.factoryLimits;
   if (!hasItemBudget(limits) || !ctx.usage.turnsOf) return null;
   const turns = itemTurns(ctx, project.id, [item]).get(item.id) ?? [];
@@ -155,5 +171,7 @@ export function overItemBudget(
 
 /** The note on an item over its cap that the loop starts no agent turn for. */
 export function overBudgetNote(over: string): string {
-  return `${itemBudgetReason(over)}: the factory starts no agent work on it until it is retried`;
+  return over.startsWith("Operational cap reached")
+    ? `${over}: the factory starts no agent work on it until it is retried`
+    : `${itemBudgetReason(over)}: the factory starts no agent work on it until it is retried`;
 }

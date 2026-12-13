@@ -45,6 +45,7 @@ import type { PendingRoleReplacement } from "../orchestration/role-sessions";
 import { ACTIVE_RUN_STATUSES, ACTIVE_SESSION_STATUSES } from "./conflicts";
 import type { ForkStart } from "./fork";
 import type { LaunchFork } from "./launcher";
+import { readSessionExecutionStats, readSessionFileEdits } from "./repo-stats";
 import type { UnansweredStart } from "./unanswered-start";
 
 /** Session ids per query of `modelsOf`, so no query has too many parameters. */
@@ -689,23 +690,14 @@ export class SessionRepo {
     return newest === undefined ? rows : rows.reverse();
   }
 
+  /** Execution metrics (turns, tool calls, active turn duration) for operational caps. */
+  executionStats(sessionId: string, nowMs = Date.now()) {
+    return readSessionExecutionStats(this.db, sessionId, nowMs);
+  }
+
   /** Every `file_edit` tool call of the session, subagents' included, oldest first. */
   fileEdits(sessionId: string): FileEditCall[] {
-    return this.db
-      .select({ data: items.data })
-      .from(items)
-      .where(
-        and(
-          eq(items.sessionId, sessionId),
-          eq(items.kind, "tool_call"),
-          sql`json_extract(${items.data}, '$.toolKind') = 'file_edit'`,
-        ),
-      )
-      .orderBy(asc(items.createdAt), asc(items.position))
-      .all()
-      .flatMap((r) =>
-        r.data.kind === "tool_call" && r.data.toolKind === "file_edit" ? [r.data] : [],
-      );
+    return readSessionFileEdits(this.db, sessionId);
   }
 
   /** Follow-ups of the latest root-thread turn that produced some (§7.5). */

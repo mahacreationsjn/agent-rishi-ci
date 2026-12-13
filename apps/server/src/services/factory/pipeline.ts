@@ -89,11 +89,36 @@ export async function reportReproduction(
   if (item.investigation) {
     return { recorded: false, next: `Already recorded. Carry on:\n\n${fixStep(item)}` };
   }
+  if (report.reproduced) {
+    if (report.exitCode === 0) {
+      throw badRequest(
+        "Reproduction command exited 0: provide non-zero failing exitCode and failing output",
+        "zero_exit_code",
+      );
+    }
+    if (!report.testPath?.trim()) {
+      throw badRequest(
+        "Reproduction requires a repository-relative `testPath` for the failing test or probe",
+        "missing_reproduction_test",
+      );
+    }
+    if (!report.evidence?.trim()) {
+      throw badRequest(
+        "Reproduction requires failing command/test output in `evidence`",
+        "missing_reproduction_evidence",
+      );
+    }
+  }
   const investigation: Investigation = {
     kind: "reproduction",
     outcome: report.reproduced ? "reproduced" : "not_reproduced",
     summary: report.summary,
-    details: details(["Steps", report.steps], ["Output", report.evidence]),
+    details: details(
+      ["Steps", report.steps],
+      ["Command", report.command],
+      ["Exit code", report.exitCode !== undefined ? String(report.exitCode) : undefined],
+      ["Output", report.evidence],
+    ),
     testPath: report.testPath?.trim() || null,
     at: ctx.now().toISOString(),
   };

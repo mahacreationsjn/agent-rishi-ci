@@ -137,6 +137,8 @@ describe("an agent waiting on its own background command (#124)", () => {
     await env.factory.reportReproduction(builderOf(id), {
       reproduced: true,
       summary: "save('') throws",
+      exitCode: 1,
+      evidence: "FAIL test/save.test.ts",
       testPath: "test/save.test.ts",
     });
     env.gh.openPr({ sessionId: builder, title: item(id).title, files: ["src/save.ts"] });
