@@ -94,7 +94,12 @@ describe("factory pipelines with the Fake provider (§10.1)", () => {
         dailyBudget: { usd: 5 },
         autoMerge: true,
       },
-      tuning: { discoveryPerRound: 1, maxFixAttempts: 0, maxIssuesPerRound: 2 },
+      tuning: {
+        discoveryPerRound: 1,
+        maxFixAttempts: 0,
+        maxIssuesPerRound: 2,
+        specApproval: false,
+      },
     });
     expect(res.status).toBe(200);
     expect(SetAutonomyModeResponse.parse(res.body)).toMatchObject({

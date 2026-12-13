@@ -183,7 +183,7 @@ export class ProjectService {
           ? patch.execution.workspaceRootOverride
           : (current.execution?.workspaceRootOverride ?? null);
 
-      if (workspaceRootOverride && workspaceRootOverride.split(/[/\\]/).includes("..")) {
+      if (workspaceRootOverride?.split(/[/\\]/).includes("..")) {
         throw badRequest(
           "workspaceRootOverride cannot contain '..' path traversal segments",
           "invalid_workspace_root",

@@ -1,6 +1,7 @@
 import type {
   BillingMode,
   GitHubPrRef,
+  ModelPrice,
   UsageDimension,
   UsageQuery,
   UsageReport,
@@ -98,6 +99,7 @@ export function buildReport(
   timezone: string,
   names: ReportNames,
   billing: Record<string, BillingMode>,
+  prices: ModelPrice[] = [],
 ): UsageReport {
   const days = daysBetween(q.from, q.to);
   const inRange = filterRows(rows, q);
@@ -106,7 +108,7 @@ export function buildReport(
     from: addDays(q.from, -days.length),
     to: addDays(q.from, -1),
   });
-  const totals = totalsOf(inRange);
+  const totals = totalsOf(inRange, prices);
   const active = activeDays(inRange);
   const series = Object.fromEntries(
     DIMENSIONS.map((dim) => [dim, seriesOf(inRange, days, dim, labeller(dim, names))]),
@@ -165,7 +167,7 @@ export function buildReport(
     timezone,
     days,
     totals,
-    previousTotals: totalsOf(previous),
+    previousTotals: totalsOf(previous, prices),
     series,
     topSessions,
     automations: {

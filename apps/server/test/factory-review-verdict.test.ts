@@ -175,8 +175,11 @@ describe("reviewer prompt", () => {
   it("asks for one verdict but lets the reviewer retry a rejected call", () => {
     const text = reviewerPrompt(item, "v", null, "main", false);
     expect(text).not.toMatch(/exactly once/);
-    expect(text.split("\n").at(-1)).toMatchInlineSnapshot(
-      `"Then submit one verdict with \`factory_submit_review\`: \`approve\` only when everything holds, \`request_changes\` for fixable problems (they go back to the author), \`reject\` when the change should not exist. Be specific in the summary (up to 20,000 characters are stored). If the call is rejected for invalid input, nothing was recorded: fix what the error names and call it again. Once a verdict is recorded, don't submit another."`,
+    expect(text).toContain(
+      "Submit one verdict with `factory_submit_review`: `approve` only when everything holds, `request_changes` for fixable problems (they go back to the author), `reject` when the change should not exist.",
+    );
+    expect(text).toContain(
+      "If the call is rejected for invalid input, nothing was recorded: fix what the error names and call it again. Once a verdict is recorded, don't submit another.",
     );
     expect(reReviewPrompt(item)).not.toMatch(/call `factory_submit_review` once/);
     expect(reReviewPrompt(item)).toMatch(/fix what the error names and call it again/);

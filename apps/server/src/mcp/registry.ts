@@ -13,6 +13,7 @@ import {
   type ToolImage,
   ToolOutput,
 } from "./define";
+import { sanitizeToolOutput } from "./output-hygiene";
 
 const WEB_TOOLS = ["browser_navigate", "browser_snapshot", "browser_wait"];
 const BROWSER_TOOLS = [
@@ -160,9 +161,10 @@ export class ToolRegistry {
         services: this.services,
       } as never);
       if (output instanceof ToolOutput) {
-        return { text: output.text, isError: false, images: output.images };
+        return { text: sanitizeToolOutput(output.text), isError: false, images: output.images };
       }
-      return { text: typeof output === "string" ? output : JSON.stringify(output), isError: false };
+      const raw = typeof output === "string" ? output : JSON.stringify(output);
+      return { text: sanitizeToolOutput(raw), isError: false };
     } catch (error) {
       if (error instanceof ToolError || error instanceof ServiceError) {
         return { text: error.message, isError: true };

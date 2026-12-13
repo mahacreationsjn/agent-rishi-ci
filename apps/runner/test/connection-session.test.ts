@@ -27,6 +27,14 @@ async function until(check: () => boolean): Promise<void> {
   }
 }
 
+const apiConnection = {
+  connectionId: "con_1",
+  provider: "openai-compatible" as const,
+  baseUrl: "http://127.0.0.1:9/v1",
+  key: KEY,
+  models: ["m-1", "m-2"],
+};
+
 const options: SessionOptions = {
   sessionId: "s1",
   role: "agent",
@@ -36,13 +44,7 @@ const options: SessionOptions = {
   additionalDirectories: [],
   planMode: false,
   model: "m-1",
-  apiConnection: {
-    connectionId: "con_1",
-    provider: "openai-compatible",
-    baseUrl: "http://127.0.0.1:9/v1",
-    key: KEY,
-    models: ["m-1", "m-2"],
-  },
+  apiConnection,
 };
 
 /** An "opencode" adapter that records what it was opened with and echoes the key back. */
@@ -204,7 +206,7 @@ describe("a session on an API-key connection", () => {
     host = new SessionHost(new ProviderRegistry([adapter]), (e) => emitted.push(e));
     const wrong = {
       ...options,
-      apiConnection: { ...options.apiConnection!, provider: "anthropic" as const },
+      apiConnection: { ...apiConnection, provider: "anthropic" as const },
     };
     await expect(
       host.start({

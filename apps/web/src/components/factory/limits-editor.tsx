@@ -158,7 +158,7 @@ export function LimitsEditor({
           onChange={(spotCheckPercent) => onTuningChange({ ...tuning, spotCheckPercent })}
         />
       )}
-      {!dark && tuning && onTuningChange && (
+      {tuning && onTuningChange && (
         <div className="flex items-start gap-2.5 text-xs">
           <Switch
             checked={tuning.specApproval}
@@ -170,8 +170,8 @@ export function LimitsEditor({
             Approve specs before building
             <span className="block text-3xs text-muted-foreground">
               A feature stops after Analyze until you approve its spec or ask for changes, so a
-              misunderstood request costs a short spec instead of a build and a review. Off: the
-              agent builds its spec at once. A dark factory never waits, so it skips this.
+              misunderstood request costs a short spec instead of a build and a review. Default on
+              for software and dark factory; turn off to let features build right after Analyze.
             </span>
           </span>
         </div>

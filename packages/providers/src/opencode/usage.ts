@@ -21,11 +21,21 @@ export class TurnUsage {
   /** Fold one model call in. `root` calls (not subagents) set the context occupancy. */
   add(tokens: OcTokens | undefined, costUsd: number | undefined, root = true): void {
     if (tokens) {
-      const input = tokenCount(tokens.input);
+      const rawInput = tokenCount(tokens.input);
       const output = tokenCount(tokens.output);
       const reasoning = tokenCount(tokens.reasoning);
       const read = tokenCount(tokens.cache?.read);
       const write = tokenCount(tokens.cache?.write);
+      // Some OpenAI-compatible OpenCode backends pass cumulative `tokens.input` including
+      // `tokens.cache.read`: if one step's raw sum exceeds `contextWindow` and `input >= read`,
+      // subtract `read` so cached tokens are never double-counted.
+      const input =
+        read > 0 &&
+        this.contextWindow &&
+        rawInput >= read &&
+        rawInput + read + write + output + reasoning > this.contextWindow
+          ? Math.max(0, rawInput - read)
+          : rawInput;
       this.input += input;
       this.output += output;
       this.reasoning += reasoning;

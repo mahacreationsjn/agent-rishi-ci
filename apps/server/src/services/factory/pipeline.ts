@@ -9,6 +9,7 @@ import { badRequest, errorMessage } from "../errors";
 import { type FactoryContext, raiseInbox } from "./context";
 import { fixStep, implementStep } from "./prompts";
 import { SPEC_AWAITS_APPROVAL } from "./prompts-spec";
+import { formatSpecScopeMarkdown, pickSpecScope } from "./scope-check";
 import { approvalOnSubmit, raiseSpecInbox, specGateOn, specPending } from "./spec-approval";
 
 /**
@@ -162,6 +163,7 @@ export async function submitAnalysis(
     outcome: report.decision,
     summary: report.summary,
     details: report.spec?.trim().slice(0, 12_000) || null,
+    ...pickSpecScope(report),
     testPath: null,
     at: ctx.now().toISOString(),
   };
@@ -197,6 +199,7 @@ export async function submitAnalysis(
     specApproval: approvalOnSubmit(ctx, i, gated),
     note: gated ? "Waiting for you to approve the spec" : null,
   }));
+  const scopeMd = formatSpecScopeMarkdown(report);
   await comment(
     ctx,
     item,
@@ -206,6 +209,7 @@ export async function submitAnalysis(
       "<details><summary>Spec</summary>",
       "",
       investigation.details ?? "",
+      ...(scopeMd ? ["", scopeMd] : []),
       "",
       "</details>",
       "",

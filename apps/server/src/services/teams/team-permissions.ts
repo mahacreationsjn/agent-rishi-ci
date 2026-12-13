@@ -27,7 +27,8 @@ export function roleSession(run: TeamRun, role: RoleTemplateFile): TeamSession {
 
 export function permissionDetails(run: TeamRun): string {
   const roles = run.roles.filter((role) => needsTeamPermissions([role]));
-  return roles
+  const hasCodingRole = roles.some((role) => role.rights.includes("write-code"));
+  const body = roles
     .map((role) =>
       [
         `${role.name} (${role.id})`,
@@ -36,4 +37,7 @@ export function permissionDetails(run: TeamRun): string {
       ].join("\n"),
     )
     .join("\n\n");
+  return hasCodingRole
+    ? `Coding task team execution requires Technical Scope & Write Approval:\n\n${body}`
+    : body;
 }

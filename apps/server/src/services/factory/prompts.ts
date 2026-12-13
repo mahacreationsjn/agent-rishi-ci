@@ -3,12 +3,14 @@ import {
   LESSONS_PER_VERDICT,
   type MergeCheck,
   REVIEW_SUMMARY_MAX,
-  type ReviewVerdict,
   type WorkType,
 } from "@agent-rishi/contracts";
 import { AGENT_RISHI_HOME_RULE } from "../orchestration/prompts";
 import { commentersText, type UntrustedCommenter } from "./comment-trust";
 import { SPEC_PENDING_STEP, specFeedback, specResumeStep } from "./prompts-spec";
+import { ANALYZE_SCOPE_GUIDANCE, formatSpecScopePromptBlock } from "./scope-check";
+
+export { lateReviewPrompt, REBASE_WHY, rebasePrompt, tooLargePrompt } from "./prompts-followups";
 
 /**
  * Prompts of the software factory's pipelines (§10.1): the builder's steps (reproduce and fix a
@@ -139,9 +141,11 @@ export function fixStep(item: FactoryItem): string {
 /** Step 2 of a feature: the implementation, after the analysis. */
 export function implementStep(item: FactoryItem): string {
   const spec = item.investigation?.details;
+  const scope = formatSpecScopePromptBlock(item.investigation);
   return [
     "**Implement feature** (step 2 of the feature pipeline): build it to the spec from your analysis.",
     spec ? ["", "<spec>", spec.trim(), "</spec>"].join("\n") : "",
+    scope ? ["", scope].join("\n") : "",
     "",
     "Acceptance criteria:",
     criteriaList(item.acceptanceCriteria),
@@ -190,7 +194,7 @@ function analyzeStep(item: FactoryItem): string {
     "- Check whether it already exists or can already be done; write and run a small probe if that settles it.",
     "- Check that it fits the vision (and its out-of-scope list), the architecture, backward compatibility, and which docs would change.",
     "- Don't implement anything yet and don't open a pull request.",
-    "- Call `factory_submit_analysis`: `implement` with a short spec and testable acceptance criteria; or `already_done`, `needs_info` or `out_of_scope` with the reason.",
+    `- Call \`factory_submit_analysis\`: \`implement\` with a short spec and testable acceptance criteria; or \`already_done\`, \`needs_info\` or \`out_of_scope\` with the reason. ${ANALYZE_SCOPE_GUIDANCE}`,
     "Agent Rishi then gives you the next step.",
   ].join("\n");
 }
@@ -228,9 +232,13 @@ export function builderPrompt(
   const learned = lessonsBlock(lessons.lessons);
   const strangers = untrustedCommentsLine(lessons.untrusted);
   return [
-    `You are an agent of this project's software factory, working on ${issueLine(item)}`,
+    "You are an agent of this project's software factory.",
     `Pipeline: ${PIPELINE[type]}.`,
     "",
+    visionBlock(vision),
+    ...(learned ? ["", learned] : []),
+    "",
+    `Task: ${issueLine(item)}`,
     issueBlock(item),
     ...(old
       ? [
@@ -238,9 +246,6 @@ export function builderPrompt(
           `**Rebuild**: pull request #${old.number} (${old.url}) did this work before, but it kept conflicting with the default branch after three requests to rebase it. Redo the work in this fresh worktree, which starts from the latest default branch: look at #${old.number} for what it did, but write the change against the current code and open a new pull request. The factory closes #${old.number} once yours is open.`,
         ]
       : []),
-    "",
-    visionBlock(vision),
-    ...(learned ? ["", learned] : []),
     "",
     step,
     "",
@@ -298,29 +303,30 @@ export function reviewerPrompt(
     : `Read the change (for example \`gh pr diff ${item.pr?.number ?? ""}\` and \`gh pr view ${item.pr?.number ?? ""}\`; \`gh pr checks ${item.pr?.number ?? ""}\` shows CI on its head), and the code around it. Do not modify tracked files, commit, push or comment on GitHub.`;
   const type = item.type ?? "feature";
   return [
-    `You are the independent reviewer of pull request ${pr}: **${item.title}** (${type} pipeline). Another agent wrote it. ${autoMerge ? "Agent Rishi merges it automatically only if you approve and every other merge check passes." : "If you approve and every merge check passes, it goes to a person to merge."}`,
-    note ? `Note: ${note}` : "",
+    `You are the independent reviewer of a pull request (${type} pipeline). Another agent wrote it. ${autoMerge ? "Agent Rishi merges it automatically only if you approve and every other merge check passes." : "If you approve and every merge check passes, it goes to a person to merge."}`,
     "",
-    "Acceptance criteria:",
-    criteriaList(item.acceptanceCriteria),
-    item.investigation?.details
-      ? ["", "<spec>", item.investigation.details.trim(), "</spec>"].join("\n")
-      : "",
-    "",
-    visionBlock(vision),
-    lessons.lessons.length > 0 ? ["", lessonsBlock(lessons.lessons)].join("\n") : "",
-    "",
-    read,
     FOREGROUND_COMMANDS,
     NON_INTERACTIVE_COMMANDS,
     `Judge: ${REVIEW_FOCUS[type]} Does it fit the vision and stay out of its out-of-scope list and protected areas? Are there tests that prove the behaviour (or are none needed)? Any security problems (injection, secrets, unsafe input, risky dependencies)?`,
     CI_IS_AUTHORITATIVE,
     UNTRUSTED_INPUT,
-    untrustedCommentsLine(lessons.untrusted),
     AGENT_RISHI_HOME_RULE,
-    "",
     BLOCKING_VS_FOLLOW_UPS,
-    `Then submit one verdict with \`factory_submit_review\`: \`approve\` only when everything holds, \`request_changes\` for fixable problems (they go back to the author), \`reject\` when the change should not exist. Be specific in the summary (up to ${REVIEW_SUMMARY_MAX.toLocaleString("en-US")} characters are stored). ${SUBMIT_REVIEW_RETRY}`,
+    `Submit one verdict with \`factory_submit_review\`: \`approve\` only when everything holds, \`request_changes\` for fixable problems (they go back to the author), \`reject\` when the change should not exist. Be specific in the summary (up to ${REVIEW_SUMMARY_MAX.toLocaleString("en-US")} characters are stored). ${SUBMIT_REVIEW_RETRY}`,
+    "",
+    visionBlock(vision),
+    lessons.lessons.length > 0 ? ["", lessonsBlock(lessons.lessons)].join("\n") : "",
+    "",
+    `Target: pull request ${pr}: **${item.title}**`,
+    note ? `Note: ${note}` : "",
+    "Acceptance criteria:",
+    criteriaList(item.acceptanceCriteria),
+    item.investigation?.details
+      ? ["", "<spec>", item.investigation.details.trim(), "</spec>"].join("\n")
+      : "",
+    formatSpecScopePromptBlock(item.investigation),
+    read,
+    untrustedCommentsLine(lessons.untrusted),
     lessons.learn ? LESSONS_ASK : "",
   ]
     .filter((l) => l !== "")
@@ -346,60 +352,6 @@ export function fixPrompt(
   ]
     .filter((l) => l !== "")
     .join("\n");
-}
-
-/** Why the builder is asked to rebase, completing "your pull request #N …". */
-export const REBASE_WHY = {
-  conflicts: (branch: string) =>
-    `has merge conflicts with \`${branch}\` (another change merged first), so GitHub runs no CI on it and it can't merge.`,
-  worktree:
-    "is in verification and your worktree had been cleaned up; this message brings it back, because the factory's audit runs there.",
-} as const;
-
-/**
- * Bring the builder's PR up to date with the base branch (another merge left it conflicting,
- * or it is back after a cleanup). Not a revise round.
- */
-export function rebasePrompt(item: FactoryItem, branch: string, why: string, ask = 1): string {
-  return [
-    `**Rebase**: your pull request${item.pr ? ` #${item.pr.number}` : ""} ${why}${ask > 1 ? ` It still has conflicts (request ${ask}).` : ""}`,
-    `Fetch, rebase your branch onto the latest \`origin/${branch}\` and resolve any conflicts, keeping both sides' intent. Run the tests, then push with \`create_pull_request\` (it updates the same PR), and call \`finish\`.`,
-    "Change nothing else. This doesn't count as a revise round; the merge checks run again on the new head.",
-  ].join("\n");
-}
-
-/** A review verdict that arrived after a revise round started: its findings join that round. */
-export function lateReviewPrompt(item: FactoryItem, verdict: ReviewVerdict): string {
-  const unmet = verdict.criteria
-    .filter((c) => !c.met)
-    .map((c) => `- Not met: ${c.criterion}${c.note ? ` (${c.note})` : ""}`);
-  return [
-    `**Also address**: the reviewer's verdict on pull request${item.pr ? ` #${item.pr.number}` : ""} arrived after this revise round started (${verdict.verdict}): ${verdict.summary}`,
-    ...unmet,
-    ...verdict.security.concerns.map((c) => `- Security: ${c}`),
-    verdict.tests.adequate
-      ? ""
-      : `- Tests: not adequate${verdict.tests.note ? ` (${verdict.tests.note})` : ""}`,
-    verdict.vision.aligned ? "" : `- Vision: ${verdict.vision.note ?? "not aligned"}`,
-    "Fix these in the same revise round, before you push. The reviewer looks again afterwards.",
-  ]
-    .filter((l) => l !== "")
-    .join("\n");
-}
-
-/** Message to the PM when a pull request is over the size limit. */
-export function tooLargePrompt(item: FactoryItem, detail: string, failed: MergeCheck[]): string {
-  const others = failed.filter((c) => c.name !== "size");
-  const pr = item.pr ? `pull request #${item.pr.number}` : "its pull request";
-  return [
-    `Item ${item.id} ("${item.title}", ${pr}) is too large for the factory: ${detail}.`,
-    others.length > 0
-      ? `It also failed: ${others.map((c) => `${c.name} (${c.detail ?? "failed"})`).join("; ")}.`
-      : "Every other check that ran passed.",
-    "Decide now; don't ask the user:",
-    "- If the work can be split, open the parts as smaller issues with `create_issue` (each under the limit, with acceptance criteria); the factory picks them up. Then close the oversized pull request on GitHub.",
-    `- If it can't be split (an initial scaffold, a stack migration), call \`factory_allow_large_change\` with item ${item.id} and the reason. The checks run again${others.length > 0 ? ", the builder gets a revise round for the other failures," : ""} and it moves on once the rest pass.`,
-  ].join("\n");
 }
 
 /** Ask a reviewer to look again after a revision. */

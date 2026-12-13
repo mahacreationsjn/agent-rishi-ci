@@ -140,7 +140,7 @@ export function codexConnectionOverrides(
   opts: SessionOptions,
 ): Record<string, string | boolean | string[]> {
   const conn = opts.apiConnection;
-  if (!conn || conn.provider !== "openai") return {};
+  if (conn?.provider !== "openai") return {};
   const p = `model_providers.${CONNECTION_PROVIDER_ID}`;
   return {
     model_provider: CONNECTION_PROVIDER_ID,

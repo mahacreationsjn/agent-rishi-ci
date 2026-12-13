@@ -334,8 +334,8 @@ export const UsageTotals = z.object({
   unpricedTurns: z.int().nonnegative(),
   turns: z.int().nonnegative(),
   sessions: z.int().nonnegative(),
-  /** Cache reads / (cache reads + cache writes + uncached input); null with no input. */
   cacheHitRate: z.number().min(0).max(1).nullable(),
+  cacheSavingsUsd: z.number().nonnegative().nullable().optional(),
 });
 export type UsageTotals = z.infer<typeof UsageTotals>;
 

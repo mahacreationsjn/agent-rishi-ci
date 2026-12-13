@@ -107,6 +107,7 @@ const PROBE_SCRIPT = [
   'test "$(cat "$1/probe-write.txt")" = "ok"',
   "if touch /usr/.rishi-ro-test 2>/dev/null; then exit 11; fi",
   "if cat /etc/shadow >/dev/null 2>&1; then exit 12; fi",
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: POSIX shell parameter expansion inside sh -c script.
   'if [ -n "${2:-}" ] && ls "$2" >/dev/null 2>&1; then exit 13; fi',
   'echo "PROBE_OK"',
 ].join("; ");

@@ -176,6 +176,7 @@ export async function advanceVerifying(
     tuning: loop.tuning,
     largeChange: item.largeChange ?? null,
     revert: item.source === "revert",
+    investigation: item.investigation,
     areas: withVisionFile(vision.parsed.protectedAreas, project.visionPath),
     now: now.toISOString(),
   });
