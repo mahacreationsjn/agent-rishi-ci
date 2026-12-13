@@ -6,6 +6,18 @@ All notable changes to Agent Rishi are documented here. The format follows [Keep
 
 The notes for the next release are in [`changes/`](changes/README.md), one file per change. The release moves them into a version section here.
 
+## [0.10.0] - 2026-12-13
+
+### Added
+
+- **Desktop Top-Bar Quick Server Switcher, SSH Tunnel Manager & WSL/SSH Discovery (Track A, #77).** Added a Desktop header server switcher pill with live connection status, hardened `ssh -N -L` tunnel lifecycle management with immediate disconnect detection, Windows WSL2 distro discovery (`GET /api/execution/discover/wsl`), and SSH host-key fingerprint scanning with explicit confirmation (`POST /api/execution/discover/ssh-fingerprint`).
+- **OpenCode Zen + SarvamAI Combined Cost Dashboard & Decision Intelligence Verification (Track B, #78).** Added `ProviderBillingSummary` on the Usage reports page separating OpenCode Zen USD spend, SarvamAI BYOK billing (USD + INR via `inrPerUsd`), and fail-closed unpriced-model guard status, alongside runtime 3-model-family validation and budget hold tests.
+- **Windows-Native AppContainer Sandbox Prototype & Fail-Closed Probe (Track C, #79).** Added per-project AppContainer profile naming, Windows workspace traversal guards, Win32 `DeriveAppContainerSidFromAppContainerName` / `CreateAppContainerProfile` feasibility probe, and fail-closed `app_guard_only` reporting until live enforcement is verified.
+
+### Fixed
+
+- **Linux zombie process detection, electron-builder `desktopName`, and cross-platform sandbox tests (#76).** Updated `isAlive()` on Linux to treat `Z`/`X` zombie states in `/proc/<pid>/stat` as exited, set `desktopName: "agent-rishi.desktop"` and `linux.syncDesktopName: true` for `electron-builder` 26.18.0, and made `workspace-sandbox-adversarial.test.ts` symlink escape checks cross-platform for Windows and Linux.
+
 ## [0.9.0] - 2026-12-12
 
 ### Added
