@@ -1,0 +1,108 @@
+import { z } from "zod";
+import { Id, Timestamp } from "./common";
+
+/**
+ * Phase M7: Unified Verified Sub-Agent Memory (`MemoryManager`) contracts.
+ * Enforces role-based, project-scoped, evidence-verified memory with strict reviewer isolation
+ * and protection against secrets, approvals, budget ledger, and untrusted-author pollution.
+ */
+
+export const MEMORY_DEFAULT_TOP_K = 5;
+export const MEMORY_DEFAULT_MAX_TOKENS = 600;
+
+export const MemoryAgentRole = z.enum([
+  "planner",
+  "researcher",
+  "builder",
+  "tester",
+  "reviewer",
+  "qa",
+  "architect",
+  "pm",
+]);
+export type MemoryAgentRole = z.infer<typeof MemoryAgentRole>;
+
+export const MemoryType = z.enum(["session", "agent_long_term", "project_fact", "episodic"]);
+export type MemoryType = z.infer<typeof MemoryType>;
+
+export const MemoryVerificationStatus = z.enum(["unverified", "verified", "invalidated"]);
+export type MemoryVerificationStatus = z.infer<typeof MemoryVerificationStatus>;
+
+export const MemoryVerificationEvidence = z.enum([
+  "test_pass",
+  "ci_green",
+  "reviewer_verdict",
+  "owner_approval",
+  "legacy_migration",
+]);
+export type MemoryVerificationEvidence = z.infer<typeof MemoryVerificationEvidence>;
+
+export const MemoryTrustSource = z.enum(["trusted", "untrusted", "owner"]);
+export type MemoryTrustSource = z.infer<typeof MemoryTrustSource>;
+
+export const AgentMemory = z.strictObject({
+  id: Id,
+  projectId: Id,
+  agentRole: MemoryAgentRole,
+  memoryType: MemoryType,
+  sourceTaskId: z.string().min(1),
+  title: z.string().trim().min(1).max(200),
+  content: z.string().trim().min(1).max(2_000),
+  keywords: z.array(z.string().min(1).max(80)).max(24).default([]),
+  confidence: z.number().min(0).max(1).default(0.5),
+  verificationStatus: MemoryVerificationStatus.default("unverified"),
+  verificationEvidence: MemoryVerificationEvidence.nullable().default(null),
+  trustSource: MemoryTrustSource.default("trusted"),
+  createdAt: Timestamp,
+  lastUsedAt: Timestamp,
+  expiresAt: Timestamp.nullable().default(null),
+  eligibleAt: Timestamp.nullable().default(null),
+  version: z.number().int().min(1).default(1),
+});
+export type AgentMemory = z.infer<typeof AgentMemory>;
+
+export const ObserveMemoryInput = z.strictObject({
+  projectId: Id,
+  agentRole: MemoryAgentRole,
+  memoryType: MemoryType,
+  sourceTaskId: z.string().min(1),
+  title: z.string().trim().min(1).max(200),
+  content: z.string().trim().min(1).max(2_000),
+  keywords: z.array(z.string().min(1).max(80)).max(24).default([]),
+  confidence: z.number().min(0).max(1).default(0.5),
+  trustSource: MemoryTrustSource.default("trusted"),
+  expiresAt: Timestamp.nullable().optional(),
+  delayMs: z.number().int().min(0).optional(),
+});
+export type ObserveMemoryInput = z.input<typeof ObserveMemoryInput>;
+
+export const MemoryRetrievalRequest = z.strictObject({
+  projectId: Id,
+  agentRole: MemoryAgentRole,
+  taskText: z.string().trim().min(1).max(4_000),
+  changedModules: z.array(z.string().min(1)).max(50).default([]),
+  errorSignatures: z.array(z.string().min(1)).max(20).default([]),
+  topK: z.number().int().min(1).max(20).default(MEMORY_DEFAULT_TOP_K),
+  maxTokens: z.number().int().min(50).max(4_000).default(MEMORY_DEFAULT_MAX_TOKENS),
+});
+export type MemoryRetrievalRequest = z.input<typeof MemoryRetrievalRequest>;
+
+export const MemoryRetrievalResult = z.strictObject({
+  entries: z.array(AgentMemory),
+  totalCandidates: z.number().int().min(0),
+  estimatedTokens: z.number().int().min(0),
+  truncated: z.boolean(),
+  briefBlock: z.string(),
+});
+export type MemoryRetrievalResult = z.infer<typeof MemoryRetrievalResult>;
+
+const FORBIDDEN_PATTERNS: readonly RegExp[] = [
+  /\b(?:sk-ant-|sk-proj-|sk-[a-zA-Z0-9]{16,}|ghp_[a-zA-Z0-9]{20,}|github_pat_[a-zA-Z0-9_]{20,})\b/,
+  /(?:\bVAULT_SECRET\b|\bVAULT_KEY\b|PRIVATE KEY-----)/i,
+  /\b(?:owner_approval_token|budget_ledger_override|security_policy_bypass)\b/i,
+];
+
+/** Returns true if text looks like a Vault secret, private key, or protected governance record. */
+export function isForbiddenMemoryContent(text: string): boolean {
+  return FORBIDDEN_PATTERNS.some((re) => re.test(text));
+}

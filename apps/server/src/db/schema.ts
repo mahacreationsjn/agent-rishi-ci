@@ -9,6 +9,7 @@ export * from "./schema-core";
 export * from "./schema-execution";
 export * from "./schema-factory";
 export * from "./schema-github";
+export * from "./schema-memories";
 export * from "./schema-orchestration";
 export * from "./schema-ownership";
 export * from "./schema-runners";
