@@ -93,8 +93,10 @@ export function enrollHostKey(knownHostsFile: string, keyLine: string, acl: AclR
   writeFileSync(knownHostsFile, `${lines.join("\n")}\n`, { mode: 0o600 });
 
   if (platform === "win32") {
-    applyWindowsRestrictedAcl(dir, acl);
+    // Restrict the file before locking down the parent directory so Windows icacls
+    // does not hit Access Denied when resolving inheritance under %TEMP%.
     applyWindowsRestrictedAcl(knownHostsFile, acl);
+    applyWindowsRestrictedAcl(dir, acl);
   }
 }
 

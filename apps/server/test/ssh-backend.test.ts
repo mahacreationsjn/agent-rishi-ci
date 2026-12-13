@@ -306,6 +306,8 @@ describe("Phase 3: SshBackend", () => {
     expect(icaclsCalls.some((c) => c.includes("/inheritance:r") && c.includes("QR-DEV:(F)"))).toBe(
       true,
     );
+    const aclTargets = icaclsCalls.filter((c) => c.includes("/inheritance:r")).map((c) => c[0]);
+    expect(aclTargets).toEqual([knownHostsFile, join(home, "ssh")]);
 
     expect(() =>
       applyWindowsRestrictedAcl(knownHostsFile, {
