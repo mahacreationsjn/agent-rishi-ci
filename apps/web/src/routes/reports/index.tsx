@@ -10,6 +10,7 @@ import { BudgetsPanel } from "@/components/usage/budgets";
 import type { ChartMetric, DrillTarget } from "@/components/usage/daily-chart";
 import { isApiEquivalent, longDay, shortDay } from "@/components/usage/format";
 import { PricesDialog } from "@/components/usage/prices-dialog";
+import { ProviderBillingSummary } from "@/components/usage/provider-billing-summary";
 import { presetRange, RangePicker, type UsageRange } from "@/components/usage/range-picker";
 import { RateLimitMeters } from "@/components/usage/rate-limits";
 import { TopSessionsTable } from "@/components/usage/top-sessions";
@@ -183,6 +184,7 @@ export function ReportsPage({ projectId }: { projectId?: string }) {
           ) : (
             <div className={report.isPlaceholderData ? "space-y-6 opacity-60" : "space-y-6"}>
               <UsageTotals report={data} />
+              <ProviderBillingSummary report={data} />
               <UnpricedNote report={data} />
               <SpendCard
                 report={data}
