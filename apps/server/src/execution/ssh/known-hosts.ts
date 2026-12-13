@@ -49,6 +49,8 @@ export function findEnrolledHostKey(
 export interface AclRunner {
   platform?: NodeJS.Platform;
   username?: string;
+  domain?: string;
+  inherit?: boolean;
   runIcacls?: (args: string[]) => string;
 }
 
@@ -66,7 +68,10 @@ export function applyWindowsRestrictedAcl(targetPath: string, acl: AclRunner = {
   if (!user) {
     throw new Error("Cannot determine current Windows username for icacls ACL");
   }
-  run([targetPath, "/inheritance:r", "/grant:r", `${user}:(F)`]);
+  const domain = acl.domain ?? (acl.username ? undefined : process.env.USERDOMAIN);
+  const principal = domain && !user.includes("\\") ? `${domain}\\${user}` : user;
+  const permission = acl.inherit ? `${principal}:(OI)(CI)(F)` : `${principal}:(F)`;
+  run([targetPath, "/inheritance:r", "/grant:r", permission]);
   const verifyOut = run([targetPath]);
   if (/\b(Everyone|BUILTIN\\Users|NT AUTHORITY\\Authenticated Users)\b/i.test(verifyOut)) {
     throw new Error(`Windows ACL verification failed for ${targetPath}: broad access remains`);
@@ -96,7 +101,7 @@ export function enrollHostKey(knownHostsFile: string, keyLine: string, acl: AclR
     // Restrict the file before locking down the parent directory so Windows icacls
     // does not hit Access Denied when resolving inheritance under %TEMP%.
     applyWindowsRestrictedAcl(knownHostsFile, acl);
-    applyWindowsRestrictedAcl(dir, acl);
+    applyWindowsRestrictedAcl(dir, { ...acl, inherit: true });
   }
 }
 

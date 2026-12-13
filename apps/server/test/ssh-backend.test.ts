@@ -309,6 +309,29 @@ describe("Phase 3: SshBackend", () => {
     const aclTargets = icaclsCalls.filter((c) => c.includes("/inheritance:r")).map((c) => c[0]);
     expect(aclTargets).toEqual([knownHostsFile, join(home, "ssh")]);
 
+    const domainCalls: string[][] = [];
+    enrollHostKey(knownHostsFile, `dev.internal ssh-ed25519 ${SAMPLE_PUBKEY_B64}`, {
+      platform: "win32",
+      username: "QR-DEV",
+      domain: "QR-DEV",
+      runIcacls: (args) => {
+        domainCalls.push(args);
+        return `${args[0]} QR-DEV\\QR-DEV:(F)`;
+      },
+    });
+    expect(domainCalls).toContainEqual([
+      knownHostsFile,
+      "/inheritance:r",
+      "/grant:r",
+      "QR-DEV\\QR-DEV:(F)",
+    ]);
+    expect(domainCalls).toContainEqual([
+      join(home, "ssh"),
+      "/inheritance:r",
+      "/grant:r",
+      "QR-DEV\\QR-DEV:(OI)(CI)(F)",
+    ]);
+
     expect(() =>
       applyWindowsRestrictedAcl(knownHostsFile, {
         username: "QR-DEV",
