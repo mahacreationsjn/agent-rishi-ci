@@ -114,4 +114,12 @@ describe("DeltaBatcher", () => {
     vi.runAllTimers();
     expect(out).toHaveLength(5);
   });
+
+  it("drops pending batches and cancels timers when cleared", () => {
+    batcher.push(text("a", "a"));
+    batcher.push(text("x", "other", "s2"));
+    batcher.clear();
+    vi.runAllTimers();
+    expect(out).toEqual([]);
+  });
 });

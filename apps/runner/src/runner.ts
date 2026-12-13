@@ -177,8 +177,16 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
       handOver();
       return;
     }
-    const msg = journal.append(event);
-    attached?.deliver(msg);
+    try {
+      const msg = journal.append(event);
+      attached?.deliver(msg);
+    } catch (error) {
+      if (closing && (error as NodeJS.ErrnoException)?.code === "ENOENT") {
+        log(`journal: skipped write during shutdown (${String(error)})`);
+        return;
+      }
+      throw error;
+    }
   };
   // Every durable event goes through the batcher: streamed deltas wait briefly to be merged,
   // and any other event journals the batches it follows first, so order is kept.
@@ -218,6 +226,7 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
   const handOver = () => {
     superseded = true;
     stopped = true;
+    deltas.clear();
     journal.handOver();
     host.stopCheckpoints();
     for (const conn of connections) conn.close("replaced by another runner");
