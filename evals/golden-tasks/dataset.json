@@ -1,0 +1,491 @@
+{
+  "version": 1,
+  "tasks": [
+    {
+      "id": "gt-01-ssh-known-hosts-acl",
+      "title": "Qualify Windows icacls principal with USERDOMAIN and apply (OI)(CI) on SSH directory",
+      "category": "bugfix",
+      "complexity": "high",
+      "baseCommit": "106cc54",
+      "referenceCommit": "28f607e",
+      "prompt": "Fix Windows known_hosts ACL enforcement in known-hosts.ts when computer name matches username by qualifying principal with USERDOMAIN and granting inherited permissions on the ssh directory.",
+      "targetFiles": [
+        "apps/server/src/execution/ssh/known-hosts.ts",
+        "apps/server/test/ssh-backend.test.ts"
+      ],
+      "gradingChecks": [
+        {
+          "id": "file-known-hosts",
+          "kind": "file_exists",
+          "target": "apps/server/src/execution/ssh/known-hosts.ts",
+          "description": "known-hosts helper exists"
+        },
+        {
+          "id": "sym-userdomain",
+          "kind": "symbol_check",
+          "target": "apps/server/src/execution/ssh/known-hosts.ts::USERDOMAIN",
+          "description": "Principal resolves USERDOMAIN before icacls grant"
+        },
+        {
+          "id": "vitest-ssh-backend",
+          "kind": "vitest",
+          "target": "apps/server/test/ssh-backend.test.ts",
+          "description": "SSH backend and known_hosts ACL tests pass"
+        }
+      ],
+      "baseline": {
+        "provider": "claude",
+        "model": "claude-sonnet-4-5",
+        "passRate": 1,
+        "reviseRounds": 1,
+        "slopFindings": 0,
+        "tokens": {
+          "inputTokens": 24000,
+          "outputTokens": 2800,
+          "cacheReadTokens": 12000,
+          "cacheWriteTokens": 4000
+        },
+        "costUsd": 0.1326,
+        "durationMs": 42000
+      }
+    },
+    {
+      "id": "gt-02-zombie-process-alive",
+      "title": "Treat Linux zombie processes as dead in isAlive and set Linux desktopName",
+      "category": "bugfix",
+      "complexity": "standard",
+      "baseCommit": "cc485a4",
+      "referenceCommit": "696d90f",
+      "prompt": "Ensure Linux /proc/<pid>/stat state Z is treated as not alive in runner process liveness checks and configure Linux desktopName in electron-builder.",
+      "targetFiles": [
+        "apps/runner/src/process/tree.ts",
+        "apps/desktop/electron-builder.config.mjs"
+      ],
+      "gradingChecks": [
+        {
+          "id": "file-tree",
+          "kind": "file_exists",
+          "target": "apps/runner/src/process/tree.ts",
+          "description": "Process tree helper exists"
+        },
+        {
+          "id": "sym-is-alive",
+          "kind": "symbol_check",
+          "target": "apps/runner/src/process/tree.ts::isAlive",
+          "description": "isAlive helper checks liveness safely"
+        }
+      ],
+      "baseline": {
+        "provider": "codex",
+        "model": "gpt-5.4",
+        "passRate": 1,
+        "reviseRounds": 0,
+        "slopFindings": 0,
+        "tokens": {
+          "inputTokens": 18000,
+          "outputTokens": 1900,
+          "cacheReadTokens": 9000,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.07575,
+        "durationMs": 28000
+      }
+    },
+    {
+      "id": "gt-03-f11-usage-settings-typecheck",
+      "title": "Propagate failClosedUnpriced and inrPerUsd defaults cleanly in UsageSettings",
+      "category": "bugfix",
+      "complexity": "low",
+      "baseCommit": "4e12a5b",
+      "referenceCommit": "649fb37",
+      "prompt": "Update UsageSettings schema defaults, mock client settings, and contract assertions for failClosedUnpriced and inrPerUsd without breaking backward compatibility.",
+      "targetFiles": ["packages/contracts/src/usage.ts", "packages/contracts/test/usage.test.ts"],
+      "gradingChecks": [
+        {
+          "id": "sym-fail-closed",
+          "kind": "symbol_check",
+          "target": "packages/contracts/src/usage.ts::failClosedUnpriced",
+          "description": "UsageSettings defines failClosedUnpriced"
+        }
+      ],
+      "baseline": {
+        "provider": "codex",
+        "model": "gpt-5.4-mini",
+        "passRate": 1,
+        "reviseRounds": 0,
+        "slopFindings": 0,
+        "tokens": {
+          "inputTokens": 11000,
+          "outputTokens": 1200,
+          "cacheReadTokens": 6000,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.0141,
+        "durationMs": 19000
+      }
+    },
+    {
+      "id": "gt-04-v101-runner-shutdown",
+      "title": "Flush DeltaBatcher cleanly on close to prevent ENOENT during parallel runner teardown",
+      "category": "bugfix",
+      "complexity": "high",
+      "baseCommit": "b8c2606",
+      "referenceCommit": "83c09b9",
+      "prompt": "Fix DeltaBatcher timer/flush lifecycle on runner shutdown so buffered events flush before temp workspace deletion without unhandled ENOENT rejections.",
+      "targetFiles": ["apps/runner/src/delta-batcher.ts", "apps/runner/test/delta-batcher.test.ts"],
+      "gradingChecks": [
+        {
+          "id": "sym-delta-batcher",
+          "kind": "symbol_check",
+          "target": "apps/runner/src/delta-batcher.ts::DeltaBatcher",
+          "description": "DeltaBatcher class handles lifecycle flushes"
+        },
+        {
+          "id": "vitest-delta-batcher",
+          "kind": "vitest",
+          "target": "apps/runner/test/delta-batcher.test.ts",
+          "description": "DeltaBatcher shutdown tests pass"
+        }
+      ],
+      "baseline": {
+        "provider": "claude",
+        "model": "claude-opus-4-5",
+        "passRate": 1,
+        "reviseRounds": 0,
+        "slopFindings": 0,
+        "tokens": {
+          "inputTokens": 28000,
+          "outputTokens": 3100,
+          "cacheReadTokens": 18000,
+          "cacheWriteTokens": 3500
+        },
+        "costUsd": 0.248375,
+        "durationMs": 51000
+      }
+    },
+    {
+      "id": "gt-05-track-a-server-switcher",
+      "title": "Add Top-Bar Quick Server Switcher and SSH Tunnel Auto-Manager",
+      "category": "feature",
+      "complexity": "standard",
+      "baseCommit": "696d90f",
+      "referenceCommit": "cc485a4",
+      "prompt": "Implement Desktop header Quick Server Switcher UI, SSH tunnel reconnect lifecycle, and host-key fingerprint verification without exposing credentials.",
+      "targetFiles": [
+        "apps/web/src/components/settings/server-switcher.tsx",
+        "apps/web/test/server-switcher.test.tsx"
+      ],
+      "gradingChecks": [
+        {
+          "id": "sym-server-switcher",
+          "kind": "symbol_check",
+          "target": "apps/web/src/components/settings/server-switcher.tsx::ServerSwitcher",
+          "description": "ServerSwitcher component exported"
+        },
+        {
+          "id": "vitest-server-switcher",
+          "kind": "vitest",
+          "target": "apps/web/test/server-switcher.test.tsx",
+          "description": "Server switcher UI tests pass"
+        }
+      ],
+      "baseline": {
+        "provider": "claude",
+        "model": "claude-sonnet-4-5",
+        "passRate": 1,
+        "reviseRounds": 1,
+        "slopFindings": 0,
+        "tokens": {
+          "inputTokens": 32000,
+          "outputTokens": 4200,
+          "cacheReadTokens": 22000,
+          "cacheWriteTokens": 5000
+        },
+        "costUsd": 0.18435,
+        "durationMs": 64000
+      }
+    },
+    {
+      "id": "gt-06-track-b-zen-sarvam-billing",
+      "title": "Add combined OpenCode Zen USD and SarvamAI INR billing summary dashboard",
+      "category": "feature",
+      "complexity": "standard",
+      "baseCommit": "cc485a4",
+      "referenceCommit": "4692c1d",
+      "prompt": "Render combined USD and INR provider billing metrics in reports UI read directly from recorded usage entries without altering billing calculations.",
+      "targetFiles": [
+        "apps/web/src/components/usage/provider-billing-summary.tsx",
+        "apps/web/test/provider-billing-summary.test.tsx"
+      ],
+      "gradingChecks": [
+        {
+          "id": "sym-provider-billing",
+          "kind": "symbol_check",
+          "target": "apps/web/src/components/usage/provider-billing-summary.tsx::ProviderBillingSummary",
+          "description": "ProviderBillingSummary component exported"
+        },
+        {
+          "id": "vitest-billing-summary",
+          "kind": "vitest",
+          "target": "apps/web/test/provider-billing-summary.test.tsx",
+          "description": "Provider billing summary tests pass"
+        }
+      ],
+      "baseline": {
+        "provider": "claude",
+        "model": "claude-sonnet-4-5",
+        "passRate": 1,
+        "reviseRounds": 0,
+        "slopFindings": 0,
+        "tokens": {
+          "inputTokens": 22000,
+          "outputTokens": 3100,
+          "cacheReadTokens": 15000,
+          "cacheWriteTokens": 3000
+        },
+        "costUsd": 0.12825,
+        "durationMs": 45000
+      }
+    },
+    {
+      "id": "gt-07-m4-cost-aware-routing",
+      "title": "Extract complexity and scorecard-aware builder routing while preserving reviewer separation",
+      "category": "refactor",
+      "complexity": "standard",
+      "baseCommit": "6c365f4",
+      "referenceCommit": "d030434",
+      "prompt": "Extract complexity and cost-per-first-pass-merge builder routing into cost-routing.ts while keeping explicit overrides and independent cross-provider review intact.",
+      "targetFiles": [
+        "apps/server/src/services/factory/cost-routing.ts",
+        "apps/server/test/m4-quality-routing.test.ts"
+      ],
+      "gradingChecks": [
+        {
+          "id": "sym-cost-routing",
+          "kind": "symbol_check",
+          "target": "apps/server/src/services/factory/cost-routing.ts::selectCostAwareBuilder",
+          "description": "selectCostAwareBuilder helper exists"
+        },
+        {
+          "id": "vitest-m4-routing",
+          "kind": "vitest",
+          "target": "apps/server/test/m4-quality-routing.test.ts",
+          "description": "M4 quality and routing tests pass"
+        }
+      ],
+      "baseline": {
+        "provider": "claude",
+        "model": "claude-sonnet-4-5",
+        "passRate": 1,
+        "reviseRounds": 1,
+        "slopFindings": 0,
+        "tokens": {
+          "inputTokens": 26000,
+          "outputTokens": 3600,
+          "cacheReadTokens": 19000,
+          "cacheWriteTokens": 4500
+        },
+        "costUsd": 0.154575,
+        "durationMs": 55000
+      }
+    },
+    {
+      "id": "gt-08-wsl-ssh-cross-platform",
+      "title": "Fix Windows OpenSSH UserKnownHostsFile spaces and CWD-independent WSL runner-start tsx loader",
+      "category": "cross_platform",
+      "complexity": "high",
+      "baseCommit": "649fb37",
+      "referenceCommit": "77cf671",
+      "prompt": "Quote UserKnownHostsFile consistently without shell interpolation and resolve tsx fallback relative to the CLI package instead of caller CWD.",
+      "targetFiles": ["apps/cli/src/runner-start.ts", "apps/cli/test/runner-start.test.ts"],
+      "gradingChecks": [
+        {
+          "id": "sym-runner-start",
+          "kind": "symbol_check",
+          "target": "apps/cli/src/runner-start.ts::resolveRunnerStartLaunch",
+          "description": "resolveRunnerStartLaunch helper exported"
+        },
+        {
+          "id": "vitest-runner-start",
+          "kind": "vitest",
+          "target": "apps/cli/test/runner-start.test.ts",
+          "description": "CLI runner-start tests pass"
+        }
+      ],
+      "baseline": {
+        "provider": "claude",
+        "model": "claude-opus-4-5",
+        "passRate": 1,
+        "reviseRounds": 1,
+        "slopFindings": 0,
+        "tokens": {
+          "inputTokens": 30000,
+          "outputTokens": 3400,
+          "cacheReadTokens": 20000,
+          "cacheWriteTokens": 4000
+        },
+        "costUsd": 0.27,
+        "durationMs": 68000
+      }
+    },
+    {
+      "id": "gt-09-bwrap-allowlist-security",
+      "title": "Replace full-root Bubblewrap bind mount with minimal runtime filesystem allowlist and 3-axis probes",
+      "category": "security",
+      "complexity": "high",
+      "baseCommit": "77cf671",
+      "referenceCommit": "ee48afd",
+      "prompt": "Replace --ro-bind / / in Bubblewrap sandbox with an explicit minimal allowlist and implement live runtime probing separating filesystem, network, and process isolation.",
+      "targetFiles": [
+        "apps/server/src/execution/sandbox-probe.ts",
+        "apps/runner/test/workspace-sandbox-adversarial.test.ts"
+      ],
+      "gradingChecks": [
+        {
+          "id": "sym-bwrap-allowlist",
+          "kind": "symbol_check",
+          "target": "apps/server/src/execution/sandbox-probe.ts::buildBwrapAllowlistArgs",
+          "description": "Minimal allowlist bwrap argument builder exists"
+        }
+      ],
+      "baseline": {
+        "provider": "claude",
+        "model": "claude-opus-4-5",
+        "passRate": 1,
+        "reviseRounds": 0,
+        "slopFindings": 0,
+        "tokens": {
+          "inputTokens": 34000,
+          "outputTokens": 4500,
+          "cacheReadTokens": 24000,
+          "cacheWriteTokens": 5000
+        },
+        "costUsd": 0.32575,
+        "durationMs": 72000
+      }
+    },
+    {
+      "id": "gt-10-windows-appcontainer-failclosed",
+      "title": "Implement fail-closed Windows AppContainer feasibility probe staying on app_guard_only until verified",
+      "category": "security",
+      "complexity": "high",
+      "baseCommit": "4692c1d",
+      "referenceCommit": "d85d21c",
+      "prompt": "Probe Win32 DeriveAppContainerSidFromAppContainerName while refusing to report OS sandbox enforcement unless filesystem denial is actually verified.",
+      "targetFiles": [
+        "apps/runner/src/workspace/windows-sandbox.ts",
+        "apps/runner/test/windows-sandbox.test.ts"
+      ],
+      "gradingChecks": [
+        {
+          "id": "sym-win-appcontainer",
+          "kind": "symbol_check",
+          "target": "apps/runner/src/workspace/windows-sandbox.ts::probeWindowsAppContainerCapability",
+          "description": "Fail-closed Windows AppContainer probe exported"
+        },
+        {
+          "id": "vitest-win-sandbox",
+          "kind": "vitest",
+          "target": "apps/runner/test/windows-sandbox.test.ts",
+          "description": "Windows sandbox unit tests pass"
+        }
+      ],
+      "baseline": {
+        "provider": "claude",
+        "model": "claude-opus-4-5",
+        "passRate": 1,
+        "reviseRounds": 0,
+        "slopFindings": 0,
+        "tokens": {
+          "inputTokens": 29000,
+          "outputTokens": 3800,
+          "cacheReadTokens": 21000,
+          "cacheWriteTokens": 4000
+        },
+        "costUsd": 0.2755,
+        "durationMs": 58000
+      }
+    },
+    {
+      "id": "gt-11-m3-test-integrity-guard",
+      "title": "Detect test weakening patterns (.only/.skip/removed assertions/relaxed timeouts) in PR patches",
+      "category": "test_writing",
+      "complexity": "standard",
+      "baseCommit": "b93df5d",
+      "referenceCommit": "6c365f4",
+      "prompt": "Implement deterministic test integrity checking for PR test file patches and cover positive/negative detection cases.",
+      "targetFiles": [
+        "packages/contracts/src/test-integrity.ts",
+        "packages/contracts/test/m3-contracts.test.ts"
+      ],
+      "gradingChecks": [
+        {
+          "id": "sym-test-integrity",
+          "kind": "symbol_check",
+          "target": "packages/contracts/src/test-integrity.ts::analyzeTestIntegrity",
+          "description": "analyzeTestIntegrity validator exported"
+        },
+        {
+          "id": "vitest-m3-contracts",
+          "kind": "vitest",
+          "target": "packages/contracts/test/m3-contracts.test.ts",
+          "description": "M3 test integrity contract tests pass"
+        }
+      ],
+      "baseline": {
+        "provider": "codex",
+        "model": "gpt-5.4",
+        "passRate": 1,
+        "reviseRounds": 0,
+        "slopFindings": 0,
+        "tokens": {
+          "inputTokens": 20000,
+          "outputTokens": 2400,
+          "cacheReadTokens": 14000,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.0895,
+        "durationMs": 33000
+      }
+    },
+    {
+      "id": "gt-12-cross-platform-adversarial-symlink",
+      "title": "Make adversarial symlink boundary test cross-platform by avoiding POSIX /etc dependency",
+      "category": "test_writing",
+      "complexity": "low",
+      "baseCommit": "d85d21c",
+      "referenceCommit": "b8c2606",
+      "prompt": "Update workspace-sandbox-adversarial.test.ts symlink boundary check to target an outside temp directory rather than POSIX-only /etc so it passes on win32.",
+      "targetFiles": ["apps/runner/test/workspace-sandbox-adversarial.test.ts"],
+      "gradingChecks": [
+        {
+          "id": "sym-tmpdir-symlink",
+          "kind": "symbol_check",
+          "target": "apps/runner/test/workspace-sandbox-adversarial.test.ts::tmpdir",
+          "description": "Adversarial symlink test uses os.tmpdir() outside target"
+        },
+        {
+          "id": "vitest-adversarial",
+          "kind": "vitest",
+          "target": "apps/runner/test/workspace-sandbox-adversarial.test.ts",
+          "description": "Cross-platform workspace adversarial tests pass"
+        }
+      ],
+      "baseline": {
+        "provider": "codex",
+        "model": "gpt-5.4-mini",
+        "passRate": 1,
+        "reviseRounds": 0,
+        "slopFindings": 0,
+        "tokens": {
+          "inputTokens": 9500,
+          "outputTokens": 900,
+          "cacheReadTokens": 5000,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.01155,
+        "durationMs": 15000
+      }
+    }
+  ]
+}
