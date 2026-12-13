@@ -49,7 +49,11 @@ describe("server <-> runner", () => {
     expect(lock && lock.pid !== process.pid).toBe(true);
 
     server.store.append([
-      { type: "session.created", sessionId: "s1", payload: { session: sampleSession } },
+      {
+        type: "session.created",
+        sessionId: "s1",
+        payload: { session: { ...sampleSession, status: "idle" } },
+      },
     ]);
     const result = await runner?.request({
       name: "session.start",

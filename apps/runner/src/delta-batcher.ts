@@ -63,6 +63,12 @@ export class DeltaBatcher {
     this.out({ kind: "agent", sessionId, event: batch.delta });
   }
 
+  /** Drop every pending batch and cancel its timer without flushing. */
+  clear(): void {
+    for (const batch of this.batches.values()) clearTimeout(batch.timer);
+    this.batches.clear();
+  }
+
   private add(sessionId: string, delta: AgentEventOf<"item.delta">): void {
     const chars = itemDeltaText(delta.delta).length;
     let batch = this.batches.get(sessionId);

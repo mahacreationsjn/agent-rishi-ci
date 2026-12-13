@@ -8,5 +8,8 @@ export default defineConfig({
     env: { AGENT_RISHI_BUILTIN_PROVIDERS: "0", AGENT_RISHI_UPDATE_CHECK: "0" },
     // `AGENT_RISHI_TEST_CLOCK=hh:mm` starts the system clock at that time of day (does nothing unset).
     setupFiles: ["./test/support/clock-setup.ts"],
+    // Match root `SPAWNS_PROCESSES` timeouts so package-filtered runs don't hit 5s/10s defaults.
+    testTimeout: 40_000,
+    hookTimeout: 60_000,
   },
 });
