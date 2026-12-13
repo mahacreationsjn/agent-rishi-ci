@@ -95,6 +95,7 @@ export * from "./teams";
 export * from "./test-integrity";
 export * from "./token-saver";
 export * from "./tool-output";
+export * from "./tool-reliability";
 export * from "./tools";
 export * from "./updates";
 export * from "./usage";

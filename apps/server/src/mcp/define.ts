@@ -1,4 +1,10 @@
-import type { IntegrationActionKind, Role, ToolContext, ToolScope } from "@agent-rishi/contracts";
+import type {
+  IntegrationActionKind,
+  Role,
+  ToolContext,
+  ToolRetryPolicy,
+  ToolScope,
+} from "@agent-rishi/contracts";
 import type { z } from "zod";
 import type { AppServices } from "../services/container";
 
@@ -21,6 +27,12 @@ export interface ServerTool<TInput extends z.ZodType = z.ZodType, S extends Tool
   /** What the handler is bound to, resolved from the caller's token. */
   scope: S;
   input: TInput;
+  /** Optional typed output contract; validated when `strictOutput !== false` (M6). */
+  outputSchema?: z.ZodType;
+  /** Enforce `outputSchema` validation on non-error returns (default true when `outputSchema` is set). */
+  strictOutput?: boolean;
+  /** Optional timeout and retry policy applied by `ToolRegistry.call()` (M6). */
+  policy?: Partial<ToolRetryPolicy>;
   /** Core tools load upfront; the rest may be deferred behind the agent's tool search. */
   alwaysLoad?: boolean;
   /** Managed integration tools declare their action kind. Writes require an owner approval. */
@@ -81,5 +93,13 @@ export class ToolError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "ToolError";
+  }
+}
+
+/** Tool execution exceeded its configured `policy.timeoutMs` budget. */
+export class ToolTimeoutError extends ToolError {
+  constructor(name: string, timeoutMs: number) {
+    super(`${name} timed out after ${timeoutMs}ms`);
+    this.name = "ToolTimeoutError";
   }
 }
