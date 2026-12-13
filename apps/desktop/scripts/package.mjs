@@ -74,11 +74,11 @@ writeFileSync(
     {
       name: edition ? `agent-rishi-${edition.id}` : "agent-rishi",
       productName: config.productName,
+      desktopName: edition ? `agent-rishi-${edition.id}.desktop` : "agent-rishi.desktop",
       ...(edition
         ? {
             agentRishiEdition: edition,
             agentRishiEditionRelease: editionRelease,
-            desktopName: `agent-rishi-${edition.id}.desktop`,
           }
         : {}),
       version: pkg.version,

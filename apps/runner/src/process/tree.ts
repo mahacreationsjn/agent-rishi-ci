@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { readFileSync } from "node:fs";
 
 const isWindows = process.platform === "win32";
 
@@ -13,14 +14,26 @@ function exec(file: string, args: string[], timeoutMs = 15_000): Promise<string>
   });
 }
 
-/** True when a process with this pid exists (EPERM still means it exists). */
+/** True when a process with this pid exists and is not a Linux zombie/dead entry. */
 export function isAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
-    return true;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "EPERM";
   }
+  if (process.platform === "linux") {
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+      const rparen = stat.lastIndexOf(")");
+      if (rparen !== -1) {
+        const state = stat.slice(rparen + 2, rparen + 3);
+        if (state === "Z" || state === "X") return false;
+      }
+    } catch {
+      // /proc may be unavailable or the process exited between kill(0) and readFileSync
+    }
+  }
+  return true;
 }
 
 /** Resolves true once `pid` is gone, false if it is still alive after `timeoutMs`. */
