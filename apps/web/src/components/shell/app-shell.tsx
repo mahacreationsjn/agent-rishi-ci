@@ -16,6 +16,7 @@ import { CommandPalette } from "./command-palette";
 import { LiveEffects } from "./live-effects";
 import { MobileNavDrawer } from "./mobile-nav";
 import { ResizeHandle } from "./resize-handle";
+import { ServerSwitcherPill } from "./server-switcher-pill";
 import { ShortcutsDialog, useGlobalShortcuts } from "./shortcuts";
 import { Sidebar } from "./sidebar/sidebar";
 import { SidebarRail } from "./sidebar/sidebar-rail";
@@ -84,6 +85,7 @@ export function AppShell() {
       )}
 
       <main className="relative flex min-w-0 flex-1 flex-col">
+        <ServerSwitcherPill />
         <UpdateBanner />
         <div className="flex min-h-0 flex-1 flex-col">
           <Outlet />

@@ -245,3 +245,32 @@ export const ExecutionTargetTestResponse = z.object({
   capability: RuntimeSandboxCapability,
 });
 export type ExecutionTargetTestResponse = z.infer<typeof ExecutionTargetTestResponse>;
+
+export const WslDistroDiscoveryItem = z.object({
+  name: z.string().min(1),
+  state: z.string(),
+  version: z.number(),
+  isDefault: z.boolean(),
+});
+export type WslDistroDiscoveryItem = z.infer<typeof WslDistroDiscoveryItem>;
+
+export const WslDiscoveryResponse = z.object({
+  supported: z.boolean(),
+  distros: z.array(WslDistroDiscoveryItem),
+  reason: z.string().nullable(),
+});
+export type WslDiscoveryResponse = z.infer<typeof WslDiscoveryResponse>;
+
+export const ScanSshFingerprintRequest = z.object({
+  host: z.string().trim().min(1),
+  port: z.int().min(1).max(65535).default(22),
+});
+export type ScanSshFingerprintRequest = z.infer<typeof ScanSshFingerprintRequest>;
+
+export const ScanSshFingerprintResponse = z.object({
+  ok: z.boolean(),
+  fingerprint: z.string().nullable(),
+  keyType: z.string().nullable(),
+  error: z.string().nullable(),
+});
+export type ScanSshFingerprintResponse = z.infer<typeof ScanSshFingerprintResponse>;
