@@ -46,6 +46,8 @@ import type {
   ReviewSessionResponse,
   Role,
   RuntimeResponse,
+  ScanSshFingerprintRequest,
+  ScanSshFingerprintResponse,
   Session,
   SessionDetail,
   SessionFileContent,
@@ -72,6 +74,7 @@ import type {
   UpdateStatus,
   UserInputInit,
   WaitingViewResponse,
+  WslDiscoveryResponse,
 } from "@agent-rishi/contracts";
 import type { AutomationsApi } from "./automations-api";
 import type { FactoryApi } from "./factory-api";
@@ -267,6 +270,10 @@ export interface AgentRishiClient {
   deleteExecutionTarget(id: string): Promise<{ ok: boolean }>;
   /** Probe/test an execution target and return updated health and capability state. */
   testExecutionTarget(id: string): Promise<ExecutionTargetTestResponse>;
+  /** Discover WSL2 distributions available on the server host (Windows only). */
+  discoverWslDistros(): Promise<WslDiscoveryResponse>;
+  /** Scan an SSH host's public key fingerprint for explicit owner confirmation. */
+  scanSshFingerprint(input: ScanSshFingerprintRequest): Promise<ScanSshFingerprintResponse>;
   /**
    * Save the manual project order (§13): every non-archived project id, exactly once.
    * Resolves with the projects in their new order.

@@ -332,6 +332,7 @@ export class ServerConnectionRegistryStore {
 
   async test(
     id: string,
+    tunnelUrl?: string,
   ): Promise<{ ok: boolean; status: ServerConnectionStatus; error: string | null }> {
     const existing = this.get(id);
     if (!existing) throw new Error(`Server connection "${id}" not found`);
@@ -346,6 +347,8 @@ export class ServerConnectionRegistryStore {
     } else if (existing.kind === "wsl") {
       const port = existing.wsl?.remotePort ?? 4317;
       result = await this.checkHealth(`http://127.0.0.1:${port}`, this.getCredential(id));
+    } else if (tunnelUrl) {
+      result = await this.checkHealth(tunnelUrl, this.getCredential(id));
     } else {
       result = {
         ok: false,
@@ -367,6 +370,23 @@ export class ServerConnectionRegistryStore {
       connections: this.registry.connections.map((c) => (c.id === id ? updated : c)),
     });
     return result;
+  }
+
+  markDisconnected(id: string, reason: string): void {
+    const existing = this.get(id);
+    if (!existing) return;
+    const now = new Date().toISOString();
+    const updated: ServerConnection = {
+      ...existing,
+      status: "unreachable",
+      lastCheckedAt: now,
+      lastError: reason,
+      updatedAt: now,
+    };
+    this.save({
+      ...this.registry,
+      connections: this.registry.connections.map((c) => (c.id === id ? updated : c)),
+    });
   }
 
   setActive(id: string): ServerConnection {

@@ -292,4 +292,45 @@ describe("ExecutionTargetsSettings", () => {
     const err = await screen.findByTestId("execution-targets-error");
     expect(err.textContent).toContain("Targets API offline");
   });
+
+  it("discovers WSL distros and scans + confirms SSH host key fingerprint", async () => {
+    const client = setupClient(makeTargets());
+    client.discoverWslDistros = vi.fn(async () => ({
+      supported: true,
+      distros: [
+        { name: "Ubuntu-24.04", state: "Running", version: 2, isDefault: true },
+        { name: "Debian", state: "Stopped", version: 2, isDefault: false },
+      ],
+      reason: null,
+    }));
+    client.scanSshFingerprint = vi.fn(async () => ({
+      ok: true,
+      fingerprint: "SHA256:scanned-key-123",
+      keyType: "ssh-ed25519",
+      error: null,
+    }));
+
+    renderWithClient(<ExecutionTargetsSettings />, client);
+
+    fireEvent.click(await screen.findByTestId("add-execution-target-btn"));
+    fireEvent.click(screen.getByTestId("discover-wsl-btn"));
+
+    const debianChip = await screen.findByTestId("wsl-distro-chip-Debian");
+    fireEvent.click(debianChip);
+    expect((screen.getByLabelText("Distro") as HTMLInputElement).value).toBe("Debian");
+
+    fireEvent.click(screen.getByRole("button", { name: "SSH" }));
+    fireEvent.change(screen.getByLabelText("Host"), { target: { value: "build.internal" } });
+    fireEvent.click(screen.getByTestId("scan-ssh-fingerprint-btn"));
+
+    const pendingBox = await screen.findByTestId("pending-ssh-fingerprint");
+    expect(pendingBox.textContent).toContain("SHA256:scanned-key-123");
+    // Not auto-filled until explicit confirmation
+    expect((screen.getByLabelText("Known host fingerprint") as HTMLInputElement).value).toBe("");
+
+    fireEvent.click(screen.getByTestId("confirm-ssh-fingerprint-btn"));
+    expect((screen.getByLabelText("Known host fingerprint") as HTMLInputElement).value).toBe(
+      "SHA256:scanned-key-123",
+    );
+  });
 });

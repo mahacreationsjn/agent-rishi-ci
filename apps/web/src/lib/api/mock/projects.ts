@@ -20,6 +20,8 @@ type MockProjectApi = Pick<
   | "updateExecutionTarget"
   | "deleteExecutionTarget"
   | "testExecutionTarget"
+  | "discoverWslDistros"
+  | "scanSshFingerprint"
   | "reorderProjects"
   | "refreshProject"
   | "disconnectGithub"
@@ -331,6 +333,32 @@ export function mockProjectApi(world: MockWorld): MockProjectApi {
           },
         },
         100,
+      );
+    },
+
+    async discoverWslDistros() {
+      return later(
+        {
+          supported: true,
+          distros: [
+            { name: "Ubuntu", state: "Running", version: 2, isDefault: true },
+            { name: "Debian", state: "Stopped", version: 2, isDefault: false },
+          ],
+          reason: null,
+        },
+        80,
+      );
+    },
+
+    async scanSshFingerprint(input) {
+      return later(
+        {
+          ok: true,
+          fingerprint: `SHA256:mock-${input.host}`,
+          keyType: "ssh-ed25519",
+          error: null,
+        },
+        80,
       );
     },
 

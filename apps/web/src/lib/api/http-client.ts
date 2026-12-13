@@ -32,6 +32,7 @@ import {
   RetryInboxResponse,
   ReviewSessionResponse,
   remoteImagePath,
+  ScanSshFingerprintResponse,
   type SendMessageRequestInit,
   Session,
   SessionDetail,
@@ -49,6 +50,7 @@ import {
   TranscriptSearchResponse,
   UpdateStatus,
   WaitingViewResponse,
+  WslDiscoveryResponse,
 } from "@agent-rishi/contracts";
 import { httpAutomationsApi } from "./automations-api";
 import type { AgentRishiClient, SendMode } from "./client";
@@ -208,6 +210,11 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     testExecutionTarget: (id) =>
       call("POST", `/execution/targets/${enc(id)}/test`, undefined, (v) =>
         ExecutionTargetTestResponse.parse(v),
+      ),
+    discoverWslDistros: () => get("/execution/discover/wsl", (v) => WslDiscoveryResponse.parse(v)),
+    scanSshFingerprint: (input) =>
+      call("POST", "/execution/discover/ssh-fingerprint", input, (v) =>
+        ScanSshFingerprintResponse.parse(v),
       ),
     reorderProjects: (projectIds) =>
       call("PUT", "/projects/order", { projectIds }, (v) => ReorderProjectsResponse.parse(v)).then(

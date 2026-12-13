@@ -24,6 +24,7 @@ import { loadAfterReady, waitForServer } from "./recovery";
 import { homeFiles, mayReconnect, serverHealthy } from "./server-plan";
 import { ServerStartError } from "./server-process";
 import { ServerConnectionRegistryStore } from "./server-registry";
+import { SshTunnelManager } from "./ssh-tunnel";
 import {
   applyLaunchAtLogin,
   fileLogger,
@@ -81,6 +82,7 @@ export class DesktopApp {
   private stopRunnerOnQuit = false;
   private readonly diagnostics: Diagnostics;
   private readonly serverRegistry: ServerConnectionRegistryStore;
+  private readonly sshTunnels: SshTunnelManager;
   private uiLoad: Connection | undefined;
   private connecting = false;
   private quitReady = false;
@@ -101,6 +103,11 @@ export class DesktopApp {
     this.log = fileLogger(join(logs, "desktop.log"));
     this.diagnostics = new Diagnostics(join(logs, "desktop-diagnostics.json"));
     this.serverRegistry = new ServerConnectionRegistryStore({ homeDir: args.home });
+    this.sshTunnels = new SshTunnelManager((connectionId, reason) => {
+      this.log(`ssh-tunnel: disconnected (${connectionId}): ${reason}`);
+      this.serverRegistry.markDisconnected(connectionId, reason);
+      this.notifyServerRegistryChanged();
+    });
     if (args.deepLink) this.pendingPath = this.pathFor(args.deepLink);
   }
 
@@ -201,7 +208,11 @@ export class DesktopApp {
           return res;
         },
         test: async (id) => {
-          const res = await this.serverRegistry.test(id);
+          const activeTunnel = this.sshTunnels.current();
+          const res = await this.serverRegistry.test(
+            id,
+            activeTunnel?.connectionId === id ? activeTunnel.localUrl : undefined,
+          );
           this.notifyServerRegistryChanged();
           return res;
         },
@@ -344,6 +355,7 @@ export class DesktopApp {
     }
 
     if (target.kind === "local") {
+      this.sshTunnels.stop();
       this.serverRegistry.setActive("local");
       this.notifyServerRegistryChanged();
       if (this.conn) {
@@ -361,16 +373,35 @@ export class DesktopApp {
       return { ok: true, activeConnectionId: "local", error: null };
     }
 
-    const probe = await this.serverRegistry.test(id);
+    let targetUrl: string | null = null;
+    if (target.kind === "ssh") {
+      if (!target.ssh) {
+        return { ok: false, activeConnectionId: currentActive, error: "SSH config is missing" };
+      }
+      try {
+        const tunnel = await this.sshTunnels.start(target.id, target.ssh);
+        targetUrl = tunnel.localUrl;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.serverRegistry.markDisconnected(target.id, msg);
+        this.notifyServerRegistryChanged();
+        return { ok: false, activeConnectionId: currentActive, error: msg };
+      }
+    } else {
+      this.sshTunnels.stop();
+      targetUrl =
+        target.kind === "wsl" && target.wsl
+          ? `http://127.0.0.1:${target.wsl.remotePort}`
+          : target.url;
+    }
+
+    const probe = await this.serverRegistry.test(id, targetUrl ?? undefined);
     this.notifyServerRegistryChanged();
     if (!probe.ok) {
+      if (target.kind === "ssh") this.sshTunnels.stop();
       return { ok: false, activeConnectionId: currentActive, error: probe.error };
     }
 
-    const targetUrl =
-      target.kind === "wsl" && target.wsl
-        ? `http://127.0.0.1:${target.wsl.remotePort}`
-        : target.url;
     if (!targetUrl) {
       return { ok: false, activeConnectionId: currentActive, error: "Server URL is missing" };
     }
@@ -536,6 +567,7 @@ export class DesktopApp {
     this.log("app: preparing to quit for an update");
     this.diagnostics.record({ kind: "quit", reason: "update" });
     this.window.allowClose();
+    this.sshTunnels.stop();
     this.monitor?.stop();
     const server = this.conn?.server;
     if (server) {

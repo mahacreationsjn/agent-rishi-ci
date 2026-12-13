@@ -130,6 +130,13 @@ export function ExecutionTargetsSettings() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<TargetFormState>(DEFAULT_FORM);
   const [formError, setFormError] = useState<string | null>(null);
+  const [discoveredDistros, setDiscoveredDistros] = useState<
+    Array<{ name: string; state: string; version: number; isDefault: boolean }>
+  >([]);
+  const [pendingFingerprint, setPendingFingerprint] = useState<{
+    fingerprint: string;
+    keyType: string | null;
+  } | null>(null);
 
   const targetsQuery = useQuery({
     queryKey: ["execution", "targets"],
@@ -204,6 +211,45 @@ export function ExecutionTargetsSettings() {
       toast.error("Target probe failed", {
         description: err instanceof Error ? err.message : String(err),
       });
+    },
+  });
+
+  const discoverWslMutation = useMutation({
+    mutationFn: () => client.discoverWslDistros(),
+    onSuccess: (res) => {
+      if (!res.supported) {
+        setDiscoveredDistros([]);
+        toast.info(res.reason ?? "WSL discovery is unavailable on this host");
+        return;
+      }
+      setDiscoveredDistros(res.distros);
+    },
+    onError: (err) => {
+      toast.error("WSL discovery failed", {
+        description: err instanceof Error ? err.message : String(err),
+      });
+    },
+  });
+
+  const scanFingerprintMutation = useMutation({
+    mutationFn: () => {
+      const port = Number.parseInt(form.sshPort, 10);
+      return client.scanSshFingerprint({
+        host: form.sshHost.trim(),
+        port: Number.isFinite(port) && port > 0 ? port : 22,
+      });
+    },
+    onSuccess: (res) => {
+      if (!res.ok || !res.fingerprint) {
+        setPendingFingerprint(null);
+        setFormError(res.error ?? "Could not scan SSH host key");
+        return;
+      }
+      setFormError(null);
+      setPendingFingerprint({ fingerprint: res.fingerprint, keyType: res.keyType });
+    },
+    onError: (err) => {
+      setFormError(err instanceof Error ? err.message : String(err));
     },
   });
 
@@ -353,31 +399,59 @@ export function ExecutionTargetsSettings() {
           </div>
 
           {form.kind === "wsl" ? (
-            <div className="grid gap-3 sm:grid-cols-3">
-              <div className="space-y-1">
-                <Label htmlFor="new-wsl-distro">Distro</Label>
-                <Input
-                  id="new-wsl-distro"
-                  value={form.wslDistro}
-                  onChange={(e) => setForm((f) => ({ ...f, wslDistro: e.target.value }))}
-                />
+            <div className="space-y-2">
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="new-wsl-distro">Distro</Label>
+                    <button
+                      type="button"
+                      data-testid="discover-wsl-btn"
+                      disabled={discoverWslMutation.isPending}
+                      onClick={() => discoverWslMutation.mutate()}
+                      className="text-[11px] text-primary hover:underline disabled:opacity-50"
+                    >
+                      {discoverWslMutation.isPending ? "Scanning..." : "Discover distros"}
+                    </button>
+                  </div>
+                  <Input
+                    id="new-wsl-distro"
+                    value={form.wslDistro}
+                    onChange={(e) => setForm((f) => ({ ...f, wslDistro: e.target.value }))}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="new-wsl-user">Linux user (optional)</Label>
+                  <Input
+                    id="new-wsl-user"
+                    value={form.wslUsername}
+                    onChange={(e) => setForm((f) => ({ ...f, wslUsername: e.target.value }))}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="new-wsl-binary">Runner binary</Label>
+                  <Input
+                    id="new-wsl-binary"
+                    value={form.wslRunnerBinary}
+                    onChange={(e) => setForm((f) => ({ ...f, wslRunnerBinary: e.target.value }))}
+                  />
+                </div>
               </div>
-              <div className="space-y-1">
-                <Label htmlFor="new-wsl-user">Linux user (optional)</Label>
-                <Input
-                  id="new-wsl-user"
-                  value={form.wslUsername}
-                  onChange={(e) => setForm((f) => ({ ...f, wslUsername: e.target.value }))}
-                />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="new-wsl-binary">Runner binary</Label>
-                <Input
-                  id="new-wsl-binary"
-                  value={form.wslRunnerBinary}
-                  onChange={(e) => setForm((f) => ({ ...f, wslRunnerBinary: e.target.value }))}
-                />
-              </div>
+              {discoveredDistros.length > 0 && (
+                <div className="flex flex-wrap gap-1.5" data-testid="discovered-wsl-distros">
+                  {discoveredDistros.map((d) => (
+                    <button
+                      key={d.name}
+                      type="button"
+                      data-testid={`wsl-distro-chip-${d.name}`}
+                      onClick={() => setForm((f) => ({ ...f, wslDistro: d.name }))}
+                      className="rounded border border-border bg-background px-2 py-0.5 text-[11px] hover:border-primary"
+                    >
+                      {d.name} ({d.state})
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           ) : (
             <div className="grid gap-3 sm:grid-cols-2">
@@ -408,7 +482,18 @@ export function ExecutionTargetsSettings() {
                 />
               </div>
               <div className="space-y-1">
-                <Label htmlFor="new-ssh-fingerprint">Known host fingerprint</Label>
+                <div className="flex items-center justify-between">
+                  <Label htmlFor="new-ssh-fingerprint">Known host fingerprint</Label>
+                  <button
+                    type="button"
+                    data-testid="scan-ssh-fingerprint-btn"
+                    disabled={!form.sshHost.trim() || scanFingerprintMutation.isPending}
+                    onClick={() => scanFingerprintMutation.mutate()}
+                    className="text-[11px] text-primary hover:underline disabled:opacity-50"
+                  >
+                    {scanFingerprintMutation.isPending ? "Scanning..." : "Scan fingerprint"}
+                  </button>
+                </div>
                 <Input
                   id="new-ssh-fingerprint"
                   value={form.sshKnownHostFingerprint}
@@ -417,6 +502,31 @@ export function ExecutionTargetsSettings() {
                   }
                   placeholder="SHA256:..."
                 />
+                {pendingFingerprint && (
+                  <div
+                    data-testid="pending-ssh-fingerprint"
+                    className="mt-1 flex items-center justify-between gap-2 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px]"
+                  >
+                    <span className="truncate font-mono">
+                      {pendingFingerprint.fingerprint}
+                      {pendingFingerprint.keyType ? ` (${pendingFingerprint.keyType})` : ""}
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="confirm-ssh-fingerprint-btn"
+                      onClick={() => {
+                        setForm((f) => ({
+                          ...f,
+                          sshKnownHostFingerprint: pendingFingerprint.fingerprint,
+                        }));
+                        setPendingFingerprint(null);
+                      }}
+                      className="shrink-0 font-medium text-primary hover:underline"
+                    >
+                      Confirm & use
+                    </button>
+                  </div>
+                )}
               </div>
               <div className="space-y-1">
                 <Label htmlFor="new-ssh-identity">Identity file path (optional)</Label>
