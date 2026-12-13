@@ -73,6 +73,7 @@ import {
 import { answerResolution, endEpisode, episodeKey, keyOf, round } from "./episode-helpers";
 import { BUNDLED_PRICES, findPrice } from "./prices";
 import { buildReport, type ReportNames, toCsv } from "./report";
+import { estimateTurnCostUsd, SpendReservationLedger } from "./spend-reservation";
 import { subagentCosts } from "./subagents";
 
 export interface UsageServiceOptions {
@@ -116,6 +117,7 @@ export class UsageService {
     (from, to) => this.rows(from, to),
     (sessionId, turnId) => this.row(sessionId, turnId),
   );
+  private readonly reservations = new SpendReservationLedger();
 
   constructor(private readonly opts: UsageServiceOptions) {}
 
@@ -144,6 +146,7 @@ export class UsageService {
         }
         if (e.type !== "agent.usage.updated") continue;
         usage = true;
+        if (e.sessionId) this.reservations.releaseSession(e.sessionId);
         const turnId = (e.payload as { turnId?: string }).turnId;
         if (e.sessionId && turnId) this.spend.update(e.sessionId, turnId);
       }
@@ -675,6 +678,18 @@ export class UsageService {
     return findPrice(provider, model, this.settings().prices) !== null;
   }
 
+  /** Reserves a conservative turn spend estimate before dispatch; released on usage report. */
+  reserveSpend(key: string, target: BudgetTarget, amountUsd?: number): number {
+    const usd = amountUsd ?? estimateTurnCostUsd(target, this.settings().prices);
+    this.reservations.reserve(key, target, usd, this.now());
+    return usd;
+  }
+
+  /** Releases an active pre-dispatch spend reservation. */
+  releaseSpend(key: string): void {
+    this.reservations.release(key);
+  }
+
   /**
    * The budgets that stop a target's new work now (§8, F10b), in the order they are saved.
    * Nothing, without reading settings, while budgets aren't enforced.
@@ -689,12 +704,14 @@ export class UsageService {
     if (!settings.budgets.some((budget) => budget.stop)) {
       return unpriced ? [unpriced] : [];
     }
+    const nowMs = this.now();
     const holds = budgetHolds(
       settings.budgets,
       this.monthRows(clock, settings),
       target,
       clock,
       this.budgetNames(),
+      (b) => this.reservations.reservedFor(b, target, nowMs),
     );
     return unpriced ? [unpriced, ...holds] : holds;
   }

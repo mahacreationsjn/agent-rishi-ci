@@ -1,7 +1,24 @@
+import { githubPrId, type TestPatchInput } from "@agent-rishi/contracts";
 import { errorMessage, ServiceError } from "../errors";
 import type { GithubService } from "../github/github-service";
 import { prDiffKey } from "./diff-key";
 import type { MainSince } from "./github-port";
+import { isTestFile } from "./policy";
+
+/** Loads unified patches for changed test files using the cached PR file list when any exist. */
+export async function prTestPatches(
+  github: GithubService,
+  projectId: string,
+  number: number,
+  files: ReadonlyArray<{ path: string }>,
+): Promise<TestPatchInput[]> {
+  if (!files.some((f) => isTestFile(f.path))) return [];
+  const diff = await github.getPrDiff(githubPrId(projectId, number)).catch(() => null);
+  if (!diff) return [];
+  return diff.files
+    .filter((f) => isTestFile(f.path))
+    .map((f) => ({ path: f.path, patch: f.patch }));
+}
 
 /**
  * The GitHub calls behind the factory's merge queue and PR ownership (§10.1): how far a PR is

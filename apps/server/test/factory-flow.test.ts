@@ -182,6 +182,8 @@ describe("factory pipelines with the Fake provider (§10.1)", () => {
       {
         reproduced: true,
         summary: "save('') throws TypeError",
+        exitCode: 1,
+        evidence: "FAIL test/save.test.ts: TypeError",
         testPath: "test/save.test.ts",
       },
       builder,
@@ -270,7 +272,13 @@ describe("factory pipelines with the Fake provider (§10.1)", () => {
     await call(
       "agent",
       "factory_report_reproduction",
-      { reproduced: true, summary: "reset() throws" },
+      {
+        reproduced: true,
+        summary: "reset() throws",
+        exitCode: 1,
+        evidence: "FAIL test/reset.test.ts",
+        testPath: "test/reset.test.ts",
+      },
       builder,
     );
     gh.openPr({

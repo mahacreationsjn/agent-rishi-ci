@@ -43,6 +43,12 @@ import { type PreparedWorkspace, prepareCloneWorkspace } from "./clone-workspace
 import { slugWords } from "./conflicts";
 import type { ForkStart } from "./fork";
 import { withHandoffBrief } from "./handoff";
+import {
+  defaultWorkspaceMeta as defaultMeta,
+  pinnedReviewWorkspace,
+  plainWorkspace as plain,
+  type SpendReservationPort,
+} from "./launcher-helpers";
 import type { Outbox } from "./outbox";
 import { isTransientRunnerError } from "./outbox-holds";
 import { ownBranch } from "./own-branch";
@@ -100,6 +106,7 @@ export interface LauncherDeps extends RunnerDeps {
    */
   models?: Pick<ModelService, "assertAllowed">;
   budgetGate?: (target: BudgetTarget) => BudgetHold[];
+  spendReservations?: SpendReservationPort;
   outbox?: Outbox;
   order?: OperationOrder;
   onHeldChanged?: () => void;
@@ -157,16 +164,23 @@ const NOTHING_RUNS = new Set(["open_failed", "unknown_provider"]);
 export class SessionLauncher {
   private budgetGateFn: ((target: BudgetTarget) => BudgetHold[]) | undefined;
   private heldChangedFn: (() => void) | undefined;
+  private reservations: SpendReservationPort | undefined;
 
   constructor(private readonly deps: LauncherDeps) {
     this.budgetGateFn = deps.budgetGate;
     this.heldChangedFn = deps.onHeldChanged;
+    this.reservations = deps.spendReservations;
   }
 
   /** Wire the budget gate and held-work notifier once `UsageService` is built (§8, F10b). */
-  setBudgetGate(gate: (target: BudgetTarget) => BudgetHold[], onHeldChanged?: () => void): void {
+  setBudgetGate(
+    gate: (target: BudgetTarget) => BudgetHold[],
+    onHeldChanged?: () => void,
+    reservations?: SpendReservationPort,
+  ): void {
     this.budgetGateFn = gate;
     this.heldChangedFn = onHeldChanged;
+    this.reservations = reservations;
   }
 
   private checkBudget(session: Session): void {
@@ -565,6 +579,14 @@ export class SessionLauncher {
           throw new OperationWithdrawnError();
         }
         this.checkBudget({ ...session, model: latest.model, connectionId: latest.connectionId });
+        this.reservations?.reserveSpend(
+          operationId,
+          sessionBudgetTarget({
+            ...session,
+            model: latest.model,
+            connectionId: latest.connectionId,
+          }),
+        );
         beforeDispatch?.(latest);
         recordDispatched(this.deps.repo, session.id, {
           operationId,
@@ -602,6 +624,7 @@ export class SessionLauncher {
     } catch (error) {
       const code = runnerErrorCode(error);
       if (error instanceof BudgetHoldError || error instanceof OperationWithdrawnError) {
+        this.reservations?.releaseSpend(operationId);
         clearDispatched(this.deps.repo, session.id, operationId);
         if (token) this.deps.tokens.revoke(token);
         throw error;
@@ -631,6 +654,7 @@ export class SessionLauncher {
           throw new UncertainOperationError();
         }
       } else if (!isTransientRunnerError(error)) {
+        this.reservations?.releaseSpend(operationId);
         clearDispatched(this.deps.repo, session.id, operationId);
       }
       if (unansweredCode(error) && this.deps.repo.turnCount(session.id) > turnsBefore) {
@@ -897,34 +921,4 @@ export class SessionLauncher {
       };
     }
   }
-}
-
-function plain(cwd: string): PreparedWorkspace {
-  return {
-    cwd,
-    worktreePath: null,
-    branch: null,
-    baseBranch: null,
-    fallback: null,
-    setupNote: null,
-  };
-}
-
-function defaultMeta(workspace: WorkspaceRequest) {
-  return { workspaceMode: workspace.mode, workspaceFallback: null, forced: null, queuedBehind: [] };
-}
-
-/** Recover the checkout of a factory reviewer if its workspace was removed. */
-function pinnedReviewWorkspace(
-  session: Session,
-): Pick<WorkspaceRequest, "detachedCommit" | "baseRef" | "fetch"> {
-  if (
-    session.branch === null &&
-    session.workKey.startsWith("factory:review:") &&
-    session.baseBranch &&
-    /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(session.baseBranch)
-  ) {
-    return { detachedCommit: session.baseBranch, baseRef: session.baseBranch, fetch: true };
-  }
-  return {};
 }

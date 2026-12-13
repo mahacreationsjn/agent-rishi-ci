@@ -60,6 +60,11 @@ export const FactoryReproductionReport = z.object({
     .max(500)
     .optional()
     .describe("The failing test or probe you wrote, relative to the repository root"),
+  command: z.string().trim().max(500).optional().describe("Exact command run to reproduce the bug"),
+  exitCode: z
+    .int()
+    .optional()
+    .describe("Process exit code of the failing reproduction command (must be non-zero)"),
 });
 export type FactoryReproductionReport = z.infer<typeof FactoryReproductionReport>;
 

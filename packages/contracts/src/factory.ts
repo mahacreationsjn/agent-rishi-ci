@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { FactoryOperationalCaps } from "./operational-caps";
 
 /**
  * Project autonomy modes, the software factory and the dark factory (§10.1). The factory loop
@@ -119,6 +120,8 @@ export const FactoryLimits = z.object({
    * are listed as ignored and only taken on when you, or the PM at your request, let one in.
    */
   trustedAuthors: z.array(GithubLogin).max(200).default([]),
+  /** Hard per-role operational caps (Decision 3 defaults when omitted). */
+  operationalCaps: FactoryOperationalCaps.optional(),
 });
 export type FactoryLimits = z.infer<typeof FactoryLimits>;
 
