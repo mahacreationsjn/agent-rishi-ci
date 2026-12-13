@@ -20,7 +20,7 @@ node apps/cli/dist/cli.js
 
 That's it. Agent Rishi opens in your browser and uses the coding agents you already have installed and signed in. There's no account to create, no license key, no cloud service and no tracking. Everything stays on your computer.
 
-A desktop app can be built from the same checkout (`pnpm desktop:build`); there are no published installers.
+A desktop app is available via [GitHub Releases](https://github.com/sventkrtl/agent-rishi/releases) (Windows and Linux installers) or can be built from the same checkout (`pnpm desktop:build`).
 
 ---
 
@@ -75,7 +75,7 @@ Turn on the software factory for a project, and the GitHub issues you file becom
 - **Features** are planned, built to a spec with tests, and reviewed.
 - **Docs changes** are written and checked.
 
-Every pull request comes with its test results, and screenshots when the look of the app changed. A second agent, usually on a different provider, reviews the work before it reaches you. You merge it, or switch on auto-merge and let the factory merge it for you. Only issues from people you trust are picked up.
+Every pull request comes with its test results, and screenshots when the look of the app changed. A second agent, usually on a different provider, reviews the work before it reaches you. Auto-merge stays off by default so you review CI and merge manually. Only issues from people you trust are picked up.
 
 ![The factory panel: the live Bug, Feature and Docs pipelines, the agent pool and the budget](docs/images/factory-panel.png)
 
@@ -182,7 +182,7 @@ Agents in the middle of a task keep going. Run `agent-rishi` again and it picks 
 Windows, macOS and Linux.
 
 **Is the dark factory safe to leave running?**
-It's experimental. Start with the software factory on a test repository with auto-merge off. Set a budget, the people you trust and the areas agents must not touch, and keep the stop button in reach. See [The software factory and the dark factory](docs/software-factory.md).
+It's experimental. Start with the software factory on a test repository with auto-merge off (manual PR merge only). Set a budget, the people you trust and the areas agents must not touch, and keep the stop button in reach. See [The software factory and the dark factory](docs/software-factory.md).
 
 ## Documentation
 
