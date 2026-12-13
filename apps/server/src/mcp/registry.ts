@@ -2,6 +2,7 @@ import {
   GITHUB_COMMENT_REQUEST_TOOL,
   isPlanningStep,
   type McpTokenClaims,
+  type ToolCallErrorCode,
 } from "@agent-rishi/contracts";
 import { z } from "zod";
 import type { AppServices } from "../services/container";
@@ -12,8 +13,10 @@ import {
   ToolError,
   type ToolImage,
   ToolOutput,
+  ToolTimeoutError,
 } from "./define";
 import { sanitizeToolOutput } from "./output-hygiene";
+import { executeWithPolicy, ToolMetricsTracker, validateToolOutput } from "./tool-metrics";
 
 const WEB_TOOLS = ["browser_navigate", "browser_snapshot", "browser_wait"];
 const BROWSER_TOOLS = [
@@ -40,6 +43,7 @@ export interface ListedTool {
   name: string;
   description: string;
   inputSchema: { type: "object"; [key: string]: unknown };
+  outputSchema?: Record<string, unknown>;
   _meta?: Record<string, unknown>;
   annotations?: { readOnlyHint: boolean };
 }
@@ -64,6 +68,7 @@ export interface ToolCaller extends Omit<McpTokenClaims, "jti"> {
  */
 export class ToolRegistry {
   private readonly byName = new Map<string, AnyServerTool>();
+  readonly toolMetrics = new ToolMetricsTracker();
 
   constructor(
     tools: AnyServerTool[],
@@ -139,39 +144,77 @@ export class ToolRegistry {
   }
 
   async call(name: string, args: unknown, caller: ToolCaller): Promise<ToolCallResult> {
+    const startedAt = Date.now();
+    const record = (ok: boolean, errorCode: ToolCallErrorCode, attempts: number) => {
+      this.toolMetrics.record({
+        tool: name,
+        durationMs: Math.max(0, Date.now() - startedAt),
+        ok,
+        errorCode,
+        attempts,
+        timestamp: new Date().toISOString(),
+      });
+    };
+
     const tool = this.forRole(caller.role, caller).find((t) => t.name === name);
-    if (!tool) return { text: `Unknown tool: ${name}`, isError: true };
+    if (!tool) {
+      record(false, "unknown_tool", 1);
+      return { text: `Unknown tool: ${name}`, isError: true };
+    }
     const parsed = tool.input.safeParse(args ?? {});
     if (!parsed.success) {
+      record(false, "invalid_input", 1);
       return { text: invalidInputMessage(name, parsed.error, args ?? {}), isError: true };
     }
     if (tool.scope === "session" && !caller.sessionId) {
+      record(false, "missing_scope", 1);
       return { text: `${name} needs a session`, isError: true };
     }
     if (tool.scope === "project" && !caller.projectId) {
+      record(false, "missing_scope", 1);
       return { text: `${name} needs a project`, isError: true };
     }
+    let attempts = 1;
     try {
-      const output = await tool.handler(parsed.data, {
-        role: caller.role,
-        caller: caller.caller,
-        signal: caller.signal,
-        sessionId: caller.sessionId,
-        projectId: caller.projectId,
-        services: this.services,
-      } as never);
-      if (output instanceof ToolOutput) {
-        return { text: sanitizeToolOutput(output.text), isError: false, images: output.images };
+      const exec = await executeWithPolicy(name, caller.signal, tool.policy, (signal) =>
+        tool.handler(parsed.data, {
+          role: caller.role,
+          caller: caller.caller,
+          signal,
+          sessionId: caller.sessionId,
+          projectId: caller.projectId,
+          services: this.services,
+        } as never),
+      );
+      attempts = exec.attempts;
+      const checked = validateToolOutput(name, exec.value, tool.outputSchema, tool.strictOutput);
+      if (!checked.ok) {
+        record(false, checked.errorCode, attempts);
+        return { text: checked.message, isError: true };
       }
-      const raw = typeof output === "string" ? output : JSON.stringify(output);
+      record(true, "none", attempts);
+      if (checked.value instanceof ToolOutput) {
+        return {
+          text: sanitizeToolOutput(checked.value.text),
+          isError: false,
+          images: checked.value.images,
+        };
+      }
+      const raw = typeof checked.value === "string" ? checked.value : JSON.stringify(checked.value);
       return { text: sanitizeToolOutput(raw), isError: false };
     } catch (error) {
+      if (error instanceof ToolTimeoutError) {
+        record(false, "timeout", attempts);
+        return { text: error.message, isError: true };
+      }
       if (error instanceof ToolError || error instanceof ServiceError) {
+        record(false, "tool_error", attempts);
         return { text: error.message, isError: true };
       }
       this.log?.(
         `tool ${name} failed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`,
       );
+      record(false, "internal_error", attempts);
       return { text: `${name} failed: ${errorMessage(error)}`, isError: true };
     }
   }
@@ -233,10 +276,19 @@ export function describeTool(tool: AnyServerTool): ListedTool {
     string,
     unknown
   >;
+  const outputJson = tool.outputSchema
+    ? (() => {
+        const { $schema: _outIgnored, ...out } = z.toJSONSchema(tool.outputSchema, {
+          io: "output",
+        }) as Record<string, unknown>;
+        return out;
+      })()
+    : undefined;
   return {
     name: tool.name,
     description: tool.description,
     inputSchema: { ...schema, type: "object" },
+    ...(outputJson ? { outputSchema: outputJson } : {}),
     ...(tool.integrationActionKind
       ? { annotations: { readOnlyHint: tool.integrationActionKind === "read" } }
       : {}),
