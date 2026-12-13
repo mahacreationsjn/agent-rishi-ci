@@ -60,14 +60,19 @@ describe("Phase 4B: Adversarial Workspace Isolation (FS, PTY, Bash, MCP)", () =>
       /escapes project workspace/,
     );
 
-    // Symlink escape to sibling project & /etc/passwd
+    // Symlink escape to sibling project & outside directory (/etc on POSIX, outside dir on Windows)
+    const linkType = process.platform === "win32" ? "junction" : "dir";
     const symSibling = join(projA, "leak-sibling");
-    symlinkSync(projB, symSibling);
+    symlinkSync(projB, symSibling, linkType);
     expect(() => assertInsideWorkspaceRoot(symSibling, projA)).toThrow(/escapes project workspace/);
 
-    const symEtc = join(projA, "leak-etc");
-    symlinkSync("/etc", symEtc);
-    expect(() => assertInsideWorkspaceRoot(symEtc, projA)).toThrow(/escapes project workspace/);
+    const outsideTarget = process.platform === "win32" ? join(base, "outside-system") : "/etc";
+    if (process.platform === "win32") {
+      mkdirSync(outsideTarget, { recursive: true });
+    }
+    const symOutside = join(projA, "leak-outside");
+    symlinkSync(outsideTarget, symOutside, linkType);
+    expect(() => assertInsideWorkspaceRoot(symOutside, projA)).toThrow(/escapes project workspace/);
   });
 
   it("blocks WorkspaceFsHost (fs.read / fs.write / fs.list) outside the project root", () => {
@@ -115,7 +120,7 @@ describe("Phase 4B: Adversarial Workspace Isolation (FS, PTY, Bash, MCP)", () =>
     mkdirSync(projB, { recursive: true });
 
     const sym = join(projA, "escape");
-    symlinkSync(projB, sym);
+    symlinkSync(projB, sym, process.platform === "win32" ? "junction" : "dir");
 
     const host = new TerminalHost({
       supervisor: { adopt: () => {}, forget: () => {} } as never,
