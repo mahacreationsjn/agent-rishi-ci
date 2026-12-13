@@ -70,6 +70,7 @@ import {
   liveAllowances,
   unpricedModelHold,
 } from "./budgets";
+import { answerResolution, endEpisode, episodeKey, keyOf, round } from "./episode-helpers";
 import { BUNDLED_PRICES, findPrice } from "./prices";
 import { buildReport, type ReportNames, toCsv } from "./report";
 import { subagentCosts } from "./subagents";
@@ -519,7 +520,14 @@ export class UsageService {
     if (q.from > q.to) throw badRequest("`from` must not be after `to`");
     const length = Math.round((Date.parse(q.to) - Date.parse(q.from)) / 86_400_000) + 1;
     const rows = this.rows(addDays(q.from, -length), q.to);
-    return buildReport(rows, q, this.timezone(), this.names(rows), await this.billing());
+    return buildReport(
+      rows,
+      q,
+      this.timezone(),
+      this.names(rows),
+      await this.billing(),
+      this.settings().prices,
+    );
   }
 
   csv(q: UsageQuery): string {
@@ -1451,17 +1459,6 @@ const SIGN_IN_NAMES: Record<string, string> = {
 };
 
 /**
- * An episode ended (cleared). A kept one without an answer (dismissed before answers were
- * written with episodes, or by hand) keeps that dismissal, so its item is still closed as one.
- */
-function endEpisode(e: BudgetStopEpisode): BudgetStopEpisode {
-  if (e.state === "kept" && !e.answer) {
-    return { ...e, state: "cleared", answer: { decision: "keep" }, dismissed: true };
-  }
-  return { ...e, state: "cleared" };
-}
-
-/**
  * The revision after `revision`. A revision is a safe integer: one set at the largest by hand
  * can't go higher, so writes are refused until it is set lower and the server restarted.
  */
@@ -1474,18 +1471,6 @@ function nextRevision(revision: number): number {
     );
   }
   return next;
-}
-
-/** A stop episode's key: its budget, period, timezone and (run budgets) session. */
-const keyOf = (e: BudgetStopEpisode) => episodeKey(e.budgetId, e.period, e.timezone, e.sessionId);
-
-function episodeKey(
-  budgetId: string,
-  period: string,
-  timezone: string,
-  sessionId: string | null,
-): string {
-  return [budgetId, period, timezone, sessionId ?? ""].join("\u0000");
 }
 
 const settingsChanged = () =>
@@ -1507,15 +1492,4 @@ interface Stopping {
   status: BudgetStatus;
   sessionId: string | null;
   spentUsd: number;
-}
-
-/** How an answered budget stop is resolved. */
-function answerResolution(answer: BudgetStopAnswer): JsonValue {
-  return answer.decision === "raise"
-    ? { decision: "raise", limitUsd: answer.limitUsd }
-    : { decision: answer.decision };
-}
-
-function round(n: number): number {
-  return Math.round(n * 1e6) / 1e6;
 }

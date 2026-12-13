@@ -8,6 +8,7 @@ import type {
   UsageSource,
   UsageTotals,
 } from "@agent-rishi/contracts";
+import { totalCacheSavingsUsd } from "./cache-metrics";
 import { canonicalModel, costOf } from "./prices";
 
 /** A ledger row as reports see it: tokens, attribution, priced cost and local day. */
@@ -146,7 +147,7 @@ export function tokensOf(r: PricedRow): number {
 }
 
 /** Totals over rows. */
-export function totalsOf(rows: PricedRow[]): UsageTotals {
+export function totalsOf(rows: PricedRow[], prices: ModelPrice[] = []): UsageTotals {
   const t = {
     inputTokens: 0,
     outputTokens: 0,
@@ -170,6 +171,7 @@ export function totalsOf(rows: PricedRow[]): UsageTotals {
     sessions.add(r.sessionId);
   }
   const prompt = t.inputTokens + t.cacheReadTokens + t.cacheWriteTokens;
+  const cacheSavingsUsd = totalCacheSavingsUsd(rows, prices);
   return {
     ...t,
     costUsd: round(t.costUsd),
@@ -177,6 +179,7 @@ export function totalsOf(rows: PricedRow[]): UsageTotals {
     turns: rows.length,
     sessions: sessions.size,
     cacheHitRate: prompt > 0 ? t.cacheReadTokens / prompt : null,
+    cacheSavingsUsd,
   };
 }
 

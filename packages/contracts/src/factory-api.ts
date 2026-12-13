@@ -225,7 +225,7 @@ export const FactoryItem = z.object({
   investigation: Investigation.nullable().default(null),
   /**
    * A person's approval of the feature's spec before it is built (`FactoryTuning.specApproval`);
-   * null when the spec needed none (approval off, a dark factory, or not a feature).
+   * null when the spec needed none (approval off, not a feature, or factory paused).
    */
   specApproval: SpecApproval.nullable().default(null),
   issue: GitHubIssueRef.nullable(),
@@ -439,13 +439,11 @@ export const FactoryTuning = z.object({
    */
   learnFromReviews: z.boolean().default(true),
   /**
-   * "Approve specs before building" (software factory only): a feature stops after Analyze until
-   * a person approves its spec or asks for changes, so a misunderstood request costs a short spec,
-   * not a build and a review. A dark factory never waits on a person, so it skips the step. Off
-   * (the default): the builder implements its spec at once. Turning it off releases the specs
-   * still waiting.
+   * "Approve specs before building" (on by default for software & dark factory): a feature stops
+   * after Analyze until a person approves its spec or asks for changes, so a misunderstood
+   * request costs a short spec, not a build and a review. Turning it off releases waiting specs.
    */
-  specApproval: z.boolean().default(false),
+  specApproval: z.boolean().default(true),
   /**
    * "Spot-check share of automatic merges" (`factory-spot-checks.ts`): the percentage of automatic
    * merges set aside for a person's quick look, picked deterministically by work item. Merges of

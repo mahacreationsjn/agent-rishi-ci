@@ -8,6 +8,12 @@ import type { McpTokenStore } from "./tokens";
 export interface McpEndpointDeps {
   tokens: McpTokenStore;
   registry: ToolRegistry;
+  /**
+   * Serve static JSON tool schemas from `/mcp` (`tools/list`) by default so dynamic runner/cooldown
+   * text does not invalidate provider KV prompt caches across turns. Dynamic state is read via
+   * `list_model_choices` or `<agent_rishi_status>`.
+   */
+  staticToolSchemas?: boolean;
   log?: (message: string) => void;
 }
 
@@ -63,12 +69,16 @@ export function createMcpHandler(deps: McpEndpointDeps): McpHandler {
           "Agent Rishi tools: report progress, ask the user, share images, drive the session browser, generate images, suggest follow-ups and finish.",
       },
     );
+    const callerContext = {
+      ...(claims.templateId ? { templateId: claims.templateId } : {}),
+      projectId: claims.projectId,
+      sessionId: claims.sessionId,
+    };
     server.setRequestHandler(ListToolsRequestSchema, async () => ({
-      tools: await deps.registry.listNow(claims.role, {
-        ...(claims.templateId ? { templateId: claims.templateId } : {}),
-        projectId: claims.projectId,
-        sessionId: claims.sessionId,
-      }),
+      tools:
+        deps.staticToolSchemas === false
+          ? await deps.registry.listNow(claims.role, callerContext)
+          : deps.registry.list(claims.role, callerContext),
     }));
     server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
       const result = await deps.registry.call(req.params.name, req.params.arguments, {

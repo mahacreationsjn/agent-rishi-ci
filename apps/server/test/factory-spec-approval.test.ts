@@ -51,7 +51,7 @@ async function submit(id: string, report: FactoryAnalysisReport = SPEC) {
 }
 
 describe("spec approval before building (#363)", () => {
-  it("implements at once while approval is off (the default)", async () => {
+  it("implements at once while approval is turned off", async () => {
     env = createFactoryEnv();
     enable({}, false);
     const id = await feature();
@@ -198,9 +198,9 @@ describe("spec approval before building (#363)", () => {
     expect(env.gh.comments.at(-1)?.body).toMatch(/revised the analysis/);
   });
 
-  it("releases a waiting spec when approval is turned off, and never holds one in a dark factory", async () => {
+  it("releases a waiting spec when approval is turned off, and gates dark factory when enabled", async () => {
     env = createFactoryEnv();
-    enable();
+    enable({}, true);
     const id = await feature();
     await submit(id);
     expect(item(id).specApproval?.state).toBe("pending");
@@ -214,10 +214,25 @@ describe("spec approval before building (#363)", () => {
     env = createFactoryEnv();
     enable({}, true, "dark_factory" as "software_factory");
     const dark = await feature("Add JSON export");
-    const res = await submit(dark);
+    const gatedRes = await submit(dark);
+    expect(gatedRes.next).toMatch(/approves this spec before it is built/);
+    expect(item(dark).specApproval?.state).toBe("pending");
+    expect(inboxOf(dark)).toBeDefined();
+
+    // Turning spec approval off in dark factory releases waiting specs and skips new gates.
+    enable({}, false, "dark_factory" as "software_factory");
+    await tick();
+    expect(item(dark).specApproval).toMatchObject({ state: "approved", by: "auto" });
+    expect(toBuilder(dark).at(-1)?.text).toMatch(/Implement feature/);
+
+    await env.close();
+    env = createFactoryEnv();
+    enable({}, false, "dark_factory" as "software_factory");
+    const nextDark = await feature("Add XML export");
+    const res = await submit(nextDark);
     expect(res.next).toMatch(/Implement feature/);
-    expect(item(dark).specApproval).toBeNull();
-    expect(inboxOf(dark)).toBeUndefined();
+    expect(item(nextDark).specApproval).toBeNull();
+    expect(inboxOf(nextDark)).toBeUndefined();
   });
 
   it("keeps waiting specs out of the PRs-open limit and the drain", async () => {

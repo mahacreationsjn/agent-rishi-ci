@@ -24,6 +24,17 @@ function desktop() {
   return new DesktopApp({ home: "/unused", port: null, hidden: true, fake: true, deepLink: null });
 }
 
+interface DesktopAppInternals {
+  conn: Connection | undefined;
+  window: { showRecovery(): void };
+  onServerExit(code: number): Promise<void>;
+  open(): Promise<void>;
+  loadUi(): Promise<void>;
+  menu(): Array<{ role?: string; submenu?: Array<{ label?: string; click?: () => void }> }>;
+}
+
+const internals = (instance: DesktopApp) => instance as unknown as DesktopAppInternals;
+
 const attached: Connection = {
   url: "http://127.0.0.1:4317",
   token: "test",
@@ -33,20 +44,21 @@ const attached: Connection = {
 
 it("keeps the server started by Retry while the crash dialog is open", async () => {
   const instance = desktop();
+  const state = internals(instance);
   const answer = Promise.withResolvers<{ response: number; checkboxChecked: boolean }>();
   vi.mocked(dialog.showMessageBox).mockReturnValueOnce(answer.promise);
   vi.mocked(dialog.showMessageBox).mockResolvedValue({ response: 0, checkboxChecked: false });
-  const exited = instance["onServerExit"](1);
+  const exited = state.onServerExit(1);
   const replacement = { ...attached, server: {} as NonNullable<Connection["server"]> };
-  instance["conn"] = replacement;
-  instance["window"] = { showRecovery: vi.fn() } as unknown as (typeof instance)["window"];
+  state.conn = replacement;
+  state.window = { showRecovery: vi.fn() };
   vi.mocked(connect).mockRejectedValue(new Error("unexpected reconnect"));
 
   answer.resolve({ response: 0, checkboxChecked: false });
   await exited;
 
   expect(connect).not.toHaveBeenCalled();
-  expect(instance["conn"]).toBe(replacement);
+  expect(state.conn).toBe(replacement);
 });
 
 describe("a server that refuses a damaged database", () => {
@@ -58,9 +70,10 @@ describe("a server that refuses a damaged database", () => {
 
   function opening() {
     const instance = desktop();
+    const state = internals(instance);
     const showRecovery = vi.fn();
-    instance["window"] = { showRecovery } as unknown as (typeof instance)["window"];
-    const open = (instance as unknown as { open(): Promise<void> }).open.bind(instance);
+    state.window = { showRecovery };
+    const open = state.open.bind(instance);
     return { open, showRecovery };
   }
 
@@ -109,14 +122,14 @@ it.each([
   "retries an attached server (healthy $healthy, gone $gone)",
   async ({ healthy, gone, reconnects }) => {
     const instance = desktop();
-    instance["conn"] = attached;
+    const state = internals(instance);
+    state.conn = attached;
     vi.mocked(serverHealthy).mockResolvedValue(healthy);
     vi.mocked(mayReconnect).mockResolvedValue(gone);
-    const methods = instance as unknown as { open(): Promise<void>; loadUi(): Promise<void> };
-    const open = vi.spyOn(methods, "open").mockResolvedValue();
-    const load = vi.spyOn(methods, "loadUi").mockResolvedValue();
+    const open = vi.spyOn(state, "open").mockResolvedValue();
+    const load = vi.spyOn(state, "loadUi").mockResolvedValue();
 
-    const help = instance["menu"]().find((item) => item.role === "help")?.submenu;
+    const help = state.menu().find((item) => item.role === "help")?.submenu;
     const retry = Array.isArray(help)
       ? help.find((item) => item.label === "Retry Loading Agent Rishi")
       : undefined;
@@ -125,7 +138,7 @@ it.each([
     await vi.waitFor(() => expect(open.mock.calls.length + load.mock.calls.length).toBe(1));
 
     expect(serverHealthy).toHaveBeenCalledWith(attached.url);
-    expect(instance["conn"]).toBe(reconnects ? undefined : attached);
+    expect(state.conn).toBe(reconnects ? undefined : attached);
     expect(open).toHaveBeenCalledTimes(reconnects ? 1 : 0);
     expect(load).toHaveBeenCalledTimes(reconnects ? 0 : 1);
   },

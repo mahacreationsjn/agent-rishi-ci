@@ -81,7 +81,11 @@ export function UsageTotals({ report }: { report: UsageReport }) {
       <Tile
         label="Cache hit rate"
         value={percent(t.cacheHitRate)}
-        sub={`${tokens(t.cacheWriteTokens)} written to cache`}
+        sub={
+          t.cacheSavingsUsd && t.cacheSavingsUsd > 0
+            ? `${tokens(t.cacheWriteTokens)} write · ${money(t.cacheSavingsUsd)} saved`
+            : `${tokens(t.cacheWriteTokens)} written to cache`
+        }
       />
       <Tile
         label="Per session"

@@ -47,7 +47,7 @@ const enable = (tuning: { idleGraceMin?: number } = {}) =>
   env.factory.setMode(env.project.id, {
     mode: "software_factory",
     limits: env.project.factoryLimits,
-    tuning,
+    tuning: { specApproval: false, ...tuning },
   });
 const tick = () => env.factory.tick(env.project.id);
 const item = (id: string) => env.factory.data.item(id) as FactoryItem;

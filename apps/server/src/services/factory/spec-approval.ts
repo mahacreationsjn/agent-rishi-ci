@@ -35,7 +35,10 @@ const WAITING = "Waiting for you to approve the spec";
 
 /** Whether specs wait for a person: approval is on and the project is a software factory. */
 export function specGateOn(project: Project, loop: FactoryLoop): boolean {
-  return project.autonomyMode === "software_factory" && loop.tuning.specApproval;
+  return (
+    (project.autonomyMode === "software_factory" || project.autonomyMode === "dark_factory") &&
+    loop.tuning.specApproval
+  );
 }
 
 /** Whether the item's spec waits for a person's decision. */
@@ -228,9 +231,7 @@ export async function advanceSpec(
     // The issue's last word was that the spec awaits approval (once: it is approved now).
     const why = !loop.tuning.specApproval
       ? "spec approval turned off"
-      : project.autonomyMode === "dark_factory"
-        ? "the project now runs as a dark factory"
-        : "the project no longer runs as a software factory";
+      : "the project no longer runs as a factory";
     await comment(
       ctx,
       item,

@@ -246,19 +246,20 @@ describe("factory API contracts (§10.1)", () => {
       SetAutonomyModeRequest.safeParse({ mode: "dark_factory", tuning: { idleGraceMin: 0 } })
         .success,
     ).toBe(false);
-    // Loops saved before the reviewer settings (and spec approval) keep today's behaviour.
+    // Default Decision 2 posture keeps specApproval enabled for safety.
     expect(loop.tuning).toMatchObject({
       builderModel: null,
       reviewerProvider: "auto",
       reviewerModel: null,
       reviewerFallback: "builder",
-      specApproval: false,
+      specApproval: true,
     });
-    // Turning spec approval on carries only that knob.
+    // Turning spec approval off carries only that knob.
     expect(
-      SetAutonomyModeRequest.parse({ mode: "software_factory", tuning: { specApproval: true } })
+      SetAutonomyModeRequest.parse({ mode: "software_factory", tuning: { specApproval: false } })
         .tuning,
-    ).toEqual({ specApproval: true });
+    ).toEqual({ specApproval: false });
+    expect(FactoryTuning.parse({ specApproval: false }).specApproval).toBe(false);
     expect(FactoryTuning.parse({ specApproval: true }).specApproval).toBe(true);
     expect(FactoryTuning.safeParse({ specApproval: "yes" }).success).toBe(false);
     const agents = {

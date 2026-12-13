@@ -19,6 +19,7 @@ const enable = (limits: object = {}) =>
   env.factory.setMode(env.project.id, {
     mode: "software_factory",
     limits: { ...env.project.factoryLimits, ...limits },
+    tuning: { specApproval: false },
   });
 const tick = () => env.factory.tick(env.project.id);
 const item = (id: string) => env.factory.data.item(id) as FactoryItem;

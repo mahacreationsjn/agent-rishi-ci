@@ -1,6 +1,15 @@
 import { z } from "zod";
 import { Id, Timestamp } from "./common";
+import {
+  Classification,
+  ClassifiedBy,
+  Confidence,
+  InvestigationOutcome,
+  WorkTrust,
+  WorkType,
+} from "./factory-classification";
 import { HeldFollowUp } from "./factory-follow-ups";
+import { SpecScopeFields } from "./spec-scope";
 
 /**
  * The software factory's pipelines (§10.1): every piece of work is classified as a bug, a
@@ -16,56 +25,7 @@ import { HeldFollowUp } from "./factory-follow-ups";
  * auto-merge is on. Also the dark factory's scout: its review rounds, area reviewers and findings.
  */
 
-/** The three pipelines. */
-export const WorkType = z.enum(["bug", "feature", "docs"]);
-export type WorkType = z.infer<typeof WorkType>;
-
-/** Who decided the type: a GitHub label, the utility model, keywords, the scout or a person. */
-export const ClassifiedBy = z.enum([
-  "label",
-  "model",
-  "heuristic",
-  "scout",
-  "system",
-  "user",
-  "pm",
-]);
-export type ClassifiedBy = z.infer<typeof ClassifiedBy>;
-
-export const Confidence = z.enum(["high", "medium", "low"]);
-export type Confidence = z.infer<typeof Confidence>;
-
-/** The "Identify type" step's result. */
-export const Classification = z.object({
-  type: WorkType,
-  confidence: Confidence,
-  rationale: z.string().max(1_000),
-  by: ClassifiedBy,
-  at: Timestamp,
-});
-export type Classification = z.infer<typeof Classification>;
-
-/**
- * Whether the factory may take work on by itself:
- * - `trusted`: an issue by a trusted author (or the account Agent Rishi uses), or work the factory
- *   found itself (the scout, a failed check on the default branch, a revert);
- * - `untrusted`: an issue by anyone else; it is listed as ignored and nothing runs on it;
- * - `admitted`: an untrusted issue let in by you or by the PM at your request. It runs through
- *   the pipeline but is never merged automatically.
- */
-export const WorkTrust = z.enum(["trusted", "untrusted", "admitted"]);
-export type WorkTrust = z.infer<typeof WorkTrust>;
-
-/** Outcomes of the first step of the bug (reproduce) and feature (analyze) pipelines. */
-export const InvestigationOutcome = z.enum([
-  "reproduced",
-  "not_reproduced",
-  "implement",
-  "already_done",
-  "needs_info",
-  "out_of_scope",
-]);
-export type InvestigationOutcome = z.infer<typeof InvestigationOutcome>;
+export { Classification, ClassifiedBy, Confidence, InvestigationOutcome, WorkTrust, WorkType };
 
 /** What the builder found before writing the fix or the feature. */
 export const Investigation = z.object({
@@ -76,6 +36,7 @@ export const Investigation = z.object({
   details: z.string().max(12_000).nullable(),
   /** The failing test or probe that shows the bug. */
   testPath: z.string().max(500).nullable(),
+  ...SpecScopeFields.shape,
   at: Timestamp,
 });
 export type Investigation = z.infer<typeof Investigation>;
@@ -118,6 +79,7 @@ export const FactoryAnalysisReport = z
       .max(12)
       .optional()
       .describe("For `implement`: testable acceptance criteria"),
+    ...SpecScopeFields.shape,
   })
   .refine((r) => r.decision !== "implement" || (r.spec && r.acceptanceCriteria), {
     message: "`implement` needs a spec and acceptance criteria",

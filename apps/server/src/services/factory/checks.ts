@@ -1,6 +1,7 @@
 import type {
   FactoryLimits,
   FactoryTuning,
+  Investigation,
   MergeCheck,
   MergeCheckName,
   MergeCheckState,
@@ -18,6 +19,7 @@ import {
   protectedHits,
 } from "./policy";
 import { type RecheckCause, recheckWhy } from "./recheck";
+import { evaluatePrScopeDeviation } from "./scope-check";
 import { changeSize, overSizeLimit, sizeLimitText } from "./size";
 
 /** Everything the merge checks look at for one pull request. */
@@ -66,6 +68,8 @@ export interface CheckInputs {
    * it needs no screenshots (it restores what was reviewed with them) and its size isn't counted.
    */
   revert?: boolean;
+  /** Structured spec/investigation recorded for this work item, if any (for scope checks). */
+  investigation?: Investigation | null;
   areas: ProtectedAreas;
   now: string;
 }
@@ -166,16 +170,25 @@ export function evaluateChecks(i: CheckInputs): { checks: MergeCheck[]; outcome:
     limits: i.limits,
     areas: i.areas,
   });
-  if (hits.paths.length > 0 || hits.topics.length > 0) {
+  const scope = evaluatePrScopeDeviation({ investigation: i.investigation ?? null }, i.pr);
+  if (hits.paths.length > 0 || hits.topics.length > 0 || scope.hasDeviation) {
     const parts = [
       hits.paths.length ? `paths: ${list(hits.paths.map((h) => h.path))}` : "",
       hits.topics.length ? `topics: ${hits.topics.join(", ")}` : "",
+      scope.outOfScopeHits.length ? `out-of-scope: ${list(scope.outOfScopeHits)}` : "",
+      scope.dependencyManifestHits.length
+        ? `undeclared dependencies: ${list(scope.dependencyManifestHits)}`
+        : "",
     ].filter(Boolean);
     // Files that are always protected say why: Agent Rishi's own run on the user's machine or steer
     // the factory, and license files set the project's license terms.
     const always = hits.paths.flatMap((h) => (h.why ? [`${h.path} (${h.why})`] : []));
     const why = always.length ? `. These always need a person: ${list(always, 3)}` : "";
-    set("protected_paths", "fail", `Touches protected areas (${parts.join("; ")})${why}`, true);
+    const prefix =
+      hits.paths.length > 0 || hits.topics.length > 0
+        ? "Touches protected areas"
+        : "Scope deviation detected";
+    set("protected_paths", "fail", `${prefix} (${parts.join("; ")})${why}`, true);
   } else set("protected_paths", "pass", null);
 
   const size = changeSize(i.pr);

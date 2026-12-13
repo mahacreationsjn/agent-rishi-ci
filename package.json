@@ -10,7 +10,7 @@
     "dev": "pnpm --parallel --filter @agent-rishi/server --filter @agent-rishi/web run dev",
     "build": "pnpm -r --filter=!agent-rishi-monorepo run build",
     "typecheck": "pnpm -r run typecheck",
-    "lint": "biome check .",
+    "lint": "biome check --error-on-warnings . && node scripts/constitution-check.mjs",
     "format": "biome check --write .",
     "test": "vitest run",
     "test:watch": "vitest",
