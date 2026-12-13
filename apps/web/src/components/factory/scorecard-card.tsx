@@ -18,6 +18,8 @@ import { useSnapshotData } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import {
   agentLabel,
+  costPerFirstPassMerge,
+  costPerFirstPassMergeTitle,
   costPerMerge,
   costPerMergeTitle,
   firstPassRate,
@@ -60,6 +62,10 @@ const COLUMNS: Array<{ label: string; title: string }> = [
     title: "Merges a person spot-checked, and the problems they found",
   },
   { label: "Cost / merge", title: "What the finished work cost, failures included, per merge" },
+  {
+    label: "Cost / 1st pass",
+    title: "What the finished work cost per first-pass merge (no revise rounds)",
+  },
   { label: "To merge", title: "Median time from intake to merge" },
 ];
 
@@ -173,6 +179,9 @@ function ScorecardTable(props: {
             </Num>
             <Num className="font-mono" title={costPerMergeTitle(r)}>
               {costPerMerge(r)}
+            </Num>
+            <Num className="font-mono" title={costPerFirstPassMergeTitle(r)}>
+              {costPerFirstPassMerge(r)}
             </Num>
             <Num>{medianMerge(r)}</Num>
           </TableRow>

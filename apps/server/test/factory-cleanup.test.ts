@@ -22,10 +22,11 @@ let env: FactoryEnv;
 afterEach(() => env?.close());
 
 /** The software factory with auto-merge on. */
-const enable = () =>
+const enable = (cleanReview = true) =>
   env.factory.setMode(env.project.id, {
     mode: "software_factory",
     limits: { ...env.project.factoryLimits, autoMerge: true },
+    tuning: { cleanReview },
   });
 /** One loop step, then the archives it queued. */
 const tick = async () => {
@@ -84,7 +85,7 @@ async function toVerifying(
 describe("archiving finished factory work (§10.1)", () => {
   it("archives the reviewer, then the builder, once the merge is done, and only once", async () => {
     env = createFactoryEnv();
-    enable();
+    enable(false);
     const it1 = backlogItem();
     const verifying = await toVerifying(it1);
     const builder = verifying.builderSessionId as string;
@@ -156,7 +157,7 @@ describe("archiving finished factory work (§10.1)", () => {
 
   it("archives earlier reviewers in the builder's worktree, never the scout's area reviewers", async () => {
     env = createFactoryEnv();
-    enable();
+    enable(false);
     const verifying = await toVerifying(backlogItem());
     const builder = verifying.builderSessionId as string;
     const first = verifying.reviewerSessionId as string;

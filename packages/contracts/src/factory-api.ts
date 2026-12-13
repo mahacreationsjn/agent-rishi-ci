@@ -452,6 +452,8 @@ export const FactoryTuning = z.object({
    * spot-checks off. Nothing ever waits on a spot-check.
    */
   spotCheckPercent: SpotCheckPercent.nullable().default(null),
+  /** Run independent PR reviews in an isolated clean head worktree instead of builder's workspace. */
+  cleanReview: z.boolean().default(true),
 });
 export type FactoryTuning = z.infer<typeof FactoryTuning>;
 

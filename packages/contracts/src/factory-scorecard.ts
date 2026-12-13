@@ -62,6 +62,10 @@ export const FactoryScorecardRow = z.object({
   costUsd: z.number().nonnegative(),
   /** `costUsd` per merge, failures included; null without a merge. */
   costPerMergeUsd: z.number().nonnegative().nullable(),
+  /** `costUsd` divided by `firstPass` merges; null without a first-pass merge. */
+  costPerFirstPassMergeUsd: z.number().nonnegative().nullable().optional(),
+  /** Share of merged PRs that passed without a revise round (`firstPass / merged`); null without a merge. */
+  firstPassRate: z.number().min(0).max(1).nullable().optional(),
   /** Part of `costUsd` estimated from the price table rather than reported. */
   estimatedUsd: z.number().nonnegative(),
   /** Turns with no reported cost and no price to estimate one from. */

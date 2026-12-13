@@ -172,6 +172,8 @@ describe("the factory scorecard (#361)", () => {
       costUsd: 12,
       // Failures cost too: what one merge cost all told.
       costPerMergeUsd: 4,
+      costPerFirstPassMergeUsd: 6,
+      firstPassRate: 0.6667,
       estimatedUsd: 0.5,
       unpricedTurns: 1,
       apiEquivalent: true,

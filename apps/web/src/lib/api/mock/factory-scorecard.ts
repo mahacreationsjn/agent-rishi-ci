@@ -49,6 +49,7 @@ function pairRow(p: (typeof PAIRS)[number], days: ScorecardDays): FactoryScoreca
   const [, , , , , , , , , spot30, problems30] = p;
   const merged = scale(merged30, days);
   const failed = scale(failed30, days);
+  const firstPass = Math.min(merged, scale(first30, days));
   const costUsd = Math.round(((usd30 * days) / 30) * 100) / 100;
   return {
     key: JSON.stringify([builder, reviewer]),
@@ -57,12 +58,14 @@ function pairRow(p: (typeof PAIRS)[number], days: ScorecardDays): FactoryScoreca
     finished: merged + failed,
     merged,
     failed,
-    firstPass: Math.min(merged, scale(first30, days)),
+    firstPass,
     reviseRounds: scale(rounds30, days),
     reverted: Math.min(merged, scale(reverted30, days)),
     medianMergeMs: merged > 0 ? hours * HOUR : null,
     costUsd,
     costPerMergeUsd: merged > 0 ? Math.round((costUsd / merged) * 100) / 100 : null,
+    costPerFirstPassMergeUsd: firstPass > 0 ? Math.round((costUsd / firstPass) * 100) / 100 : null,
+    firstPassRate: merged > 0 ? Math.round((firstPass / merged) * 100) / 100 : null,
     estimatedUsd: costUsd,
     unpricedTurns: 0,
     apiEquivalent: true,
@@ -114,6 +117,9 @@ function sumBy(
       ...r,
       medianMergeMs: r.merged > 0 ? weighted / r.merged : null,
       costPerMergeUsd: r.merged > 0 ? Math.round((r.costUsd / r.merged) * 100) / 100 : null,
+      costPerFirstPassMergeUsd:
+        r.firstPass > 0 ? Math.round((r.costUsd / r.firstPass) * 100) / 100 : null,
+      firstPassRate: r.merged > 0 ? Math.round((r.firstPass / r.merged) * 100) / 100 : null,
     }))
     .sort((a, b) => b.finished - a.finished || b.merged - a.merged);
 }

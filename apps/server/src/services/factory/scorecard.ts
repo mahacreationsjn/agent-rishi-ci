@@ -149,6 +149,8 @@ function toRow(t: Tally): FactoryScorecardRow {
     medianMergeMs: median(t.durations),
     costUsd,
     costPerMergeUsd: t.merged > 0 ? round(t.costUsd / t.merged) : null,
+    costPerFirstPassMergeUsd: t.firstPass > 0 ? round(t.costUsd / t.firstPass) : null,
+    firstPassRate: t.merged > 0 ? round(t.firstPass / t.merged) : null,
     estimatedUsd: round(t.estimatedUsd),
     unpricedTurns: t.unpricedTurns,
     apiEquivalent: t.apiEquivalent,

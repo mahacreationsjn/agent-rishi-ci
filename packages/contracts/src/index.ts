@@ -88,6 +88,7 @@ export * from "./session-files";
 export * from "./settings";
 export * from "./slash-commands";
 export * from "./spec-scope";
+export * from "./static-quality";
 export * from "./team-session";
 export * from "./teams";
 export * from "./test-integrity";
