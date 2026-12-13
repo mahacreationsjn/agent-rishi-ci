@@ -7,6 +7,7 @@ import type {
   ProcessIsolationCapability,
   RuntimeSandboxCapability,
 } from "@agent-rishi/contracts";
+import { probeWindowsAppContainerCapability } from "@agent-rishi/runner";
 import { type Exec, runTool } from "../services/exec";
 
 export interface BwrapAllowlistOptions {
@@ -354,6 +355,33 @@ export function probeWindowsLocal(): RuntimeSandboxCapability {
       reason: "Windows host does not isolate per-project PIDs.",
     },
   };
+}
+
+/**
+ * Probe Windows AppContainer feasibility (`probeWindowsAppContainerCapability`).
+ * Fails closed to `app_guard_only` unless live Windows enforcement is verified.
+ */
+export async function probeWindowsAppContainer(
+  opts: {
+    exec?: Exec;
+    experimental?: boolean;
+    probeDir?: string;
+    forbiddenFile?: string;
+    networkMode?: NetworkIsolationMode;
+  } = {},
+): Promise<RuntimeSandboxCapability> {
+  const execFn = opts.exec ?? runTool;
+  return probeWindowsAppContainerCapability({
+    platform: process.platform,
+    experimental: opts.experimental,
+    probeDir: opts.probeDir,
+    forbiddenFile: opts.forbiddenFile,
+    networkMode: opts.networkMode,
+    exec: async (cmd, args) => {
+      const r = await execFn(cmd, args, { timeoutMs: 10_000 });
+      return { code: r.code, stdout: r.stdout, stderr: r.stderr };
+    },
+  });
 }
 
 /** Detect runtime sandbox capabilities for the `local` execution target on this host. */

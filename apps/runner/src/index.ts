@@ -21,3 +21,8 @@ export { TerminalHost } from "./pty/terminal-host";
 export { type RunningRunner, type StartRunnerOptions, startRunner } from "./runner";
 export { SessionHost } from "./session-host";
 export { WorkspaceFsHost } from "./workspace/fs";
+export {
+  buildAppContainerProfileName,
+  probeWindowsAppContainerCapability,
+  validateWindowsSandboxRoot,
+} from "./workspace/windows-sandbox";
