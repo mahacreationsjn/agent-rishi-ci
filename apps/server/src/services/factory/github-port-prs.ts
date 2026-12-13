@@ -1,23 +1,31 @@
-import { githubPrId, type TestPatchInput } from "@agent-rishi/contracts";
+import { githubPrId, type QualityPatchInput, type TestPatchInput } from "@agent-rishi/contracts";
 import { errorMessage, ServiceError } from "../errors";
 import type { GithubService } from "../github/github-service";
 import { prDiffKey } from "./diff-key";
 import type { MainSince } from "./github-port";
-import { isTestFile } from "./policy";
+import { isNonCodeFile, isTestFile } from "./policy";
 
-/** Loads unified patches for changed test files using the cached PR file list when any exist. */
-export async function prTestPatches(
+/** Loads unified patches for changed test and code files from the cached PR diff. */
+export async function prDiffPatches(
   github: GithubService,
   projectId: string,
   number: number,
   files: ReadonlyArray<{ path: string }>,
-): Promise<TestPatchInput[]> {
-  if (!files.some((f) => isTestFile(f.path))) return [];
+): Promise<{ testPatches: TestPatchInput[]; qualityPatches: QualityPatchInput[] }> {
+  const needsDiff = files.some((f) => isTestFile(f.path) || !isNonCodeFile(f.path));
+  if (!needsDiff || typeof github.getPrDiff !== "function") {
+    return { testPatches: [], qualityPatches: [] };
+  }
   const diff = await github.getPrDiff(githubPrId(projectId, number)).catch(() => null);
-  if (!diff) return [];
-  return diff.files
-    .filter((f) => isTestFile(f.path))
-    .map((f) => ({ path: f.path, patch: f.patch }));
+  if (!diff) return { testPatches: [], qualityPatches: [] };
+  return {
+    testPatches: diff.files
+      .filter((f) => isTestFile(f.path))
+      .map((f) => ({ path: f.path, patch: f.patch })),
+    qualityPatches: diff.files
+      .filter((f) => !isTestFile(f.path) && !isNonCodeFile(f.path))
+      .map((f) => ({ path: f.path, patch: f.patch, lines: f.additions + f.deletions })),
+  };
 }
 
 /**

@@ -10,6 +10,8 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   agentLabel,
+  costPerFirstPassMerge,
+  costPerFirstPassMergeTitle,
   costPerMerge,
   costPerMergeTitle,
   firstPassRate,
@@ -72,16 +74,22 @@ describe("the scorecard's figures (#361)", () => {
     expect(medianMerge(row())).toBe("3h 10m");
     expect(costPerMerge(row())).toBe("≈ $4.10");
     expect(costPerMerge(row({ estimatedUsd: 0 }))).toBe("$4.10");
+    expect(costPerFirstPassMerge(row())).toBe("≈ $6.15");
+    expect(costPerFirstPassMerge(row({ estimatedUsd: 0 }))).toBe("$6.15");
+    expect(costPerFirstPassMergeTitle(row())).toBe(
+      "API-equivalent cost per first-pass merge: ≈ $12.30 over 2 first-pass merges",
+    );
     expect(costPerMergeTitle(row())).toBe(
       "API-equivalent cost per merge, failures included (estimated from list prices): ≈ $12.30 over 4 items",
     );
     const none = row({ merged: 0, firstPass: 0, medianMergeMs: null, costPerMergeUsd: null });
-    expect([mergeRate(none), firstPassRate(none), medianMerge(none), costPerMerge(none)]).toEqual([
-      "0%",
-      "—",
-      "—",
-      "—",
-    ]);
+    expect([
+      mergeRate(none),
+      firstPassRate(none),
+      medianMerge(none),
+      costPerMerge(none),
+      costPerFirstPassMerge(none),
+    ]).toEqual(["0%", "—", "—", "—", "—"]);
     const unpriced = row({ costUsd: 0, costPerMergeUsd: 0, estimatedUsd: 0, unpricedTurns: 5 });
     expect(costPerMerge(unpriced)).toBe("Not priced");
     expect(costPerMergeTitle(unpriced)).toMatch(/· 5 turns not priced$/);
@@ -130,6 +138,7 @@ describe("the Scorecard card (#361)", () => {
     expect(within(first).getByText("claude-opus-4-5")).toBeTruthy();
     expect(first.textContent).toContain("67%");
     expect(first.textContent).toContain("≈ $4.10");
+    expect(first.textContent).toContain("≈ $6.15");
     expect(first.textContent).toContain("2 · 1 problem");
 
     fireEvent.click(screen.getByRole("button", { name: "Reviewer" }));

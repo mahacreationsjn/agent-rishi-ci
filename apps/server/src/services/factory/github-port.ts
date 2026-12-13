@@ -6,6 +6,7 @@ import {
   githubPrId,
   type Mergeable,
   type PrMergeState,
+  type QualityPatchInput,
   type TestPatchInput,
 } from "@agent-rishi/contracts";
 import type {
@@ -70,6 +71,8 @@ export interface FactoryPr {
   diffKey?: string | null;
   /** Unified patches for changed test files (`tests` integrity gate). */
   testPatches?: TestPatchInput[];
+  /** Unified patches for changed code files (`static-quality` pre-review gate). */
+  qualityPatches?: QualityPatchInput[];
 }
 
 /**
@@ -270,7 +273,7 @@ export class GithubFactoryPort implements FactoryGithub {
       : null;
     return {
       diffKey,
-      testPatches: await prOps.prTestPatches(this.github, projectId, number, pr.files),
+      ...(await prOps.prDiffPatches(this.github, projectId, number, pr.files)),
       ref: { number: pr.number, url: pr.url, state: pr.state, title: pr.title },
       title: pr.title,
       body: pr.body,

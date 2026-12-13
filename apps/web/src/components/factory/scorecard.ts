@@ -67,6 +67,23 @@ export function costPerMerge(row: FactoryScorecardRow): string {
   return money(row.costPerMergeUsd, row.estimatedUsd > 0);
 }
 
+/** Cost divided by first-pass merges ("≈ $6.15"); "—" without a first-pass merge. */
+export function costPerFirstPassMerge(row: FactoryScorecardRow): string {
+  const value =
+    row.costPerFirstPassMergeUsd ??
+    (row.firstPass > 0 ? Math.round((row.costUsd / row.firstPass) * 100) / 100 : null);
+  if (value === null) return "—";
+  if (row.costUsd === 0 && row.unpricedTurns > 0) return "Not priced";
+  return money(value, row.estimatedUsd > 0);
+}
+
+/** Hover description for cost per first-pass merge. */
+export function costPerFirstPassMergeTitle(row: FactoryScorecardRow): string {
+  if (row.firstPass <= 0) return "No first-pass merges in this window";
+  const prefix = row.apiEquivalent ? "API-equivalent cost" : "Cost";
+  return `${prefix} per first-pass merge: ${money(row.costUsd, row.estimatedUsd > 0)} over ${row.firstPass} first-pass merge${row.firstPass === 1 ? "" : "s"}`;
+}
+
 /**
  * What the cost per merge is: "API-equivalent cost per merge, failures included (estimated from
  * list prices): ≈ $61.60 over 15 items · 2 turns not priced".

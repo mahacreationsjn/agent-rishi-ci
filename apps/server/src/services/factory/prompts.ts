@@ -296,6 +296,7 @@ export function reviewerPrompt(
   localBase: string | null,
   autoMerge: boolean,
   lessons: BriefLessons = NO_LESSONS,
+  staticQuality = "",
 ): string {
   const pr = item.pr ? `#${item.pr.number} (${item.pr.url})` : "the pull request";
   const read = localBase
@@ -325,6 +326,7 @@ export function reviewerPrompt(
       ? ["", "<spec>", item.investigation.details.trim(), "</spec>"].join("\n")
       : "",
     formatSpecScopePromptBlock(item.investigation),
+    staticQuality,
     read,
     untrustedCommentsLine(lessons.untrusted),
     lessons.learn ? LESSONS_ASK : "",

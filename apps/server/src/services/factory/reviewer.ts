@@ -32,6 +32,7 @@ import { CLEAN_REVIEW, environmentStrikes, replaceBlockedReviewer } from "./revi
 import { pickReviewer, type ReviewerChoice, type ReviewerWait } from "./reviewer-choice";
 import { isBusy } from "./sessions";
 import { claimSlot, reviewTier } from "./slots";
+import { formatStaticQualitySection } from "./static-quality";
 import { mayAutoMerge } from "./trust";
 
 /**
@@ -46,23 +47,20 @@ const ENDED = new Set(["idle", "interrupted", "completed", "failed", "stopped"])
 /** Times a reviewer session that died is replaced before the item fails (infrastructure). */
 const MAX_REVIEWER_RESTARTS = 3;
 
-/**
- * Where a new reviewer works: in the PR agent's worktree while it is there (offline, on the
- * PR branch), otherwise in a fresh worktree on the PR's head, fetched by Agent Rishi (a revert PR
- * opened through the API, an author whose session is gone, a worktree cleanup removed, or an
- * earlier reviewer whose environment there couldn't verify the change).
- */
+/** Isolated PR head worktree when cleanReview/CLEAN_REVIEW/replacement applies; null to share builder worktree. */
 function reviewHead(
   ctx: FactoryContext,
   project: Project,
   item: FactoryItem,
   pr: FactoryPr,
+  cleanReview = true,
 ): { headSha: string; baseBranch: string } | null | undefined {
+  if ((cleanReview || item.nudges[CLEAN_REVIEW] || item.reviewerSessionId) && pr.headSha) {
+    return { headSha: pr.headSha, baseBranch: baseBranchOf(project) };
+  }
   const builder = item.builderSessionId ? ctx.repo.find(item.builderSessionId)?.session : undefined;
-  const shared = builder?.worktreePath && !builder.worktreeRemovedAt;
-  if (shared && !item.nudges[CLEAN_REVIEW] && !item.reviewerSessionId) return null;
-  if (!pr.headSha) return undefined;
-  return { headSha: pr.headSha, baseBranch: baseBranchOf(project) };
+  if (builder?.worktreePath && !builder.worktreeRemovedAt) return null;
+  return pr.headSha ? { headSha: pr.headSha, baseBranch: baseBranchOf(project) } : undefined;
 }
 
 /**
@@ -115,7 +113,7 @@ async function startReviewer(
 > {
   const choice = chooseReviewer(ctx, loop, item);
   if (choice.wait) return { waiting: choice.note };
-  const head = reviewHead(ctx, project, item, pr);
+  const head = reviewHead(ctx, project, item, pr, loop.tuning.cleanReview);
   if (head === undefined)
     return { waiting: "Waiting for the pull request head SHA before starting review" };
   const res = await ctx.sessions.startReviewer(
@@ -128,6 +126,7 @@ async function startReviewer(
     text,
     text ? undefined : await briefLessons(ctx, item),
     (session) => attach({ sessionId: session.id, provider: session.provider, note: choice.note }),
+    text ? "" : formatStaticQualitySection(pr),
   );
   if (res.status === "queued" && res.heldBy?.length) {
     return { waiting: res.heldBy[0]?.reason ?? "Held by Usage" };

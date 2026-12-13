@@ -103,13 +103,10 @@ export class FactorySessions {
 
   /** A budget-held start is parked until its stage is admitted again. */
   takesSlot(session: Session): boolean {
-    return (
-      isActiveSession(session) &&
-      !(
-        session.status === "queued" &&
-        this.deps.repo.find(session.id)?.startMeta?.pending?.factoryOwned
-      )
-    );
+    const held =
+      session.status === "queued" &&
+      Boolean(this.deps.repo.find(session.id)?.startMeta?.pending?.factoryOwned);
+    return isActiveSession(session) && !held;
   }
 
   /** Providers the runner offers (the Fake provider only when nothing else is there). */
@@ -335,11 +332,11 @@ export class FactorySessions {
     /** The PR's head to review in a fresh worktree; null to use the builder's worktree. */
     pr: { headSha: string; baseBranch: string } | null,
     autoMerge: boolean,
-    /** A brief of its own instead of the whole review (a conflict resolution's re-check). */
+    /** A brief of its own (re-check), lessons, attach callback, and static quality report. */
     text?: string,
-    /** The project's lessons for the whole review's brief (`lessons.ts`). */
     lessons: BriefLessons = NO_LESSONS,
     attach?: (session: Session) => void,
+    staticQuality = "",
   ): Promise<StartSessionResponse> {
     const builder = item.builderSessionId
       ? this.deps.repo.find(item.builderSessionId)?.session
@@ -370,7 +367,9 @@ export class FactorySessions {
         title: `Review: ${item.title}`.slice(0, 200),
         issue: item.issue ?? undefined,
         workspace,
-        input: brief(text ?? reviewerPrompt(item, vision, note, localBase, autoMerge, lessons)),
+        input: brief(
+          text ?? reviewerPrompt(item, vision, note, localBase, autoMerge, lessons, staticQuality),
+        ),
       },
       attach,
     );

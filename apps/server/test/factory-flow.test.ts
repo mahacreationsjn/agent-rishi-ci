@@ -99,6 +99,7 @@ describe("factory pipelines with the Fake provider (§10.1)", () => {
         maxFixAttempts: 0,
         maxIssuesPerRound: 2,
         specApproval: false,
+        cleanReview: false,
       },
     });
     expect(res.status).toBe(200);
