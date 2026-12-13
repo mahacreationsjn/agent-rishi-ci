@@ -27,6 +27,7 @@ export * from "./entities/automation";
 export * from "./entities/inbox";
 export * from "./entities/project";
 export * from "./entities/session";
+export * from "./evals";
 export * from "./events";
 export * from "./execution";
 export * from "./execution-targets";
