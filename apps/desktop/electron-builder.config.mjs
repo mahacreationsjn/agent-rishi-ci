@@ -141,6 +141,7 @@ export default {
     target: ["AppImage", "deb"],
     category: "Development",
     executableName: "agent-rishi",
+    syncDesktopName: true,
     synopsis: "A local-first harness for coding agents",
     maintainer: "sventkrtl",
     artifactName: "Agent Rishi-${version}-${arch}.${ext}",
