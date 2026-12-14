@@ -154,7 +154,7 @@ export class OrchestrationService {
       onRecorded: (record) => this.onConflict(record),
     });
     this.asks = new PmAsks({
-      db: deps.db,
+      ...deps,
       session: (id) => deps.repo.find(id)?.session,
       onLateReply: (reply) =>
         this.postToOrchestrator(

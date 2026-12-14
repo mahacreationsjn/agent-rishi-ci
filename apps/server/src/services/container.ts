@@ -99,6 +99,7 @@ import { videoDelivery } from "./videos/delivery";
 import { VideoService } from "./videos/video-service";
 import { LocalSttService, type LocalSttServiceDeps } from "./voice/local/local-stt-service";
 import { ELEVENLABS_SPEECH_ENGINE, VoiceService } from "./voice/voice-service";
+import { WaitingModels } from "./waiting/waiting-models";
 import { WaitingService } from "./waiting/waiting-service";
 import { WorkbenchService } from "./workbench/workbench-service";
 import { remoteWorkspaceFs, type WorkspaceFs, workspaceFsFor } from "./workspace-fs/workspace-fs";
@@ -258,6 +259,7 @@ export interface AppServices {
   budgetRelease: BudgetRelease;
   /** Unified "Why is this waiting?" view and grouped outage notices. */
   waiting: WaitingService;
+  waitingModels: WaitingModels;
   /** Automations: definitions, scheduler, runs and issue triage (§10). */
   automations: AutomationService;
   /** Autonomy modes and the dark-factory loop (§10.1). */
@@ -571,6 +573,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     releaseRoleReplacements: () => orchestration.roles.releaseHeldReplacements(),
     releaseAutomations: () => automations.releaseHeld(),
     heldVideoJobs: () => video.held(),
+    log: opts.log,
   });
   const teamLimits = (team: NonNullable<BudgetTarget["team"]>) =>
     declaredTeamHolds(opts.db, team, { prices: usage.settings().prices, today: usage.today() });
@@ -585,41 +588,25 @@ export function createServices(opts: ServicesOptions): AppServices {
     inbox,
     connections,
   });
-  let syncingWaiting = false;
-  const syncWaiting = () => {
-    if (syncingWaiting) return;
-    syncingWaiting = true;
-    try {
-      waiting.syncOutageNotices();
-    } finally {
-      syncingWaiting = false;
-    }
-  };
-  const WAIT_EVENTS = new Set([
-    "session.created",
-    "session.updated",
-    "planning_run.updated",
-    "team_run.updated",
-    "automation_run.created",
-    "automation_run.updated",
-  ]);
-  opts.store.subscribe((events) => {
-    if (events.some((e) => WAIT_EVENTS.has(e.type))) {
-      queueMicrotask(syncWaiting);
-    }
+  const waitingModels = new WaitingModels({
+    connected: () => opts.runner.isConnected(),
+    waiting: () => (sessions as SessionService).waitingForModel(),
+    release: (session) => (sessions as SessionService).releaseHeldStart(session),
+    syncNotices: () => waiting.syncOutageNotices(),
+    wakeHeld: () => budgetRelease.wake(),
+    log: opts.log,
   });
+  opts.store.subscribe((events) => waitingModels.onEvents(events));
   const onHeldChanged = () => {
     usage.syncHeldSummaries();
-    syncWaiting();
+    waitingModels.sync();
   };
   const onReleaseDue = () => {
     budgetRelease.wake();
-    void (sessions as SessionService).releaseWaitingModels().then(syncWaiting);
+    waitingModels.wake();
   };
   connections.setBudgetGate(budgetGate);
-  connections.setOnChanged(() => {
-    void (sessions as SessionService).releaseWaitingModels().then(syncWaiting);
-  });
+  connections.setOnChanged(() => waitingModels.wake());
   launcher.setBudgetGate(budgetGate, onHeldChanged, usage);
   sessions.setBudgetGate(budgetGate, onHeldChanged, onReleaseDue, () => usage.enforced());
   // Dismissing a budget's stop keeps it stopped (§8, F10b).
@@ -889,6 +876,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     usage,
     budgetRelease,
     waiting,
+    waitingModels,
     factory,
     worktreeCleanup,
     unwatchedApprovals,

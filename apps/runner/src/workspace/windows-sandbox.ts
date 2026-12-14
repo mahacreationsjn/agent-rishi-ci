@@ -93,7 +93,7 @@ export async function probeWindowsAppContainerCapability(opts: {
     mechanism: "app_path_guard",
     limitations: [
       "Application-level path checks only; Restricted Token and Job Object alone do not prevent arbitrary filesystem reads.",
-      "Use Docker or WSL2 with Bubblewrap for stronger workspace isolation on Windows.",
+      "Use Docker for stronger workspace isolation on Windows.",
     ],
     reason,
     network: {

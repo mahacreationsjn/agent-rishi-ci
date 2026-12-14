@@ -6,11 +6,13 @@ import {
   type PlanningRun,
   type TeamRun,
 } from "@agent-rishi/contracts";
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import type { Db } from "../../db/client";
-import { factoryItems, factoryLessons, planningRuns, teamRuns, turns } from "../../db/schema";
+import { factoryItems, planningRuns, teamRuns, turns } from "../../db/schema";
 import { notFound } from "../errors";
-import { ProjectNotes } from "../orchestration/notes";
+import type { FactoryContext } from "../factory/context";
+import { lessonsInBriefs } from "../factory/lessons";
+import { NOTES_PATH, ProjectNotes } from "../orchestration/notes";
 import type { ProjectService } from "../projects/project-service";
 import type { SessionRepo } from "./repo";
 
@@ -18,9 +20,14 @@ export interface ShortTermHandoffDeps {
   db: Db;
   repo: SessionRepo;
   projects: ProjectService;
+  /** Where the factory's lessons are read: a brief carries those the factory's own carry. */
+  factory: { ctx: FactoryContext };
 }
 
 const MAX_ITEM = 260;
+/** Most project decisions and lessons in a long-term brief. */
+const MAX_DECISIONS = 5;
+const MAX_LESSONS = 8;
 
 const clip = (text: string, max = MAX_ITEM) => {
   const s = text.replace(/\s+/g, " ").trim();
@@ -138,24 +145,23 @@ export function buildShortTermHandoff(
     const notes = new ProjectNotes(deps.projects).read(project.id).trim();
     if (notes) {
       baselineChars += notes.length;
-      const decisionLines = notes
+      const decisions = notes
         .split(/\r?\n/)
         .map((l) => l.trim())
-        .filter((l) => l && !l.startsWith("#"))
-        .slice(0, 5)
-        .map((l) => `Project decision: ${clip(l, 160)}`);
-      rules.push(...decisionLines);
+        .filter((l) => l && !l.startsWith("#"));
+      // The PM appends to its notes, so the newest are last.
+      const newest = decisions.slice(-MAX_DECISIONS);
+      rules.push(...newest.map((l) => `Project decision: ${clip(l, 160)}`));
+      const left = decisions.length - newest.length;
+      if (left > 0) {
+        rules.push(
+          `${left} earlier project ${left === 1 ? "decision is" : "decisions are"} in ${NOTES_PATH}.`,
+        );
+      }
     }
-    const lessons = deps.db
-      .select()
-      .from(factoryLessons)
-      .where(and(eq(factoryLessons.projectId, project.id), isNull(factoryLessons.removedAt)))
-      .orderBy(desc(factoryLessons.lastSeenAt))
-      .limit(8)
-      .all();
-    for (const row of lessons) {
-      baselineChars += row.lesson.text.length;
-      rules.push(`Lesson: ${clip(row.lesson.text, 160)}`);
+    for (const lesson of lessonsInBriefs(deps.factory.ctx, project.id).slice(0, MAX_LESSONS)) {
+      baselineChars += lesson.length;
+      rules.push(`Lesson: ${clip(lesson, 160)}`);
     }
   }
 

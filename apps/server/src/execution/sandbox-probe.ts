@@ -338,7 +338,7 @@ export function probeWindowsLocal(): RuntimeSandboxCapability {
     mechanism: "app_path_guard",
     limitations: [
       "Application-level path checks only; Restricted Token and Job Object alone do not prevent arbitrary filesystem reads.",
-      "Use Docker or WSL2 with Bubblewrap for stronger workspace isolation on Windows.",
+      "Use Docker for stronger workspace isolation on Windows.",
     ],
     reason: "No native Windows filesystem sandbox is currently implemented.",
     network: {
@@ -385,25 +385,25 @@ export async function probeWindowsAppContainer(
   });
 }
 
-/** Detect runtime sandbox capabilities for the `local` execution target on this host. */
+/** What sessions on this machine get, not what it could do: none of them run in bwrap yet. */
 export async function probeLocalRuntime(
   opts: { exec?: Exec } = {},
 ): Promise<RuntimeSandboxCapability> {
-  if (process.platform === "win32") {
-    return probeWindowsLocal();
-  }
-  if (process.platform === "linux") {
-    return probeBubblewrapRuntime({ exec: opts.exec });
-  }
+  const { platform } = process;
+  if (platform === "win32") return probeWindowsLocal();
+  const host = platform === "linux" ? await probeBubblewrapRuntime({ exec: opts.exec }) : null;
   return {
     status: "degraded",
     isolationLevel: "app_guard_only",
-    platform: process.platform === "darwin" ? "darwin" : "unknown",
+    platform: platform === "linux" || platform === "darwin" ? platform : "unknown",
     mechanism: "app_path_guard",
     limitations: [
-      "Application-level path checks only; OS-level sandbox profile is not yet verified on this platform.",
+      "Application-level path checks only; shell/Bash commands can read outside the workspace.",
+      ...(host?.isolationLevel === "os_sandbox"
+        ? ["Bubblewrap works on this machine, but sessions and terminals don't run in it yet."]
+        : []),
     ],
-    reason: `No OS sandbox probe implemented for ${process.platform}.`,
+    reason: "Sessions on this machine don't run in an OS sandbox.",
     network: {
       mode: "unrestricted",
       status: "supported",
@@ -416,7 +416,7 @@ export async function probeLocalRuntime(
       status: "degraded",
       mechanism: null,
       limitations: ["Processes share the host PID namespace."],
-      reason: "No PID namespace isolation on this platform.",
+      reason: "Sessions run as ordinary processes of your user.",
     },
   };
 }

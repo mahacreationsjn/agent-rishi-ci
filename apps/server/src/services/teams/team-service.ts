@@ -13,7 +13,7 @@ import { desc, eq, inArray } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { teamRuns } from "../../db/schema";
 import type { EventStore } from "../../events/store";
-import { conflict, errorMessage, notFound } from "../errors";
+import { conflict, errorMessage, notFound, safely } from "../errors";
 import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
 import { driveParallelValidation } from "./parallel-validate";
@@ -58,12 +58,13 @@ export class TeamService {
   private interval?: NodeJS.Timeout;
   private soon?: NodeJS.Timeout;
   private unsubscribe?: () => void;
+  private readonly look = () => safely("team runs", this.deps.log, () => this.tick());
 
   constructor(private readonly deps: Dependencies) {}
 
   start(): void {
     if (this.interval) return;
-    this.interval = setInterval(() => this.tick(), TICK_MS).unref();
+    this.interval = setInterval(this.look, TICK_MS).unref();
     this.unsubscribe = this.deps.store.subscribe((events) => {
       if (events.some(({ type }) => type === "session.updated" || type === "team_run.updated"))
         this.wake();
@@ -270,17 +271,16 @@ export class TeamService {
     if (this.soon || !this.interval) return;
     this.soon = setTimeout(() => {
       this.soon = undefined;
-      this.tick();
+      this.look();
     }, 25).unref();
   }
 
   private tick(): void {
     if (!this.interval) return;
-    const rows = this.deps.db.select().from(teamRuns).where(inArray(teamRuns.status, ACTIVE)).all();
-    const runs = rows
-      .map(({ run }) => run)
-      .filter((run) => !this.deps.projects.get(run.projectId).archivedAt);
-    syncTeamModelNotices(this.deps.inbox, runs);
+    const { db, inbox, projects } = this.deps;
+    const rows = db.select().from(teamRuns).where(inArray(teamRuns.status, ACTIVE)).all();
+    const runs = rows.map((row) => row.run).filter((r) => !projects.get(r.projectId).archivedAt);
+    syncTeamModelNotices(inbox, runs);
     for (const { id } of runs) {
       if (this.running.has(id)) continue;
       const work = Promise.resolve()

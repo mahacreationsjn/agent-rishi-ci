@@ -29,3 +29,23 @@ export const forbidden = (message: string, code = "forbidden") =>
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
+
+/**
+ * Run work nobody waits for (a timer's, a deferred callback's) and log what it throws: left
+ * alone, that error would stop the server. True when the work finished.
+ */
+export function safely(
+  what: string,
+  log: ((message: string) => void) | undefined,
+  work: () => void,
+): boolean {
+  try {
+    work();
+    return true;
+  } catch (error) {
+    // A failed query's message is the query; what went wrong is its cause.
+    const cause = error instanceof Error && error.cause ? ` (${errorMessage(error.cause)})` : "";
+    log?.(`${what}: ${errorMessage(error)}${cause}`);
+    return false;
+  }
+}

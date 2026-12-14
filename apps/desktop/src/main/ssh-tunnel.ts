@@ -164,21 +164,26 @@ export class SshTunnelManager {
     const entry = { connectionId, localPort, child, stopping: false };
     this.active = entry;
 
-    child.once("exit", (code, signal) => {
+    const ended = (reason: string) => {
       exited = true;
-      if (this.active === entry) {
-        this.active = null;
-        if (!entry.stopping) {
-          const reason =
-            stderr.trim() || `SSH tunnel closed (${signal ?? `exit ${code ?? "unknown"}`})`;
-          this.onDisconnect(connectionId, reason);
-        }
-      }
+      if (this.active !== entry) return;
+      this.active = null;
+      if (!entry.stopping) this.onDisconnect(connectionId, reason);
+    };
+    // No ssh to run (not installed, not on PATH): there is no "exit" then, and an "error"
+    // nobody listens for would end the app.
+    child.once("error", (error) => {
+      stderr = `Couldn't start ssh: ${error.message}`;
+      ended(stderr);
     });
+    child.once("exit", (code, signal) =>
+      ended(stderr.trim() || `SSH tunnel closed (${signal ?? `exit ${code ?? "unknown"}`})`),
+    );
 
     const ready = await waitForPortReady(localPort, () => exited);
     if (!ready) {
-      this.stop();
+      // Only its own: a newer connection may have replaced it while it waited.
+      if (this.active === entry) this.stop();
       throw new Error(stderr.trim() || "SSH tunnel failed to bind local forwarding port");
     }
 

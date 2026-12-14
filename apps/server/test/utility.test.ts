@@ -74,6 +74,56 @@ describe("ProviderUtilityService", () => {
     expect(none).toBeNull();
   });
 
+  describe("a provider that keeps failing", () => {
+    const turn = { session: sampleSession, finalMessage: "I fixed the bug." };
+    const setup = (replies: Record<string, string | Error>) => {
+      const clock = { now: 0 };
+      const fake = fakeOneShot(replies);
+      const svc = new ProviderUtilityService({
+        settings: () => Settings.parse({}),
+        oneShot: fake.port,
+        warn: (m) => warnings.push(m),
+        now: () => clock.now,
+      });
+      const tried = () => fake.calls.splice(0).map((c) => c.providerId);
+      return { svc, clock, tried, replies };
+    };
+
+    it("is left alone by the jobs nobody waits for, then tried again", async () => {
+      const { svc, clock, tried } = setup({ claude: new Error("signed out"), codex: "Do A\nDo B" });
+      await svc.suggestFollowups(turn);
+      await svc.suggestFollowups(turn);
+      expect(tried()).toEqual(["claude", "codex", "claude", "codex"]);
+
+      warnings.length = 0;
+      expect(await svc.suggestFollowups(turn)).toHaveLength(2);
+      expect(tried()).toEqual(["codex"]);
+      expect(warnings).toEqual([]);
+
+      clock.now += 10 * 60_000;
+      await svc.suggestFollowups(turn);
+      expect(tried()).toEqual(["claude", "codex"]);
+      // Still failing: one try was enough to leave it alone again.
+      await svc.suggestFollowups(turn);
+      expect(tried()).toEqual(["codex"]);
+    });
+
+    it("is still tried by a job someone waits for, and is back once that works", async () => {
+      const { svc, tried, replies } = setup({ claude: new Error("signed out") });
+      await svc.suggestFollowups(turn);
+      await svc.suggestFollowups(turn);
+      tried();
+      expect(await svc.suggestFollowups(turn)).toBeNull();
+      expect(tried()).toEqual([]);
+
+      replies.claude = "All done.";
+      expect(await svc.complete("identify type", "s", "p")).toBe("All done.");
+      expect(tried()).toEqual(["claude"]);
+      await svc.suggestFollowups(turn);
+      expect(tried()).toContain("claude");
+    });
+  });
+
   it("uses the configured provider and model first", async () => {
     const { port, calls } = fakeOneShot({ codex: "Short title" });
     await service(port, { utilityModel: { provider: "codex", model: "small" } }).sessionTitle({

@@ -72,8 +72,21 @@ export class SessionLifecycle {
         .conflictWork(session.projectId)
         .filter((w) => w.id !== session.id && !later.has(w.id));
       const blockers = findConflicts({ workKey: session.workKey, scope: session.scope }, others);
-      if (blockers.length === 0) this.deps.sessions.startQueued(session);
+      if (blockers.length === 0) {
+        void this.attempt(`start of session ${session.id}`, () =>
+          this.deps.sessions.startQueued(session),
+        );
+      }
     });
+  }
+
+  /** Work nobody waits for: a failure is logged. */
+  private async attempt(what: string, work: () => Promise<unknown>): Promise<void> {
+    try {
+      await work();
+    } catch (error) {
+      this.deps.log?.(`${what}: ${errorMessage(error)}`);
+    }
   }
 
   private onEvents(events: RawEventEnvelope[]): void {
@@ -90,7 +103,8 @@ export class SessionLifecycle {
           session.status === "completed";
         if (settled) {
           if (this.deps.sessions.hasOutbox(session.id)) {
-            setImmediate(() => void this.deps.sessions.flushOutbox(session.id));
+            const flush = () => this.deps.sessions.flushOutbox(session.id);
+            setImmediate(() => void this.attempt(`queue of session ${session.id}`, flush));
           }
           this.deps.onReleaseDue?.(session.id);
         }

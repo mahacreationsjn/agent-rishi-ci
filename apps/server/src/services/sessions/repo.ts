@@ -41,7 +41,7 @@ import { turnsNewestFirst, turnsOldestFirst } from "../../db/turn-order";
 import type { EventStore } from "../../events/store";
 import { notFound } from "../errors";
 import type { RoleFallback } from "../orchestration/role-fallback";
-import type { PendingRoleReplacement } from "../orchestration/role-sessions";
+import type { PendingRoleReplacement } from "../orchestration/role-replacement";
 import { ACTIVE_RUN_STATUSES, ACTIVE_SESSION_STATUSES } from "./conflicts";
 import type { ForkStart } from "./fork";
 import type { LaunchFork } from "./launcher";
@@ -691,8 +691,8 @@ export class SessionRepo {
   }
 
   /** Execution metrics (turns, tool calls, active turn duration) for operational caps. */
-  executionStats(sessionId: string, nowMs = Date.now()) {
-    return readSessionExecutionStats(this.db, sessionId, nowMs);
+  executionStats(sessionId: string, nowMs = Date.now(), since: string | null = null) {
+    return readSessionExecutionStats(this.db, sessionId, nowMs, since);
   }
 
   /** Every `file_edit` tool call of the session, subagents' included, oldest first. */

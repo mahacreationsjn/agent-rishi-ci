@@ -3,6 +3,7 @@ import {
   BackendStatus,
   describeUnpushedWork,
   ExecutionBackendsResponse,
+  ExecutionTargetKind,
   hasUnpushedWork,
   Project,
   ProjectExecutionBackend,
@@ -13,6 +14,7 @@ import {
   SandboxSpec,
   SandboxSummary,
   sandboxRefFor,
+  targetRunsSessions,
   UnpushedWork,
   UpdateProjectRequest,
   WorktreeCleanupOutcome,
@@ -41,6 +43,7 @@ describe("execution backends", () => {
       false,
     );
     expect(ProjectExecutionBackend.options).toEqual(["local", "docker"]);
+    expect(ExecutionTargetKind.options.filter(targetRunsSessions)).toEqual(["local", "docker"]);
   });
 
   it("is changed through the project update request", () => {

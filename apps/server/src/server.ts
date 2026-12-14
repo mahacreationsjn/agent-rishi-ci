@@ -13,13 +13,7 @@ import { Hono } from "hono";
 import { WebSocketServer } from "ws";
 import { contentSecurityPolicy } from "./content-security";
 import { type Database, openDatabase } from "./db/client";
-import {
-  backupDatabase,
-  DB_BACKUP_CHECK_MS,
-  dbBackupDir,
-  dbBackupDue,
-  prepareDatabase,
-} from "./db/safety";
+import { dbBackupDir, prepareDatabase, startDbBackups } from "./db/safety";
 import { EventStore } from "./events/store";
 import type { ExecutionBackend } from "./execution/backend";
 import { DockerBackend } from "./execution/docker/backend";
@@ -45,6 +39,7 @@ import {
 } from "./runner/launcher";
 import { loopbackOrigins, securityMiddleware } from "./security";
 import { type AppServices, createServices, type ServicesOptions } from "./services/container";
+import { safely } from "./services/errors";
 import { type Exec, runTool } from "./services/exec";
 import { FILE_RESET_NOTICES, reportFileReset } from "./services/file-reset-notice";
 import { expireGithubComments } from "./services/integrations/github-comment";
@@ -260,6 +255,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
     flushMs: opts.realtimeFlushMs,
     updateStatus: () => services.updates.snapshot(),
     artifacts: { artifactForPath: (path) => services.artifacts.artifactForPath(path) },
+    log,
   });
   const secrets =
     opts.secrets === "memory"
@@ -335,21 +331,20 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
   services.redetector.start();
   services.usage.start();
   services.video.start();
+  const videoWakes = new Set(["settings.updated", "project.updated"]);
   const stopVideoWakes = services.store.subscribe((batch) => {
-    if (
-      batch.some((event) => event.type === "settings.updated" || event.type === "project.updated")
-    ) {
-      services.video.wake();
-    }
+    if (batch.some((event) => videoWakes.has(event.type))) services.video.wake();
   });
   services.automations.start();
   services.budgetRelease.wake();
+  services.waitingModels.start();
   services.factory.start();
   services.planning.start();
   services.telegram.start();
   services.teams.start();
-  expireGithubComments(services);
-  const integrationExpiry = setInterval(() => expireGithubComments(services), 30_000).unref();
+  const expireComments = () => safely("github comments", log, () => expireGithubComments(services));
+  expireComments();
+  const integrationExpiry = setInterval(expireComments, 30_000).unref();
   services.worktreeCleanup.start();
   services.unwatchedApprovals.start();
   // Also shows the images of tool calls stored while the server stopped mid-copy.
@@ -469,20 +464,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
   // Index transcript items the search index hasn't seen yet, a batch at a time (§6).
   const searchBackfill = new SearchBackfill(database.db, { log });
   searchBackfill.start();
-  // A verified backup of the database once a day while the server runs (F1).
-  let backingUp: Promise<void> | undefined;
-  const backupTimer = setInterval(() => {
-    if (backingUp || !dbBackupDue(backups)) return;
-    backingUp = backupDatabase(database.client, backups, AGENT_RISHI_VERSION)
-      .then(
-        (taken) => log(`database: backed up (${taken.name})`),
-        (error: unknown) => log(`database: backup failed: ${String(error)}`),
-      )
-      .finally(() => {
-        backingUp = undefined;
-      });
-  }, DB_BACKUP_CHECK_MS);
-  backupTimer.unref();
+  const dailyBackups = startDbBackups(database.client, backups, AGENT_RISHI_VERSION, log);
   if (network.enabled) {
     log(
       `network access on: ${network
@@ -532,6 +514,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
       // Its git checks run in project folders: waited for below, before the database closes.
       const redetectorStopped = services.redetector.stop();
       stopVideoWakes();
+      services.waitingModels.stop();
       await Promise.all([services.video.stop(), services.telegram.stop()]);
       services.usage.stop();
       services.automations.stop();
@@ -556,8 +539,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
       wss.close();
       await listener.close();
       if ("closeAllConnections" in httpServer) httpServer.closeAllConnections();
-      clearInterval(backupTimer);
-      await backingUp;
+      await dailyBackups.stop();
       database.close();
       rmSync(paths.serverLock, { force: true });
     })();

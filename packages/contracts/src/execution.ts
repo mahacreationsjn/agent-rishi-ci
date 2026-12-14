@@ -19,6 +19,14 @@ export const ProjectExecutionBackend = z.enum(["local", "docker"]);
 export type ProjectExecutionBackend = z.infer<typeof ProjectExecutionBackend>;
 
 /**
+ * Whether sessions really run in a target of this kind. WSL and SSH targets can be registered and
+ * checked, but nothing starts a session there yet: a project set to one runs on this machine.
+ */
+export function targetRunsSessions(kind: ExecutionTargetKind): kind is ProjectExecutionBackend {
+  return ProjectExecutionBackend.safeParse(kind).success;
+}
+
+/**
  * A project's execution settings. Defaults to `local`, so projects from before it still parse.
  * `targetId` is the authoritative reference to `ExecutionTarget.id` (falling back to `backend`
  * for legacy `{ backend: "local" | "docker" }` payloads).

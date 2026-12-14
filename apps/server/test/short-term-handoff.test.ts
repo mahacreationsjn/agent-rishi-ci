@@ -10,6 +10,8 @@ import { removeTree } from "./support/remove-tree";
 
 const TOKEN = "e".repeat(64);
 
+const daysAgo = (days: number) => new Date(Date.now() - days * 24 * 60 * 60_000).toISOString();
+
 describe("PM short-term low-token handoff", () => {
   let home: string;
   let dataDir: string;
@@ -174,7 +176,7 @@ describe("PM short-term low-token handoff", () => {
       prNumber: 42,
       reviewerProvider: "claude",
       times: 2,
-      createdAt: now,
+      createdAt: daysAgo(2),
       lastSeenAt: now,
       removedAt: null,
     });
@@ -308,5 +310,71 @@ describe("PM short-term low-token handoff", () => {
     expect(started.status).toBe("started");
     expect(started.handoffMetrics?.modelCalls).toBe(0);
     expect(started.handoffMetrics?.savedChars).toBeGreaterThan(0);
+  });
+
+  /** The long-term brief for a task, as the PM gets it. */
+  const longBrief = async () =>
+    (
+      (await buildHandoffBriefTool.handler(
+        { task: "Implement task t1", tier: "long-term" },
+        pmCtx(),
+      )) as { brief: string }
+    ).brief;
+
+  it("carries only the lessons the factory's own briefs carry", async () => {
+    const known = server.services.factory.data.lessons(projectId)[0];
+    if (!known) throw new Error("no lesson");
+    const learn = (id: number, text: string, createdAt: string) =>
+      server.services.factory.data.saveLesson({
+        ...known,
+        id: `00000000-0000-4000-8000-00000000040${id}`,
+        text,
+        key: text.toLowerCase(),
+        createdAt,
+      });
+    // Learned today: listed in the digest first, so a person can forget it before it steers anyone.
+    learn(1, "Learned an hour ago.", new Date(Date.now() - 60 * 60_000).toISOString());
+    // Advice Agent Rishi retired.
+    learn(2, "Unset AGENT_RISHI_HOME before running the tests.", daysAgo(9));
+    const brief = await longBrief();
+    expect(brief).toContain("Always add a unit test next to the service module.");
+    expect(brief).not.toContain("Learned an hour ago.");
+    expect(brief).not.toContain("AGENT_RISHI_HOME");
+
+    // "Learn from reviews" off: no lesson goes into any brief.
+    const loop = server.services.factory.data.loopOrNew(projectId);
+    server.services.factory.data.saveLoop({
+      ...loop,
+      tuning: { ...loop.tuning, learnFromReviews: false },
+    });
+    expect(await longBrief()).not.toContain("Lesson:");
+  });
+
+  it("carries the newest project decisions and says how many it left out", async () => {
+    const lines = Array.from({ length: 8 }, (_, n) => `- Decision number ${n + 1}.`);
+    writeFileSync(
+      join(repoDir, ".agent-rishi", "notes.md"),
+      `# Decisions\n\n${lines.join("\n")}\n`,
+    );
+    const brief = await longBrief();
+    expect(brief).toContain("Decision number 8.");
+    expect(brief).toContain("Decision number 4.");
+    expect(brief).not.toContain("Decision number 3.");
+    expect(brief).toContain("3 earlier project decisions are in .agent-rishi/notes.md");
+  });
+
+  it("says a prompt is too long for a handoff brief instead of failing on it", async () => {
+    await expect(
+      startSession.handler(
+        {
+          purpose: "Execute t1",
+          workKey: "request:long",
+          provider: "fake",
+          prompt: "word ".repeat(500),
+          handoff: { tier: "short-term" },
+        },
+        pmCtx(),
+      ),
+    ).rejects.toThrow(/at most 2,000 characters.*leave out `handoff`/);
   });
 });

@@ -5,6 +5,7 @@
  */
 import { parseArgs } from "node:util";
 import { RunnerBackendId } from "@agent-rishi/contracts";
+import { trustGitFolders } from "@agent-rishi/providers";
 import { startRunner } from "./runner";
 
 const { values } = parseArgs({
@@ -34,6 +35,9 @@ if (!backend.success) {
   console.error(`agent-rishi runner: unknown --backend "${values.backend}"`);
   process.exit(2);
 }
+
+// For the runner's own git and for everything it starts: agents, terminals, setup scripts.
+trustGitFolders(process.env, { home });
 
 const log = (m: string) => console.log(`[${new Date().toISOString()}] ${m}`);
 

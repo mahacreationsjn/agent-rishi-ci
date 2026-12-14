@@ -12,7 +12,7 @@ import type { z } from "zod";
 import type { Db } from "../../db/client";
 import { planningRuns } from "../../db/schema";
 import type { EventStore } from "../../events/store";
-import { conflict, errorMessage, notFound } from "../errors";
+import { conflict, errorMessage, notFound, safely } from "../errors";
 import { GithubNotConnectedError } from "../github/client";
 import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
@@ -43,6 +43,7 @@ interface Dependencies {
 const CHECK_MS = 5_000;
 const MODEL_STABLE_MS = 2_000;
 const RECONCILE_MS = 60_000;
+const LIVE = ["ready", "running", "waiting_model", "waiting_budget", "queued"] as const;
 
 export class PlanningService {
   private readonly active = new Map<string, Promise<void>>();
@@ -182,7 +183,7 @@ export class PlanningService {
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       this.wakeQueued = false;
-      this.tick();
+      this.look();
     }, 25).unref();
   }
 
@@ -195,21 +196,18 @@ export class PlanningService {
     return this.get(next.id);
   }
 
-  private tick(): void {
+  private look(): void {
     this.timer = undefined;
     if (this.stopped) return;
+    safely("planning runs", this.deps.log, () => this.tick());
+    this.timer ??= setTimeout(() => this.look(), CHECK_MS).unref();
+  }
+
+  private tick(): void {
     const runs = this.deps.db
       .select()
       .from(planningRuns)
-      .where(
-        inArray(planningRuns.status, [
-          "ready",
-          "running",
-          "waiting_model",
-          "waiting_budget",
-          "queued",
-        ]),
-      )
+      .where(inArray(planningRuns.status, LIVE))
       .orderBy(asc(planningRuns.updatedAt))
       .all()
       .map(({ run }) => run);
@@ -231,7 +229,6 @@ export class PlanningService {
         .finally(() => this.active.delete(run.id));
       this.active.set(run.id, work);
     }
-    this.timer ??= setTimeout(() => this.tick(), CHECK_MS).unref();
   }
 
   private async advance(id: string): Promise<void> {

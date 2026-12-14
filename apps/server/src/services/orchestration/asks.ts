@@ -2,6 +2,7 @@ import type { AgentEventOf, Item, RawEventEnvelope, Session } from "@agent-rishi
 import { and, desc, eq } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { items } from "../../db/schema";
+import { safely } from "../errors";
 
 /** The marker that ties a PM turn to an `ask_pm` call. */
 export const askMarker = (askId: string) => `(ask ${askId})`;
@@ -39,6 +40,7 @@ export interface PmAsksDeps {
   session: (sessionId: string) => Session | undefined;
   /** A reply that arrived after the `ask_pm` call gave up, or that no call waits for. */
   onLateReply: (reply: LateReply) => void;
+  log?: (message: string) => void;
 }
 
 /** Asks answered recently (kept so a turn's answer is never sent twice). */
@@ -220,8 +222,17 @@ export class PmAsks {
     if (waiter.resolve) waiter.resolve(text);
     else if (waiter.late) {
       const { askId, projectId, pmSessionId } = waiter;
-      setImmediate(() => this.deps.onLateReply({ askId, projectId, pmSessionId, text }));
+      this.replyLate({ askId, projectId, pmSessionId, text });
     }
+  }
+
+  /** After the current append: the reply appends events of its own. */
+  private replyLate(reply: LateReply): void {
+    setImmediate(() =>
+      safely(`orchestration: answer to ${reply.askId}`, this.deps.log, () =>
+        this.deps.onLateReply(reply),
+      ),
+    );
   }
 
   /**
@@ -252,7 +263,7 @@ export class PmAsks {
     const text = this.finalMessage(sessionId, turnId) ?? "(The PM finished without a reply.)";
     for (const askId of untracked) {
       this.settle(askId);
-      setImmediate(() => this.deps.onLateReply({ askId, projectId, pmSessionId: sessionId, text }));
+      this.replyLate({ askId, projectId, pmSessionId: sessionId, text });
     }
   }
 

@@ -10,6 +10,7 @@ import {
 import { join } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
 import { DATABASE_DAMAGED } from "@agent-rishi/contracts";
+import { errorMessage, safely } from "../services/errors";
 
 /**
  * Keeping the database safe (F1 of `docs/foundation.md`): verified backups in
@@ -248,4 +249,38 @@ export function restoreNewestBackup(
 export function dbBackupDue(dir: string, now = new Date(), everyMs = DB_BACKUP_EVERY_MS): boolean {
   const newest = listDbBackups(dir)[0];
   return !newest || now.getTime() - newest.takenAt.getTime() >= everyMs;
+}
+
+/**
+ * A verified backup once a day while the server runs (F1). `stop` waits for one being taken, which
+ * reads the open database.
+ */
+export function startDbBackups(
+  client: DatabaseSync,
+  dir: string,
+  version: string,
+  log: (message: string) => void,
+): { stop: () => Promise<void> } {
+  let backingUp: Promise<void> | undefined;
+  const look = () => {
+    if (backingUp || !dbBackupDue(dir)) return;
+    backingUp = backupDatabase(client, dir, version)
+      .then(
+        (taken) => log(`database: backed up (${taken.name})`),
+        (error: unknown) => log(`database: backup failed: ${errorMessage(error)}`),
+      )
+      .finally(() => {
+        backingUp = undefined;
+      });
+  };
+  const timer = setInterval(
+    () => safely("database: backup", log, look),
+    DB_BACKUP_CHECK_MS,
+  ).unref();
+  return {
+    stop: async () => {
+      clearInterval(timer);
+      await backingUp;
+    },
+  };
 }

@@ -1,7 +1,6 @@
 import {
   type Capability,
   type Connection,
-  connectionHarness,
   connectionSource,
   isActiveSession,
   type ModelPrice,
@@ -155,9 +154,6 @@ export class SessionPlanningModels implements PlanningModels {
     let held = false;
     const fallback: RouteTarget[] = [];
     for (const conn of this.deps.connections?.() ?? []) {
-      if (conn.level !== "verified") continue;
-      const provider = connectionHarness(conn.provider);
-      if (!runner.providers().some((p) => p.id === provider)) continue;
       const source = connectionSource(conn.id);
       const orderedModels = [
         ...conn.models.filter((m) => m.toolCheck?.result === "passed"),
@@ -166,13 +162,10 @@ export class SessionPlanningModels implements PlanningModels {
         ),
       ];
       for (const m of orderedModels) {
-        const target: RouteTarget = { provider, model: m.id, connectionId: conn.id };
-        if (eligible(target) || models.refusal(target, "code-agent")) continue;
-        if (budget(source).length) {
-          held = true;
-          continue;
-        }
-        fallback.push(target);
+        // Judged as a routing choice is, so one at its usage limit isn't started over and over.
+        const choice = routing.evaluateChoice({ source, model: m.id }, "agent", eligible, budget);
+        if ("target" in choice) fallback.push(choice.target);
+        else if (choice.budgetHolds?.length) held = true;
       }
     }
     for (const adapter of runner.providers()) {

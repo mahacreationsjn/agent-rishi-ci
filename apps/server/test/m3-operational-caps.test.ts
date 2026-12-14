@@ -5,6 +5,7 @@ import { agentEventToNewEvent } from "@agent-rishi/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { openDatabase } from "../src/db/client";
 import { EventStore } from "../src/events/store";
+import { enforceItemBudgets } from "../src/services/factory/item-budget";
 import {
   estimateTurnCostUsd,
   SpendReservationLedger,
@@ -82,6 +83,77 @@ describe("M3 Operational Caps & Pre-Dispatch Spend Reservations", () => {
     expect(item(id).reason).toContain("turns 3 > 2");
     expect(item(id).reason).toContain("tool calls 4 > 3");
     expect(env.stopped).toContain(sessionId);
+  });
+
+  /** A builder at work on a new bug, with `calls` tool calls in one turn. */
+  async function busyBuilder(title: string, calls: number): Promise<string> {
+    enable("software_factory", { tuning: { specApproval: false } });
+    const issue = env.gh.openIssue({
+      projectId: env.project.id,
+      title,
+      author: "agent-rishi",
+      labels: ["bug"],
+    });
+    await tick();
+    const id = env.factory.data.items(env.project.id).find((i) => i.issue?.number === issue.number)
+      ?.id as string;
+    work(item(id).builderSessionId as string, calls);
+    return id;
+  }
+
+  /** Append one turn with `calls` tool calls to a session. */
+  function work(sessionId: string, calls: number) {
+    const turnId = "t-busy";
+    env.store.append([
+      agentEventToNewEvent(sessionId, { type: "thread.started", thread: { id: "root" } }),
+      agentEventToNewEvent(sessionId, { type: "turn.started", threadId: "root", turnId }),
+      ...Array.from({ length: calls }, (_, i) =>
+        agentEventToNewEvent(sessionId, {
+          type: "item.started",
+          threadId: "root",
+          turnId,
+          item: {
+            kind: "tool_call",
+            id: `busy-${i}`,
+            toolKind: "command",
+            toolName: "bash",
+            command: "ls",
+            title: "list",
+            status: "completed",
+          },
+        }),
+      ),
+    ]);
+  }
+
+  it("stops no healthy builder when the project sets no cap", async () => {
+    env = createFactoryEnv({});
+    const id = await busyBuilder("Long but healthy", 300);
+    await tick();
+    expect(item(id).stage).toBe("building");
+    expect(env.stopped).toEqual([]);
+  });
+
+  it("lets verifying work over a cap move on, as the spend cap does", async () => {
+    env = createFactoryEnv({ limits: { operationalCaps: { builder: { maxToolCalls: 3 } } } });
+    const id = await busyBuilder("Finished, but long", 2);
+    env.factory.data.updateItem(id, (i) => ({ ...i, stage: "verifying" }));
+    work(item(id).builderSessionId as string, 5);
+    await enforceItemBudgets(
+      env.factory.ctx,
+      env.project,
+      env.factory.data.loopOrNew(env.project.id, env.factory.ctx.now()),
+    );
+    expect(item(id).stage).toBe("verifying");
+  });
+
+  it("counts only the work since the item was last retried", async () => {
+    env = createFactoryEnv({ limits: { operationalCaps: { builder: { maxToolCalls: 3 } } } });
+    const id = await busyBuilder("Retried", 5);
+    const later = new Date(Date.now() + 60_000).toISOString();
+    env.factory.data.updateItem(id, (i) => ({ ...i, itemBudgetSince: later }));
+    await tick();
+    expect(item(id).stage).toBe("building");
   });
 
   it("excludes human spec-approval wait time from active execution duration caps", async () => {

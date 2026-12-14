@@ -1,4 +1,5 @@
 import type { GitCredential, Project } from "@agent-rishi/contracts";
+import { gitTrustArgs } from "@agent-rishi/providers";
 import type { Exec } from "./exec";
 import { parseGitHubRemote } from "./projects/detect";
 import { isRemoteRunner, type RunnerPort } from "./runner-port";
@@ -74,9 +75,11 @@ export function createGitBroker(deps: GitBrokerDeps): GitBroker {
       if (project.kind === "github") {
         return githubCloneUrl(project.github.owner, project.github.repo);
       }
-      const result = await deps.exec("git", ["-C", project.path, "remote", "get-url", "origin"], {
-        timeoutMs: 10_000,
-      });
+      const result = await deps.exec(
+        "git",
+        ["-C", project.path, ...gitTrustArgs(), "remote", "get-url", "origin"],
+        { timeoutMs: 10_000 },
+      );
       const origin = result.code === 0 ? result.stdout.trim() : "";
       if (!origin) return null;
       const github = parseGitHubRemote(origin);

@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PlanningRun, WaitingViewResponse } from "@agent-rishi/contracts";
+import { InboxItem, PlanningRun, WaitingViewResponse } from "@agent-rishi/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type RunningServer, startServer } from "../src";
 import { startSession } from "../src/mcp/tools/pm/sessions";
@@ -239,5 +239,72 @@ describe("Why is this waiting? single view & grouped outage auto-resume", () => 
       .list()
       .filter((i) => i.id.startsWith("waiting-outage:"));
     expect(openOutageNotices).toHaveLength(0);
+  });
+
+  it("links a run held by a budget to a card only when it is that budget's", () => {
+    const now = new Date().toISOString();
+    const card = (budgetId: string) =>
+      InboxItem.parse({
+        id: `stop-${budgetId}`,
+        kind: "budget_stop",
+        status: "open",
+        priority: "high",
+        notify: "needs_you",
+        title: "Budget reached",
+        body: "Its limit is reached.",
+        projectId: null,
+        sessionId: null,
+        threadId: null,
+        itemId: null,
+        requestId: null,
+        issue: null,
+        pr: null,
+        automationRunId: null,
+        budget: {
+          budgetId,
+          episodeId: `episode-${budgetId}`,
+          period: "2026-12-14",
+          timezone: "UTC",
+          sessionId: null,
+          spentUsd: 2,
+          limitUsd: 1,
+          scopeLabel: "Daily",
+        },
+        createdAt: now,
+        updatedAt: now,
+        resolvedAt: null,
+        resolution: null,
+      });
+    const run = PlanningRun.parse({
+      id: "00000000-0000-4000-8000-000000000902",
+      projectId,
+      goal: "Plan the release",
+      targetBudgetUsd: 10,
+      stage: "research",
+      status: "waiting_budget",
+      reason: "usage_budget",
+      context: [],
+      reports: [],
+      planProvider: null,
+      reviewsDispatched: 0,
+      automaticCycles: 0,
+      active: null,
+      approval: null,
+      approvedRepository: null,
+      workspaceOutput: null,
+      claimedTask: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    const { inbox, store, waiting } = server.services;
+    inbox.put(card("one"));
+    // Read at once: without a runner the run soon waits for a model instead.
+    store.append([{ type: "planning_run.updated", sessionId: null, payload: { run } }]);
+    expect(waiting.snapshot().items[0]).toMatchObject({
+      blockerKind: "budget",
+      inboxItemId: "stop-one",
+    });
+    inbox.put(card("two"));
+    expect(waiting.snapshot().items[0]?.inboxItemId).toBeNull();
   });
 });

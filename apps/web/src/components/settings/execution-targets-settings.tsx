@@ -336,7 +336,7 @@ export function ExecutionTargetsSettings() {
   return (
     <SettingsSection
       title="Execution targets"
-      description="Register and test Local, Docker, WSL, and SSH execution targets on this server."
+      description="Register and test execution targets on this server. Sessions run in Local and Docker targets; WSL and SSH targets can't host sessions yet."
     >
       <div className="flex items-center justify-between gap-3 px-4 py-3.5">
         <div className="text-[12.5px] text-muted-foreground">

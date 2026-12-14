@@ -2,16 +2,21 @@ import { evaluateOperationalCaps, type FactoryItem, type Project } from "@agent-
 import type { FactoryContext } from "./context";
 
 /**
- * Evaluates hard per-session operational caps (Decision 3: `maxTurns`, `maxToolCalls`,
+ * Evaluates the per-session operational caps the project sets (`maxTurns`, `maxToolCalls`,
  * `maxRetries`, `maxExecutionMs`) across the item's live/latest builder and reviewer sessions.
- * Returns a human-readable breach summary, or `null` when both sessions remain within limits.
+ * Work counts since the item was last retried (`itemBudgetSince`), like its spend cap. Returns a
+ * human-readable breach summary, or `null` within limits and when no cap is set (the default).
  */
 export function itemOperationalCapBreach(
   ctx: Pick<FactoryContext, "repo" | "now">,
   project: Pick<Project, "factoryLimits">,
-  item: Pick<FactoryItem, "builderSessionId" | "reviewerSessionId" | "attempts">,
+  item: Pick<
+    FactoryItem,
+    "builderSessionId" | "reviewerSessionId" | "attempts" | "itemBudgetSince"
+  >,
 ): string | null {
   const configured = project.factoryLimits.operationalCaps;
+  if (!configured) return null;
   const nowMs = ctx.now().getTime();
   const roles = [
     ["builder", item.builderSessionId],
@@ -21,7 +26,7 @@ export function itemOperationalCapBreach(
   for (const [role, sessionId] of roles) {
     if (!sessionId) continue;
     if (!ctx.repo.find(sessionId)) continue;
-    const stats = ctx.repo.executionStats(sessionId, nowMs);
+    const stats = ctx.repo.executionStats(sessionId, nowMs, item.itemBudgetSince);
     const evaluated = evaluateOperationalCaps(
       role,
       {

@@ -45,11 +45,14 @@ export const HandoffSections = z.strictObject({
 });
 export type HandoffSections = z.infer<typeof HandoffSections>;
 
+/** Longest task line of a handoff brief. */
+export const HANDOFF_TASK_MAX = 2_000;
+
 /** Input to assemble a low-token handoff brief from persisted Rishi reports and run state. */
 export const BuildHandoffRequest = z.strictObject({
   projectId: Id,
   tier: HandoffTier.default("short-term"),
-  task: z.string().trim().min(1).max(2_000),
+  task: z.string().trim().min(1).max(HANDOFF_TASK_MAX),
   workKey: z.string().trim().min(1).max(200).optional(),
   scope: z
     .object({ paths: z.array(z.string()).optional(), area: z.string().optional() })

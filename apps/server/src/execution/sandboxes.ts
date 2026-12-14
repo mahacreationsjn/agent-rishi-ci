@@ -2,14 +2,15 @@ import { randomBytes } from "node:crypto";
 import {
   AGENT_RISHI_VERSION,
   type BackendStatus,
+  type ExecutionTargetKind,
   type Project,
-  type ProjectExecutionBackend,
   type ProviderInfo,
   type Role,
   type RunnerRecord,
   type SandboxRef,
   type Session,
   sandboxRefFor,
+  targetRunsSessions,
   type WorktreeCleanupOutcome,
 } from "@agent-rishi/contracts";
 import type { Db } from "../db/client";
@@ -63,6 +64,9 @@ export const CREDENTIALS_UNAVAILABLE =
 
 const NOT_GITHUB =
   "Docker sandboxes need a GitHub project: each container clones the repository from GitHub";
+
+/** Why a project can't be switched to a WSL or SSH target. */
+const TARGET_NOT_RUNNABLE = "Sessions can't run in WSL or SSH targets yet. Choose Local or Docker.";
 
 /** Poll until `done` or the deadline; true when `done` came true. */
 async function waitFor(done: () => boolean, ms: number): Promise<boolean> {
@@ -139,8 +143,11 @@ export class SandboxService {
   }
 
   /** Refuse switching `project` to `backend` when it can't use it, with the reason (PATCH). */
-  async assertUsable(project: Project, backend: ProjectExecutionBackend): Promise<void> {
+  async assertUsable(project: Project, backend: ExecutionTargetKind): Promise<void> {
     if (backend === "local" || project.execution.backend === backend) return;
+    if (!targetRunsSessions(backend)) {
+      throw new ServiceError(400, "backend_unavailable", TARGET_NOT_RUNNABLE);
+    }
     const status = await this.dockerStatus(project, { refresh: true });
     if (!status.available) {
       const reason = [status.reason, status.fix].filter(Boolean).join(". ");

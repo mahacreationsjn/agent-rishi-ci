@@ -29,6 +29,18 @@ export function issuesNamed(input: { issueNumber?: number; workKey?: string }): 
   return [...new Set(numbers.filter((n): n is number => n !== undefined && n > 0))];
 }
 
+/** The issues a handoff brief is about: its work item's, and the issue its source session worked on. */
+export function handoffIssues(
+  services: AppServices,
+  handoff: { factoryItemId?: string; sourceSessionId?: string } | undefined,
+): number[] {
+  const { factoryItemId, sourceSessionId } = handoff ?? {};
+  const item = factoryItemId ? services.factory.data.item(factoryItemId) : undefined;
+  const source = sourceSessionId ? services.sessionRepo.find(sourceSessionId)?.session : undefined;
+  const numbers = [item?.issue?.number, source?.issue?.number];
+  return [...new Set(numbers.filter((n) => n !== undefined))];
+}
+
 /**
  * Refuse to start a session on issues whose author isn't trusted (the rule triage uses), unless
  * the user asked for it in this turn. Projects without GitHub issues have no outside authors.

@@ -35,14 +35,22 @@ export function planningApprovalNotice(inbox: InboxService, run: PlanningRun): N
   ];
 }
 
+/** The notice a run waiting for a model is counted in; null when it isn't waiting for one. */
+export function planningWaitId(run: PlanningRun): string | null {
+  const stage = modelStage(run);
+  if (!stage || run.status !== "waiting_model") return null;
+  const reason = run.reason ?? "no_eligible_model";
+  return `${WAIT_PREFIX}${planningReports[stage].role}:${reason}:${stage === "review" ? (run.planProvider ?? "") : ""}`;
+}
+
 export function syncPlanningWaitNotices(inbox: InboxService, runs: PlanningRun[]): void {
   const groups = new Map<string, { title: string; reason: string; count: number }>();
   for (const run of runs) {
     const stage = modelStage(run);
-    if (!stage || run.status !== "waiting_model") continue;
+    const id = planningWaitId(run);
+    if (!stage || !id) continue;
     const { role } = planningReports[stage];
     const reason = run.reason ?? "no_eligible_model";
-    const id = `${WAIT_PREFIX}${role}:${reason}:${stage === "review" ? (run.planProvider ?? "") : ""}`;
     const group = groups.get(id) ?? {
       title: `Planning Team waiting for ${role}`,
       reason,

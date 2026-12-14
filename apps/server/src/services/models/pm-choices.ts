@@ -251,9 +251,8 @@ export function resolvePmModelSelection(
     }
   }
 
-  // Fallback: if routing.agent is non-empty, only fall back among routing choices (or policy-allowed
-  // alternatives when routing is empty). Wait: if routing.agent has entries, check them in order
-  // first, then any other policy-allowed available choices when explicit fallback is needed.
+  // With nothing asked for, only the routing list counts when there is one. A request that can't
+  // run goes on to any other allowed choice, the routing list's first (`choices` is in that order).
   const candidates =
     routingList.length > 0 && !hasExplicit ? choices.filter((c) => c.inRouting) : choices;
 

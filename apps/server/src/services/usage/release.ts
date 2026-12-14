@@ -11,6 +11,7 @@ const DEFAULT_META: StoredStartMeta = {
   queuedBehind: [],
 };
 
+import { errorMessage } from "../errors";
 import type { ProjectService } from "../projects/project-service";
 import { type RunnerDeps, runnerForSession } from "../runner-port";
 import type { Outbox } from "../sessions/outbox";
@@ -32,6 +33,7 @@ export interface BudgetReleaseDeps extends RunnerDeps {
   heldVideoJobs?: () => Iterable<{ heldBy?: NonNullable<StoredStartMeta["pending"]>["heldBy"] }>;
   /** Updates `InboxItem.budget.held` after starts/messages/compactions are held or released. */
   syncHeldSummaries?: () => void;
+  log?: (message: string) => void;
 }
 
 type SweepCandidate =
@@ -103,10 +105,17 @@ export class BudgetRelease {
     }
   }
 
-  /** Run one pass releasing eligible held starts and outbox heads in persisted `orderKey` order. */
+  /**
+   * Run one pass releasing eligible held starts and outbox heads in persisted `orderKey` order.
+   * Nobody waits for it, so a step that fails is logged and the others still run.
+   */
   async sweep(): Promise<void> {
     if (this.stopped) return;
-    await this.deps.releaseRoleReplacements?.();
+    try {
+      await this.deps.releaseRoleReplacements?.();
+    } catch (error) {
+      this.failed("role replacements", error);
+    }
     const candidates: SweepCandidate[] = [];
 
     for (const { session, meta } of this.deps.repo.queuedWithMeta()) {
@@ -175,39 +184,51 @@ export class BudgetRelease {
     candidates.sort((a, b) => a.orderKey - b.orderKey || a.createdAt.localeCompare(b.createdAt));
 
     for (const c of candidates) {
-      const runner = runnerForSession(this.deps, c.session.id);
-      if (c.kind === "start") {
-        if (c.meta?.pending?.roleOwned) {
-          if (runner.isConnected()) await this.deps.releaseRoleStart?.(c.session);
+      try {
+        const runner = runnerForSession(this.deps, c.session.id);
+        if (c.kind === "start") {
+          if (c.meta?.pending?.roleOwned) {
+            if (runner.isConnected()) await this.deps.releaseRoleStart?.(c.session);
+            continue;
+          }
+          if (!runner.isConnected()) {
+            if (c.meta?.pending?.heldBy?.length && !c.meta.pending.routable) {
+              const holds = this.budgetHolds(sessionBudgetTarget(c.session, c.session.id));
+              if (holds.length === 0) {
+                this.clearStartHoldWhileDisconnected(c.session.id, c.meta);
+              }
+            }
+            continue;
+          }
+          await this.deps.sessions.releaseHeldStart(c.session);
           continue;
         }
         if (!runner.isConnected()) {
-          if (c.meta?.pending?.heldBy?.length && !c.meta.pending.routable) {
-            const holds = this.budgetHolds(sessionBudgetTarget(c.session, c.session.id));
+          const head = this.deps.outbox.peek(c.session.id);
+          if (head?.id === c.messageId && head.heldBy?.length) {
+            const holds = this.budgetHolds(sessionBudgetTarget(c.session));
             if (holds.length === 0) {
-              this.clearStartHoldWhileDisconnected(c.session.id, c.meta);
+              this.deps.outbox.setHold(c.session.id, head.id, { heldBy: null, uncertain: false });
             }
           }
           continue;
         }
-        await this.deps.sessions.releaseHeldStart(c.session);
-        continue;
+        await this.deps.sessions.flushOutbox(c.session.id);
+      } catch (error) {
+        this.failed(`${c.kind} of session ${c.session.id}`, error);
       }
-      if (!runner.isConnected()) {
-        const head = this.deps.outbox.peek(c.session.id);
-        if (head?.id === c.messageId && head.heldBy?.length) {
-          const holds = this.budgetHolds(sessionBudgetTarget(c.session));
-          if (holds.length === 0) {
-            this.deps.outbox.setHold(c.session.id, head.id, { heldBy: null, uncertain: false });
-          }
-        }
-        continue;
-      }
-      await this.deps.sessions.flushOutbox(c.session.id);
     }
 
-    await this.deps.releaseAutomations?.();
+    try {
+      await this.deps.releaseAutomations?.();
+    } catch (error) {
+      this.failed("automations", error);
+    }
     this.deps.syncHeldSummaries?.();
+  }
+
+  private failed(what: string, error: unknown): void {
+    this.deps.log?.(`budget release: ${what}: ${errorMessage(error)}`);
   }
 
   private budgetHolds(target: BudgetTarget) {
@@ -231,6 +252,8 @@ export class BudgetRelease {
         if (this.stopped) break;
         await this.sweep();
       } while (this.wakeAgain && !this.stopped);
+    } catch (error) {
+      this.failed("sweep", error);
     } finally {
       this.activePromise = null;
     }

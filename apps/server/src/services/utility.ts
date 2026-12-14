@@ -8,6 +8,7 @@ import {
   speechExcerpt,
 } from "@agent-rishi/contracts";
 import type { RunnerPort } from "./runner-port";
+import { UtilityPauses } from "./utility-pauses";
 
 /** Context handed to utility jobs about a finished turn. */
 export interface TurnContext {
@@ -148,7 +149,8 @@ function defaultWarn(message: string): void {
 /**
  * The real `UtilityService`: a one-shot, tool-less call on a small model (§7.4). The provider
  * comes from settings (`auto` = Claude, then Codex, then OpenCode); when the chosen provider
- * fails, the others are tried. Each job can be switched off in settings.
+ * fails, the others are tried. Each job can be switched off in settings. A choice that keeps
+ * failing is left alone for a while by the jobs nobody waits for (`utility-pauses.ts`).
  */
 export class ProviderUtilityService implements UtilityService {
   constructor(
@@ -174,8 +176,13 @@ export class ProviderUtilityService implements UtilityService {
         candidates: Array<{ provider: string; model?: string }>;
         skipped: string[];
       } | null;
+      now?: () => number;
     },
-  ) {}
+  ) {
+    this.pauses = new UtilityPauses(deps.now ?? Date.now);
+  }
+
+  private readonly pauses: UtilityPauses;
 
   /** Set while no provider can run one-shots, so that is reported once, not on every job. */
   private reportedNoProvider = false;
@@ -192,6 +199,7 @@ export class ProviderUtilityService implements UtilityService {
       "session title",
       "Write a title of 3 to 6 words for a coding session that starts with the request below. Reply with the title only: no quotes, no trailing punctuation.",
       `Request:\n${clip(source, 4_000)}`,
+      { background: true },
     );
     const title = out
       ?.split("\n")[0]
@@ -207,6 +215,7 @@ export class ProviderUtilityService implements UtilityService {
       "follow-ups",
       "You suggest what a developer might ask a coding agent next. Reply with 2 to 4 short prompts, one per line, written as the developer would type them. No numbering, no quotes, nothing else.",
       `The agent's final message:\n${clip(ctx.finalMessage, 6_000)}${files}`,
+      { background: true },
     );
     const lines = (out ?? "")
       .split("\n")
@@ -254,7 +263,7 @@ export class ProviderUtilityService implements UtilityService {
     job: string,
     system: string,
     prompt: string,
-    opts: { timeoutMs?: number } = {},
+    opts: { timeoutMs?: number; background?: boolean } = {},
   ): Promise<string | null> {
     const { utilityModel } = this.deps.settings();
     const available = this.deps.oneShot.available();
@@ -283,6 +292,7 @@ export class ProviderUtilityService implements UtilityService {
     }
     this.reportedNoProvider = false;
     for (const { provider: providerId, model } of attempts) {
+      if (opts.background && this.pauses.paused(providerId, model)) continue;
       const refused = this.deps.refusal?.(providerId, model);
       if (refused) {
         this.warn(`utility: ${job} skips ${providerId}: ${refused}`);
@@ -295,11 +305,16 @@ export class ProviderUtilityService implements UtilityService {
           model,
           timeoutMs: opts.timeoutMs ?? TIMEOUT_MS,
         });
+        this.pauses.worked(providerId, model);
         if (text.trim()) return text.trim();
         this.warn(`utility: ${job} on ${providerId} returned nothing`);
       } catch (error) {
+        const minutes = this.pauses.failed(providerId, model);
+        const pause = minutes
+          ? ` (titles and follow-ups leave it alone for ${minutes} minutes)`
+          : "";
         this.warn(
-          `utility: ${job} on ${providerId} failed: ${error instanceof Error ? error.message : String(error)}`,
+          `utility: ${job} on ${providerId} failed: ${error instanceof Error ? error.message : String(error)}${pause}`,
         );
       }
     }

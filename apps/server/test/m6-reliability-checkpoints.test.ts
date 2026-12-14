@@ -159,6 +159,7 @@ describe("M6: proactive context checkpointing & long-running session recovery", 
       db: activeEnv.db.db,
       repo: activeEnv.repo,
       projects: activeEnv.factory.ctx.projects,
+      factory: activeEnv.factory,
     };
 
     let compactedSession: string | null = null;

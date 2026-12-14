@@ -246,6 +246,8 @@ The daily budget only stops new work: work in flight carries on even while the l
 
 **Retry** gives it a fresh allowance: the cap counts again from the retry, while its cost still shows everything it spent. The cap is checked each pass, so an item can go over it by what its sessions spend in one pass. The cards turn pink from 80% of the cap.
 
+**Session limits** are a second, optional guard in the same settings: the most turns, tool calls and minutes of work a builder or a reviewer session may use on one item. None is set by default, since healthy work varies a lot; set one to catch an agent going in circles. An item that goes over one is stopped the way the per-item cap stops it (verifying work still moves on through the steps no agent takes part in), and **Retry** counts afresh.
+
 ### What needs you
 
 The **Needs you** lane in the Factory view, and the header's **need you** count, list only what a person has to move:
@@ -313,6 +315,7 @@ The limits that shape the loop:
 |---|---|
 | Daily budget (USD and/or tokens) | Required. The loop pauses until the next day when it's spent |
 | Per-item cap (USD and/or tokens) | Off. An item that spends it stops and waits for you |
+| Session limits per item (builder, reviewer) | Off. A session that goes over one stops and the item waits for you |
 | Agents at once | 2 |
 | PRs open at most | Same as Agents at once |
 | Auto-merges per day | 5 |

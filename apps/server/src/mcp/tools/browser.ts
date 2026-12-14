@@ -129,6 +129,7 @@ export const browserPress = defineTool({
 
 export const browserLogs = defineTool({
   name: "browser_logs",
+  trimOutput: true,
   description:
     "Console messages (including page errors) and network requests captured in your browser. Pass `since` (the last id you saw) to get only new entries.",
   roles: ["agent"],

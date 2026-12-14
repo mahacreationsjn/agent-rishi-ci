@@ -1,6 +1,7 @@
 import {
   ConflictDecision,
   FACTORY_HOLD_REASON_MAX,
+  HANDOFF_TASK_MAX,
   HandoffTier,
   messageFrom,
   ProviderId,
@@ -12,6 +13,7 @@ import {
   WorkKey,
 } from "@agent-rishi/contracts";
 import { z } from "zod";
+import type { AppServices } from "../../../services/container";
 import { buildShortTermHandoff } from "../../../services/sessions/short-term-handoff";
 import { defineTool, ToolError } from "../../define";
 import { agentSessionOf, compactSession, compactWork, projectFor } from "../shared/helpers";
@@ -20,7 +22,7 @@ import {
   describeProviderParam,
   fallbackProvider,
 } from "../shared/provider-choices";
-import { assertMayStartOnIssues, issuesNamed } from "./issue-trust";
+import { assertMayStartOnIssues, handoffIssues, issuesNamed } from "./issue-trust";
 
 const ENDED = new Set(["completed", "failed", "stopped"]);
 
@@ -76,6 +78,13 @@ const HandoffInput = z.object({
   includeLongTerm: z.boolean().optional(),
 });
 
+const handoffDeps = (services: AppServices) => ({
+  db: services.db,
+  repo: services.sessionRepo,
+  projects: services.projects,
+  factory: services.factory,
+});
+
 /** `build_handoff_brief`: deterministic, zero-model-call low-token brief from reports and run state. */
 export const buildHandoffBriefTool = defineTool({
   name: "build_handoff_brief",
@@ -94,10 +103,7 @@ export const buildHandoffBriefTool = defineTool({
   }),
   handler: async (input, { services, projectId }) => {
     projectFor(services, projectId);
-    return buildShortTermHandoff(
-      { db: services.db, repo: services.sessionRepo, projects: services.projects },
-      { projectId, ...input },
-    );
+    return buildShortTermHandoff(handoffDeps(services), { projectId, ...input });
   },
 });
 
@@ -154,19 +160,23 @@ export const startSession = defineTool({
   }),
   handler: async (input, { services, projectId, sessionId, caller }) => {
     const project = projectFor(services, projectId);
-    await assertMayStartOnIssues(services, { caller, sessionId }, project, issuesNamed(input));
+    await assertMayStartOnIssues(services, { caller, sessionId }, project, [
+      ...issuesNamed(input),
+      ...handoffIssues(services, input.handoff),
+    ]);
+    if (input.handoff && (input.prompt?.length ?? 0) > HANDOFF_TASK_MAX) {
+      throw new ToolError(
+        `With \`handoff\`, \`prompt\` is at most ${HANDOFF_TASK_MAX.toLocaleString("en-US")} characters: it is the task line of the built brief. Shorten it, or leave out \`handoff\` and send the whole brief as \`prompt\`.`,
+      );
+    }
     const handoffBuilt = input.handoff
-      ? buildShortTermHandoff(
-          { db: services.db, repo: services.sessionRepo, projects: services.projects },
-          {
-            projectId,
-            task: input.prompt ?? input.purpose,
-            workKey:
-              input.workKey ?? (input.issueNumber ? `issue:${input.issueNumber}` : undefined),
-            scope: input.scope,
-            ...input.handoff,
-          },
-        )
+      ? buildShortTermHandoff(handoffDeps(services), {
+          projectId,
+          task: input.prompt ?? input.purpose,
+          workKey: input.workKey ?? (input.issueNumber ? `issue:${input.issueNumber}` : undefined),
+          scope: input.scope,
+          ...input.handoff,
+        })
       : null;
     const promptText = handoffBuilt?.brief ?? input.prompt;
     if (!promptText) {

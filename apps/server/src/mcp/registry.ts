@@ -193,15 +193,16 @@ export class ToolRegistry {
         return { text: checked.message, isError: true };
       }
       record(true, "none", attempts);
+      const shown = (text: string) => (tool.trimOutput ? sanitizeToolOutput(text) : text);
       if (checked.value instanceof ToolOutput) {
         return {
-          text: sanitizeToolOutput(checked.value.text),
+          text: shown(checked.value.text),
           isError: false,
           images: checked.value.images,
         };
       }
       const raw = typeof checked.value === "string" ? checked.value : JSON.stringify(checked.value);
-      return { text: sanitizeToolOutput(raw), isError: false };
+      return { text: shown(raw), isError: false };
     } catch (error) {
       if (error instanceof ToolTimeoutError) {
         record(false, "timeout", attempts);

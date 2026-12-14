@@ -43,6 +43,11 @@ function allowance(limits: Pick<FactoryLimits, "itemBudget">): string {
     .join(" and ");
 }
 
+/** What to do about an item over one of the project's operational caps. */
+const OPERATIONAL_CAP_REACHED = "Operational cap reached";
+const RAISE_OPERATIONAL_CAP =
+  "Raise or clear the builder and reviewer limits in the factory settings, or retry the item to count afresh.";
+
 /** The reason an item over its cap fails with. */
 export function itemBudgetReason(over: string): string {
   return `Spend cap reached: ${over} for this item`;
@@ -75,13 +80,9 @@ export async function enforceItemBudgets(
     const capBreach = itemOperationalCapBreach(ctx, project, item);
     if (capBreach) {
       await stopBusySessions(ctx, item, capBreach);
-      loop = await markStuck(
-        ctx,
-        loop,
-        item,
-        capBreach,
-        "Raise `operationalCaps` in the factory settings, or retry the item to reset its sessions.",
-      );
+      // Like the spend cap: verifying work moves on through the steps no agent takes part in.
+      if (item.stage === "verifying") continue;
+      loop = await markStuck(ctx, loop, item, capBreach, RAISE_OPERATIONAL_CAP);
       continue;
     }
     if (!checkSpend) continue;
@@ -128,7 +129,7 @@ async function stopBusySessions(ctx: FactoryContext, item: FactoryItem, over: st
   for (const id of new Set([item.builderSessionId, item.reviewerSessionId])) {
     const session = id ? ctx.repo.find(id)?.session : undefined;
     if (!session || !isBusy(session)) continue;
-    ctx.log?.(`factory: ${item.id}: ${session.id} stopped at the item's spend cap (${over})`);
+    ctx.log?.(`factory: ${item.id}: ${session.id} stopped at the item's cap (${over})`);
     await ctx.sessions.stop(session.id);
   }
 }
@@ -141,7 +142,10 @@ async function stopOverBudget(
   limits: Pick<FactoryLimits, "itemBudget">,
 ): Promise<FactoryLoop> {
   await stopBusySessions(ctx, item, over);
-  ctx.log?.(`factory: ${item.id}: stopped at its spend cap (${over})`);
+  ctx.log?.(`factory: ${item.id}: stopped at its cap (${over})`);
+  if (over.startsWith(OPERATIONAL_CAP_REACHED)) {
+    return markStuck(ctx, loop, item, over, RAISE_OPERATIONAL_CAP);
+  }
   return markStuck(
     ctx,
     loop,
@@ -171,7 +175,7 @@ export function overItemBudget(
 
 /** The note on an item over its cap that the loop starts no agent turn for. */
 export function overBudgetNote(over: string): string {
-  return over.startsWith("Operational cap reached")
+  return over.startsWith(OPERATIONAL_CAP_REACHED)
     ? `${over}: the factory starts no agent work on it until it is retried`
     : `${itemBudgetReason(over)}: the factory starts no agent work on it until it is retried`;
 }

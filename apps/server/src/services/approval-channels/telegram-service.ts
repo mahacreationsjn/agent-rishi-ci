@@ -218,7 +218,9 @@ export class TelegramApprovals {
       return;
 
     const reply = this.consume(token, owner, query.data);
-    await this.deps.api.answer(token, query.id, reply, signal);
+    // Only the note on the phone. Telegram refuses it for a tap made while this server was off,
+    // and failing here would fetch that tap again forever, ahead of everything after it.
+    await this.deps.api.answer(token, query.id, reply, signal).catch(() => {});
   }
 
   private consume(token: string, owner: NonNullable<TelegramState["owner"]>, data: string): string {

@@ -131,9 +131,8 @@ async function createWorktree(
   ctx: WorkspaceContext,
 ): Promise<{ cwd: string; branch: string | null; created: boolean; newBranch?: boolean }> {
   const repoPath = repoPathOf(cmd);
-  const repo = await topLevel(repoPath).catch(() => {
-    throw new CommandError("not_a_repo", `${repoPath} is not a git repository`);
-  });
+  // `not_a_repo` outside git; any other failure keeps git's own reason (e.g. dubious ownership).
+  const repo = await topLevel(repoPath);
   const short = sessionShort(cmd.sessionId);
   const slug = cmd.projectSlug ?? slugFromPath(repo);
   const path = resolve(cmd.path ?? join(ctx.home, "wt", slug, short));
@@ -223,9 +222,8 @@ export async function prepareWorkspace(
       if (!cmd.path || !existsSync(cmd.path)) {
         throw new CommandError("not_found", `Existing worktree ${cmd.path ?? "(none)"} not found`);
       }
-      if (!(await isWorkTree(cmd.path))) {
-        throw new CommandError("not_a_repo", `${cmd.path} is not a git worktree`);
-      }
+      // Throws `not_a_repo` outside git, or git's own reason for refusing the folder.
+      await topLevel(cmd.path);
       target = { cwd: resolve(cmd.path), branch: await currentBranch(cmd.path), created: false };
       break;
     }

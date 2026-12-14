@@ -263,4 +263,27 @@ describe("durable video jobs", () => {
     await service.tick();
     expect(first.engine.generate).not.toHaveBeenCalled();
   });
+
+  it("stops retrying a delivery that can't succeed after a week, and says where the video is", async () => {
+    deps.deliver = vi.fn(async () => {
+      throw new Error("The video workspace is unavailable.");
+    });
+    await restart();
+    const { jobId } = service.submit(sampleSession, request, null);
+    for (let i = 0; i < 3; i++) await service.tick();
+    expect(deps.deliver).toHaveBeenCalled();
+    expect(service.status(sampleSession.id, jobId).state).toBe("delivering");
+
+    now += 8 * 24 * 60 * 60_000;
+    await service.tick();
+    expect(service.status(sampleSession.id, jobId)).toMatchObject({
+      state: "failed",
+      artifactId: jobId,
+      reason: expect.stringContaining("saved in Agent Rishi"),
+    });
+    const tries = vi.mocked(deps.deliver).mock.calls.length;
+    now += 60 * 60_000;
+    await service.tick();
+    expect(deps.deliver).toHaveBeenCalledTimes(tries);
+  });
 });

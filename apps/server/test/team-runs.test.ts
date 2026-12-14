@@ -222,6 +222,20 @@ describe("YAML team runs", () => {
     expect(catalog.errors).toHaveLength(2);
   });
 
+  it("offers roles that write code wherever sessions run on this machine", () => {
+    const { store, projects, teams } = server.services;
+    write("researcher", { ...role("researcher"), rights: ["write-code"] });
+    const unavailableOn = (backend: "local" | "wsl" | "docker") => {
+      const project = { ...projects.get(projectId), isGitRepo: true, execution: { backend } };
+      store.append([{ type: "project.updated", sessionId: null, payload: { project } }]);
+      return teams.catalog(projectId).teams[0]?.unavailable;
+    };
+    expect(unavailableOn("local")).toBeNull();
+    // Sessions of a project set to a WSL target run on this machine too.
+    expect(unavailableOn("wsl")).toBeNull();
+    expect(unavailableOn("docker")).toContain("needs a local Git worktree");
+  });
+
   it("requires owner permission before a role receives worktree and browser tools", async () => {
     const { store, projects, tools, inbox, teams } = server.services;
     store.append([

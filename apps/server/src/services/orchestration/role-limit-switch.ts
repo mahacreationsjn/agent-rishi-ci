@@ -21,7 +21,8 @@ import type { RunnerPort } from "../runner-port";
 import type { SessionRepo } from "../sessions/repo";
 import type { SessionService } from "../sessions/session-service";
 import { afterLimit, pickFallback, roleName, switchText } from "./role-fallback";
-import type { ReplaceReason, RoleSessions } from "./role-sessions";
+import type { ReplaceReason } from "./role-replacement";
+import type { RoleSessions } from "./role-sessions";
 
 export interface RoleLimitSwitchDeps {
   store: Pick<EventStore, "append">;

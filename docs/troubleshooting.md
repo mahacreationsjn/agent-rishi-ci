@@ -253,6 +253,7 @@ Agent Rishi is tested on Windows first. Things worth knowing:
   ```
 
 - **Long paths.** Worktrees live under short paths (`~/.agent-rishi/wt/<project>/<session>/`) to stay clear of the 260-character limit, but very deep repositories can still hit it. Enable long paths in git with `git config --global core.longpaths true`.
+- **Projects in WSL.** A project folder in a WSL distro works under its `\\wsl.localhost\<distro>\…` or `\\wsl$\…` path, written in lower case up to the distro's name: Agent Rishi tells git to trust those folders for the processes it starts (git 2.46 or newer; older versions don't read the wildcard, so add the folder to `safe.directory` yourself, as git's message says). Your own terminals outside Agent Rishi still need that setting.
 - **Keychain.** API keys are stored in **Windows Credential Manager** under the service name `agent-rishi`. If the keychain module can't load, Agent Rishi keeps keys in memory until it stops (start with `AGENT_RISHI_DEBUG=1` to see why).
 - **Files in use.** Antivirus scanners and editors with the worktree open can briefly lock files; if removing a session's worktree fails, close what has it open and try again. Programs Agent Rishi's agents started there (a dev server run through the agent's shell) are ended before the removal, and when the session stops; your own editors and terminals are left alone. A removal that still fails shows up in the inbox under **Worktrees not removed**, with **Try again**.
 
