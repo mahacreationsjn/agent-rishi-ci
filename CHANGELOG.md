@@ -6,6 +6,10 @@ All notable changes to Agent Rishi are documented here. The format follows [Keep
 
 The notes for the next release are in [`changes/`](changes/README.md), one file per change. The release moves them into a version section here.
 
+## [0.11.1] - 2026-12-14
+
+Maintenance release.
+
 ## [0.11.0] - 2026-12-14
 
 ### Added
