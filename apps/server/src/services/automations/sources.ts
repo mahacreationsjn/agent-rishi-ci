@@ -12,7 +12,7 @@ import type { Db } from "../../db/client";
 import { rowToAutomation } from "../../db/rows";
 import { automations } from "../../db/schema";
 import type { EventStore } from "../../events/store";
-import { errorMessage } from "../errors";
+import { errorMessage, safely } from "../errors";
 import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
 import { changesBehaviour } from "./approval";
@@ -125,7 +125,7 @@ export class AutomationSources {
     this.reload();
     const every = this.deps.rescanMs ?? 60_000;
     if (every > 0) {
-      this.rescan = setInterval(() => this.reload(), every);
+      this.rescan = setInterval(() => this.reloadSafely(), every);
       this.rescan.unref();
     }
   }
@@ -290,13 +290,13 @@ export class AutomationSources {
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       this.timer = undefined;
-      try {
-        this.reload();
-      } catch (error) {
-        this.deps.log?.(`automations: reload failed: ${errorMessage(error)}`);
-      }
+      this.reloadSafely();
     }, 200);
     this.timer.unref();
+  }
+
+  private reloadSafely(): void {
+    safely("automations: reload failed", this.deps.log, () => this.reload());
   }
 }
 

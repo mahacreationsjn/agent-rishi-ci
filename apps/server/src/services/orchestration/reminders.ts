@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Notice, NoticeTarget } from "@agent-rishi/contracts";
-import { badRequest, conflict } from "../errors";
+import { badRequest, conflict, safely } from "../errors";
 import type { NoticeStore } from "./notices";
 import type { WakeScheduler } from "./wake-scheduler";
 
@@ -105,16 +105,16 @@ export class Reminders {
   /** Wake the owners of wake-ups that just came due, then wait for the next one. */
   private tick(): void {
     if (this.stopped) return;
-    try {
+    const looked = safely("orchestration wake-ups", this.deps.log, () => {
       for (const n of this.deps.notices.heldBack(true)) {
         if (this.requested.has(n.id)) continue;
         this.requested.add(n.id);
         this.deps.wakes.request(keyOf(n));
       }
-    } catch (error) {
-      this.deps.log?.(`orchestration wake-ups: ${error instanceof Error ? error.message : error}`);
-    }
-    this.arm();
+      this.arm();
+    });
+    // The notices couldn't be read: look again in a while.
+    if (!looked) this.wait(MAX_TIMER_MS);
   }
 
   private arm(): void {
@@ -123,8 +123,12 @@ export class Reminders {
     if (this.stopped) return;
     const next = this.deps.notices.heldBack(false)[0]?.notBefore;
     if (!next) return;
-    const wait = Math.min(Math.max(Date.parse(next) - Date.now(), 0), MAX_TIMER_MS);
-    this.timer = setTimeout(() => this.tick(), wait + 5);
+    this.wait(Math.min(Math.max(Date.parse(next) - Date.now(), 0), MAX_TIMER_MS));
+  }
+
+  private wait(ms: number): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.tick(), ms + 5);
     this.timer.unref?.();
   }
 }

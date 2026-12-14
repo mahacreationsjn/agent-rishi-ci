@@ -23,6 +23,30 @@ export type StoredVideoJob = z.infer<typeof StoredVideoJob>;
 
 const JobFile = z.strictObject({ version: z.literal(1), jobs: z.array(StoredVideoJob) });
 
+/** How long a submitted job's result is tried for, in case a key or a workspace comes back. */
+const GIVE_UP_MS = 7 * 24 * 60 * 60_000;
+
+/** What a failed try changes: a later one, or the end once the job is a week old. */
+export function afterFailure(
+  job: StoredVideoJob,
+  reason: string,
+  now: number,
+  pollMs: number,
+): Partial<StoredVideoJob> {
+  if (job.submittedAt && now - Date.parse(job.submittedAt) > GIVE_UP_MS) {
+    return {
+      state: "failed",
+      nextAt: null,
+      reason:
+        job.state === "delivering"
+          ? "The video is saved in Agent Rishi, but it couldn't be copied into its session's workspace."
+          : "The result couldn't be fetched for a week. Check the original account before making another.",
+    };
+  }
+  const retryCount = Math.min((job.retryCount ?? 0) + 1, 6);
+  return { reason, retryCount, nextAt: now + pollMs * 2 ** retryCount };
+}
+
 export class VideoJobStore {
   private readonly jobs = new Map<string, StoredVideoJob>();
   private unreadable = false;

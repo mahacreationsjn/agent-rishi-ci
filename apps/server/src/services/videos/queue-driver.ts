@@ -1,3 +1,4 @@
+import { safely } from "../errors";
 import type { StoredVideoJob } from "./jobs";
 
 const MAX_ACTIVE = 4;
@@ -8,6 +9,7 @@ interface VideoQueueDriverDeps {
   now(): number;
   advance(id: string, signal: AbortSignal): Promise<void>;
   retry(id: string): void;
+  log?: (message: string) => void;
 }
 
 /** Run independent due jobs with bounded concurrency and one timer for the next due job. */
@@ -32,14 +34,25 @@ export class VideoQueueDriver {
     await Promise.all(tasks.map(({ task }) => task));
   }
 
+  /** The queue, or nothing (with a later look arranged) while it can't be read. */
+  private jobs(): StoredVideoJob[] {
+    let jobs: StoredVideoJob[] = [];
+    const read = safely("video: queue", this.deps.log, () => {
+      jobs = [...this.deps.jobs()];
+    });
+    if (!read) this.retryAt = this.deps.now() + DISK_RETRY_MS;
+    return jobs;
+  }
+
   active(id: string): boolean {
     return this.tasks.has(id);
   }
 
   async tick(): Promise<void> {
-    if (!this.running || this.deps.now() < this.retryAt) return;
+    if (!this.running) return;
+    if (this.deps.now() < this.retryAt) return this.schedule();
     const started: Promise<void>[] = [];
-    for (const job of this.deps.jobs()) {
+    for (const job of this.jobs()) {
       if (this.tasks.size >= MAX_ACTIVE) break;
       if (job.nextAt === null || job.nextAt > this.deps.now() || this.active(job.jobId)) continue;
       const abort = new AbortController();
@@ -63,12 +76,14 @@ export class VideoQueueDriver {
   schedule(): void {
     clearTimeout(this.timer);
     if (!this.running || this.tasks.size >= MAX_ACTIVE) return;
-    let at = Infinity;
-    for (const job of this.deps.jobs()) {
+    const jobs = this.deps.now() < this.retryAt ? [] : this.jobs();
+    // While the disk can't be read or written, the next look is at `retryAt`.
+    let at = this.deps.now() < this.retryAt ? this.retryAt : Infinity;
+    for (const job of jobs) {
       if (job.nextAt !== null && !this.active(job.jobId)) at = Math.min(at, job.nextAt);
     }
     if (at < Infinity) {
-      const delay = Math.max(0, Math.max(at, this.retryAt) - this.deps.now());
+      const delay = Math.max(0, at - this.deps.now());
       this.timer = setTimeout(() => void this.tick(), delay).unref();
     }
   }

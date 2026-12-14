@@ -11,8 +11,8 @@ import {
 
 describe("M6 contracts: tool reliability, context checkpoints, and hygiene sweep", () => {
   it("parses ToolRetryPolicy defaults and enforces bounds", () => {
+    // No deadline unless a tool sets one: some wait for a person or an image on purpose.
     expect(ToolRetryPolicy.parse({})).toEqual({
-      timeoutMs: 30_000,
       maxRetries: 0,
       backoffMs: 250,
       retryOnTimeout: false,

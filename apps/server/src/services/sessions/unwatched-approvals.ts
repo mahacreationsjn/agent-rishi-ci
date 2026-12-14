@@ -1,6 +1,6 @@
 import type { InboxItem, RawEventEnvelope, RespondRequest, Session } from "@agent-rishi/contracts";
 import type { EventStore } from "../../events/store";
-import { errorMessage } from "../errors";
+import { errorMessage, safely } from "../errors";
 import { UNATTENDED_APPROVAL, unattendedSession } from "../factory/unattended";
 import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
@@ -87,7 +87,7 @@ export class UnwatchedApprovals {
         this.timers.delete(item.id);
       } else if (e.type === "inbox.created") {
         // After the current append: answering appends events of its own.
-        setImmediate(() => this.track(item));
+        setImmediate(() => safely(`approvals: ${item.id}`, this.deps.log, () => this.track(item)));
       }
     }
   }
@@ -125,9 +125,9 @@ export class UnwatchedApprovals {
 
   /** Deny an approval with `message`, or withdraw a form: never approve, never invent data. */
   private async close(item: InboxItem, message: string): Promise<void> {
-    if (this.deps.inbox.find(item.id)?.status !== "open") return;
     if (!item.sessionId || !item.requestId) return;
     try {
+      if (this.deps.inbox.find(item.id)?.status !== "open") return;
       await this.deps.respond(item.sessionId, {
         requestId: item.requestId,
         response:

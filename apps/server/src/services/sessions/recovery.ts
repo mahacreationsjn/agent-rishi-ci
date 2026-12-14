@@ -61,10 +61,12 @@ export class SessionRecovery {
       const runner =
         runnerId && this.deps.runners ? this.deps.runners.forRunnerId(runnerId) : this.deps.runner;
       const ready = this.deps.sessions.beginRecovery?.(runner) ?? (() => {});
-      running = this.recover(runner, key, ready).finally(() => {
-        ready();
-        this.running.delete(key);
-      });
+      running = this.recover(runner, key, ready)
+        .catch((error: unknown) => this.deps.log?.(`recovery: ${errorMessage(error)}`))
+        .finally(() => {
+          ready();
+          this.running.delete(key);
+        });
       this.running.set(key, running);
     }
     return running;

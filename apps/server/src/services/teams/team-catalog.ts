@@ -99,7 +99,7 @@ function unavailable(
       }
       if (
         role.rights.includes("write-code") &&
-        (!project.isGitRepo || project.execution.backend !== "local")
+        (!project.isGitRepo || project.execution.backend === "docker")
       ) {
         return `Role "${id}" needs a local Git worktree`;
       }

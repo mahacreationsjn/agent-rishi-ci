@@ -25,7 +25,11 @@ export const ToolCallErrorCode = z.enum([
 export type ToolCallErrorCode = z.infer<typeof ToolCallErrorCode>;
 
 export const ToolRetryPolicy = z.strictObject({
-  timeoutMs: z.number().int().min(50).max(300_000).default(30_000),
+  /**
+   * Deadline for one attempt. Absent (the default): none, since many tools wait on purpose (a
+   * question to the user, a project manager's answer, an image engine) and keep their own deadline.
+   */
+  timeoutMs: z.number().int().min(50).max(300_000).optional(),
   maxRetries: z.number().int().min(0).max(3).default(0),
   backoffMs: z.number().int().min(0).max(10_000).default(250),
   retryOnTimeout: z.boolean().default(false),

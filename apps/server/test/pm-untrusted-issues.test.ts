@@ -14,6 +14,7 @@ import { RunnerCommandError } from "../src/runner/client";
 import { VISION_TEMPLATE } from "../src/services/factory/vision";
 import { LoopGuard, turnOriginsIn } from "../src/services/orchestration/loop-guard";
 import { WakeScheduler } from "../src/services/orchestration/wake-scheduler";
+import { sampleSession } from "./helpers";
 import { FakeFactoryGithub } from "./support/fake-factory-github";
 import { type Harness, startHarness, waitUntil } from "./support/harness";
 
@@ -261,6 +262,27 @@ describe("PM tools and untrusted issues in turns the user didn't start (#137)", 
     const res = await call("factory_admit_issue", { itemId: ignored?.id });
     expect(res.isError).toBe(true);
     expect(res.text).toContain("ask them with ask_user");
+
+    // A handoff brief names the issue too: by its work item, or by a session that worked on it.
+    h.server.services.sessionRepo.create(
+      {
+        ...sampleSession,
+        id: "s-mallory",
+        projectId: GH,
+        status: "idle",
+        issue: { number: opened.number, title: opened.title, url: opened.url },
+      },
+      { workspaceMode: "worktree", workspaceFallback: null, forced: null, queuedBehind: [] },
+    );
+    for (const handoff of [{ factoryItemId: ignored?.id }, { sourceSessionId: "s-mallory" }]) {
+      const started = await call("start_session", {
+        purpose: "Add the webhook",
+        workKey: "request:webhook",
+        handoff,
+      });
+      expect(started.isError).toBe(true);
+      expect(started.text).toContain(`issue #${opened.number} was opened by @mallory`);
+    }
     expect(item(ignored?.id as string)).toMatchObject({ stage: "ignored", trust: "untrusted" });
   });
 

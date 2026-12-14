@@ -129,6 +129,8 @@ export class CronScheduler {
           lastFiredAt: now.toISOString(),
         });
       }
+    } catch (error) {
+      this.deps.log?.(`automations: schedule: ${errorMessage(error)}`);
     } finally {
       this.ticking = false;
       this.arm();

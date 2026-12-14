@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ProcessSupervisor } from "../src/process/supervisor";
 import { freshestBase, prepareWorkspace } from "../src/workspace/worktree";
 import { makeRepo, removeDir, sh, tempDir, write } from "./helpers";
@@ -33,6 +33,24 @@ const prepare = (sessionId: string, repoPath: string, extra: Record<string, unkn
   strategy: "worktree" as const,
   setupCommands: [],
   ...extra,
+});
+
+describe("a repository whose owner git doesn't trust", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("fails with git's own reason instead of calling it no repository", async () => {
+    const repo = makeRepo();
+    const home = tempDir("agent-rishi-home-");
+    dirs.push(repo, home);
+    const ctx = { home, supervisor: new ProcessSupervisor(), emit: () => undefined };
+    // Git's own switch for testing this: every repository belongs to someone else.
+    vi.stubEnv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1");
+    vi.stubEnv("GIT_CONFIG_GLOBAL", join(home, "no-such-gitconfig"));
+    const refused = { code: "git_failed", message: expect.stringContaining("dubious ownership") };
+    await expect(prepareWorkspace(prepare("sess-owner", repo), ctx)).rejects.toMatchObject(refused);
+    const existing = prepare("sess-owner", repo, { strategy: "existing", path: repo });
+    await expect(prepareWorkspace(existing, ctx)).rejects.toMatchObject(refused);
+  });
 });
 
 // Git-heavy (clones, fetches, worktrees): slow on loaded Windows runners.

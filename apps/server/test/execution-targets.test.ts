@@ -5,8 +5,9 @@ import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it } from "vitest";
 import { findMigrationsDir, openDatabase } from "../src/db/client";
-import { projects, vaultItems } from "../src/db/schema";
+import { executionTargets, projects, vaultItems } from "../src/db/schema";
 import { EventStore } from "../src/events/store";
+import { SandboxService } from "../src/execution/sandboxes";
 import { ensureHome } from "../src/paths";
 import { executionRoutes } from "../src/routes/execution";
 import { projectRoutes } from "../src/routes/projects";
@@ -46,10 +47,13 @@ function setupServerEnv() {
     settings,
     paths,
     secrets: new MemorySecretStore(),
-    sandboxes: {
-      assertUsable: async () => {},
-      statuses: async () => [],
-    } as never,
+    // The real service over a Docker that is always there.
+    sandboxes: new SandboxService({
+      db: db.db,
+      hub: {} as never,
+      docker: { detect: async () => ({ backend: "docker", available: true }) } as never,
+      fake: false,
+    }),
     runner: {
       isConnected: () => false,
       request: async () => {
@@ -229,6 +233,31 @@ describe("Phase 2: ExecutionTarget Registry, Migration & ProjectService", () => 
     expect(delCustom.status).toBe(200);
   });
 
+  it("drops a sandbox an earlier version claimed for this machine", () => {
+    const { db, services } = setupServerEnv();
+    services.executionTargets.ensureBuiltins();
+    db.db
+      .update(executionTargets)
+      .set({
+        isolationLevel: "os_sandbox",
+        sandboxCapability: {
+          status: "supported",
+          isolationLevel: "os_sandbox",
+          platform: "linux",
+          mechanism: "bubblewrap",
+          limitations: [],
+          reason: null,
+        },
+      })
+      .where(eq(executionTargets.id, "local"))
+      .run();
+
+    const local = services.executionTargets.get("local");
+    expect(local.isolationLevel).toBe("app_guard_only");
+    // Asks for a new check instead of showing the old one.
+    expect(local.sandboxCapability).toBeNull();
+  });
+
   it("enforces targetId invariant, mismatch rejection, legacy compat, and active-session delete guard", async () => {
     const { home, db, services } = setupServerEnv();
     const execApp = withErrorHandler(executionRoutes(services));
@@ -295,14 +324,18 @@ describe("Phase 2: ExecutionTarget Registry, Migration & ProjectService", () => 
     });
     expect(mismatchRes.status).toBe(400);
 
-    // 4. Assign SSH target via targetId alone (backend derived as "ssh").
+    // 4. Sessions can't run in an SSH target yet, so a project can't be switched to one.
     const assignRes = await projApp.request("/p-gh", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ execution: { targetId: sshTarget.id } }),
     });
-    expect(assignRes.status).toBe(200);
-    const assigned = (await assignRes.json()) as { execution: unknown };
+    expect(assignRes.status).toBe(400);
+    expect(await assignRes.json()).toMatchObject({ code: "backend_unavailable" });
+    expect(services.projects.get("p-gh").execution.backend).toBe("docker");
+
+    // One set to it before that was refused keeps it (backend derived from the target).
+    const assigned = services.projects.update("p-gh", { execution: { targetId: sshTarget.id } });
     expect(assigned.execution).toEqual({ backend: "ssh", targetId: sshTarget.id });
 
     // 5. Target referenced by a project cannot be deleted.

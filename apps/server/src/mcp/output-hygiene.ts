@@ -1,6 +1,6 @@
 import { OUTPUT_PREVIEW_CHARS } from "@agent-rishi/contracts";
 
-/** Default maximum characters kept from a single MCP tool output (`16,000`). */
+/** Maximum characters kept from the output of a tool that sets `trimOutput` (`16,000`). */
 export const MAX_TOOL_OUTPUT_CHARS = OUTPUT_PREVIEW_CHARS;
 
 const ERROR_LINE_RE =
@@ -87,14 +87,14 @@ function extractMiddleErrorLines(
 
 /**
  * Enforces deterministic MCP tool output hygiene:
- * - Preserves valid JSON below `maxChars` verbatim.
+ * - Preserves valid JSON verbatim, whatever its length: cut JSON can't be read.
  * - Collapses long runs of repeated non-empty lines (`>= 8` below cap, `>= 3` above cap).
  * - Above `maxChars`, retains head + middle error lines + tail cleanly within `maxChars`.
  */
 export function sanitizeToolOutput(text: string, maxChars = MAX_TOOL_OUTPUT_CHARS): string {
   if (maxChars <= 0) return "";
+  if (looksLikeValidJson(text)) return text;
   if (text.length <= maxChars) {
-    if (looksLikeValidJson(text)) return text;
     return collapseDuplicateLines(text, 8);
   }
 

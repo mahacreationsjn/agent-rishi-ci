@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import {
-  type BudgetHold,
   isActiveSession,
   type QueuedMessage,
   type RoleSessionsRef,
@@ -19,44 +18,19 @@ import type { RunnerPort } from "../runner-port";
 import { assertProjectActive, inArchivedProject } from "../sessions/archived-project";
 import type { SessionRepo, StoredStartMeta } from "../sessions/repo";
 import type { SessionService } from "../sessions/session-service";
-import { limitReset, type RoleFallback } from "./role-fallback";
+import { limitReset } from "./role-fallback";
 import { freshRefusal, isOpenRequest } from "./role-fresh";
 import { allRoleSessionIds, findRoleSession, roleSessionRefs } from "./role-queries";
+import {
+  type FallbackPlan,
+  MOVED,
+  type PendingRoleReplacement,
+  type Replacement,
+  type ReplaceReason,
+  RoleReplacementHold,
+} from "./role-replacement";
 
 export type OrchestrationRole = "orchestrator" | "pm";
-
-/**
- * Why a role's session is replaced: its provider setting moved, a person started fresh, its
- * provider hit its usage limit (`limit`), or that limit has reset and the role goes back.
- */
-export type ReplaceReason = "moved" | "fresh" | "limit" | "reset";
-
-/** A fallback after a usage limit: the provider that takes over, and the message to send again. */
-export interface FallbackPlan {
-  provider: string;
-  fallback: RoleFallback;
-  /** The message of the turn that failed, sent first on the new session. */
-  first?: Pick<QueuedMessage, "input" | "from">;
-}
-
-/** How a role's session is replaced: why, and where the new one starts when not as settings say. */
-type Replacement = { why: ReplaceReason } & Partial<FallbackPlan>;
-
-export interface PendingRoleReplacement {
-  plan: Replacement;
-  always: boolean;
-  phase?: "retiring";
-  heldBy?: BudgetHold[];
-  replayId?: string;
-}
-
-class RoleReplacementHold extends ServiceError {
-  constructor(readonly holds: BudgetHold[]) {
-    super(409, "budget_held", holds[0]?.reason ?? "Held by Usage");
-  }
-}
-
-const MOVED: Replacement = { why: "moved" };
 
 const EMPTY_META: StoredStartMeta = {
   workspaceMode: "repo_root",
@@ -156,17 +130,22 @@ export class RoleSessions {
       )
         continue;
       const pending = this.deps.repo.find(session.id)?.startMeta?.roleReplacement;
-      if (!pending) continue;
+      // Still retiring: its recovery just failed, so a later sweep finishes that first.
+      if (!pending || pending.phase === "retiring") continue;
       const role = session.role;
-      try {
-        await this.exclusive(key, () =>
-          this.replace(session, role, session.projectId, pending.always, pending.plan),
-        );
-      } catch (error) {
-        if (!(error instanceof ServiceError && error.code === "budget_held")) {
-          this.deps.log?.(`role replacement ${key}: ${String(error)}`);
-        }
-      }
+      await this.attempt(key, () =>
+        this.replace(session, role, session.projectId, pending.always, pending.plan),
+      );
+    }
+  }
+
+  /** One role's change in a sweep: a failure is logged, so the other roles still get theirs. */
+  private async attempt(key: string, work: () => Promise<Session | undefined>): Promise<void> {
+    try {
+      await this.exclusive(key, work);
+    } catch (error) {
+      if (error instanceof ServiceError && error.code === "budget_held") return;
+      this.deps.log?.(`role replacement ${key}: ${String(error)}`);
     }
   }
 
@@ -175,7 +154,7 @@ export class RoleSessions {
       if (previous.role === "agent" || inArchivedProject(this.deps.projects, previous)) continue;
       const key = keyOf(previous.role, previous.projectId);
       if (this.changing.has(key)) continue;
-      await this.exclusive(key, async () => {
+      await this.attempt(key, async () => {
         const pending = this.deps.repo.find(previous.id)?.startMeta?.roleReplacement;
         if (!pending) return undefined;
         const successor = this.deps.repo.roleSuccessor(previous.id);
@@ -535,12 +514,6 @@ export class RoleSessions {
   }
 
   /**
-   * The role's provider hit its usage limit (§8.1): replace `session`, the role's current one,
-   * with a new one on `plan.provider`, as one step with a provider move, and send the failed
-   * turn's message again there, ahead of what waited in the queue. Undefined (nothing changed)
-   * when the session is no longer the role's, is changing, or runs a turn again.
-   */
-  /**
    * A role with a routing list (§6) whose session hit its usage limit starts again as its list
    * says, which now passes the limited choice over (`UsageLimits`); the failed turn's message
    * goes first. Its way back is `routeReset`, on the role's next use. The same single change
@@ -563,6 +536,12 @@ export class RoleSessions {
     );
   }
 
+  /**
+   * The role's provider hit its usage limit (§8.1): replace `session`, the role's current one,
+   * with a new one on `plan.provider`, as one step with a provider move, and send the failed
+   * turn's message again there, ahead of what waited in the queue. Undefined (nothing changed)
+   * when the session is no longer the role's, is changing, or runs a turn again.
+   */
   async fallBack(session: Session, plan: FallbackPlan): Promise<Session | undefined> {
     const role = session.role as OrchestrationRole;
     const key = keyOf(role, session.projectId);

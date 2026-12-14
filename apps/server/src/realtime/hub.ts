@@ -10,6 +10,7 @@ import type { WSContext, WSEvents } from "hono/ws";
 import type { Db } from "../db/client";
 import type { EventStore } from "../events/store";
 import type { RunnersStatus } from "../runner/hub";
+import { safely } from "../services/errors";
 import { type ArtifactLookup, clientEvent } from "../services/sessions/client-items";
 import { coalesceEvents } from "./coalesce";
 import { collectDirty, type Dirty, emptyDirty, isDirty, loadTranscript } from "./transcript";
@@ -48,6 +49,7 @@ export interface WsHubOptions {
    * it, such paths are cut down to their file name.
    */
   artifacts?: ArtifactLookup;
+  log?: (message: string) => void;
 }
 
 const noArtifacts: ArtifactLookup = { artifactForPath: () => undefined };
@@ -236,7 +238,11 @@ export class WsHub {
         if (isDirty(watch.dirty)) schedule = true;
       }
       if (schedule && !client.timer) {
-        client.timer = setTimeout(() => this.flush(client), this.flushMs);
+        client.timer = setTimeout(() => {
+          const sent = safely("realtime", this.opts.log, () => this.flush(client));
+          // It missed updates: it reconnects, and catches up from the last one it has.
+          if (!sent) client.ws.close(1011, "updates failed");
+        }, this.flushMs);
       }
     }
   }

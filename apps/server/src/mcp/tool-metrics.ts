@@ -134,10 +134,12 @@ function delay(ms: number, signal?: AbortSignal): Promise<void> {
 
 async function runWithTimeout<T>(
   name: string,
-  timeoutMs: number,
+  timeoutMs: number | undefined,
   externalSignal: AbortSignal,
   fn: (signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
+  // No deadline: the tool waits as long as it means to, and ends early only with its caller.
+  if (timeoutMs === undefined) return fn(externalSignal);
   const controller = new AbortController();
   let timedOut = false;
   const onExternalAbort = () => controller.abort(externalSignal.reason);
@@ -168,7 +170,8 @@ async function runWithTimeout<T>(
 }
 
 /**
- * Execute a tool handler under timeout and bounded retry policy. Domain errors (`ToolError`,
+ * Execute a tool handler under its own timeout (none unless `policy.timeoutMs` is set) and bounded
+ * retry policy. Domain errors (`ToolError`,
  * `ServiceError`) are never retried; timeouts retry only when `policy.retryOnTimeout` is true.
  */
 export async function executeWithPolicy<T>(

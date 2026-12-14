@@ -17,7 +17,7 @@ import {
 } from "@agent-rishi/providers";
 import type { TurnRef } from "../../mcp/transcript";
 import { notFound, ServiceError } from "../errors";
-import { type StoredVideoJob, VideoJobStore } from "./jobs";
+import { afterFailure, type StoredVideoJob, VideoJobStore } from "./jobs";
 import { VideoQueueDriver } from "./queue-driver";
 import { dispatchVideo } from "./video-dispatch";
 
@@ -58,6 +58,7 @@ export class VideoService {
     this.driver = new VideoQueueDriver({
       jobs: () => this.jobs.all(),
       now: this.now,
+      log: deps.log,
       advance: async (id, signal) => {
         const job = this.jobs.find(id);
         if (job && !terminal(job)) await this.advance(job, signal);
@@ -335,8 +336,7 @@ export class VideoService {
   }
 
   private retry(job: StoredVideoJob, reason: string): void {
-    const count = Math.min((job.retryCount ?? 0) + 1, 6);
-    this.update(job, { reason, retryCount: count, nextAt: this.now() + POLL_MS * 2 ** count });
+    this.update(job, afterFailure(job, reason, this.now(), POLL_MS));
   }
 
   private gate(session: Session, connection: string): BudgetHold[] {

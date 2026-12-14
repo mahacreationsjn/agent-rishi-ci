@@ -7,6 +7,7 @@ import {
   type ProcessIsolationCapability,
   type Project,
   type RuntimeSandboxCapability,
+  targetRunsSessions,
   type WorkspaceIsolationLevel,
 } from "@agent-rishi/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -17,6 +18,7 @@ import { useClient } from "@/lib/api";
 import { useProjectActions } from "@/lib/project-actions";
 import { useSnapshotData } from "@/lib/queries";
 import { cn } from "@/lib/utils";
+import { TargetConfigFields, TargetNotRunningNotice } from "./execution-target-details";
 
 const KIND_LABELS: Record<ExecutionTargetKind, string> = {
   local: "Local",
@@ -104,59 +106,6 @@ function resolveCurrentTarget(
     selectedTarget,
     missingAssignedTarget: Boolean(targets.length > 0 && !selectedTarget),
   };
-}
-
-function TargetConfigFields({
-  target,
-  workspaceRootOverride,
-}: {
-  target: ExecutionTarget;
-  workspaceRootOverride?: string | null;
-}) {
-  const rows: Array<{ label: string; value: string }> = [
-    {
-      label: "Workspace root",
-      value: workspaceRootOverride || target.workspaceRoot,
-    },
-  ];
-
-  if (target.kind === "wsl" && target.wsl) {
-    rows.push({ label: "WSL distro", value: target.wsl.distro });
-    if (target.wsl.username) {
-      rows.push({ label: "Linux user", value: target.wsl.username });
-    }
-    rows.push({ label: "Runner binary", value: target.wsl.runnerBinary });
-  } else if (target.kind === "ssh" && target.ssh) {
-    rows.push({
-      label: "SSH host",
-      value: `${target.ssh.username}@${target.ssh.host}:${target.ssh.port}`,
-    });
-    rows.push({
-      label: "Host key fingerprint",
-      value: target.ssh.knownHostFingerprint ?? "Not verified",
-    });
-    rows.push({ label: "Runner binary", value: target.ssh.runnerBinary });
-  } else if (target.kind === "docker" && target.docker) {
-    rows.push({ label: "Image", value: target.docker.image ?? "Default sandbox image" });
-    rows.push({
-      label: "Resources",
-      value: `${target.docker.cpus} vCPU · ${target.docker.memoryMb} MB RAM`,
-    });
-  }
-
-  return (
-    <div
-      data-testid="target-config-fields"
-      className="grid gap-2 rounded-lg border border-border/70 bg-muted/20 p-3 text-[12px] sm:grid-cols-2"
-    >
-      {rows.map((row) => (
-        <div key={row.label} className="min-w-0">
-          <div className="text-[11px] text-muted-foreground">{row.label}</div>
-          <div className="truncate font-mono text-foreground">{row.value}</div>
-        </div>
-      ))}
-    </div>
-  );
 }
 
 function CapabilityIndicators({ capability }: { capability: RuntimeSandboxCapability | null }) {
@@ -333,9 +282,9 @@ function TargetWarnings({
 }
 
 /**
- * Project page > Settings: select where the project's new agent sessions run
- * (`Local`, `Docker`, `WSL`, or `SSH` execution targets) and inspect server-probed
- * Filesystem, Network, and Process isolation capabilities.
+ * Project page > Settings: select where the project's new agent sessions run (`Local` or
+ * `Docker`; `WSL` and `SSH` targets can't host sessions yet) and inspect server-probed Filesystem,
+ * Network, and Process isolation capabilities.
  */
 export function ProjectExecution({ project }: { project: Project }) {
   const client = useClient();
@@ -388,13 +337,19 @@ export function ProjectExecution({ project }: { project: Project }) {
     const matching = targets.filter((t) => t.kind === kind);
     const hasConfigured = matching.length > 0;
     const disabledByDocker = kind === "docker" && dockerBlocked;
+    const notYet = !targetRunsSessions(kind);
     const disabled =
-      (targets.length > 0 && !hasConfigured && kind !== assignedKind) || disabledByDocker;
+      ((notYet || (targets.length > 0 && !hasConfigured)) && kind !== assignedKind) ||
+      disabledByDocker;
 
     return {
       value: kind,
       label: kind === "docker" ? "Docker (Experimental)" : KIND_LABELS[kind],
-      title: kind === "docker" && dockerBlocked ? (dockerBackend?.reason ?? undefined) : undefined,
+      title: notYet
+        ? "Sessions can't run here yet"
+        : disabledByDocker
+          ? (dockerBackend?.reason ?? undefined)
+          : undefined,
       disabled,
     };
   });
@@ -423,8 +378,8 @@ export function ProjectExecution({ project }: { project: Project }) {
         label="Execution target"
         help={
           <>
-            Choose whether new sessions run on this machine, in Docker, in WSL2, or on a remote SSH
-            runner. Capabilities are probed by the server.
+            Choose whether new sessions run on this machine or in Docker. WSL and SSH targets can be
+            registered and checked, but sessions can't run in them yet.
           </>
         }
         stacked
@@ -501,6 +456,8 @@ export function ProjectExecution({ project }: { project: Project }) {
               )}
             </div>
           )}
+
+          <TargetNotRunningNotice kind={assignedKind} />
 
           {targetsQuery.isLoading && (
             <div className="text-[12px] text-muted-foreground" data-testid="targets-loading">

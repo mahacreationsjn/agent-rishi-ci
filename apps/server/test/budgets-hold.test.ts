@@ -903,7 +903,38 @@ describe("F10b1b budget holds & release", () => {
     expect(runner.sentTexts).toEqual(["Replay first", "Original queue"]);
   });
 
-  it("links a held trusted triage start to its issue item", async () => {
+  it("recovers the other roles' moves when one fails", async () => {
+    const { services } = setupEnv(true);
+    const retiring = (id: string, role: "pm" | "orchestrator") => {
+      const session = createAgentSession(services, { id, role, status: "stopped" });
+      if (role === "orchestrator")
+        services.sessionRepo.update(id, (s) => ({ ...s, projectId: null }));
+      services.sessionRepo.setStartMeta(id, (meta) => ({
+        workspaceMode: "repo_root",
+        workspaceFallback: null,
+        queuedBehind: [],
+        forced: null,
+        ...meta,
+        roleReplacement: { phase: "retiring", always: false, plan: { why: "moved" } },
+      }));
+      return session;
+    };
+    const pm = retiring("broken-pm", "pm");
+    const main = retiring("main", "orchestrator");
+    const successor = services.sessionRepo.roleSuccessor.bind(services.sessionRepo);
+    vi.spyOn(services.sessionRepo, "roleSuccessor").mockImplementation((id) => {
+      if (id === pm.id) throw new Error("the runner didn't answer");
+      return successor(id);
+    });
+    await services.orchestration.roles.releaseHeldReplacements();
+    const phase = (id: string) =>
+      services.sessionRepo.find(id)?.startMeta?.roleReplacement?.phase ?? null;
+    expect(phase(pm.id)).toBe("retiring");
+    expect(phase(main.id)).toBeNull();
+  });
+
+  /** An issue by `dev` whose automatic start a budget holds. */
+  async function heldTriageStart(trustedAuthors: string[]) {
     const { services, runner, settings, project, github } = setupEnv(true);
     settings.update({ automations: { enabled: true } });
     const repoProject = Project.parse({
@@ -916,7 +947,7 @@ describe("F10b1b budget holds & release", () => {
         remoteUrl: "https://github.com/acme/widgets.git",
         defaultBranch: "main",
       },
-      factoryLimits: { trustedAuthors: ["dev"] },
+      factoryLimits: { trustedAuthors },
     });
     store.append([{ type: "project.updated", sessionId: null, payload: { project: repoProject } }]);
     services.automations.definitions.create(
@@ -933,6 +964,7 @@ describe("F10b1b budget holds & release", () => {
       title: "Add pagination",
       author: "dev",
     });
+    github.associations.set(issue.number, "collaborator");
     store.append([
       { type: "issue.updated", sessionId: null, payload: { issue, changes: ["imported"] } },
     ]);
@@ -951,15 +983,40 @@ describe("F10b1b budget holds & release", () => {
     const first = await services.automations.triage.report(repoProject, report);
     if (first.status !== "started" || first.start.status !== "queued")
       throw new Error("expected a held triage start");
+    const { sessionId } = first.start;
+    return { services, runner, project, github, repoProject, issue, report, first, sessionId };
+  }
+
+  it("links a held trusted triage start to its issue item", async () => {
+    const { services, runner, project, repoProject, issue, report, first, sessionId } =
+      await heldTriageStart(["dev"]);
     expect(await services.automations.triage.report(repoProject, report)).toEqual(first);
-    expect(services.inbox.find(`triage:${project.id}:${issue.number}`)?.sessionId).toBe(
-      first.start.sessionId,
-    );
+    expect(services.inbox.find(`triage:${project.id}:${issue.number}`)?.sessionId).toBe(sessionId);
     expect(runner.sentTexts).toEqual([]);
     services.usage.raiseBudget("triage-stop", 20, services.usage.settings().revision);
     await services.budgetRelease.drain();
     expect(runner.calls.filter((cmd) => cmd.name === "session.start")).toHaveLength(1);
-    expect(services.sessionRepo.get(first.start.sessionId).status).toBe("running");
+    expect(services.sessionRepo.get(sessionId).status).toBe("running");
+  });
+
+  it("keeps a held triage start waiting while GitHub can't confirm its author", async () => {
+    const { services, github, sessionId } = await heldTriageStart([]);
+    const outage = vi.spyOn(github, "issueAuthor").mockRejectedValue(new Error("502"));
+    services.usage.raiseBudget("triage-stop", 20, services.usage.settings().revision);
+    await services.budgetRelease.drain();
+    expect(services.sessionRepo.get(sessionId).status).toBe("queued");
+
+    outage.mockRestore();
+    await services.budgetRelease.drain();
+    expect(services.sessionRepo.get(sessionId).status).toBe("running");
+  });
+
+  it("stops a held triage start whose author lost access", async () => {
+    const { services, github, issue, sessionId } = await heldTriageStart([]);
+    github.associations.set(issue.number, "none");
+    services.usage.raiseBudget("triage-stop", 20, services.usage.settings().revision);
+    await services.budgetRelease.drain();
+    expect(services.sessionRepo.get(sessionId).status).toBe("stopped");
   });
 
   it("never holds anything while enforceBudgets is off", async () => {

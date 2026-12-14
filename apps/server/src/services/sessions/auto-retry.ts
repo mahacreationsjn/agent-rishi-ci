@@ -14,7 +14,7 @@ import { turnsNewestFirst } from "../../db/turn-order";
 import { awaitsRetryDecision } from "../../events/reducer/retry";
 import type { TurnRecord } from "../../events/reducer/types";
 import type { EventStore } from "../../events/store";
-import { errorMessage } from "../errors";
+import { errorMessage, safely } from "../errors";
 import type { InboxService } from "../inbox-service";
 import type { SessionRepo } from "./repo";
 
@@ -143,9 +143,11 @@ export class AutoRetry {
     // Failures from before a restart: continue them or give up, as if they had just happened.
     setImmediate(() => {
       if (this.stopped) return;
-      for (const session of this.deps.repo.list({ role: "agent", status: ["idle"] })) {
-        this.evaluate(session.id);
-      }
+      safely("auto-retry after a restart", this.deps.log, () => {
+        for (const session of this.deps.repo.list({ role: "agent", status: ["idle"] })) {
+          this.evaluate(session.id);
+        }
+      });
     });
   }
 

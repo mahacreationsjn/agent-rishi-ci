@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ProviderInfo } from "@agent-rishi/contracts";
+import type { Connection, ProviderInfo } from "@agent-rishi/contracts";
 import {
   type GithubIssue,
   type PlanningModelStage,
@@ -507,6 +507,55 @@ describe("Planning Team runtime", () => {
       check.mockRestore();
       loaded.mockRestore();
       connected.mockRestore();
+    }
+  });
+
+  it("passes over a connection at its usage limit when no routing list is set", () => {
+    const { db, sessionRepo, runner, sessions, settings, models, projects } = server.services;
+    const providers = [
+      { id: "opencode", displayName: "OpenCode", models: [], capabilities: { readOnly: true } },
+    ] as unknown as ProviderInfo[];
+    const connections = ["one", "two"].map((id) => ({
+      id,
+      name: id,
+      provider: "openrouter",
+      level: "verified",
+      models: [{ id: "m", toolCheck: { result: "passed" } }],
+    })) as unknown as Connection[];
+    const limited = new Set<string>();
+    const spies = [
+      vi.spyOn(runner, "isConnected").mockReturnValue(true),
+      vi.spyOn(runner, "providers").mockReturnValue(providers),
+      vi.spyOn(runner, "apiConnections").mockReturnValue(true),
+      vi.spyOn(models, "refusal").mockReturnValue(null),
+    ];
+    try {
+      const adapter = new SessionPlanningModels({
+        db,
+        repo: sessionRepo,
+        runner,
+        sessions,
+        models,
+        routing: new RoutingService({
+          settings: () => settings.get(),
+          providers: () => providers,
+          connected: () => true,
+          connections: () => connections,
+          refusal: () => null,
+          limited: (source) => (limited.has(source) ? { until: null } : null),
+        }),
+        connections: () => connections,
+        toolKindsRequired: () => false,
+      });
+      const run = server.services.planning.create("p", { goal: "Plan around a limit" });
+      const choose = () => adapter.choose(run, projects.get("p"));
+      expect(choose()).toMatchObject({ target: { connectionId: "one" } });
+      limited.add("connection:one");
+      expect(choose()).toMatchObject({ target: { connectionId: "two" } });
+      limited.add("connection:two").add("sign-in:opencode");
+      expect(choose()).toMatchObject({ status: "waiting_model" });
+    } finally {
+      for (const spy of spies) spy.mockRestore();
     }
   });
 

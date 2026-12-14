@@ -9,7 +9,11 @@ import {
 } from "@agent-rishi/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { approvalOffer } from "../src/services/approval-channels/offers";
-import type { TelegramApi, TelegramUpdate } from "../src/services/approval-channels/telegram-api";
+import {
+  type TelegramApi,
+  TelegramUnavailable,
+  type TelegramUpdate,
+} from "../src/services/approval-channels/telegram-api";
 import { TelegramApprovals } from "../src/services/approval-channels/telegram-service";
 import { removeTree } from "./support/remove-tree";
 
@@ -117,6 +121,8 @@ describe("Telegram approvals", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    api.updates.mockImplementation(async () => remote.splice(0));
+    api.answer.mockImplementation(async () => {});
     dir = mkdtempSync(join(tmpdir(), "rishi-telegram-"));
     now = Date.parse(stamp);
     token = BOT;
@@ -210,6 +216,23 @@ describe("Telegram approvals", () => {
     await telegram.pump();
     expect(api.send).toHaveBeenCalledOnce();
     expect(decideBudget).not.toHaveBeenCalled();
+  });
+
+  it("moves past a tap Telegram no longer takes an answer for", async () => {
+    await pair();
+    const stale = tap(30, button());
+    // Like Telegram: an update comes back until a poll asks for the ones after it.
+    api.updates.mockImplementation(async (_token, offset) => (offset === 31 ? [] : [stale]));
+    api.answer.mockRejectedValue(new TelegramUnavailable());
+    await telegram.pump();
+    expect(decideBudget).toHaveBeenCalledOnce();
+
+    current = { ...budget, id: "another-item" };
+    await telegram.pump();
+    await telegram.pump();
+    expect(api.answer).toHaveBeenCalledOnce();
+    expect(api.send).toHaveBeenCalledTimes(2);
+    expect(await telegram.status()).toEqual({ state: "connected" });
   });
 
   it("drops a stale update cursor after an idle week and revokes a changed bot key", async () => {

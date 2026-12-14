@@ -4,6 +4,7 @@ import {
   buildBwrapAllowlistArgs,
   probeBubblewrapRuntime,
   probeDockerHardened,
+  probeLocalRuntime,
   probeWindowsLocal,
 } from "../src/execution/sandbox-probe";
 import { resolveIsolatedProjectWorkspace } from "../src/execution/workspace-isolation";
@@ -58,6 +59,17 @@ describe("Phase 4A: Minimal Allowlist & Independent Capability Probes", () => {
     expect(isoCap.isolationLevel).toBe("os_sandbox");
     expect(isoCap.network?.mode).toBe("isolated");
     expect(isoCap.network?.status).toBe("supported");
+  });
+
+  it("never claims a sandbox for this machine, where sessions don't run in one", async () => {
+    const cap = await probeLocalRuntime({ exec: async () => execRes(0, "PROBE_OK\n", "") });
+    expect(cap.status).toBe("degraded");
+    expect(cap.isolationLevel).toBe("app_guard_only");
+    expect(cap.process?.level).toBe("shared_host");
+    expect(cap.network?.mode).toBe("unrestricted");
+    if (process.platform === "linux") {
+      expect(cap.limitations.join(" ")).toContain("Bubblewrap works on this machine, but");
+    }
   });
 
   it("reports app_guard_only with AppArmor remediation when Ubuntu 24.04 userns is blocked", async () => {

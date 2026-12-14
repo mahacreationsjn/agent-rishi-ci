@@ -1,5 +1,5 @@
 import type { ToolCallItem } from "@agent-rishi/contracts";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, gte, sql } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { items, turns } from "../../db/schema";
 
@@ -11,16 +11,20 @@ export interface SessionExecutionStats {
   elapsedMs: number;
 }
 
-/** Counts turns, tool calls, and active execution duration across turns for `sessionId`. */
+/**
+ * Counts turns, tool calls, and active execution duration across turns for `sessionId`; with
+ * `since`, only those that started from then on.
+ */
 export function readSessionExecutionStats(
   db: Db,
   sessionId: string,
   nowMs = Date.now(),
+  since: string | null = null,
 ): SessionExecutionStats {
   const turnRows = db
     .select({ startedAt: turns.startedAt, completedAt: turns.completedAt })
     .from(turns)
-    .where(eq(turns.sessionId, sessionId))
+    .where(and(eq(turns.sessionId, sessionId), since ? gte(turns.startedAt, since) : undefined))
     .all();
 
   let elapsedMs = 0;
@@ -35,7 +39,13 @@ export function readSessionExecutionStats(
   const toolRow = db
     .select({ n: sql<number>`count(*)` })
     .from(items)
-    .where(and(eq(items.sessionId, sessionId), eq(items.kind, "tool_call")))
+    .where(
+      and(
+        eq(items.sessionId, sessionId),
+        eq(items.kind, "tool_call"),
+        since ? gte(items.createdAt, since) : undefined,
+      ),
+    )
     .get();
 
   return {

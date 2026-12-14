@@ -42,7 +42,7 @@ import { rateLimitWindows, usageLedger } from "../../db/schema-usage";
 import type { EventStore } from "../../events/store";
 import { writeJsonFile } from "../../json-file";
 import { loadUserJsonFile } from "../../user-json-file";
-import { badRequest, conflict, notFound } from "../errors";
+import { badRequest, conflict, notFound, safely } from "../errors";
 import { FILE_RESET_NOTICES, reportFileReset } from "../file-reset-notice";
 import {
   addDays,
@@ -174,9 +174,10 @@ export class UsageService {
     this.lastDay = this.today();
     this.scheduleMidnight();
     this.dayTimer = setInterval(() => {
-      const day = this.today();
-      if (day === this.lastDay) return;
-      this.onDayRolledOver(day);
+      safely("usage: new day", this.opts.log, () => {
+        const day = this.today();
+        if (day !== this.lastDay) this.onDayRolledOver(day);
+      });
     }, DAY_CHECK_MS);
     this.dayTimer.unref?.();
     // Stop episodes and their Inbox items are reconciled at start (an episode written before its
@@ -206,8 +207,10 @@ export class UsageService {
     const delay = msUntilNextMidnight(this.now(), this.timezone());
     this.midnightTimer = setTimeout(() => {
       this.midnightTimer = undefined;
-      this.onDayRolledOver(this.today());
-      this.scheduleMidnight();
+      safely("usage: new day", this.opts.log, () => {
+        this.onDayRolledOver(this.today());
+        this.scheduleMidnight();
+      });
     }, delay);
     this.midnightTimer.unref?.();
   }

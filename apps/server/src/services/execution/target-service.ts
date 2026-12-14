@@ -94,6 +94,7 @@ type TargetRow = typeof executionTargets.$inferSelect;
 
 function rowToTarget(row: TargetRow): ExecutionTarget {
   const cfg = row.configJson ?? {};
+  const claimed = row.kind === "local" && row.isolationLevel === "os_sandbox"; // until 0.11.1
   return ExecutionTarget.parse({
     id: row.id,
     name: row.name,
@@ -105,8 +106,8 @@ function rowToTarget(row: TargetRow): ExecutionTarget {
     docker: row.kind === "docker" ? (cfg.docker ?? null) : null,
     vaultSecretId: row.vaultSecretId ?? null,
     state: row.state,
-    isolationLevel: row.isolationLevel,
-    sandboxCapability: row.sandboxCapability ?? null,
+    isolationLevel: claimed ? "app_guard_only" : row.isolationLevel,
+    sandboxCapability: claimed ? null : (row.sandboxCapability ?? null),
     lastCheckedAt: row.lastCheckedAt ?? null,
     lastError: row.lastError ?? null,
     createdAt: row.createdAt,
@@ -409,9 +410,8 @@ export class ExecutionTargetService {
       state = ok ? "ready" : "unsupported";
     } else if (target.kind === "local") {
       capability = await probeLocalRuntime();
-      ok = capability.status !== "unsupported";
       reason = capability.reason;
-      state = capability.status === "supported" ? "ready" : "degraded";
+      state = "degraded";
     } else {
       const det = await this.adapterFor(target.kind).detect(target);
       capability = det.capability;

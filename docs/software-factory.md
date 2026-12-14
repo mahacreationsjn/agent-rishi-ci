@@ -454,6 +454,7 @@ Settings are **enforced by the server**, never left to agent judgement. Open the
 | Trusted authors (`trustedAuthors`) | none | GitHub logins whose issues are taken on, besides the account Agent Rishi uses |
 | Daily budget (USD and/or tokens) | required | The loop pauses until the next day when today's spend reaches it |
 | Per-item cap (`itemBudget`, USD and/or tokens) | off | An item that spends it (every session that worked on it, since it was last retried) has its sessions stopped and waits for you as stuck; Retry gives it the same again. See [Spend per item](factory-loop.md#spend-per-item) |
+| Session limits per item (`operationalCaps`, per builder and reviewer) | off | The most turns, tool calls or minutes of work one session may use (`maxRetries`, revise rounds, through the API only: **Revise rounds** is the setting for those) on an item since it was last retried. Only the ones you set apply; an item over one stops like one over its per-item cap |
 | Agents at once (`maxConcurrentSessions`) | 2 | The swarm: builders, reviewers, the scout and its area reviewers share it; reviews, fixes and rebases get a free agent first |
 | Auto-merges per day (`maxMergesPerDay`) | 5 | With auto-merge on, also caps the builds in flight |
 | Pause after failures (`pauseAfterConsecutiveFailures`) | 3 | Failed merge checks or reverts in a row pause the loop |

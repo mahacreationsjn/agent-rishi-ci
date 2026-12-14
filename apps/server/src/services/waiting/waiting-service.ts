@@ -17,6 +17,8 @@ import type { ConnectionService } from "../connections/connection-service";
 import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
 import type { SessionRepo } from "../sessions/repo";
+import { planningWaitId } from "../teams/planning-inbox";
+import { budgetCardId, runBudgetCardId } from "./budget-card";
 
 export interface WaitingServiceDeps {
   db: Db;
@@ -82,9 +84,7 @@ export class WaitingService {
         clearedBy = "Owner approves budget or period resets";
         autoResumes = false;
         actionRequired = true;
-        inboxItemId =
-          openInbox.find((i) => i.kind === "budget_stop" && i.budget?.budgetId === hold.budgetId)
-            ?.id ?? null;
+        inboxItemId = budgetCardId(openInbox, [hold]);
       } else if (waitingModel) {
         const connId = waitingModel.requestedConnectionId ?? null;
         const conn = connId ? connectionsById.get(connId) : undefined;
@@ -333,7 +333,7 @@ export class WaitingService {
       clearedBy = "Owner approves budget or period resets";
       autoResumes = false;
       actionRequired = true;
-      inboxItemId = openInbox.find((i) => i.kind === "budget_stop")?.id ?? null;
+      inboxItemId = runBudgetCardId(openInbox, this.deps.repo, run);
     } else if (run.status === "waiting_model") {
       blockerKind =
         run.reason === "runner_disconnected" ? "runner_disconnected" : "model_unavailable";
@@ -346,9 +346,8 @@ export class WaitingService {
         run.reason === "runner_disconnected"
           ? "Runner reconnects"
           : "Eligible read-only model becomes available";
-      inboxItemId =
-        openInbox.find((i) => i.kind === "planning_model_wait" && i.id.startsWith("planning-wait:"))
-          ?.id ?? null;
+      const notice = planningWaitId(run);
+      inboxItemId = openInbox.find((i) => i.id === notice)?.id ?? null;
     } else if (run.status === "queued") {
       autoResumes = false;
       actionRequired = run.reason === "review_cycle_complete";
@@ -417,8 +416,7 @@ export class WaitingService {
       actionRequired = true;
       inboxItemId =
         this.deps.inbox.find(`team-budget:${run.id}`)?.id ??
-        openInbox.find((i) => i.kind === "budget_stop")?.id ??
-        null;
+        runBudgetCardId(openInbox, this.deps.repo, run);
     } else if (run.status === "waiting_model") {
       blockerKind =
         run.reason === "runner_disconnected" ? "runner_disconnected" : "model_unavailable";

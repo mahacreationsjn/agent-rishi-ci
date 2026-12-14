@@ -255,11 +255,10 @@ export class TriageService {
         this.deps.sessions.budgetHolds(sessionBudgetTarget(session)).length > 0
       )
         continue;
-      if (!(await this.issueAuthorTrust(project, session.issue.number)).trusted) {
-        await this.deps.sessions.stop(session.id);
-        continue;
-      }
-      await this.deps.sessions.releaseHeldStart(session, "automation");
+      const trust = await this.issueAuthorTrust(project, session.issue.number);
+      if (trust.trusted) await this.deps.sessions.releaseHeldStart(session, "automation");
+      // Not checked: GitHub can't be asked right now, so the start waits for a later sweep.
+      else if (trust.checked) await this.deps.sessions.stop(session.id);
     }
   }
 

@@ -8,7 +8,7 @@ import {
   type Project,
 } from "@agent-rishi/contracts";
 import type { EventStore } from "../../events/store";
-import { errorMessage } from "../errors";
+import { errorMessage, safely } from "../errors";
 import { type GithubClient, GithubNotConnectedError, GithubRateLimitError } from "./client";
 import { diffIssue, diffPr, type RestIssue, toGithubIssue } from "./diff";
 import { fetchPullRequests, type GqlPullRequest, toGithubPr } from "./graphql";
@@ -60,9 +60,9 @@ export class GithubSync {
 
   start(): void {
     if (this.timer) return;
-    this.timer = setInterval(() => this.tick(), this.deps.tickMs ?? 5_000);
+    this.timer = setInterval(this.look, this.deps.tickMs ?? 5_000);
     this.timer.unref();
-    setImmediate(() => this.tick());
+    setImmediate(this.look);
   }
 
   stop(): void {
@@ -90,7 +90,7 @@ export class GithubSync {
   soon(projectId: string, opts: { now?: boolean } = {}): void {
     const schedule = this.schedules.get(projectId);
     if (schedule) schedule.nextAt = 0;
-    if (opts.now && this.timer) setImmediate(() => this.tick());
+    if (opts.now && this.timer) setImmediate(this.look);
   }
 
   status(projectId: string): GithubSyncStatus {
@@ -104,6 +104,8 @@ export class GithubSync {
       nextSyncAt: schedule ? new Date(Math.max(schedule.nextAt, this.now())).toISOString() : null,
     };
   }
+
+  private readonly look = () => safely("github sync", this.deps.log, () => this.tick());
 
   private tick(): void {
     if (!this.timer) return; // stopped (the database may be closed)

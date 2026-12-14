@@ -1,51 +1,38 @@
 import { describe, expect, it } from "vitest";
 import {
   analyzeTestIntegrity,
-  BUILDER_PILOT_CAPS,
   evaluateOperationalCaps,
   FactoryLimits,
   FactoryReproductionReport,
-  REVIEWER_PILOT_CAPS,
-  resolveOperationalCaps,
 } from "../src";
 
 describe("M3 contracts: operational caps & test integrity", () => {
-  it("resolves Decision 3 pilot defaults and evaluates operational breaches", () => {
-    expect(resolveOperationalCaps("builder")).toEqual(BUILDER_PILOT_CAPS);
-    expect(resolveOperationalCaps("reviewer")).toEqual(REVIEWER_PILOT_CAPS);
-    expect(BUILDER_PILOT_CAPS).toMatchObject({
-      maxTurns: 40,
-      maxToolCalls: 120,
-      maxRetries: 3,
-      maxExecutionMs: 30 * 60_000,
-    });
-    expect(REVIEWER_PILOT_CAPS).toMatchObject({
-      maxTurns: 15,
-      maxToolCalls: 45,
-      maxRetries: 2,
-      maxExecutionMs: 15 * 60_000,
-    });
+  it("applies no operational cap that isn't set", () => {
+    const long = { turns: 400, toolCalls: 1_900, retries: 9, elapsedMs: 10 * 60 * 60_000 };
+    expect(FactoryLimits.parse({}).operationalCaps).toBeUndefined();
+    for (const caps of [undefined, null, {}, { reviewer: { maxTurns: 1 } }]) {
+      expect(evaluateOperationalCaps("builder", long, caps).exceeded).toBe(false);
+    }
+    // One limit set leaves the others off.
+    expect(
+      evaluateOperationalCaps("builder", long, { builder: { maxTurns: 10 } }).breaches,
+    ).toEqual(["turns 400 > 10"]);
+  });
 
-    const limits = FactoryLimits.parse({
-      operationalCaps: { builder: { maxTurns: 10, maxToolCalls: 25 } },
+  it("lists every breach of the caps set for a role, and none at the limit", () => {
+    const { operationalCaps } = FactoryLimits.parse({
+      operationalCaps: {
+        reviewer: { maxTurns: 15, maxToolCalls: 45, maxRetries: 2, maxExecutionMs: 15 * 60_000 },
+      },
     });
-    expect(resolveOperationalCaps("builder", limits.operationalCaps).maxTurns).toBe(10);
-    expect(resolveOperationalCaps("builder", limits.operationalCaps).maxRetries).toBe(3);
-
-    const ok = evaluateOperationalCaps("builder", {
-      turns: 40,
-      toolCalls: 120,
-      retries: 3,
-      elapsedMs: 30 * 60_000,
-    });
-    expect(ok.exceeded).toBe(false);
+    const at = { turns: 15, toolCalls: 45, retries: 2, elapsedMs: 15 * 60_000 };
+    expect(evaluateOperationalCaps("reviewer", at, operationalCaps).exceeded).toBe(false);
 
     const over = evaluateOperationalCaps(
       "reviewer",
       { turns: 16, toolCalls: 46, retries: 3, elapsedMs: 16 * 60_000 },
-      undefined,
+      operationalCaps,
     );
-    expect(over.exceeded).toBe(true);
     expect(over.breaches).toHaveLength(4);
     expect(over.summary).toContain("reviewer");
   });

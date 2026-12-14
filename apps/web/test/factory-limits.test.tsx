@@ -40,6 +40,31 @@ describe("factory settings in the autonomy dialog", () => {
     success.mockRestore();
   });
 
+  it("sets a session limit for the builder only, and clears it to none", async () => {
+    const success = vi.spyOn(toast, "success").mockImplementation(() => "t");
+    const client = createMockClient();
+    const setMode = vi.spyOn(client.factory, "setMode");
+    renderWithClient(<AutonomyDialog project={storefront} open onOpenChange={() => {}} />, client, {
+      withRouter: true,
+    });
+
+    const calls = (await screen.findByLabelText("Builder: tool calls")) as HTMLInputElement;
+    expect(calls.value).toBe("");
+    expect(calls.placeholder).toBe("No limit");
+    fireEvent.change(calls, { target: { value: "600" } });
+    fireEvent.change(screen.getByLabelText("Builder: minutes"), { target: { value: "90" } });
+    const turns = screen.getByLabelText("Reviewer: turns");
+    fireEvent.change(turns, { target: { value: "20" } });
+    fireEvent.change(turns, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+
+    await waitFor(() => expect(setMode).toHaveBeenCalled());
+    expect(setMode.mock.calls[0]?.[1].limits?.operationalCaps).toEqual({
+      builder: { maxToolCalls: 600, maxExecutionMs: 90 * 60_000 },
+    });
+    success.mockRestore();
+  });
+
   it("edits the scout's backlog threshold and the other knobs without resetting the rest", async () => {
     const success = vi.spyOn(toast, "success").mockImplementation(() => "t");
     const client = createMockClient();

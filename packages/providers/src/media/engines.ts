@@ -91,6 +91,12 @@ export function chooseMediaEngine<Engine extends MediaEngineDescriptor>(
   };
 }
 
+/** One engine's locked keychain must not take the others down with it. */
+const unreadable = (): MediaEngineAvailability => ({
+  available: false,
+  reason: "Its credential could not be read.",
+});
+
 /** A typed set of engines of one kind, used at each media route's normal entry point. */
 export class MediaEngineRegistry<Engine extends DetectableEngine> {
   private readonly engines: Engine[];
@@ -134,6 +140,10 @@ export class MediaEngineRegistry<Engine extends DetectableEngine> {
   private async detect(
     engines: readonly Engine[],
   ): Promise<Map<Engine["id"], MediaEngineAvailability>> {
-    return new Map(await Promise.all(engines.map(async (e) => [e.id, await e.detect()] as const)));
+    return new Map(
+      await Promise.all(
+        engines.map(async (e) => [e.id, await e.detect().catch(unreadable)] as const),
+      ),
+    );
   }
 }

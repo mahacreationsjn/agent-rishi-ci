@@ -821,8 +821,8 @@ export class SessionService {
   }
 
   /** Start a queued session whose blockers finished (called by the queue). */
-  startQueued(session: Session): void {
-    void this.releaseHeldStart(session);
+  startQueued(session: Session): Promise<boolean> {
+    return this.releaseHeldStart(session);
   }
 
   /**
@@ -2797,10 +2797,9 @@ export class SessionService {
     };
   }
 
-  /** Re-evaluate and release any queued PM starts waiting on an eligible model/connection. */
-  async releaseWaitingModels(): Promise<number> {
-    let released = 0;
-    const queued = this.deps.repo
+  /** Queued starts that wait for a model or connection that can run them, oldest first. */
+  waitingForModel(): Session[] {
+    return this.deps.repo
       .queuedWithMeta()
       .filter(
         ({ session, meta }) => session.status === "queued" && Boolean(meta?.pending?.waitingModel),
@@ -2809,12 +2808,8 @@ export class SessionService {
         (a, b) =>
           (a.meta?.pending?.orderKey ?? Date.parse(a.session.createdAt)) -
           (b.meta?.pending?.orderKey ?? Date.parse(b.session.createdAt)),
-      );
-    for (const { session } of queued) {
-      if (this.isClaimed(session.id)) continue;
-      if (await this.releaseHeldStart(session)) released++;
-    }
-    return released;
+      )
+      .map(({ session }) => session);
   }
 
   private pmChoiceDeps(

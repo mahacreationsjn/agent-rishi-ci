@@ -256,7 +256,7 @@ describe("ProjectExecution", () => {
     expect(procBadge.textContent).toContain("PID namespace");
   });
 
-  it("switches to WSL target, persists targetId + backend, and shows app_guard_only warning", async () => {
+  it("offers no target sessions can't run in, and says where they run when set to one", async () => {
     const project = makeProject();
     const targets = makeTargets();
     const client = setupClient(targets, project);
@@ -264,14 +264,10 @@ describe("ProjectExecution", () => {
     renderWithClient(<ProjectExecution project={project} />, client);
 
     await screen.findByTestId("capability-filesystem");
-    const wslButton = screen.getByRole("button", { name: "WSL" });
-    fireEvent.click(wslButton);
-
-    await waitFor(() => {
-      expect(client.updateProject).toHaveBeenCalledWith("proj-1", {
-        execution: { targetId: "wsl-ubuntu", backend: "wsl" },
-      });
-    });
+    for (const name of ["WSL", "SSH"]) {
+      expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
+    }
+    expect(screen.queryByTestId("target-not-running-notice")).toBeNull();
 
     const wslProject = makeProject({ execution: { backend: "wsl", targetId: "wsl-ubuntu" } });
     cleanup();
@@ -281,9 +277,20 @@ describe("ProjectExecution", () => {
     expect(appGuardWarning.textContent).toContain(
       "Application-level guard only (not OS isolation)",
     );
+    expect(screen.getByTestId("target-not-running-notice").textContent).toContain(
+      "Sessions run on this machine, not in this target",
+    );
     const configFields = screen.getByTestId("target-config-fields");
     expect(configFields.textContent).toContain("Ubuntu");
     expect(configFields.textContent).toContain("ubuntu");
+
+    // Switching back persists targetId + backend.
+    fireEvent.click(screen.getByRole("button", { name: "Local" }));
+    await waitFor(() => {
+      expect(client.updateProject).toHaveBeenCalledWith("proj-1", {
+        execution: { targetId: "local", backend: "local" },
+      });
+    });
   });
 
   it("shows SSH unreachable warning, unprobed capabilities, and never exposes vaultSecretId", async () => {

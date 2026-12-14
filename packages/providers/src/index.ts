@@ -42,6 +42,7 @@ export {
   resolveExecutable,
   scriptRuntime,
 } from "./util/exec";
+export { gitTrustArgs, trustGitFolders } from "./util/git-trust";
 export { acquireInstallLock, type InstallLockOptions } from "./util/install-lock";
 export { type KnownLocationOptions, knownLocations } from "./util/known-locations";
 export {

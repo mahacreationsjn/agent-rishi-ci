@@ -31,7 +31,13 @@ export interface ServerTool<TInput extends z.ZodType = z.ZodType, S extends Tool
   outputSchema?: z.ZodType;
   /** Enforce `outputSchema` validation on non-error returns (default true when `outputSchema` is set). */
   strictOutput?: boolean;
-  /** Optional timeout and retry policy applied by `ToolRegistry.call()` (M6). */
+  /**
+   * Shorten long plain-text output (`output-hygiene.ts`). Only for logs and other noise: what a
+   * tool returns is otherwise passed on whole, since agents write back what they read (project
+   * notes, team files) and act on every entry of a list.
+   */
+  trimOutput?: boolean;
+  /** Optional timeout (none by default) and retry policy applied by `ToolRegistry.call()` (M6). */
   policy?: Partial<ToolRetryPolicy>;
   /** Core tools load upfront; the rest may be deferred behind the agent's tool search. */
   alwaysLoad?: boolean;

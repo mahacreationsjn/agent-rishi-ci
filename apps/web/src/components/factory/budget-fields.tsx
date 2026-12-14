@@ -3,6 +3,7 @@ import { useId } from "react";
 import { Field } from "@/components/automations/form-bits";
 import { NumberField } from "@/components/common/number-field";
 import { Switch } from "@/components/ui/switch";
+import { SessionLimitFields } from "./session-limit-fields";
 
 type Budget = FactoryLimits["dailyBudget"];
 
@@ -63,7 +64,7 @@ function BudgetPair({
 
 /**
  * The factory's spend limits (§10.1): the daily budget (required in factory modes), what counts
- * against it, and the optional per-item cap.
+ * against it, the optional per-item cap and the optional limits per builder and reviewer session.
  */
 export function BudgetFields({
   limits,
@@ -108,6 +109,7 @@ export function BudgetFields({
         usdPlaceholder="No cap"
         tokensPlaceholder="No cap"
       />
+      <SessionLimitFields limits={limits} onChange={onChange} />
     </>
   );
 }

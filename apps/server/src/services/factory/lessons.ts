@@ -40,8 +40,12 @@ export function lessonsInForce(ctx: FactoryContext, projectId: string): FactoryL
   return ctx.store.lessons(projectId).filter((l) => !isRetiredLesson(l.text));
 }
 
-/** The lessons in force that briefs carry now: past their delay, newest first. */
-function lessonsInBriefs(ctx: FactoryContext, projectId: string): string[] {
+/**
+ * The lessons every brief carries now, newest first: in force and past their delay; none while
+ * the project doesn't learn from its reviews.
+ */
+export function lessonsInBriefs(ctx: FactoryContext, projectId: string): string[] {
+  if (!learnsFromReviews(ctx, projectId)) return [];
   const now = ctx.now().getTime();
   return lessonsInForce(ctx, projectId)
     .filter((l) => lessonInBriefsAt(l).getTime() <= now)

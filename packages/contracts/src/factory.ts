@@ -120,7 +120,7 @@ export const FactoryLimits = z.object({
    * are listed as ignored and only taken on when you, or the PM at your request, let one in.
    */
   trustedAuthors: z.array(GithubLogin).max(200).default([]),
-  /** Hard per-role operational caps (Decision 3 defaults when omitted). */
+  /** Optional per-role operational caps; only the ones set apply, none by default. */
   operationalCaps: FactoryOperationalCaps.optional(),
 });
 export type FactoryLimits = z.infer<typeof FactoryLimits>;
