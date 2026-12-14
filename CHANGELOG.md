@@ -6,6 +6,21 @@ All notable changes to Agent Rishi are documented here. The format follows [Keep
 
 The notes for the next release are in [`changes/`](changes/README.md), one file per change. The release moves them into a version section here.
 
+## [0.11.0] - 2026-12-14
+
+### Added
+
+- **Engineering Constitution, Prompt Caching & Spec Hygiene (M0–M2):** Added `constitution-check.mjs` modularity/boundary guardrails, honest per-provider prompt cache classification and net cache-savings metrics, strict spec-scope enforcement, and static MCP schema & output hygiene.
+- **Test Integrity, Operational Caps & Spend Reservations (M3):** Added deterministic PR test-integrity checks (`.only`/`.skip`/removed assertions/relaxed timeouts), structured bug reproduction evidence, per-role builder/reviewer operational caps, and usage spend reservations.
+- **Pre-Review Static Quality, Clean Reviewer Isolation & Cost-Aware Routing (M4):** Added deterministic diff quality checks (`<static_quality_report>`), default isolated PR head worktree reviews (`cleanReview: true`), `Cost per First-Pass Merge` scorecard KPIs, and complexity/scorecard-aware builder routing.
+- **Golden Task Evaluation System & Offline Batch Processing (M5):** Added a 12-task Golden Task dataset (`evals/golden-tasks/dataset.json`), eval runner with baseline-vs-candidate KPI deltas, and an offline-only Anthropic/OpenAI Batch API adapter with 50% discount estimation.
+- **Tool Reliability, Context Checkpoints & Continuous Hygiene (M6):** Added typed MCP `outputSchema` validation, timeout/retry policies, rolling tool telemetry, proactive zero-LLM `buildShortTermHandoff` checkpoints, and a read-only weekly hygiene sweep template.
+- **Unified Verified Sub-Agent Memory (`MemoryManager`, M7):** Added `agent_memories` SQLite schema, strict evidence-based promotion blocking secrets and untrusted sources, strict Independent Reviewer isolation, task-aware Top-K retrieval, legacy migration, and an M5 eval gate.
+
+### Fixed
+
+- **Runner shutdown delta flushing:** Cancel pending `DeltaBatcher` timers on runner handover and ignore late `ENOENT` journal writes during shutdown when the runner home has already been removed.
+
 ## [0.10.0] - 2026-12-13
 
 ### Added
