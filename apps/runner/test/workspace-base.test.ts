@@ -45,6 +45,8 @@ describe("a repository whose owner git doesn't trust", () => {
     const ctx = { home, supervisor: new ProcessSupervisor(), emit: () => undefined };
     // Git's own switch for testing this: every repository belongs to someone else.
     vi.stubEnv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1");
+    // Without the machine's own trusted folders: GitHub's runners trust every folder.
+    vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
     vi.stubEnv("GIT_CONFIG_GLOBAL", join(home, "no-such-gitconfig"));
     const refused = { code: "git_failed", message: expect.stringContaining("dubious ownership") };
     await expect(prepareWorkspace(prepare("sess-owner", repo), ctx)).rejects.toMatchObject(refused);
