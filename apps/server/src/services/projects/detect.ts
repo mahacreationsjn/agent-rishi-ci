@@ -105,7 +105,7 @@ export function sameRealPath(a: string, b: string): boolean {
 async function git(exec: Exec, cwd: string, args: string[]): Promise<string | null> {
   // Pass safe.directory=* so Windows UNC paths (e.g. \\wsl.localhost\...) are not rejected
   // with "dubious ownership" when inspecting a project's git root and origin remote.
-  const result = await exec("git", ["-c", "safe.directory=*", "-C", cwd, ...args], {
+  const result = await exec("git", ["-C", cwd, "-c", "safe.directory=*", ...args], {
     timeoutMs: 10_000,
   });
   return result.code === 0 ? result.stdout.trim() || null : null;
