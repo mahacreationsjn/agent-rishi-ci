@@ -98,7 +98,10 @@ export async function startHarness(
       if ((error as { cause?: { code?: string } }).cause?.code === "ECONNRESET") return send();
       throw error;
     });
-    return { status: res.status, body: (await res.json()) as unknown };
+    return {
+      status: res.status,
+      body: res.status === 204 ? null : ((await res.json()) as unknown),
+    };
   };
   const detail = async (id: string) =>
     SessionDetail.parse((await api("GET", `/sessions/${id}`)).body);

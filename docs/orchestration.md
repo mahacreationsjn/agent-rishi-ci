@@ -107,6 +107,8 @@ Tell the orchestrator to remember something ("remember that I want answers in Te
 
 A project manager also gets the lines of its notes (`.agent-rishi/notes.md`) and the factory's lessons that are about your message, without having to look them up.
 
+**Settings → Memory** lists everything you asked to remember; add, change or forget entries there, or turn the memory off. A project's own entries are also on **project page → Settings**, with its notes and lessons: change those where they are kept, or keep one out of the memory.
+
 These entries are sent to the model as part of the conversation, once per conversation rather than with every message.
 
 ## Tools by role

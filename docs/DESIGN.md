@@ -450,6 +450,8 @@ What should outlast a conversation reaches the orchestrator and the PMs by itsel
 - **Once, not every turn.** A conversation gets an entry once, and the whole again after it was compacted, or after 15 turns, since not every provider says it compacted. An entry that changed or went is named once as no longer true. What was given is kept in the server's memory only: after a restart a conversation gets the whole again, without being told what went meanwhile.
 - **At most 100 entries** per project, and 100 for all. Secrets are refused (§13).
 - The memory failing never costs a turn its digest.
+- **The user's own page** (`/api/memories`). **Settings › Memory** lists all they asked to remember, for every project and for each, and adds, changes and erases it; a project's **Settings** tab does the same for that project and lists its notes and lessons too. Those are changed only at their source; here one can be kept out of the memory, and taken back. A changed entry is called off in the conversations that have it, and given again.
+- **The switch** (`memory.inConversations`, on by default). Off: no turn gets the block, and `remember` and `recall_memory` refuse; the page and `forget_memory` still work, and nothing is deleted. A conversation keeps what it was given before. Turned on again, it gets the whole.
 
 ## 9. Git and GitHub
 
@@ -1157,7 +1159,7 @@ Code that is in the repository, with tests, and that the app never calls (checke
 
 1. Everything but the memory: done. Wired up: compacting nearly full conversations (§7.1), the hygiene sweep's report (§10), the golden tasks, run by `pnpm eval:golden` ([evals.md](evals.md)), the Bubblewrap sandbox (§11.2), and sessions in WSL and SSH targets with their workspace roots ([remote-runners.md](remote-runners.md#81-sessions-in-wsl-and-ssh-targets) §8.1). Removed on 2026-12-15, the owner's decisions: the AppContainer probe (§11.2) and the Batch API adapter. A batch takes up to a day and needs an API key, and nothing in Agent Rishi can wait that long; a golden task needs an agent's loop, which a batch can't run.
 2. The memory's defects: done (after the table).
-3. The memory itself (v0.12). In the orchestrator's and the PMs' conversations: done (§8.5). Left: a page to see and change it, then builders' and reviewers' briefs and what agents learn, behind the eval gate.
+3. The memory itself (v0.12). In the orchestrator's and the PMs' conversations: done (§8.5). A page to see and change it, with an off switch: done. Left: builders' and reviewers' briefs and what agents learn, behind the eval gate.
 
 | What | Where | What happens today |
 |---|---|---|

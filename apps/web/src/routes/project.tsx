@@ -22,6 +22,7 @@ import { PlanningPanel } from "@/components/project/planning-panel";
 import { ProjectExecution } from "@/components/project/project-execution";
 import { ProjectSettings } from "@/components/project/project-settings";
 import { TeamsPanel } from "@/components/project/teams-panel";
+import { ProjectMemory } from "@/components/settings/memory";
 import { ProjectTile } from "@/components/shell/sidebar/project-group";
 import { Button } from "@/components/ui/button";
 import { ProjectSpendCard } from "@/components/usage/project-spend-card";
@@ -165,6 +166,7 @@ export function ProjectPage({
           ) : view === "settings" ? (
             <div className="max-w-3xl">
               <ProjectSettings project={project} />
+              <ProjectMemory project={project} />
               <ProjectExecution project={project} />
             </div>
           ) : (

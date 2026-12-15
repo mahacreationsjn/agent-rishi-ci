@@ -17,6 +17,11 @@ function assertUserAsked(ctx: ServerToolContext): void {
   );
 }
 
+function assertOn(ctx: ServerToolContext): void {
+  if (ctx.services.orchestration.memory.on()) return;
+  throw new ToolError("The memory is off. The user can turn it on in Settings › Memory.");
+}
+
 const shown = (m: AgentMemory) => ({
   id: m.id,
   text: m.content,
@@ -40,6 +45,7 @@ export const remember = defineTool({
       .describe("Only for this project. Leave out for what holds everywhere."),
   }),
   handler: async ({ text, projectId }, ctx) => {
+    assertOn(ctx);
     assertUserAsked(ctx);
     const scope = projectId ? projectFor(ctx.services, projectId).id : OWNER_MEMORY_SCOPE;
     return { remembered: shown(ctx.services.orchestration.memory.remember(scope, text)) };
@@ -61,6 +67,7 @@ export const recallMemory = defineTool({
       .describe("Only this project's and what holds everywhere (the orchestrator only)"),
   }),
   handler: async ({ query, projectId }, ctx) => {
+    assertOn(ctx);
     const id = ctx.role === "pm" ? ctx.projectId : projectId;
     const projects = id
       ? [projectFor(ctx.services, id)]

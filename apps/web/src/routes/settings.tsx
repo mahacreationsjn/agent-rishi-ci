@@ -5,6 +5,7 @@ import {
   Bell,
   Bot,
   Boxes,
+  Brain,
   Cpu,
   GitPullRequest,
   ImageIcon,
@@ -25,6 +26,7 @@ import {
 import type { ReactNode } from "react";
 import { toast } from "sonner";
 import { ExecutionTargetsSettings } from "@/components/settings/execution-targets-settings";
+import { MemorySettings } from "@/components/settings/memory";
 import { ConnectionSettings } from "@/components/settings/sections-connections";
 import {
   AutonomySettings,
@@ -113,6 +115,7 @@ const SECTIONS: { id: string; label: string; icon: LucideIcon; render: () => Rea
       </>
     ),
   },
+  { id: "memory", label: "Memory", icon: Brain, render: () => <MemorySettings /> },
   { id: "vault", label: "Vault", icon: Vault, render: () => <VaultSettings /> },
   {
     id: "connections",

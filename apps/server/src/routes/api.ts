@@ -31,6 +31,7 @@ import { factoryRoutes, projectFactoryRoutes } from "./factory";
 import { githubRoutes, projectGithubRoutes, prRoutes, sessionGithubRoutes } from "./github";
 import { imageRoutes } from "./images";
 import { inboxRoutes } from "./inbox";
+import { memoryRoutes } from "./memories";
 import { modelRoutes } from "./models";
 import { authRoutes, type NetworkRouteContext, networkRoutes } from "./network";
 import { conflictRoutes, orchestrationRoutes } from "./orchestration";
@@ -128,6 +129,7 @@ export function createApi(ctx: ApiContext) {
       .route("/vault", vaultRoutes(s))
       .route("/connections", connectionRoutes(s))
       .route("/models", modelRoutes(s))
+      .route("/memories", memoryRoutes(s))
       .route("/role-templates", roleTemplateRoutes(s))
       .route("/projects", projectPlanningRoutes(s))
       .route("/teams", planningRoutes(s))

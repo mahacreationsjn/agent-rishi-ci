@@ -69,6 +69,7 @@ import {
   httpVoiceApi,
 } from "./http-features";
 import { httpGithubApi, httpOrchestrationApi, httpSessionConflictApi } from "./http-orchestration";
+import { httpMemoryApi } from "./memory-api";
 import { httpAuthApi, httpNetworkApi } from "./network-api";
 import { httpPlanningApi } from "./planning-api";
 import { httpQueueApi } from "./queue-api";
@@ -235,6 +236,7 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     updateSettings: (patch) => call("PATCH", "/settings", patch, (v) => Settings.parse(v)),
     changeToolKinds: (change) =>
       call("POST", "/settings/tool-kinds", change, (v) => Settings.parse(v)),
+    memory: httpMemoryApi(http),
     secrets: httpSecretsApi(http),
     vault: httpVaultApi(http),
     connections: httpConnectionsApi(http),
