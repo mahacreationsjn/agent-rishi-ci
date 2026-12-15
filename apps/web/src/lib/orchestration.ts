@@ -63,6 +63,8 @@ export function useProjectStatus(
 export interface FoldedMessage {
   /** The status digest block (with its tags), when present. */
   status: string | null;
+  /** The memory block (with its tags), when present (§8.5). */
+  memory: string | null;
   /** The "Updates since your last turn" list (without the `<agent_rishi_updates>` tags). */
   updates: string | null;
   /** What the sender actually wrote. */
@@ -72,6 +74,7 @@ export interface FoldedMessage {
 }
 
 const STATUS_RE = /^\s*<agent_rishi_status\b[^>]*>[\s\S]*?<\/agent_rishi_status>\s*/;
+const MEMORY_RE = /^<agent_rishi_memory>[\s\S]*?<\/agent_rishi_memory>\s*/;
 const UPDATES_RE = /^<agent_rishi_updates\b[^>]*>([\s\S]*?)<\/agent_rishi_updates>\s*/;
 const UPDATES_HEAD = "Updates since your last turn:";
 const WAKE_PREFIX = "Automatic wake-up for the updates above.";
@@ -89,6 +92,8 @@ export function foldDigest(raw: string): FoldedMessage {
     status = match[0].trim();
     rest = rest.slice(match[0].length);
   }
+  const memory = MEMORY_RE.exec(rest)?.[0] ?? "";
+  rest = rest.slice(memory.length);
   let updates: string | null = null;
   const tagged = UPDATES_RE.exec(rest);
   if (tagged) {
@@ -100,7 +105,13 @@ export function foldDigest(raw: string): FoldedMessage {
     rest = rest.slice(end);
   }
   const text = rest.trim();
-  return { status, updates, text, wake: text.startsWith(WAKE_PREFIX) };
+  return {
+    status,
+    memory: memory.trim() || null,
+    updates,
+    text,
+    wake: text.startsWith(WAKE_PREFIX),
+  };
 }
 
 /**

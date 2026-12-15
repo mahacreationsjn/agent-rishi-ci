@@ -22,6 +22,7 @@ import { generateImage } from "./generate-image";
 import { githubTools } from "./github";
 import { integrationRequestGithubComment } from "./integration-github-comment";
 import { integrationReadGithubIssue } from "./integration-github-issues";
+import { memoryTools } from "./memory";
 import { orchestratorTools } from "./orchestrator";
 import { pmTools } from "./pm";
 import { reportProgress } from "./report-progress";
@@ -62,6 +63,7 @@ export const allTools: AnyServerTool[] = [
   ...orchestratorTools,
   ...pmTools,
   ...wakeupTools,
+  ...memoryTools,
   ...githubTools,
   ...factoryTools,
 ];

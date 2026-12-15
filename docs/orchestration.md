@@ -101,17 +101,25 @@ A PM chooses for itself (join when the request adds to the running work, wait wh
 
 Each project page shows a **Now / Next** strip: what's running and the upcoming scheduled automation runs. From there you can skip the next run of a schedule. PMs can do the same with `skip_next_run`, for example when an audit you started by hand will still be going at the scheduled time.
 
+## Memory
+
+Tell the orchestrator to remember something ("remember that I want answers in Telugu", "remember that the shop's prices are in rupees") and it and the project managers know it in every later conversation. Say whether it is for one project or for all; ask "what do you remember?" to see it, and "forget that" to erase it. Only your own message can change it. Passwords and keys are refused.
+
+A project manager also gets the lines of its notes (`.agent-rishi/notes.md`) and the factory's lessons that are about your message, without having to look them up.
+
+These entries are sent to the model as part of the conversation, once per conversation rather than with every message.
+
 ## Tools by role
 
 Agents see only the tools for their role; everything else isn't listed at all. The core and situational-awareness tools are always loaded; the rest sit behind tool search so they don't fill the context window.
 
 | Role | Tools |
 |---|---|
-| Orchestrator | `get_overview`, `list_projects`, `create_project`, `update_project`, `message_pm`, `ask_pm`, `list_inbox`, `schedule_wakeup`, `list_wakeups`, `cancel_wakeup` |
+| Orchestrator | `get_overview`, `list_projects`, `create_project`, `update_project`, `message_pm`, `ask_pm`, `list_inbox`, `remember`, `recall_memory`, `forget_memory`, `schedule_wakeup`, `list_wakeups`, `cancel_wakeup` |
 | PM: sessions and status | `get_project_status`, `list_sessions`, `get_session`, `start_session`, `message_session`, `stop_session`, `answer_question` |
 | PM: automations | `list_automations`, `run_automation`, `list_scheduled_runs`, `skip_next_run`, `pause_automation`, `resume_automation`, `cancel_queued_run` |
 | PM: issues and PRs | `list_issues`, `get_issue`, `triage_issue`, `create_issue`, `report_triage`, `comment_on_issue`, `get_pr_status` |
-| PM: other | `message_orchestrator`, `read_project_notes`, `update_project_notes` (`.agent-rishi/notes.md`), `ask_user`, `schedule_wakeup`, `list_wakeups`, `cancel_wakeup` |
+| PM: other | `message_orchestrator`, `read_project_notes`, `update_project_notes` (`.agent-rishi/notes.md`), `recall_memory`, `ask_user`, `schedule_wakeup`, `list_wakeups`, `cancel_wakeup` |
 | Agent | `report_progress`, `ask_user`, `share_to_chat`, `suggest_followups`, `finish`, `create_pull_request`, `attach_evidence`, `comment_on_issue`, `get_pr_status`, the `browser_*` tools |
 | Everyone | `generate_image` (when an image engine is available) |
 

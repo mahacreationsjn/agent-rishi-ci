@@ -30,6 +30,15 @@ const userText =
 const tagged = (list: string) => `<agent_rishi_updates>\n${list}\n</agent_rishi_updates>`;
 
 describe("foldDigest", () => {
+  it("folds the memory away between the status and the updates", () => {
+    const memory =
+      "<agent_rishi_memory>\nNotes:\n- Deploys run from the laptop\n</agent_rishi_memory>";
+    const folded = foldDigest(`${digest}\n\n${memory}\n\n${tagged(updates)}\n\nhello`);
+    expect(folded).toMatchObject({ status: digest, memory, text: "hello" });
+    expect(folded.updates).not.toBeNull();
+    expect(foldDigest(`${digest}\n\n${memory}\n\nhello`)).toMatchObject({ memory, text: "hello" });
+  });
+
   it("splits the status digest and notices from what the sender wrote", () => {
     const folded = foldDigest(`${digest}\n\n${tagged(updates)}\n\nWhat's going on?`);
     expect(folded.status).toBe(digest);
@@ -71,6 +80,7 @@ describe("foldDigest", () => {
   it("leaves ordinary messages alone and spots automatic wake-ups", () => {
     expect(foldDigest("Fix the flaky test")).toEqual({
       status: null,
+      memory: null,
       updates: null,
       text: "Fix the flaky test",
       wake: false,

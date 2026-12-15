@@ -13,7 +13,7 @@ import { type Database, openDatabase } from "../src/db/client";
 import { EventStore } from "../src/events/store";
 import { askMarker, PmAsks } from "../src/services/orchestration/asks";
 import { NoticeCards } from "../src/services/orchestration/cards";
-import { NoticeDelivery } from "../src/services/orchestration/delivery";
+import { NoticeDelivery, type NoticeDeliveryDeps } from "../src/services/orchestration/delivery";
 import { type NoticeDraft, NoticeStore } from "../src/services/orchestration/notices";
 import { SessionRepo } from "../src/services/sessions/repo";
 import { sampleSession } from "./helpers";
@@ -84,7 +84,7 @@ const pmMessage = (id: string, informational: boolean, over: Partial<NoticeDraft
     ...over,
   }) as NoticeDraft;
 
-function delivery(opts: { retryDelaysMs?: number[] } = {}) {
+function delivery(opts: { retryDelaysMs?: number[]; memory?: NoticeDeliveryDeps["memory"] } = {}) {
   const request = vi.fn();
   const d = new NoticeDelivery({
     db: database.db,
@@ -93,6 +93,7 @@ function delivery(opts: { retryDelaysMs?: number[] } = {}) {
     wakes: { request },
     digestFor: () => "<agent_rishi_status>digest</agent_rishi_status>",
     projectName: () => "Shop",
+    memory: opts.memory,
     session: (id) => repo.find(id)?.session,
     projectIds: () => ["p1", "p2"],
     retryDelaysMs: opts.retryDelaysMs ?? [1_000, 2_000],
@@ -124,6 +125,25 @@ describe("notice delivery (§8.2)", () => {
     expect(retry.input.text).toContain("Summary of n1");
     retry.delivered?.();
     expect(notices.undelivered("pm", "p1")).toEqual([]);
+  });
+
+  it("looks up the memory with the message and its notices, and counts it once it was sent", () => {
+    notices.create(finished("n1"));
+    const delivered = vi.fn();
+    const forTurn = vi.fn(() => ({
+      text: "<agent_rishi_memory>m</agent_rishi_memory>",
+      delivered,
+    }));
+    const { d } = delivery({ memory: { forTurn } });
+    const sent = d.decorate(pm, { text: "deploy it", attachments: [] });
+    expect(forTurn).toHaveBeenCalledWith(
+      pm,
+      expect.stringMatching(/^deploy it\n[\s\S]*Finished n1/),
+    );
+    expect(sent.input.text).toMatch(/status>\s+<agent_rishi_memory>[\s\S]*<agent_rishi_updates>/);
+    expect(delivered).not.toHaveBeenCalled();
+    sent.delivered?.();
+    expect(delivered).toHaveBeenCalledOnce();
   });
 
   it("re-arms wakes on start for notices that should wake their target", () => {

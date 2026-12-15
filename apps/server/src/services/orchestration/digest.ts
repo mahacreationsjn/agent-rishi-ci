@@ -217,11 +217,11 @@ function projectLines(s: ProjectStatus, now: number, indent = ""): string[] {
 }
 
 /**
- * Agent Rishi's own tags (`<agent_rishi_status>`, `<agent_rishi_updates>`) inside free text (a purpose, a
+ * Agent Rishi's own tags (`<agent_rishi_status>`, `<agent_rishi_updates>`, …) inside free text (a purpose, a
  * quoted PM message) get a look-alike bracket, so only Agent Rishi's real tags open and close a
  * block and the UI can fold exactly the injected part away.
  */
-const OWN_TAG = /<(\/?agent_rishi_(?:status|updates))/gi;
+const OWN_TAG = /<(\/?agent_rishi_(?:status|memory|updates))/gi;
 const neutralizeTags = (line: string) => line.replace(OWN_TAG, "‹$1");
 
 /** A tagged block: the opening tag, the escaped lines, the closing tag. */

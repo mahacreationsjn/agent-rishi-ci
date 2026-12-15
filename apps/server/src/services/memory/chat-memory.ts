@@ -1,0 +1,210 @@
+import {
+  type AgentMemory,
+  lessonKey,
+  MEMORY_DEFAULT_MAX_TOKENS,
+  OWNER_MEMORY_SCOPE,
+  type RawEventEnvelope,
+  type Session,
+} from "@agent-rishi/contracts";
+import type { Db } from "../../db/client";
+import { errorMessage, ServiceError } from "../errors";
+import { briefBlock, estimateTokens } from "./brief-block";
+import { keyWords, wordMatcher } from "./match";
+import { MemoryManager } from "./memory-manager";
+import { copiedFrom, cut, type MemorySources, TITLE_MAX } from "./sources";
+
+/** Most turns a conversation goes without the whole memory, in case it compacted unseen. */
+export const GIVE_AGAIN_AFTER_TURNS = 15;
+/** Most tokens of project notes in a PM's turn, so what the user said has room too. */
+const NOTES_TOKENS = MEMORY_DEFAULT_MAX_TOKENS / 2;
+/** Most of a conversation's message that memories are matched with. */
+const TASK_TEXT_MAX = 4_000;
+/** Most the user can have remembered per scope: all of it goes into conversations. */
+const REMEMBERED_MAX = 100;
+const RECALL_MAX = 30;
+
+export interface ChatMemoryDeps {
+  db: Db;
+  /** The project's notes file; empty when there is none. */
+  notes: (projectId: string) => string;
+  /** The project's lessons that may steer an agent now (`lessonsReady`). */
+  lessons: (projectId: string) => MemorySources["lessons"];
+  log?: (message: string) => void;
+}
+
+/** What a turn gets from the memory. It counts as given once the runner took the turn. */
+export interface GivenMemory {
+  text: string;
+  delivered: () => void;
+}
+
+const NOTHING: GivenMemory = { text: "", delivered: () => {} };
+
+interface Conversation {
+  /** What it was given, by id: the version and the title. */
+  given: Map<string, { version: number; title: string }>;
+  turns: number;
+}
+
+/**
+ * The memory in the orchestrator's and the PMs' conversations (§8.5). The orchestrator gets all
+ * the user asked to remember for every project, with no token limit. A PM gets that, what they
+ * said for its project, and the notes and lessons about its message, in at most 600 tokens a
+ * turn. Each entry is given once per conversation, and again after it was compacted; one that
+ * changed or went since is said to no longer hold.
+ */
+export class ChatMemory {
+  private readonly manager: MemoryManager;
+  private readonly conversations = new Map<string, Conversation>();
+
+  constructor(private readonly deps: ChatMemoryDeps) {
+    this.manager = new MemoryManager(deps.db);
+  }
+
+  /** What to add to a role session's turn about `text`. Never throws. */
+  forTurn(session: Session, text: string): GivenMemory {
+    try {
+      return this.gather(session, text);
+    } catch (error) {
+      this.deps.log?.(`memory for ${session.role} ${session.id}: ${errorMessage(error)}`);
+      return NOTHING;
+    }
+  }
+
+  /** A compacted conversation no longer holds what it was given. */
+  onEvents(events: readonly RawEventEnvelope[]): void {
+    for (const e of events) {
+      if (!e.sessionId || !this.conversations.has(e.sessionId)) continue;
+      const payload = e.payload as { kind?: string; item?: { kind?: string; code?: string } };
+      const compacted =
+        (e.type === "agent.turn.started" && payload.kind === "compact") ||
+        (e.type === "agent.item.completed" &&
+          payload.item?.kind === "notice" &&
+          payload.item.code === "context_compacted");
+      if (compacted) this.conversations.delete(e.sessionId);
+    }
+  }
+
+  /** Save what the user asked to remember, for a project or for all (`OWNER_MEMORY_SCOPE`). */
+  remember(scope: string, text: string): AgentMemory {
+    const said = this.said([scope]);
+    const known = said.find((m) => lessonKey(m.content) === lessonKey(text));
+    if (known) return known;
+    if (said.length >= REMEMBERED_MAX) {
+      throw new ServiceError(
+        409,
+        "memory_full",
+        `${REMEMBERED_MAX} things are remembered here already. Forget some first.`,
+      );
+    }
+    const entry = this.manager.observe({
+      projectId: scope,
+      agentRole: "orchestrator",
+      memoryType: scope === OWNER_MEMORY_SCOPE ? "owner_preference" : "project_fact",
+      sourceTaskId: "user",
+      title: cut(text.trim(), TITLE_MAX),
+      content: text,
+      trustSource: "owner",
+      confidence: 1,
+    });
+    return this.manager.promote(entry.id, "owner_approval");
+  }
+
+  /** Entries about `query` (all without one), what the user said first. */
+  recall(scopes: readonly string[], query = ""): AgentMemory[] {
+    for (const scope of scopes) if (scope !== OWNER_MEMORY_SCOPE) this.sync(scope);
+    const words = keyWords(query);
+    const shared = wordMatcher(words);
+    return this.verified(scopes)
+      .map((m) => ({ m, n: shared(keyWords(m.content)), said: m.trustSource === "owner" }))
+      .filter(({ n }) => words.length === 0 || n > 0)
+      .sort((a, b) => b.n - a.n || Number(b.said) - Number(a.said))
+      .slice(0, RECALL_MAX)
+      .map(({ m }) => m);
+  }
+
+  /**
+   * Forget an entry. A lesson or a note is only kept out of the memory: its source still has it,
+   * and `source` says which.
+   */
+  forget(id: string): { memory: AgentMemory; source: "lesson" | "notes" | null } {
+    const source = copiedFrom(id);
+    return { memory: source ? this.manager.invalidate(id) : this.manager.remove(id), source };
+  }
+
+  private gather(session: Session, text: string): GivenMemory {
+    const projectId = session.role === "pm" ? session.projectId : null;
+    if (session.role === "agent" || (session.role === "pm" && !projectId)) return NOTHING;
+    if (projectId) this.sync(projectId);
+    const scopes = projectId ? [OWNER_MEMORY_SCOPE, projectId] : [OWNER_MEMORY_SCOPE];
+    const limit = projectId ? MEMORY_DEFAULT_MAX_TOKENS : Number.POSITIVE_INFINITY;
+
+    const now = this.conversations.get(session.id);
+    const whole = !now || now.turns >= GIVE_AGAIN_AFTER_TURNS;
+    const before: Conversation = whole ? { given: new Map(), turns: 0 } : now;
+    const has = (m: AgentMemory) => before.given.get(m.id)?.version === m.version;
+
+    const entries = projectId ? this.about(projectId, text, has) : [];
+    const gone: string[] = [];
+    const fits = (more: AgentMemory[], title: string[]) =>
+      estimateTokens(briefBlock([...entries, ...more], [...gone, ...title])) <= limit;
+    const holds = new Map(this.verified(scopes).map((m) => [m.id, m]));
+    const dropped: string[] = [];
+    for (const [id, { title, version }] of now?.given ?? []) {
+      if (holds.get(id)?.version === version || !fits([], [title])) continue;
+      gone.push(title);
+      dropped.push(id);
+    }
+    for (const m of this.said(scopes)) if (!has(m) && fits([m], [])) entries.push(m);
+
+    return {
+      text: briefBlock(entries, gone),
+      delivered: () => {
+        // What didn't fit to be called off stays known, for the next turn.
+        const given = new Map(
+          [...(now?.given ?? [])].filter(
+            ([id]) => !dropped.includes(id) && (!whole || !holds.has(id)),
+          ),
+        );
+        for (const { id, version, title } of entries) given.set(id, { version, title });
+        this.conversations.set(session.id, { given, turns: before.turns + 1 });
+      },
+    };
+  }
+
+  /** The project's notes and lessons about `text` that the conversation doesn't have. */
+  private about(projectId: string, text: string, has: (m: AgentMemory) => boolean): AgentMemory[] {
+    const taskText = text.trim().slice(0, TASK_TEXT_MAX).trim();
+    if (!taskText) return [];
+    return this.manager.retrieveForTask(
+      { projectId, agentRole: "pm", taskText, maxTokens: NOTES_TOKENS },
+      new Date(),
+      (m) => m.trustSource === "owner" || has(m),
+    ).entries;
+  }
+
+  /** Copy the project's notes and lessons; when they can't be read, the last copy stays. */
+  private sync(projectId: string): void {
+    try {
+      this.manager.syncSources(projectId, {
+        lessons: this.deps.lessons(projectId),
+        notesText: this.deps.notes(projectId),
+      });
+    } catch (error) {
+      this.deps.log?.(`memory of project ${projectId}: ${errorMessage(error)}`);
+    }
+  }
+
+  private verified(scopes: readonly string[]): AgentMemory[] {
+    return scopes
+      .flatMap((scope) => this.manager.listByProject(scope))
+      .filter((m) => m.verificationStatus === "verified");
+  }
+
+  /** What the user asked to remember, oldest first. */
+  private said(scopes: readonly string[]): AgentMemory[] {
+    return this.verified(scopes)
+      .filter((m) => m.trustSource === "owner")
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+}

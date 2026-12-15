@@ -21,6 +21,7 @@ import { isValidTimezone, machineTimezone } from "../automations/cron";
 import { errorMessage, ServiceError } from "../errors";
 import type { TrustedAuthors } from "../github/review-trust";
 import type { InboxService } from "../inbox-service";
+import { ChatMemory, type ChatMemoryDeps } from "../memory/chat-memory";
 import type { ProjectService } from "../projects/project-service";
 import type { RunnerPort } from "../runner-port";
 import { inArchivedProject } from "../sessions/archived-project";
@@ -58,6 +59,7 @@ import {
 import { Reminders } from "./reminders";
 import { RoleLimitSwitch, roleRouting } from "./role-limit-switch";
 import { type OrchestrationRole, RoleSessions } from "./role-sessions";
+import { ASK_ENDING, relayed, WAKE_TEXT } from "./turn-text";
 import { type WakeResult, WakeScheduler, type WakeSchedulerOptions } from "./wake-scheduler";
 
 export interface OrchestrationOptions {
@@ -96,12 +98,10 @@ export interface OrchestrationDeps {
   factoryLoop?: (projectId: string) => ProjectStatus["factory"];
   planningRuns?: (projectId: string) => ProjectStatus["planning"];
   teamRuns?: (projectId: string) => ProjectStatus["teams"];
+  lessons?: ChatMemoryDeps["lessons"];
   options?: OrchestrationOptions;
   log?: (message: string) => void;
 }
-
-const WAKE_TEXT =
-  "Automatic wake-up for the updates above. Act on anything that needs it; otherwise reply in one short line.";
 
 /**
  * Orchestration (§8): the orchestrator and PM sessions, the status digest injected on every
@@ -113,6 +113,7 @@ export class OrchestrationService {
   readonly notices: NoticeStore;
   readonly conflicts: ConflictService;
   readonly notes: ProjectNotes;
+  readonly memory: ChatMemory;
   readonly asks: PmAsks;
   readonly github: GithubPort;
   readonly automation: AutomationPort;
@@ -147,6 +148,11 @@ export class OrchestrationService {
     this.notices = new NoticeStore(deps.db, deps.store);
     this.cards = new NoticeCards(deps.store);
     this.notes = new ProjectNotes(deps.projects);
+    this.memory = new ChatMemory({
+      ...deps,
+      notes: (projectId) => this.notes.read(projectId),
+      lessons: deps.lessons ?? (() => []),
+    });
     this.github = deps.github ?? new UnavailableGithubPort();
     this.automation = deps.automation ?? new UnavailableAutomationPort();
     this.conflicts = new ConflictService({
@@ -190,6 +196,7 @@ export class OrchestrationService {
       cards: this.cards,
       wakes: this.wakes,
       digestFor: (session) => this.digestFor(session),
+      memory: this.memory,
       projectName: (id) => this.projectName(id),
       session: (id) => deps.repo.find(id)?.session,
       projectIds: () => deps.projects.list().flatMap((p) => (p.archivedAt ? [] : [p.id])),
@@ -358,11 +365,7 @@ export class OrchestrationService {
     const pm = await this.roles.ensure("pm", projectId);
     const forUser = this.loops.humanLed(opts.origin);
     const probe = opts.statusProbe === true && !forUser;
-    const body = [
-      question,
-      "",
-      "Answer in your final message of this turn: it is returned to the orchestrator directly.",
-    ].join("\n");
+    const body = [question, "", ASK_ENDING].join("\n");
     if (probe && this.deps.sessions.hasPendingPmProbe(pm.id, body)) {
       return { status: "pending", pmSessionId: pm.id };
     }
@@ -466,6 +469,7 @@ export class OrchestrationService {
 
   private onEvents(events: RawEventEnvelope[]): void {
     this.asks.onEvents(events);
+    this.memory.onEvents(events);
     const relevant = events.some(
       (e) =>
         e.type === "agent.turn.completed" ||
@@ -570,14 +574,6 @@ export class OrchestrationService {
       return id;
     }
   }
-}
-
-/**
- * An orchestrator message to a PM, marked when it passes on the user's own request (a turn the
- * user started), so the PM's turn carries the user's authority (`LoopGuard.turnStarted`).
- */
-function relayed(input: UserInput, forUser: boolean): UserInput {
-  return forUser ? { ...input, relayedForUser: true } : input;
 }
 
 /** Scheduler key of a notice target. */

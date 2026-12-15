@@ -29,9 +29,15 @@ export interface SourceSync {
   removed: number;
 }
 
-/** Ids of copies start with this; what agents observe has random ids. */
+/** Ids of copies start with this; everything else has random ids. */
 const COPY = "copy:";
-const TITLE_MAX = 80;
+
+/** Where a copy comes from; null for what was saved into the memory itself. */
+export function copiedFrom(id: string): "lesson" | "notes" | null {
+  if (!id.startsWith(COPY)) return null;
+  return id.startsWith(`${COPY}lesson:`) ? "lesson" : "notes";
+}
+export const TITLE_MAX = 80;
 const CONTENT_MAX = 2_000;
 /** Shortest note line worth keeping. */
 const NOTE_MIN = 8;
@@ -132,7 +138,7 @@ function noteLines(text: string): string[] {
   return notes.filter((n) => n.length >= NOTE_MIN);
 }
 
-function cut(text: string, max: number): string {
+export function cut(text: string, max: number): string {
   // Don't leave half of a surrogate pair at the cut.
   return text.length <= max
     ? text
