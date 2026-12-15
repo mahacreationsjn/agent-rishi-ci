@@ -47,6 +47,8 @@ export const RunnerCapabilities = z.object({
    * would ignore them, so the server sends it no work while any are declared.
    */
   toolKinds: z.boolean().optional(),
+  /** Runs work that asks for it in an OS sandbox, or refuses it; an older one ignores the ask. */
+  osSandbox: z.boolean().optional(),
 });
 export type RunnerCapabilities = z.infer<typeof RunnerCapabilities>;
 

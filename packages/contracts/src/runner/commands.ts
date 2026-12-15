@@ -19,6 +19,7 @@ import {
   SessionOptions,
 } from "../provider";
 import { ProviderHistoryCommandResults, ProviderHistoryCommands } from "../provider-history";
+import { OsSandbox } from "../sandbox";
 import { BrowserCommandResults, BrowserCommands } from "./browser";
 import { BrowserFormCommandResults, BrowserFormCommands } from "./browser-forms";
 import { GitCredential, WorkspaceFsCommandResults, WorkspaceFsCommands } from "./workspace-fs";
@@ -142,10 +143,9 @@ export const RunnerCommand = z.discriminatedUnion("name", [
   /** `provider.history.*` (`capabilities.vendorHistory`), defined in `../provider-history`. */
   ...ProviderHistoryCommands,
   /**
-   * Create or reuse the working directory for a session (worktree or clone, then setup
-   * commands). `clone` is for a runner that doesn't share the server's disk (a sandbox,
-   * `docs/remote-runners.md` §9.1): the runner clones `remoteUrl` into a folder it chooses,
-   * `<runnerHome>/ws/<sessionShort>`, and returns it as `cwd`; no `repoPath` or `path` is sent.
+   * Create or reuse a session's working directory, then run setup commands. `clone` is for a
+   * runner that doesn't share the server's disk (`docs/remote-runners.md` §9.1): it clones
+   * `remoteUrl` into `<runnerHome>/ws/<sessionShort>`; no `repoPath` or `path` is sent.
    */
   z
     .object({
@@ -180,10 +180,9 @@ export const RunnerCommand = z.discriminatedUnion("name", [
        */
       seenSetups: z.array(z.array(z.string())).optional(),
       /**
-       * A forked session's starting point: once a new worktree is created, its files are made to
-       * match this checkpoint of another session (as uncommitted changes on top of the branch)
-       * before setup commands run. Ignored when the worktree already existed. Not supported
-       * with `clone` (`unsupported`).
+       * A forked session's starting point: a new worktree's files are made to match this
+       * checkpoint of another session (as uncommitted changes) before setup commands run.
+       * Ignored when the worktree already existed; not supported with `clone` (`unsupported`).
        */
       restoreCheckpoint: z.object({ sessionId: Id, index: CheckpointIndex }).optional(),
       /** `clone`: the repository to clone (the project's `origin`). */
@@ -192,6 +191,7 @@ export const RunnerCommand = z.discriminatedUnion("name", [
       depth: z.int().positive().optional(),
       /** `clone` and `fetch`: the credential for that git operation only (§9.2). */
       credential: GitCredential.optional(),
+      sandbox: OsSandbox.optional(),
     })
     .superRefine((cmd, ctx) => {
       if (cmd.strategy === "clone" ? !cmd.remoteUrl : !cmd.repoPath) {
@@ -319,9 +319,8 @@ export const RunnerCommand = z.discriminatedUnion("name", [
   ...BrowserFormCommands,
   /**
    * Run one of a session's project checks (§9 Project checks) in its working directory and
-   * report how it ended, with the end of its combined output. One check runs per session at a
-   * time; `check.cancel` and `session.stop` kill it. Fails with `cwd_missing` when the folder is
-   * gone and `check_running` when the session already runs one.
+   * report how it ended. One runs per session at a time; `check.cancel` and `session.stop` kill
+   * it. Fails with `cwd_missing` (no folder) and `check_running` (one already runs).
    */
   z.object({
     name: z.literal("check.run"),
@@ -334,10 +333,11 @@ export const RunnerCommand = z.discriminatedUnion("name", [
       .positive()
       .max(CHECK_MAX_TIMEOUT_SEC * 1000),
     /**
-     * Add `CI=true` to its environment as agent sessions get it (§4.2): a `CI` the runner's own
-     * environment sets is kept. Default true; false (`Project.agentCiEnv` off) adds nothing.
+     * Add `CI=true` to its environment, as agent sessions get it (§4.2), unless the runner's own
+     * environment sets a `CI`. Default true.
      */
     ciEnv: z.boolean().optional(),
+    sandbox: OsSandbox.optional(),
   }),
   /** Kill the session's running check, if any (`cancelled` says whether one ran). */
   z.object({ name: z.literal("check.cancel"), sessionId: Id }),

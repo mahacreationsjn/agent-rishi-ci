@@ -409,7 +409,7 @@ export class ExecutionTargetService {
       reason = capability.reason;
       state = ok ? "ready" : "unsupported";
     } else if (target.kind === "local") {
-      capability = await probeLocalRuntime();
+      capability = probeLocalRuntime();
       reason = capability.reason;
       state = "degraded";
     } else {

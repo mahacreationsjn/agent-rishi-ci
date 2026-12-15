@@ -21,6 +21,7 @@ function makeProject(overrides: Record<string, unknown> = {}): Project {
     defaultEffort: "medium",
     autonomy: "auto",
     agentCiEnv: true,
+    sandboxAgents: false,
     pinned: false,
     order: 0,
     execution: { backend: "local", targetId: "local" },

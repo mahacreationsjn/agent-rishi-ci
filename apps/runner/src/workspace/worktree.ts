@@ -261,6 +261,9 @@ export async function prepareWorkspace(
       commands,
       supervisor: ctx.supervisor,
       emit: ctx.emit,
+      ...(cmd.sandbox
+        ? { sandbox: { ...cmd.sandbox, cwd: target.cwd, agentRishiHome: ctx.home } }
+        : {}),
     });
   }
   if (

@@ -18,6 +18,7 @@ import {
 import { geminiConnectionAuth } from "../connection-launch";
 import { executableFingerprint, ModelFreshness } from "../freshness";
 import { ModelCatalog } from "../models";
+import { withSandbox } from "../sandbox/session";
 import type { ResolvedCommand } from "../util/exec";
 import { findExecutable, type LocateOptions } from "../util/locate";
 import { geminiSessionArgs, writeGeminiAdminPolicies } from "./admin-policy";
@@ -80,6 +81,7 @@ const BASE_CAPABILITIES: ProviderCapabilities = {
   skills: false,
   liveAutonomy: true,
   readOnly: true,
+  osSandbox: true,
 };
 
 export interface GeminiAdapterOptions {
@@ -217,7 +219,7 @@ export class GeminiAdapter implements ProviderAdapter {
     // the user's own deny rules stay in force.
     const policies = writeGeminiAdminPolicies(opts.agentRishiHome, { cwd: opts.cwd });
     const session = new AcpSession(opts, {
-      executable: command,
+      executable: withSandbox(command, "gemini", opts),
       spec: { ...GEMINI_AGENT, args: geminiSessionArgs(GEMINI_AGENT.args, policies) },
       // A session on a connection lists the key's models, not the sign-in's: kept to itself.
       onSetup: (setup, info) =>

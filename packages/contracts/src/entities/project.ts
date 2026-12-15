@@ -66,6 +66,12 @@ const projectBase = {
    */
   agentCiEnv: z.boolean().default(true),
   /**
+   * Agent sessions, project checks and setup commands run in an OS sandbox on this computer
+   * (§11.2, Linux and WSL): they write only their own folder and don't see the other projects.
+   * Off by default. Only the user changes it.
+   */
+  sandboxAgents: z.boolean().default(false),
+  /**
    * Where the project's new agent sessions run (`docs/remote-runners.md` §5): `local` worktrees
    * (the default) or, experimentally, a Docker container per session. Only GitHub projects can
    * use `docker`. Defaults to `local` so events written before the setting existed still parse.

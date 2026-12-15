@@ -19,6 +19,7 @@ import { agentEnv } from "../util/agent-env";
 import type { ResolvedCommand } from "../util/exec";
 import { explicitModel } from "../util/model";
 import { permissionModeFor } from "./permissions";
+import { sandboxedSpawn } from "./sandbox";
 import { EDIT_TOOLS } from "./tools";
 
 /** Map an Agent Rishi effort to Claude's effort levels (`minimal` has no Claude equivalent). */
@@ -122,6 +123,7 @@ export function buildQueryOptions(input: QueryOptionsInput): Options {
   const effort = claudeEffort(session.effort);
   return {
     ...executableOptions(input.executable),
+    ...sandboxedSpawn(input.executable, input.mcpConfigFile, input.stderr),
     cwd: session.cwd,
     additionalDirectories: session.additionalDirectories,
     ...(explicitModel(session.model) ? { model: explicitModel(session.model) } : {}),

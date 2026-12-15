@@ -11,6 +11,7 @@ import { AcpSession } from "../acp/session";
 import type { ProviderAdapter, ProviderSession, RefreshModelsOptions } from "../adapter";
 import { executableFingerprint, ModelFreshness } from "../freshness";
 import { ModelCatalog } from "../models";
+import { withSandbox } from "../sandbox/session";
 import type { ResolvedCommand } from "../util/exec";
 import type { LocateOptions } from "../util/locate";
 import { cursorAllowListNotice } from "./allow-list";
@@ -60,6 +61,7 @@ const BASE_CAPABILITIES: ProviderCapabilities = {
   skills: false,
   liveAutonomy: true,
   readOnly: true,
+  osSandbox: true,
 };
 
 export interface CursorAdapterOptions {
@@ -172,7 +174,7 @@ export class CursorAdapter implements ProviderAdapter {
       );
     }
     const session = new AcpSession(opts, {
-      executable,
+      executable: withSandbox(executable, "cursor", opts),
       spec: CURSOR_AGENT,
       onSetup: (setup, info) => this.onSetup(setup, info, executable),
       ...(this.options.startTimeoutMs ? { startTimeoutMs: this.options.startTimeoutMs } : {}),

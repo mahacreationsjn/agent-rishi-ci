@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type {
   GitHubPrRef,
   InboxItem,
+  OsSandbox,
   Project,
   RunnerCommandResult,
   Session,
@@ -44,6 +45,8 @@ export interface SetupGateDeps {
   inbox: Pick<InboxService, "find" | "put">;
   runner: RunnerPort;
   timeoutMs: number;
+  /** The OS sandbox allowed setup runs in, when the project has one (`agentSandbox`). */
+  sandbox?: (project: Project) => { sandbox?: OsSandbox };
 }
 
 /**
@@ -74,6 +77,7 @@ export async function settleSetup(
         strategy: "existing",
         path: prepared.cwd,
         setupCommands: held.commands,
+        ...deps.sandbox?.(project),
       },
       deps.timeoutMs,
     );

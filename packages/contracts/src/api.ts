@@ -109,10 +109,9 @@ export const UpdateProjectRequest = z.object({
   pinned: z.boolean().optional(),
   /** Run this project's agent sessions with `CI=true`, or not (`Project.agentCiEnv`, §4.2). */
   agentCiEnv: z.boolean().optional(),
-  /**
-   * Where new agent sessions run (`Project.execution`). `targetId` is authoritative; `backend`
-   * must match `target.kind` when both are given.
-   */
+  /** Run its agents in an OS sandbox (`Project.sandboxAgents`); 409 where there is none. */
+  sandboxAgents: z.boolean().optional(),
+  /** Where new agent sessions run (`Project.execution`); `backend` must match `targetId`'s. */
   execution: z
     .object({
       backend: ExecutionTargetKind.optional(),

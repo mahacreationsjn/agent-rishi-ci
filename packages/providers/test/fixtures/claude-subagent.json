@@ -24,6 +24,7 @@
   "readOnly": true,
   "compact": true,
   "mcpStatus": true,
+  "osSandbox": true,
   "hookRuns": true,
   "systemPrompt": true,
   "toolKinds": true

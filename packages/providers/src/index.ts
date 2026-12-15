@@ -31,6 +31,7 @@ export {
 } from "./policy/risk";
 export * from "./registry";
 export * from "./replay";
+export { osSandboxProblem, type SandboxSpec, sandboxedCommand } from "./sandbox";
 export { agentEnv } from "./util/agent-env";
 export { brokenInstallMessage } from "./util/detect-exe";
 export { type DiskStat, DiskWorkspace, tempPathFor } from "./util/disk-workspace";

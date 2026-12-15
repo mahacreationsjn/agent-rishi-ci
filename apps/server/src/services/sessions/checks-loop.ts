@@ -6,6 +6,7 @@ import {
   type CheckRunOutcome,
   checkTimeoutMs,
   type NewEvent,
+  type OsSandbox,
   type Project,
   type RawEventEnvelope,
   type Session,
@@ -30,6 +31,8 @@ export interface ChecksLoopDeps {
   repo: SessionRepo;
   /** The session's project, for its agent environment setting (`agentCiEnv`). */
   project: (projectId: string) => Project | undefined;
+  /** The OS sandbox its checks run in, when the project has one (`agentSandbox`). */
+  sandbox?: (project: Project | undefined, runner: RunnerPort) => { sandbox?: OsSandbox };
   /** The runner that hosts the session. */
   runnerOf: (sessionId: string) => RunnerPort;
   /** Send Agent Rishi's message to an idle session, starting a turn. */
@@ -178,7 +181,8 @@ export class ChecksLoop {
       const timeoutMs = checkTimeoutMs(check);
       let result: CheckResult;
       try {
-        const r = await this.deps.runnerOf(sessionId).request(
+        const runner = this.deps.runnerOf(sessionId);
+        const r = await runner.request(
           {
             name: "check.run",
             sessionId,
@@ -186,6 +190,7 @@ export class ChecksLoop {
             command: check.command,
             timeoutMs,
             ...(project?.agentCiEnv === false ? { ciEnv: false } : {}),
+            ...this.deps.sandbox?.(project, runner),
           },
           timeoutMs + RUNNER_MARGIN_MS,
         );

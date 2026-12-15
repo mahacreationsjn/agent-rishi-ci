@@ -83,6 +83,7 @@ export * from "./runner/mcp-link";
 export * from "./runner/messages";
 export * from "./runner/workspace-fs";
 export * from "./runners";
+export * from "./sandbox";
 export * from "./search";
 export * from "./search-text";
 export * from "./server-connections";

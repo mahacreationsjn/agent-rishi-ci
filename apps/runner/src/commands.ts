@@ -26,6 +26,7 @@ import { listPorts } from "./ports";
 import type { ProcessSupervisor } from "./process/supervisor";
 import type { TerminalHost } from "./pty/terminal-host";
 import type { OperationReceipts } from "./receipts";
+import { assertSandbox } from "./sandbox-gate";
 import type { SessionHost } from "./session-host";
 import type { CheckRunner } from "./workspace/checks";
 import type { WorkspaceFsHost } from "./workspace/fs";
@@ -224,6 +225,7 @@ async function runCommand(core: RunnerCore, command: RunnerCommand): Promise<Any
 
     case "workspace.prepare":
       if (core.isDraining()) throw new CommandError("draining", "Runner is draining");
+      assertSandbox(command.sandbox);
       return prepareWorkspace(command, {
         home: core.home,
         supervisor: core.supervisor,
@@ -239,6 +241,8 @@ async function runCommand(core: RunnerCore, command: RunnerCommand): Promise<Any
 
     case "session.start":
       if (core.isDraining()) throw new CommandError("draining", "Runner is draining");
+      if (command.options.sandbox)
+        assertSandbox(command.options.sandbox, registry.get(command.providerId));
       return host.start(command);
     case "session.send":
       await host.send(command);
@@ -280,6 +284,7 @@ async function runCommand(core: RunnerCore, command: RunnerCommand): Promise<Any
       return {};
 
     case "check.run":
+      assertSandbox(command.sandbox);
       return core.checks.run(command);
     case "check.cancel":
       return { cancelled: core.checks.cancel(command.sessionId) };

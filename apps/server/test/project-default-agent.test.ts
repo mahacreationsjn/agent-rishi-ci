@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ServiceError } from "../src/services/errors";
-import { defaultAgent } from "../src/services/projects/project-service";
+import { defaultAgent } from "../src/services/projects/default-agent";
 
 // #261: a project's default agent for new sessions (provider, model, effort).
 describe("A project's default agent after an update", () => {

@@ -17,7 +17,7 @@ export type ExecutionTargetKind = z.infer<typeof ExecutionTargetKind>;
  * - `container_isolation`: Docker container filesystem namespace + per-session volume.
  *   Note: container isolation shares the host kernel; it is NOT full VM/hypervisor isolation.
  * - `os_sandbox`: OS-level filesystem namespace/sandbox (e.g. `bwrap` on Linux/WSL, `sandbox-exec`
- *   on macOS, or AppContainer/filesystem-ACL sandbox on Windows) restricting shell/terminal access
+ *   on macOS, or a filesystem-ACL sandbox on Windows) restricting shell/terminal access
  *   to the project's workspace root.
  * - `user_acl`: Separate OS user/ACL boundary per project. Note: `chmod 700` alone is insufficient
  *   when multiple project sessions run under the same OS user.
