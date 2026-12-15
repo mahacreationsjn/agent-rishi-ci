@@ -1,4 +1,4 @@
-import type { Project, QuietHours } from "@agent-rishi/contracts";
+import type { Automation, Project, QuietHours } from "@agent-rishi/contracts";
 import { Cron } from "croner";
 
 /** The machine's IANA timezone. */
@@ -25,6 +25,14 @@ export function effectiveTimezone(
     if (tz && isValidTimezone(tz)) return tz;
   }
   return machineTimezone();
+}
+
+/** The timezone an automation's runs in a project use. */
+export function automationTimezone(
+  { trigger }: Pick<Automation, "trigger">,
+  project: Pick<Project, "timezone">,
+): string {
+  return effectiveTimezone(project, trigger.type === "cron" ? trigger.timezone : undefined);
 }
 
 /** Error message for an invalid cron expression (croner syntax), or null when valid. */

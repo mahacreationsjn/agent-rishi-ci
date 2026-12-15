@@ -9,7 +9,7 @@ import {
 import { findConflicts } from "../sessions/conflicts";
 import type { SessionRepo } from "../sessions/repo";
 import type { SessionService } from "../sessions/session-service";
-import { effectiveTimezone } from "./cron";
+import { automationTimezone } from "./cron";
 import { factoryOwnsIntake, type TriggerEvent, triggerMatches } from "./event-triggers";
 import { overConcurrencyCap, overlapOutcome, preflightSkip } from "./guards";
 import { baseVars, issueVars, prVars, renderTemplate, renderWorkKey } from "./prompt";
@@ -51,10 +51,7 @@ export function simulateAutomationRun(
       : automation.trigger.type === "cron"
         ? "cron"
         : "manual");
-  const timezone = effectiveTimezone(
-    project,
-    automation.trigger.type === "cron" ? automation.trigger.timezone : undefined,
-  );
+  const timezone = automationTimezone(automation, project);
 
   const sample = req.sample ?? {};
   const sampleEventName =
@@ -82,6 +79,7 @@ export function simulateAutomationRun(
 
   const vars = {
     ...baseVars(project, now, timezone),
+    "hygiene.report": "(checked when the automation runs)",
     ...(sampleIssue ? issueVars(sampleIssue) : {}),
     ...(sample.prNumber
       ? prVars({

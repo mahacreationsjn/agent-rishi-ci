@@ -84,6 +84,15 @@ export function GeneralSettings() {
             onCheckedChange={(v) => update({ sessions: { autoRetry: v } })}
           />
         </SettingRow>
+        <SettingRow
+          label="Compact long conversations"
+          help="When a conversation fills 72% of the model's context, compact it before its next message is sent. Applies to every session, the orchestrator's and project managers' too, where the provider can compact on demand. Off: only the provider's own automatic compaction."
+        >
+          <Switch
+            checked={settings.sessions.compactWhenFull}
+            onCheckedChange={(v) => update({ sessions: { compactWhenFull: v } })}
+          />
+        </SettingRow>
       </SettingsSection>
       <TokenSaverSettingsSection />
       <AgentEnvironmentSettings />

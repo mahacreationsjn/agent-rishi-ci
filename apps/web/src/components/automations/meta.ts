@@ -33,6 +33,10 @@ const ALWAYS: Placeholder[] = [
   { token: "{{project.name}}", label: "Project name" },
   { token: "{{date}}", label: "Today's date" },
   { token: "{{time}}", label: "Time of the run" },
+  {
+    token: "{{hygiene.report}}",
+    label: "TODOs, repeated code and long files in the last week's changes",
+  },
 ];
 const ISSUE: Placeholder[] = [
   { token: "{{issue.number}}", label: "Issue number" },

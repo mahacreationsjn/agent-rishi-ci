@@ -75,6 +75,7 @@ import {
 } from "./claims";
 import { compactingRefusal, compactionRunning, compactRefusal, startCompaction } from "./compact";
 import { derivePurpose, deriveWorkKey, findConflicts } from "./conflicts";
+import { compactFirst } from "./context-checkpoint";
 import { continuationId } from "./continuations";
 import { forkSessionSkeleton, planFork } from "./fork";
 import { planHandoff } from "./handoff";
@@ -1139,6 +1140,14 @@ export class SessionService {
     }
     // Its place in the queue, should it end up there: ahead of messages that arrive meanwhile.
     const place = this.deps.outbox.reserve();
+    // A nearly full conversation is compacted first; one that can't start doesn't hold it up.
+    const compacting = compactFirst(this.deps, session, from, () =>
+      this.budgetHolds(sessionBudgetTarget(session)),
+    );
+    if (compacting && (await this.compact(id).then(Boolean, () => false))) {
+      if (req.whenBusy === "reject") throw conflict("Compacting first", "turn_running");
+      return this.enqueue(id, req.input, from, place);
+    }
     const opId = randomUUID();
     const releaseClaim = this.claims.tryClaim(id, opId);
     if (!releaseClaim) {
@@ -1308,12 +1317,7 @@ export class SessionService {
       });
   }
 
-  /**
-   * "Compact now" (`./compact`): the provider compacts the conversation as a turn of its own.
-   * Refused while a turn runs, checks run or messages wait, on providers without
-   * `capabilities.compact`, and for sessions with no conversation yet or archived. Messages sent
-   * meanwhile queue behind it.
-   */
+  /** "Compact now" as a turn of its own; `./compact` says when it is refused. */
   async compact(id: string, factoryIntent?: string): Promise<CompactSessionResponse> {
     const session = this.deps.repo.get(id);
     assertProjectActive(this.deps.projects, session);

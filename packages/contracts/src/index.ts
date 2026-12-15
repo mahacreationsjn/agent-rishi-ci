@@ -87,6 +87,7 @@ export * from "./search";
 export * from "./search-text";
 export * from "./server-connections";
 export * from "./session-files";
+export * from "./session-settings";
 export * from "./settings";
 export * from "./slash-commands";
 export * from "./spec-scope";

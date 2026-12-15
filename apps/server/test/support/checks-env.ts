@@ -10,6 +10,7 @@ import {
   type RunnerCommandOf,
   type RunnerCommandResult,
   type SessionChecks,
+  type Settings,
   type TurnKind,
   type UserInput,
 } from "@agent-rishi/contracts";
@@ -89,6 +90,8 @@ const fakeProvider: ProviderInfo = {
 
 export interface ChecksEnv {
   env: GithubEnv;
+  /** The settings sessions are sent under; change them in place. */
+  settings: Settings;
   sessions: SessionService;
   loop: ChecksLoop;
   autoRetry: AutoRetry;
@@ -118,6 +121,7 @@ export interface ChecksEnv {
 
 export function createChecksEnv(): ChecksEnv {
   const env = createGithubEnv();
+  const settings = defaultSettings();
   const calls: Command[] = [];
   const script = new Map<string, Array<CheckRunResult | "hang">>();
   const ran = new Map<string, number>();
@@ -205,7 +209,7 @@ export function createChecksEnv(): ChecksEnv {
       externalizeAttachments: (i: UserInput) => i,
       resolveAttachments: (i: UserInput) => i,
     },
-    settings: { get: () => defaultSettings() } as unknown as SettingsStore,
+    settings: { get: () => settings } as unknown as SettingsStore,
     tokens: { revokeSession: () => undefined },
   } as unknown as SessionServiceDeps);
   const send = (id: string, input: UserInput) =>
@@ -239,6 +243,7 @@ export function createChecksEnv(): ChecksEnv {
 
   return {
     env,
+    settings,
     sessions,
     loop,
     autoRetry,

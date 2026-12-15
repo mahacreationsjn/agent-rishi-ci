@@ -1,6 +1,6 @@
 ---
 name: Continuous hygiene sweep
-description: Weekly read-only codebase hygiene audit for dead code, unused dependencies, TODO/suppression growth, and duplicate helpers — opens audit issues for human/factory approval without auto-merging.
+description: Weekly read-only check of what the last week's changes left behind (TODOs, suppressed checks, repeated code, long files, dead code). Files at most three issues; never changes code.
 trigger:
   type: cron
   expression: "0 5 * * 1"
@@ -12,18 +12,21 @@ guards:
   overlapPolicy: skip-if-running
   maxPerDay: 1
 ---
-You are running the scheduled **continuous hygiene sweep** of {{project.name}} ({{date}}).
+You are running the weekly **hygiene sweep** of {{project.name}} ({{date}}).
 
-## Strict Rules
-- **Read-only audit only.** Do NOT commit, push, open unrequested auto-merge PRs, or modify production code during this sweep.
-- Follow AGENTS.md / Constitution line caps (`maxNewFileLines = 400`, no new `editions/*` imports from `apps/` or `packages/`).
+**Read-only.** Don't commit, push, open a pull request or change files. Follow the project's own rules (AGENTS.md, CLAUDE.md, CONTRIBUTING.md) on file size and style where it has them.
 
-## Audit Scope
-1. Check `scripts/constitution-check.mjs` and Biome lint warnings for oversized modules or suppressed checks.
-2. Scan recently merged changes for:
-   - `TODO`, `FIXME`, `XXX`, `@ts-ignore`, `@ts-expect-error`, and `biome-ignore` growth.
-   - Duplicated helper functions or repeated 4+ line blocks across sibling files.
-   - Unused exports, dead code paths, or unreferenced dependencies in `package.json`.
-3. File a concise read-only audit summary issue (or group of at most 3 focused follow-up issues) for Owner or Software Factory spec intake. Never bypass `Auto-Merge OFF`.
+## What Agent Rishi found in the last week's changes
 
-Call `finish` with the audit report summary and links to any filed audit issues.
+{{hygiene.report}}
+
+These were found by matching text, so some are fine as they are. Nothing was read for meaning yet: that is your job.
+
+## Steps
+
+1. Open each place listed above and decide whether it is worth fixing. A TODO that explains itself, or a block that only looks alike, isn't.
+2. In the files that changed, look for what matching can't find: exports nothing uses, code no path reaches, dependencies nothing imports.
+3. Search the open issues, so you don't report something twice.
+4. File at most three issues, each with one theme, the files and lines, why it matters, and the smallest fix. When nothing is worth an issue, file none.
+
+Call `finish` with what you checked, what you left alone and why, and links to the issues.

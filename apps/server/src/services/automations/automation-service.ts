@@ -23,7 +23,7 @@ import type { ProjectService } from "../projects/project-service";
 import type { SessionRepo } from "../sessions/repo";
 import type { SessionService } from "../sessions/session-service";
 import { runAutonomy } from "./approval";
-import { effectiveTimezone } from "./cron";
+import { automationTimezone, effectiveTimezone } from "./cron";
 import { AutomationDefinitions } from "./definitions";
 import {
   factoryOwnsIntake,
@@ -32,6 +32,7 @@ import {
   triggerMatches,
 } from "./event-triggers";
 import { AutomationExecutor, type FireRequest } from "./executor";
+import { withHygieneReport } from "./hygiene-report";
 import { baseVars, type TemplateVars } from "./prompt";
 import { lastTurnStatus, RunStore } from "./runs";
 import { ScheduleStore } from "./schedule-store";
@@ -438,10 +439,7 @@ export class AutomationService implements AutomationPort {
     triggeredBy: FireRequest["triggeredBy"],
     extra: TemplateVars = {},
   ): FireRequest {
-    const timezone = effectiveTimezone(
-      project,
-      automation.trigger.type === "cron" ? automation.trigger.timezone : undefined,
-    );
+    const timezone = automationTimezone(automation, project);
     return {
       automation,
       project,
@@ -454,14 +452,14 @@ export class AutomationService implements AutomationPort {
 
   /** Run, and track the session of a session run until it finishes. */
   private async fire(req: FireRequest): Promise<RunAutomationResponse> {
-    const res = await this.executor.fire(req);
+    const res = await this.executor.fire(await withHygieneReport(req, this.now()));
     this.track(res, req.automation);
     return res;
   }
 
   private track(res: RunAutomationResponse, automation: Automation): void {
-    if (res.status !== "started" && res.status !== "queued") return;
     if (
+      (res.status === "started" || res.status === "queued") &&
       res.sessionId &&
       !res.run.intent &&
       automation.action.type === "start_session" &&
