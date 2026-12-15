@@ -339,7 +339,7 @@ async function startBuilder(
   }
   const { provider, model } = choice;
   try {
-    const lessons = await briefLessons(ctx, item);
+    const lessons = await briefLessons(ctx, item, "builder");
     const res = await ctx.sessions.startBuilder(item, vision, provider, model, lessons);
     if (res.status === "conflict") {
       const other = res.existing.map((w) => w.workKey).join(", ");

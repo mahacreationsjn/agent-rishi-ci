@@ -12,6 +12,7 @@ import type {
 import type { SettingsStore } from "../../settings-store";
 import type { Exec } from "../exec";
 import type { InboxService } from "../inbox-service";
+import type { ChatMemory } from "../memory/chat-memory";
 import type { NoticeDraft } from "../orchestration/notices";
 import type { ProjectService } from "../projects/project-service";
 import type { SessionRepo } from "../sessions/repo";
@@ -49,6 +50,8 @@ export interface FactoryContext {
   /** Record an orchestration notice (wakes its target unless `wake` is false). */
   notify: (draft: NoticeDraft, wake?: boolean) => void;
   settings: SettingsStore;
+  /** What briefs carry of the memory, and what builders learn (§8.5). */
+  memory?: Pick<ChatMemory, "work">;
   exec: Exec;
   /** One call to the utility model (the "Identify type" step); null when none answered. */
   complete: (job: string, system: string, prompt: string) => Promise<string | null>;

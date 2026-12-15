@@ -132,8 +132,13 @@ export const MemoryEntry = z.strictObject({
   /** Null: for every project. */
   projectId: Id.nullable(),
   projectName: z.string().nullable(),
-  /** `user`: they asked to remember it. Notes and lessons are copies: their source decides. */
-  from: z.enum(["user", "notes", "lesson"]),
+  /**
+   * `user`: they asked to remember it. Notes and lessons are copies: their source decides.
+   * `agent`: a builder learned it at work.
+   */
+  from: z.enum(["user", "notes", "lesson", "agent"]),
+  /** An agent's suggestion that is used only once the user approves it. */
+  waiting: z.boolean(),
   /** A copy the user keeps out of the memory, though its source still has it. */
   keptOut: z.boolean(),
   createdAt: Timestamp,

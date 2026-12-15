@@ -13,6 +13,7 @@ import {
 } from "@agent-rishi/contracts";
 import { Hono } from "hono";
 import { z } from "zod";
+import { handoffDeps } from "../mcp/tools/pm/sessions";
 import type { AppServices } from "../services/container";
 import { listFolderFiles } from "../services/files/session-files";
 import { readProjectConfig } from "../services/projects/project-config";
@@ -78,13 +79,15 @@ export function projectRoutes(s: AppServices) {
     .get("/:id/model-choices", (c) =>
       c.json<PmModelChoicesResponse>(s.sessions.projectModelChoices(c.req.param("id"))),
     )
-    .post("/:id/handoff-brief", jsonBody(BuildHandoffRequest.omit({ projectId: true })), (c) =>
-      c.json(
-        buildShortTermHandoff(
-          { db: s.db, repo: s.sessionRepo, projects: s.projects, factory: s.factory },
-          { ...c.req.valid("json"), projectId: c.req.param("id") },
-        ),
-      ),
+    .post(
+      "/:id/handoff-brief",
+      jsonBody(BuildHandoffRequest.omit({ projectId: true })),
+      async (c) => {
+        const projectId = c.req.param("id");
+        const req = c.req.valid("json");
+        const deps = await handoffDeps(s, s.projects.get(projectId), req);
+        return c.json(buildShortTermHandoff(deps, { ...req, projectId }));
+      },
     )
     .post("/:id/refresh", async (c) => c.json(await s.redetector.refresh(c.req.param("id"))))
     .post("/:id/disconnect-github", async (c) =>

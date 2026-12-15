@@ -4,6 +4,7 @@ import {
   HANDOFF_TASK_MAX,
   HandoffTier,
   messageFrom,
+  type Project,
   ProviderId,
   ReasoningEffort,
   routeList,
@@ -23,7 +24,7 @@ import {
   describeProviderParam,
   fallbackProvider,
 } from "../shared/provider-choices";
-import { assertMayStartOnIssues, handoffIssues, issuesNamed } from "./issue-trust";
+import { assertMayStartOnIssues, handoffIssues, issuesNamed, mayCarryMemory } from "./issue-trust";
 
 const ENDED = new Set(["completed", "failed", "stopped"]);
 
@@ -79,11 +80,19 @@ const HandoffInput = z.object({
   includeLongTerm: z.boolean().optional(),
 });
 
-const handoffDeps = (services: AppServices) => ({
+/** What a handoff brief is built from; the memory only where it may go. */
+export const handoffDeps = async (
+  services: AppServices,
+  project: Project,
+  about: Parameters<typeof mayCarryMemory>[2],
+) => ({
   db: services.db,
   repo: services.sessionRepo,
   projects: services.projects,
   factory: services.factory,
+  memory: (await mayCarryMemory(services, project, about))
+    ? services.orchestration.memory.work
+    : undefined,
 });
 
 /** `build_handoff_brief`: deterministic, zero-model-call low-token brief from reports and run state. */
@@ -103,8 +112,8 @@ export const buildHandoffBriefTool = defineTool({
     ...HandoffInput.shape,
   }),
   handler: async (input, { services, projectId }) => {
-    projectFor(services, projectId);
-    return buildShortTermHandoff(handoffDeps(services), { projectId, ...input });
+    const deps = await handoffDeps(services, projectFor(services, projectId), input);
+    return buildShortTermHandoff(deps, { projectId, ...input });
   },
 });
 
@@ -187,13 +196,17 @@ export const startSession = defineTool({
       );
     }
     const handoffBuilt = input.handoff
-      ? buildShortTermHandoff(handoffDeps(services), {
-          projectId,
-          task: input.prompt ?? input.purpose,
-          workKey: input.workKey ?? (input.issueNumber ? `issue:${input.issueNumber}` : undefined),
-          scope: input.scope,
-          ...input.handoff,
-        })
+      ? buildShortTermHandoff(
+          await handoffDeps(services, project, { ...input, ...input.handoff }),
+          {
+            projectId,
+            task: input.prompt ?? input.purpose,
+            workKey:
+              input.workKey ?? (input.issueNumber ? `issue:${input.issueNumber}` : undefined),
+            scope: input.scope,
+            ...input.handoff,
+          },
+        )
       : null;
     const promptText = handoffBuilt?.brief ?? input.prompt;
     if (!promptText) {

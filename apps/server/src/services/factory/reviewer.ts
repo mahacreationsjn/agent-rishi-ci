@@ -124,7 +124,7 @@ async function startReviewer(
     head,
     mayAutoMerge(item, project.factoryLimits),
     text,
-    text ? undefined : await briefLessons(ctx, item),
+    text ? undefined : await briefLessons(ctx, item, "reviewer"),
     (session) => attach({ sessionId: session.id, provider: session.provider, note: choice.note }),
     text ? "" : formatStaticQualitySection(pr),
   );

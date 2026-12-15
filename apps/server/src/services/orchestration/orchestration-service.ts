@@ -153,6 +153,7 @@ export class OrchestrationService {
       notes: (projectId) => this.notes.read(projectId),
       lessons: deps.lessons ?? (() => []),
       on: () => deps.settings.get().memory.inConversations,
+      inWork: () => deps.settings.get().memory.inAgentWork,
     });
     this.github = deps.github ?? new UnavailableGithubPort();
     this.automation = deps.automation ?? new UnavailableAutomationPort();

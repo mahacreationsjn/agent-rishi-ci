@@ -68,6 +68,46 @@ describe("Settings › Memory", () => {
   });
 });
 
+describe("what agents suggest", () => {
+  it("waits on both pages until the user approves or dismisses it", async () => {
+    const user = userEvent.setup();
+    const client = createMockClient();
+    const project = (await client.getSnapshot()).projects[0] as Project;
+    const shown = renderWithClient(<MemorySettings />, client);
+    const all = await screen.findAllByTestId("memory-learned");
+    expect(all[0]?.textContent).toContain(project.name);
+    await user.click(
+      within(all[1] as HTMLElement).getByRole("button", { name: /^Dismiss: The tests need/ }),
+    );
+    await waitFor(() =>
+      expect(screen.queryAllByTestId("memory-learned")).toHaveLength(all.length - 1),
+    );
+    shown.unmount();
+
+    renderWithClient(<ProjectMemory project={project} />, client);
+    await user.click(await screen.findByRole("button", { name: /^Approve: The tests need/ }));
+    expect(await screen.findByRole("button", { name: /^Forget: The tests need/ })).toBeTruthy();
+    expect(screen.queryByText("Suggested by agents")).toBeNull();
+  });
+
+  it("is off until the user turns it on, and can't be on without the memory", async () => {
+    const user = userEvent.setup();
+    const client = createMockClient();
+    const shown = renderWithClient(<MemorySettings />, client);
+    const work = () => screen.findByRole("switch", { name: "Also in agents' work" });
+    expect((await work()).getAttribute("aria-checked")).toBe("false");
+    await user.click(await work());
+    await waitFor(async () =>
+      expect((await client.getSnapshot()).settings.memory.inAgentWork).toBe(true),
+    );
+    shown.unmount();
+    await client.updateSettings({ memory: { inConversations: false } });
+    renderWithClient(<MemorySettings />, client);
+    await waitFor(async () => expect((await work()).hasAttribute("disabled")).toBe(true));
+    expect((await work()).getAttribute("aria-checked")).toBe("false");
+  });
+});
+
 describe("a project's memory", () => {
   it("keeps a note out and takes it back, and offers no change to it", async () => {
     const user = userEvent.setup();

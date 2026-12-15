@@ -26,6 +26,8 @@ import { FactoryService } from "../../src/services/factory/factory-service";
 import type { LedgerTurn } from "../../src/services/factory/item-cost";
 import { VISION_TEMPLATE } from "../../src/services/factory/vision";
 import { InboxService } from "../../src/services/inbox-service";
+import { ChatMemory } from "../../src/services/memory/chat-memory";
+import { ProjectNotes } from "../../src/services/orchestration/notes";
 import type { NoticeDraft } from "../../src/services/orchestration/notices";
 import { ProjectService } from "../../src/services/projects/project-service";
 import type { RunnerPort } from "../../src/services/runner-port";
@@ -50,6 +52,8 @@ export interface FactoryEnv {
   repo: SessionRepo;
   inbox: InboxService;
   settings: SettingsStore;
+  /** The memory, in agents' work only once a test turns it on (`memory.inAgentWork`). */
+  memory: ChatMemory;
   gh: FakeFactoryGithub;
   factory: FactoryService;
   project: Project;
@@ -321,9 +325,18 @@ export function createFactoryEnv(
     },
   } as unknown as RunnerPort;
 
+  const notes = new ProjectNotes(projects);
+  env.memory = new ChatMemory({
+    db: db.db,
+    notes: (projectId) => notes.read(projectId),
+    lessons: () => [],
+    on: () => settings.get().memory.inConversations,
+    inWork: () => settings.get().memory.inAgentWork,
+  });
   const build = () =>
     new FactoryService({
       db: db.db,
+      memory: env.memory,
       store,
       projects,
       repo,

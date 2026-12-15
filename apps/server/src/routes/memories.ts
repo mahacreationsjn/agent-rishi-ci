@@ -9,6 +9,7 @@ import {
 import { Hono } from "hono";
 import type { AppServices } from "../services/container";
 import { copiedFrom } from "../services/memory/sources";
+import { isLearned, isWaiting } from "../services/memory/work-memory";
 import { jsonBody, queryOf } from "./validate";
 
 /** The user's own view of the memory (§8.5): Settings › Memory, and a project's Settings. */
@@ -21,7 +22,8 @@ export function memoryRoutes(services: AppServices) {
       text: m.content,
       projectId,
       projectName: projectId && services.projects.get(projectId).name,
-      from: copiedFrom(m.id) ?? "user",
+      from: copiedFrom(m.id) ?? (isLearned(m) ? "agent" : "user"),
+      waiting: isWaiting(m),
       keptOut: m.verificationStatus === "invalidated",
       createdAt: m.createdAt,
     };
@@ -45,6 +47,7 @@ export function memoryRoutes(services: AppServices) {
         memory.forget(c.req.param("id"));
         return c.body(null, 204);
       })
+      .post("/:id/approve", (c) => c.json(shown(memory.approve(c.req.param("id")))))
       .post("/:id/restore", (c) => c.json(shown(memory.restore(c.req.param("id")))))
   );
 }
