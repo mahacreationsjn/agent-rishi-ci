@@ -143,6 +143,7 @@ describe("Agent Rishi MCP endpoint", () => {
       "schedule_wakeup",
       "list_wakeups",
       "cancel_wakeup",
+      "recall_memory",
     ]);
     await pm.close();
   });

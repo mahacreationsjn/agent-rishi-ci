@@ -8,6 +8,9 @@ import { redactAndCount } from "./redact";
  * and protection against secrets, approvals, budget ledger, and untrusted-author pollution.
  */
 
+/** The `projectId` of what the user asked to remember for every project. */
+export const OWNER_MEMORY_SCOPE = "__owner__";
+
 export const MEMORY_DEFAULT_TOP_K = 5;
 export const MEMORY_DEFAULT_MAX_TOKENS = 600;
 
@@ -20,10 +23,18 @@ export const MemoryAgentRole = z.enum([
   "qa",
   "architect",
   "pm",
+  "orchestrator",
 ]);
 export type MemoryAgentRole = z.infer<typeof MemoryAgentRole>;
 
-export const MemoryType = z.enum(["session", "agent_long_term", "project_fact", "episodic"]);
+export const MemoryType = z.enum([
+  "session",
+  "agent_long_term",
+  "project_fact",
+  "episodic",
+  /** What the user asked to remember for every project (`OWNER_MEMORY_SCOPE`). */
+  "owner_preference",
+]);
 export type MemoryType = z.infer<typeof MemoryType>;
 
 export const MemoryVerificationStatus = z.enum(["unverified", "verified", "invalidated"]);

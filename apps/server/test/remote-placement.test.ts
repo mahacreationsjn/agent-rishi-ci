@@ -48,6 +48,8 @@ class ScriptedTarget implements RemoteTargetAdapter {
   hosts: string[] = [];
   version = AGENT_RISHI_VERSION;
   problem: string | null = null;
+  /** How long a link takes to reach its runner. */
+  linkDelayMs = 0;
   readonly runners = new Map<string, Promise<RunningRunner>>();
 
   async detect(target: ExecutionTarget) {
@@ -92,7 +94,8 @@ class ScriptedTarget implements RemoteTargetAdapter {
             }),
           );
         }
-        return startInProcessLink(home, this.runners.get(home));
+        const delay = new Promise((resolve) => setTimeout(resolve, this.linkDelayMs));
+        return startInProcessLink(home, Promise.all([this.runners.get(home), delay]));
       },
     };
   }
@@ -440,11 +443,16 @@ describe("sessions in a WSL or SSH target", () => {
     const before = await target.runners.get(target.homes[0] as string);
     await server.close();
     target.version = "99.0.0";
-    server = await startServer({ ...options(), sandboxConnectTimeoutMs: 1_000 });
+    // The message comes while the server isn't linked to the new runner yet. It waits for that
+    // link only, also when the new runner calls itself another version than the CLI does.
+    target.linkDelayMs = 500;
+    server = await startServer(options());
     await waitUntil(() => target.homes.length > 2);
     expect(await target.runners.get(target.homes[0] as string)).not.toBe(before);
+    const asked = Date.now();
     await say(id, "after");
     await waitUntil(() => replies(id).includes("after"));
+    expect(Date.now() - asked).toBeLessThan(15_000);
   });
 
   it("use a target's new settings for a runner that is in use", async () => {

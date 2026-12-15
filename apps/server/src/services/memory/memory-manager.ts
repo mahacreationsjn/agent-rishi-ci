@@ -161,6 +161,17 @@ export class MemoryManager {
     return rowToMemory(this.getRowOrThrow(memoryId));
   }
 
+  /** Erase an entry. A copy of a lesson or a note would come back: `invalidate` it. */
+  remove(memoryId: string): AgentMemory {
+    const row = this.getRowOrThrow(memoryId);
+    this.db.delete(agentMemories).where(eq(agentMemories.id, memoryId)).run();
+    return rowToMemory(row);
+  }
+
+  get(memoryId: string): AgentMemory {
+    return rowToMemory(this.getRowOrThrow(memoryId));
+  }
+
   /** List all memories strictly scoped to a single project. */
   listByProject(projectId: string): AgentMemory[] {
     return this.db
@@ -173,9 +184,14 @@ export class MemoryManager {
 
   /**
    * Task-aware selective retrieval of Top-K verified entries within `maxTokens`.
-   * Strictly enforces project isolation and Independent Reviewer isolation.
+   * Strictly enforces project isolation and Independent Reviewer isolation. Entries `skip` picks
+   * out (those the conversation has) don't count as candidates.
    */
-  retrieveForTask(raw: MemoryRetrievalRequest, now = new Date()): MemoryRetrievalResult {
+  retrieveForTask(
+    raw: MemoryRetrievalRequest,
+    now = new Date(),
+    skip: (entry: AgentMemory) => boolean = () => false,
+  ): MemoryRetrievalResult {
     const req = MemoryRetrievalRequestSchema.parse(raw);
     const nowMs = now.getTime();
 
@@ -192,6 +208,7 @@ export class MemoryManager {
       .map(rowToMemory);
 
     const eligible = verifiedRows.filter((entry) => {
+      if (skip(entry)) return false;
       if (entry.expiresAt && Date.parse(entry.expiresAt) <= nowMs) return false;
       if (entry.eligibleAt && Date.parse(entry.eligibleAt) > nowMs) return false;
 

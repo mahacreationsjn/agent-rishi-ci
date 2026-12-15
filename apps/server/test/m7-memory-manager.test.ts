@@ -199,6 +199,6 @@ describe("M7: MemoryManager lifecycle, security governance, reviewer isolation &
     expect(retrieved.entries.map((e) => e.id)).toEqual([runnerMem.id]);
     expect(retrieved.estimatedTokens).toBeLessThanOrEqual(120);
     expect(retrieved.truncated).toBe(false);
-    expect(retrieved.briefBlock).toContain("<verified_memory>");
+    expect(retrieved.briefBlock).toContain("<agent_rishi_memory>");
   });
 });

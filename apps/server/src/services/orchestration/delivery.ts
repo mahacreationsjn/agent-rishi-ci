@@ -10,10 +10,12 @@ import { and, eq } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { items } from "../../db/schema";
 import { errorMessage } from "../errors";
+import type { ChatMemory } from "../memory/chat-memory";
 import type { DecoratedInput } from "../sessions/input-decorator";
 import type { NoticeCards } from "./cards";
 import { renderNotices } from "./digest";
 import type { NoticeStore } from "./notices";
+import { ownWords } from "./turn-text";
 import type { WakeScheduler } from "./wake-scheduler";
 
 export interface NoticeDeliveryDeps {
@@ -23,6 +25,8 @@ export interface NoticeDeliveryDeps {
   wakes: Pick<WakeScheduler, "request">;
   /** The status digest for a role session's next turn. */
   digestFor: (session: Session) => string;
+  /** What the turn gets from the memory (§8.5). */
+  memory?: Pick<ChatMemory, "forTurn">;
   projectName: (id: string) => string;
   session: (id: string) => Session | undefined;
   /** The projects whose PMs may be woken (not archived). */
@@ -62,7 +66,7 @@ export class NoticeDelivery {
 
   constructor(private readonly deps: NoticeDeliveryDeps) {}
 
-  /** Prepend the status digest and the undelivered notices to a role session's input (§8.4). */
+  /** Prepend the status digest, the memory and the undelivered notices to a role session's input (§8.4). */
   decorate(session: Session, input: UserInput): DecoratedInput {
     if (session.role === "agent") return { input };
     try {
@@ -73,7 +77,10 @@ export class NoticeDelivery {
           session.role === "pm" ? session.projectId : null,
         )
         .filter((n) => !this.claimed.has(n.id));
-      parts.push(...(pending.length > 0 ? [renderNotices(pending, this.deps.projectName)] : []));
+      const updates = pending.length > 0 ? renderNotices(pending, this.deps.projectName) : "";
+      const about = [ownWords(input.text), ...updates.split("\n").slice(2, -1)].join("\n");
+      const memory = this.deps.memory?.forTurn(session, about);
+      parts.push(...[memory?.text ?? "", updates].filter(Boolean));
       parts.push(input.text);
       const ids = pending.map((n) => n.id);
       for (const id of ids) this.claimed.add(id);
@@ -85,6 +92,7 @@ export class NoticeDelivery {
         input: { ...input, text: parts.join("\n\n") },
         delivered: () => {
           release();
+          memory?.delivered();
           this.deps.notices.markDelivered(ids);
         },
         failed: () => {

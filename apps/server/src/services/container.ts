@@ -38,6 +38,7 @@ import { type Exec, runTool } from "./exec";
 import { ExecutionTargetService } from "./execution/target-service";
 import { type FactoryOptions, FactoryService } from "./factory/factory-service";
 import { type FactoryGithub, GithubFactoryPort } from "./factory/github-port";
+import { lessonsReady } from "./factory/lessons";
 import { FILE_RESET_NOTICES, reportFileReset } from "./file-reset-notice";
 import { ConfigFiles } from "./files/config-files";
 import { createGitBroker, type GitBroker } from "./git-broker";
@@ -688,6 +689,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     factoryLoop: (projectId) => factory.loopSummary(projectId),
     planningRuns: (projectId) => planning.summary(projectId),
     teamRuns: (projectId) => teams.summary(projectId),
+    lessons: (projectId) => lessonsReady(factory.ctx, projectId),
     options: opts.orchestration,
     log: opts.log,
   });

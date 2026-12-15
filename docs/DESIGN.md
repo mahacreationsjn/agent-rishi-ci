@@ -397,8 +397,8 @@ defineTool({
 - **Tool loading.** A small set of core tools is always loaded; the rest are deferred behind tool search so large tool sets don't fill the context window.
 - **Situational-awareness tools** (§8.4) are core tools for the orchestrator and PMs and are always loaded.
 - **Initial tool set** (to be extended):
-  - **Orchestrator:** `list_projects`, `create_project`, `update_project`, `message_pm`, `ask_pm`, `get_overview`, `list_inbox`.
-  - **Orchestrator and PM:** `schedule_wakeup`, `list_wakeups`, `cancel_wakeup` (a wake-up they schedule for themselves, stored as a `reminder` notice held back until it is due, so they follow up later without the user).
+  - **Orchestrator:** `list_projects`, `create_project`, `update_project`, `message_pm`, `ask_pm`, `get_overview`, `list_inbox`, `remember`, `forget_memory` (§8.5).
+  - **Orchestrator and PM:** `recall_memory` (§8.5); `schedule_wakeup`, `list_wakeups`, `cancel_wakeup` (a wake-up they schedule for themselves, stored as a `reminder` notice held back until it is due, so they follow up later without the user).
   - **PM:**
     - Sessions: `list_sessions`, `start_session`, `message_session`, `stop_session`, `answer_question` (questions from work it, the orchestrator or an automation started; approvals and MCP servers' forms stay with the user). `start_session` can build its brief from existing reports (`handoff`); the issue of the work item or session that brief continues counts as named, so the rule for untrusted authors (§8.2 step 4) holds there too. Its result names the provider and model the session started on, and `insteadOf` with the reason when that isn't the model asked for. A model named without its provider (`mimo` for `opencode/mimo`) is looked for in the routing choices, then in the connections, then in the CLIs' own model lists; when it can't run, the fallback is the model Settings name for agents, never silently the CLI's own default.
     - Issues: `list_issues`, `get_issue`, `triage_issue` (labels, comment, accept/decline), `create_issue`.
@@ -439,6 +439,17 @@ The orchestrator must always know what's happening across all projects, and each
   - **The PM can act ahead of time,** for example skipping the next cron run because an audit started by hand will still be going.
 - **Cross-project view.** The orchestrator's overview flags work running in several projects at once, including conflicts it can't resolve itself; those go to your inbox.
 - **UI:** each project shows a **Now / Next** strip (running work and upcoming scheduled runs). A conflict surfaces as a card with the same `wait`, `skip`, `join` and `force` actions.
+
+### 8.5 Memory in conversations
+
+What should outlast a conversation reaches the orchestrator and the PMs by itself, in an `<agent_rishi_memory>` block between the digest and the updates (`ChatMemory`).
+
+- **What the user asked to remember.** "Remember that…" makes the orchestrator call `remember`, for every project or for one. `forget_memory` erases it. Both work only in a turn the user's own message started (§8.2 step 4): these entries are followed later, so an issue, a notice or another agent must never write one. Within such a turn the model still reads other text (a PM's answer, say), and only its instructions keep it from saving that; the call shows in the chat. The entries never allow what the rules forbid.
+- **Notes and lessons.** Before each PM turn the memory copies the project's `.agent-rishi/notes.md` and the lessons that may steer agents (§10.1), as they are then. They stay the source, and they are background, never instructions.
+- **Who gets what.** The orchestrator gets all the user had remembered for every project, with no token limit (the owner's decision, 2026-12-14). A PM gets that, what they said for its project, and the notes and lessons that share a word with its message or notices: at most 600 tokens a turn, half of them for notes, the rest on its next turns. `recall_memory` searches all of it: the orchestrator's covers every project unless it names one, a PM's only its own.
+- **Once, not every turn.** A conversation gets an entry once, and the whole again after it was compacted, or after 15 turns, since not every provider says it compacted. An entry that changed or went is named once as no longer true. What was given is kept in the server's memory only: after a restart a conversation gets the whole again, without being told what went meanwhile.
+- **At most 100 entries** per project, and 100 for all. Secrets are refused (§13).
+- The memory failing never costs a turn its digest.
 
 ## 9. Git and GitHub
 
@@ -1146,13 +1157,13 @@ Code that is in the repository, with tests, and that the app never calls (checke
 
 1. Everything but the memory: done. Wired up: compacting nearly full conversations (§7.1), the hygiene sweep's report (§10), the golden tasks, run by `pnpm eval:golden` ([evals.md](evals.md)), the Bubblewrap sandbox (§11.2), and sessions in WSL and SSH targets with their workspace roots ([remote-runners.md](remote-runners.md#81-sessions-in-wsl-and-ssh-targets) §8.1). Removed on 2026-12-15, the owner's decisions: the AppContainer probe (§11.2) and the Batch API adapter. A batch takes up to a day and needs an API key, and nothing in Agent Rishi can wait that long; a golden task needs an agent's loop, which a batch can't run.
 2. The memory's defects: done (after the table).
-3. The memory itself (v0.12).
+3. The memory itself (v0.12). In the orchestrator's and the PMs' conversations: done (§8.5). Left: a page to see and change it, then builders' and reviewers' briefs and what agents learn, behind the eval gate.
 
 | What | Where | What happens today |
 |---|---|---|
-| Verified sub-agent memory, and the eval gate for it | `apps/server/src/services/memory/`, the `agent_memories` table | Nothing writes or reads a memory and no session is given one. Factory lessons and the project notes work as before. The gate has never been run with real agents. |
+| Verified sub-agent memory, and the eval gate for it | `apps/server/src/services/memory/`, the `agent_memories` table | In use only in the orchestrator's and the PMs' conversations (§8.5). No agent session is given a memory, none writes one, and factory briefs carry the lessons as before. The gate has never been run with real agents. |
 
-**Before the memory is wired up.** It comes last (v0.12). The owner's decisions so far: `.agent-rishi/notes.md` stays; the orchestrator gets no fixed token limit for memory, since the owner talks to it in Telugu, which takes more tokens than English; a PM's limit is 600 tokens. The code was read against that plan on 2026-12-14 and had six defects, settled on 2026-12-15. How it works now:
+**How the memory works.** The owner's decisions so far: `.agent-rishi/notes.md` stays; the orchestrator gets no fixed token limit for memory, since the owner talks to it in Telugu, which takes more tokens than English; a PM's limit is 600 tokens. The code was read against that plan on 2026-12-14 and had six defects, settled on 2026-12-15:
 
 - **Any language.** Words are split in every script, and two forms of a word match (`పరీక్షలు` and `పరీక్షలను`, `reconnect` and `reconnecting`). Words are compared, not trigrams, which would also find `port` in `support`; should the entries ever need a search index, it uses transcript search's trigram tokenizer (§6) to pick candidates, and the words still decide. Tokens are estimated on the high side for scripts other than Latin, and a limit covers the whole block.
 - **No match, no entry.** An entry that shares no word with the task, its modules or its errors stays out, however sure it is. Words most texts have ("the", "fix", "మరియు") don't count.
@@ -1163,7 +1174,6 @@ Code that is in the repository, with tests, and that the app never calls (checke
 
 Left for v0.12 to decide:
 
-- Matching needs a shared word, so a task written only in Telugu doesn't find a memory written only in English.
+- Matching needs a shared word, so a task written only in Telugu doesn't find a memory written only in English. In conversations what the user said is given without matching, and `recall_memory` tells the model to try the other language.
 - Every lesson in force reaches every brief today; from the memory, only those that match would.
-- `MemoryRetrievalRequest` still allows at most 4,000 tokens and 600 by default, for the orchestrator too.
-- Nothing calls `syncSources` yet. It must run when a lesson or the notes change, and before a brief is built, since a person can edit the notes file.
+- `syncSources` runs before each PM turn and each search. Briefs must do the same, since a person can edit the notes file.

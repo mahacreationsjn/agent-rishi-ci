@@ -314,9 +314,12 @@ export class RemoteTargets {
    * The CLI on the target was upgraded while its runner kept running: let the runner finish, and
    * the link, which the client opens again, start the new version. Only once per link, so a CLI
    * that is merely older than the server (and compatible) isn't restarted over and over.
+   * Whatever version the runner that comes back reports, it is the one to use: the target's
+   * lock is held here, and with it every message that has to link first.
    */
   private async replaceOutdated(client: RunnerClient, installed: string): Promise<void> {
     if (client.status.version === installed) return;
+    const before = client.instanceId;
     this.deps.log?.(`targets: replacing runner ${client.status.version} with ${installed}`);
     await client
       .request({
@@ -326,10 +329,9 @@ export class RemoteTargets {
         timeoutMs: DRAIN_TIMEOUT_MS,
       })
       .catch(() => undefined);
-    const { status } = client;
-    if (status.version === installed) return;
+    const replaced = () => client.status.version === installed || client.instanceId !== before;
     await waitFor(
-      () => client.status.state === "connected" && client.status.version === installed,
+      () => client.status.state === "connected" && replaced(),
       DRAIN_TIMEOUT_MS + this.timeoutMs,
     );
   }
