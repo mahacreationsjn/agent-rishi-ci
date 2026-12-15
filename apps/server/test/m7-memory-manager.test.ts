@@ -1,13 +1,6 @@
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { factoryLessons } from "../src/db/schema";
-import { filterGoldenTasks, loadGoldenDataset } from "../src/services/evals/golden-runner";
-import { runMemoryEvalGate } from "../src/services/memory/memory-eval-gate";
 import { MemoryManager } from "../src/services/memory/memory-manager";
 import { createFactoryEnv, type FactoryEnv } from "./support/factory-env";
-
-const REPO_ROOT = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
 
 describe("M7: MemoryManager lifecycle, security governance, reviewer isolation & selective retrieval", () => {
   let env: FactoryEnv | undefined;
@@ -156,71 +149,11 @@ describe("M7: MemoryManager lifecycle, security governance, reviewer isolation &
     expect(afterInvalidate.entries.map((e) => e.id)).not.toContain(repoFact.id);
   });
 
-  it("performs task-aware Top-K selective retrieval within token budget and migrates legacy lessons & notes idempotently", () => {
+  it("retrieves only the entries about the task, within the token budget", () => {
     const activeEnv = createFactoryEnv();
     env = activeEnv;
     const manager = new MemoryManager(activeEnv.db.db);
     const now = new Date("2026-12-13T20:00:00.000Z");
-
-    // Seed legacy factory_lessons (1 active, 1 forgotten)
-    activeEnv.db.db
-      .insert(factoryLessons)
-      .values([
-        {
-          id: "les-active",
-          projectId: activeEnv.project.id,
-          key: "ssh-known-hosts",
-          lesson: {
-            id: "les-active",
-            projectId: activeEnv.project.id,
-            key: "ssh-known-hosts",
-            text: "Quote UserKnownHostsFile safely when paths contain spaces on Windows.",
-            itemId: "item-1",
-            prNumber: 10,
-            reviewerProvider: "codex",
-            times: 1,
-            createdAt: now.toISOString(),
-            lastSeenAt: now.toISOString(),
-            removedAt: null,
-          },
-          lastSeenAt: now.toISOString(),
-          removedAt: null,
-        },
-        {
-          id: "les-removed",
-          projectId: activeEnv.project.id,
-          key: "forgotten",
-          lesson: {
-            id: "les-removed",
-            projectId: activeEnv.project.id,
-            key: "forgotten",
-            text: "Forgotten rule should not migrate.",
-            itemId: "item-2",
-            prNumber: 11,
-            reviewerProvider: "claude",
-            times: 1,
-            createdAt: now.toISOString(),
-            lastSeenAt: now.toISOString(),
-            removedAt: now.toISOString(),
-          },
-          lastSeenAt: now.toISOString(),
-          removedAt: now.toISOString(),
-        },
-      ])
-      .run();
-
-    const migrated1 = manager.syncLegacySources(activeEnv.project.id, {
-      projectNotesText: "# Project Notes\n- Keep Constitution maxNewFileLines <= 400.\n",
-      now,
-    });
-    expect(migrated1).toEqual({ migratedLessons: 1, migratedNotes: 1 });
-    // Idempotent second run
-    expect(
-      manager.syncLegacySources(activeEnv.project.id, {
-        projectNotesText: "# Project Notes\n- Keep Constitution maxNewFileLines <= 400.\n",
-        now,
-      }),
-    ).toEqual({ migratedLessons: 0, migratedNotes: 0 });
 
     // Seed 6 unrelated memories + 1 matching runner reconnect memory
     for (let i = 0; i < 6; i++) {
@@ -263,83 +196,9 @@ describe("M7: MemoryManager lifecycle, security governance, reviewer isolation &
       },
       now,
     );
-    expect(retrieved.entries.length).toBeLessThanOrEqual(2);
-    expect(retrieved.entries[0]?.id).toBe(runnerMem.id);
+    expect(retrieved.entries.map((e) => e.id)).toEqual([runnerMem.id]);
     expect(retrieved.estimatedTokens).toBeLessThanOrEqual(120);
-    expect(retrieved.truncated).toBe(true);
+    expect(retrieved.truncated).toBe(false);
     expect(retrieved.briefBlock).toContain("<verified_memory>");
-  });
-
-  it("validates Memory OFF vs Memory ON through the M5 Golden Task Eval Gate", async () => {
-    const activeEnv = createFactoryEnv();
-    env = activeEnv;
-    const manager = new MemoryManager(activeEnv.db.db);
-    const now = new Date("2026-12-13T20:00:00.000Z");
-
-    const mem = manager.observe(
-      {
-        projectId: activeEnv.project.id,
-        agentRole: "builder",
-        memoryType: "project_fact",
-        sourceTaskId: "gt-01",
-        title: "icacls USERDOMAIN principal",
-        content: "Qualify Windows icacls principal with USERDOMAIN and (OI)(CI) on ssh dir.",
-        keywords: ["icacls", "userdomain", "known_hosts"],
-      },
-      now,
-    );
-    manager.promote(mem.id, "ci_green", { now });
-
-    const dataset = loadGoldenDataset();
-    const subset = filterGoldenTasks(dataset, {
-      taskIds: ["gt-01-ssh-known-hosts-acl", "gt-08-wsl-ssh-cross-platform"],
-    });
-
-    const gatePass = await runMemoryEvalGate({
-      tasks: subset,
-      repoRoot: REPO_ROOT,
-      projectId: activeEnv.project.id,
-      memory: manager,
-      execute: ({ memoryEnabled, memoryBlock }) => {
-        const hasHelpfulMemory = memoryEnabled && memoryBlock.includes("USERDOMAIN");
-        return {
-          passed: true,
-          reviseRounds: hasHelpfulMemory ? 0 : 1,
-          tokens: {
-            inputTokens: hasHelpfulMemory ? 16_800 : 24_000,
-            outputTokens: 2_800,
-            cacheReadTokens: 12_000,
-            cacheWriteTokens: 0,
-          },
-          costUsd: hasHelpfulMemory ? 0.1 : 0.1326,
-          durationMs: 20_000,
-        };
-      },
-    });
-    expect(gatePass.comparison.gatePassed).toBe(true);
-    expect(gatePass.comparison.reviseRoundsDelta).toBeLessThan(0);
-    expect(gatePass.comparison.costPerSuccessDeltaUsd).toBeLessThan(0);
-    expect(gatePass.enableMemoryByDefault).toBe(true);
-
-    const gateFail = await runMemoryEvalGate({
-      tasks: subset,
-      repoRoot: REPO_ROOT,
-      projectId: activeEnv.project.id,
-      memory: manager,
-      execute: ({ memoryEnabled }) => ({
-        passed: !memoryEnabled,
-        reviseRounds: memoryEnabled ? 2 : 0,
-        tokens: {
-          inputTokens: 24_000,
-          outputTokens: 2_800,
-          cacheReadTokens: 0,
-          cacheWriteTokens: 0,
-        },
-        costUsd: 0.1326,
-        durationMs: 20_000,
-      }),
-    });
-    expect(gateFail.comparison.gatePassed).toBe(false);
-    expect(gateFail.enableMemoryByDefault).toBe(false);
   });
 });

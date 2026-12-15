@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Id, Timestamp } from "./common";
+import { redactAndCount } from "./redact";
 
 /**
  * Phase M7: Unified Verified Sub-Agent Memory (`MemoryManager`) contracts.
@@ -96,13 +97,17 @@ export const MemoryRetrievalResult = z.strictObject({
 });
 export type MemoryRetrievalResult = z.infer<typeof MemoryRetrievalResult>;
 
-const FORBIDDEN_PATTERNS: readonly RegExp[] = [
-  /\b(?:sk-ant-|sk-proj-|sk-[a-zA-Z0-9]{16,}|ghp_[a-zA-Z0-9]{20,}|github_pat_[a-zA-Z0-9_]{20,})\b/,
+const PROTECTED_RECORDS: readonly RegExp[] = [
   /(?:\bVAULT_SECRET\b|\bVAULT_KEY\b|PRIVATE KEY-----)/i,
   /\b(?:owner_approval_token|budget_ledger_override|security_policy_bypass)\b/i,
 ];
 
-/** Returns true if text looks like a Vault secret, private key, or protected governance record. */
+/** Whether text looks like a Vault, approval, budget or security-policy record. */
+export function isProtectedMemoryRecord(text: string): boolean {
+  return PROTECTED_RECORDS.some((re) => re.test(text));
+}
+
+/** Whether text holds a secret (as `redactAndCount` finds them) or a protected record. */
 export function isForbiddenMemoryContent(text: string): boolean {
-  return FORBIDDEN_PATTERNS.some((re) => re.test(text));
+  return isProtectedMemoryRecord(text) || redactAndCount(text).count > 0;
 }
