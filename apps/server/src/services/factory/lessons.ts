@@ -41,14 +41,18 @@ export function lessonsInForce(ctx: FactoryContext, projectId: string): FactoryL
 }
 
 /**
- * The lessons every brief carries now, newest first: in force and past their delay; none while
- * the project doesn't learn from its reviews.
+ * The lessons that may steer an agent now, newest first: in force and past their delay; none
+ * while the project doesn't learn from its reviews.
  */
-export function lessonsInBriefs(ctx: FactoryContext, projectId: string): string[] {
+export function lessonsReady(ctx: FactoryContext, projectId: string): FactoryLesson[] {
   if (!learnsFromReviews(ctx, projectId)) return [];
   const now = ctx.now().getTime();
-  return lessonsInForce(ctx, projectId)
-    .filter((l) => lessonInBriefsAt(l).getTime() <= now)
+  return lessonsInForce(ctx, projectId).filter((l) => lessonInBriefsAt(l).getTime() <= now);
+}
+
+/** The lessons every brief carries now: the newest that are ready. */
+export function lessonsInBriefs(ctx: FactoryContext, projectId: string): string[] {
+  return lessonsReady(ctx, projectId)
     .slice(0, LESSONS_IN_BRIEF)
     .map((l) => l.text);
 }

@@ -1145,18 +1145,25 @@ Browser speech recognition doesn't work inside Electron, so dictation there uses
 Code that is in the repository, with tests, and that the app never calls (checked 2026-12-14). The 0.10.0 and 0.11.0 release notes list some of it as added. Nothing here may be shown in the UI or described as working until it is wired up; the owner decided on 2026-12-14 that all of it is wired up, in this order:
 
 1. Everything but the memory: done. Wired up: compacting nearly full conversations (§7.1), the hygiene sweep's report (§10), the golden tasks, run by `pnpm eval:golden` ([evals.md](evals.md)), the Bubblewrap sandbox (§11.2), and sessions in WSL and SSH targets with their workspace roots ([remote-runners.md](remote-runners.md#81-sessions-in-wsl-and-ssh-targets) §8.1). Removed on 2026-12-15, the owner's decisions: the AppContainer probe (§11.2) and the Batch API adapter. A batch takes up to a day and needs an API key, and nothing in Agent Rishi can wait that long; a golden task needs an agent's loop, which a batch can't run.
-2. The memory's defects listed after the table.
+2. The memory's defects: done (after the table).
 3. The memory itself (v0.12).
 
 | What | Where | What happens today |
 |---|---|---|
 | Verified sub-agent memory, and the eval gate for it | `apps/server/src/services/memory/`, the `agent_memories` table | Nothing writes or reads a memory and no session is given one. Factory lessons and the project notes work as before. The gate has never been run with real agents. |
 
-**Before the memory is wired up.** It comes last (v0.12). The owner's decisions so far: `.agent-rishi/notes.md` stays, once its sync below is fixed; the orchestrator gets no fixed token limit for memory, since the owner talks to it in Telugu, which takes more tokens than the estimate says; a PM's limit is 600 tokens. Its code was read against that plan on 2026-12-14, and these must be settled in the first step, before anything writes or reads a memory:
+**Before the memory is wired up.** It comes last (v0.12). The owner's decisions so far: `.agent-rishi/notes.md` stays; the orchestrator gets no fixed token limit for memory, since the owner talks to it in Telugu, which takes more tokens than English; a PM's limit is 600 tokens. The code was read against that plan on 2026-12-14 and had six defects, settled on 2026-12-15. How it works now:
 
-- **Other languages find nothing.** `retrieveForTask` splits text into ASCII words only, so a task or a memory in Telugu has no terms at all. The search index must use the trigram tokenizer transcript search uses (§6), and the token estimate (a quarter of the characters) must not be trusted for such text.
-- **Unrelated memories get in.** An entry that shares no term with the task still scores by its confidence, so any verified entry fills a free place in the brief. No match must mean no entry.
-- **Secrets are matched by a short list of their own**, and keywords aren't checked. It must use `redactSecrets` (§13), like lessons and exports.
-- **The block can be closed from inside.** A memory's text goes between `<verified_memory>` tags as it is, so text holding the closing tag, or a line break, reads as the brief's own words. It must be one line, with the tags escaped, and framed as notes that never override the task or the rules.
-- **The sync with the older sources only adds.** A lesson a person forgets later stays in the memory; a lesson younger than a day, or one Agent Rishi retired, is taken in; only reviewers see lessons that builders get today. Project notes are known by their line number, so an edited or moved line keeps its old text. Notes the PM wrote are marked as the owner's.
-- **The eval gate can't fail on code.** `runMemoryEvalGate` answers every command check with "passed", so it compares costs, not results.
+- **Any language.** Words are split in every script, and two forms of a word match (`పరీక్షలు` and `పరీక్షలను`, `reconnect` and `reconnecting`). Words are compared, not trigrams, which would also find `port` in `support`; should the entries ever need a search index, it uses transcript search's trigram tokenizer (§6) to pick candidates, and the words still decide. Tokens are estimated on the high side for scripts other than Latin, and a limit covers the whole block.
+- **No match, no entry.** An entry that shares no word with the task, its modules or its errors stays out, however sure it is. Words most texts have ("the", "fix", "మరియు") don't count.
+- **Secrets** are found as everywhere else (§13), in the title, the text and the keywords: such an entry is refused, and other long opaque strings are masked. Lessons and notes are copied with their secrets masked.
+- **The block can't be closed from inside.** Each entry is one line, what could open or close a tag gets a look-alike bracket, and the block says its notes never override the task, the rules or the code.
+- **The copy of lessons and notes follows its source** (`syncSources`). It takes the lessons briefs may carry (a day old, not forgotten, not retired, and none while learning is off), for builders and reviewers alike, and each list item or paragraph of the notes, known by its text and marked as the PM's, not the owner's. What leaves the source leaves the copy. An entry someone invalidated stays so while its source has it.
+- **The eval gate grades code.** Each golden task runs without and with the memory in snapshots of its own, graded by its real checks and reference tests, as `pnpm eval:golden` does. The memory passes only when no fewer tasks succeed, at least one does, and it costs less or needs fewer revise rounds.
+
+Left for v0.12 to decide:
+
+- Matching needs a shared word, so a task written only in Telugu doesn't find a memory written only in English.
+- Every lesson in force reaches every brief today; from the memory, only those that match would.
+- `MemoryRetrievalRequest` still allows at most 4,000 tokens and 600 by default, for the orchestrator too.
+- Nothing calls `syncSources` yet. It must run when a lesson or the notes change, and before a brief is built, since a person can edit the notes file.

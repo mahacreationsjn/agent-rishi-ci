@@ -8,11 +8,15 @@ import {
   type MemoryVerificationEvidence,
   type ObserveMemoryInput,
   ObserveMemoryInput as ObserveMemoryInputSchema,
+  redactSecrets,
 } from "@agent-rishi/contracts";
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import type { Db } from "../../db/client";
-import { agentMemories, factoryLessons } from "../../db/schema";
+import { agentMemories } from "../../db/schema";
 import { forbidden, notFound, ServiceError } from "../errors";
+import { briefBlock, estimateTokens } from "./brief-block";
+import { keyWords, wordMatcher } from "./match";
+import { type MemorySources, type SourceSync, syncSources } from "./sources";
 
 /**
  * Unified Verified Sub-Agent Memory (`MemoryManager`, Phase M7).
@@ -22,21 +26,8 @@ import { forbidden, notFound, ServiceError } from "../errors";
  * 2. Promotion to `verified` requires explicit evidence and refuses untrusted authors/commenters.
  * 3. Vault secrets, owner approvals, budget ledger, and security policies are rejected at write time.
  * 4. Strict project scoping (0 cross-project leaks) & strict independent reviewer isolation.
- * 5. Task-aware Top-K selective retrieval within token budget (never full-dump).
+ * 5. Only entries that share a word with the task, at most Top-K, within the token budget.
  */
-
-function tokenize(text: string): Set<string> {
-  const out = new Set<string>();
-  for (const part of text.toLowerCase().split(/[^a-z0-9_./-]+/)) {
-    const clean = part.trim();
-    if (clean.length >= 3) out.add(clean);
-  }
-  return out;
-}
-
-function estimateTokens(text: string): number {
-  return Math.ceil(text.length / 4);
-}
 
 function rowToMemory(row: typeof agentMemories.$inferSelect): AgentMemory {
   return {
@@ -66,7 +57,7 @@ export class MemoryManager {
   /** Record a new observation. Always starts `unverified` and blocks secrets/governance records. */
   observe(raw: ObserveMemoryInput, now = new Date()): AgentMemory {
     const input = ObserveMemoryInputSchema.parse(raw);
-    if (isForbiddenMemoryContent(`${input.title}\n${input.content}`)) {
+    if ([input.title, input.content, ...input.keywords].some(isForbiddenMemoryContent)) {
       throw new ServiceError(
         400,
         "forbidden_memory_content",
@@ -84,9 +75,10 @@ export class MemoryManager {
       agentRole: input.agentRole,
       memoryType: input.memoryType,
       sourceTaskId: input.sourceTaskId,
-      title: input.title,
-      content: input.content,
-      keywords: input.keywords,
+      // Opaque strings that may be a secret are masked, as in lessons.
+      title: redactSecrets(input.title),
+      content: redactSecrets(input.content),
+      keywords: input.keywords.map(redactSecrets),
       confidence: input.confidence,
       verificationStatus: "unverified",
       verificationEvidence: null,
@@ -214,42 +206,23 @@ export class MemoryManager {
       return entry.memoryType === "project_fact" || entry.agentRole === req.agentRole;
     });
 
-    const queryTerms = tokenize(
-      [req.taskText, ...req.changedModules, ...req.errorSignatures].join(" "),
+    // Only what shares a word with the task, however sure the rest is.
+    const sharedWith = wordMatcher(
+      keyWords([req.taskText, ...req.changedModules, ...req.errorSignatures].join(" ")),
     );
-
-    const scored = eligible
+    const matching = eligible
       .map((entry) => {
-        const entryTerms = tokenize([entry.title, entry.content, ...entry.keywords].join(" "));
-        let overlap = 0;
-        for (const term of queryTerms) {
-          if (entryTerms.has(term)) overlap++;
-        }
-        const score = overlap * 2 + entry.confidence;
-        return { entry, overlap, score };
+        const words = keyWords([entry.title, entry.content, ...entry.keywords].join(" "));
+        const shared = sharedWith(words);
+        return { entry, shared, score: shared * 2 + entry.confidence };
       })
-      .sort((a, b) => {
-        if (b.score !== a.score) return b.score - a.score;
-        return b.entry.lastUsedAt.localeCompare(a.entry.lastUsedAt);
-      });
+      .filter((m) => m.shared > 0)
+      .sort((a, b) => b.score - a.score || b.entry.lastUsedAt.localeCompare(a.entry.lastUsedAt));
 
     const selected: AgentMemory[] = [];
-    let usedTokens = 0;
-    let truncated = false;
-
-    for (const item of scored) {
-      if (selected.length >= req.topK) {
-        truncated = true;
-        break;
-      }
-      const line = `- [${item.entry.memoryType}] ${item.entry.title}: ${item.entry.content}`;
-      const lineTokens = estimateTokens(line);
-      if (usedTokens + lineTokens > req.maxTokens) {
-        truncated = true;
-        continue;
-      }
-      selected.push(item.entry);
-      usedTokens += lineTokens;
+    for (const { entry } of matching) {
+      if (selected.length >= req.topK) break;
+      if (estimateTokens(briefBlock([...selected, entry])) <= req.maxTokens) selected.push(entry);
     }
 
     if (selected.length > 0) {
@@ -265,114 +238,19 @@ export class MemoryManager {
         .run();
     }
 
-    const briefBlock =
-      selected.length > 0
-        ? [
-            "<verified_memory>",
-            ...selected.map((e) => `- [${e.memoryType}] ${e.title}: ${e.content}`),
-            "</verified_memory>",
-          ].join("\n")
-        : "";
-
+    const block = briefBlock(selected);
     return {
       entries: selected,
       totalCandidates: eligible.length,
-      estimatedTokens: usedTokens,
-      truncated,
-      briefBlock,
+      estimatedTokens: estimateTokens(block),
+      truncated: selected.length < matching.length,
+      briefBlock: block,
     };
   }
 
-  /**
-   * Backward-compatible idempotent sync of active `factory_lessons` and `.agent-rishi/notes.md`
-   * into `agent_memories`.
-   */
-  syncLegacySources(
-    projectId: string,
-    opts: { projectNotesText?: string; now?: Date } = {},
-  ): { migratedLessons: number; migratedNotes: number } {
-    const ts = (opts.now ?? new Date()).toISOString();
-    const lessons = this.db
-      .select()
-      .from(factoryLessons)
-      .where(and(eq(factoryLessons.projectId, projectId), isNull(factoryLessons.removedAt)))
-      .all();
-
-    let migratedLessons = 0;
-    for (const row of lessons) {
-      const legacyId = `legacy-lesson-${row.id}`;
-      const exists = this.db
-        .select({ id: agentMemories.id })
-        .from(agentMemories)
-        .where(eq(agentMemories.id, legacyId))
-        .get();
-      if (exists || isForbiddenMemoryContent(row.lesson.text)) continue;
-      this.db
-        .insert(agentMemories)
-        .values({
-          id: legacyId,
-          projectId,
-          agentRole: "reviewer",
-          memoryType: "agent_long_term",
-          sourceTaskId: `legacy:lesson:${row.key}`,
-          title: row.lesson.text.slice(0, 80),
-          content: row.lesson.text,
-          keywords: [...tokenize(row.lesson.text)].slice(0, 12),
-          confidence: 0.9,
-          verificationStatus: "verified",
-          verificationEvidence: "legacy_migration",
-          trustSource: "trusted",
-          createdAt: row.lesson.createdAt,
-          lastUsedAt: row.lastSeenAt,
-          expiresAt: null,
-          eligibleAt: null,
-          version: 1,
-        })
-        .run();
-      migratedLessons++;
-    }
-
-    let migratedNotes = 0;
-    const noteLines = (opts.projectNotesText ?? "")
-      .split(/\r?\n/)
-      .map((l) => l.replace(/^\s*[-*]\s*/, "").trim())
-      .filter((l) => l.length >= 8 && !l.startsWith("#"));
-    for (let i = 0; i < noteLines.length; i++) {
-      const line = noteLines[i] ?? "";
-      if (isForbiddenMemoryContent(line)) continue;
-      const noteId = `legacy-note-${projectId}-${i}`;
-      const exists = this.db
-        .select({ id: agentMemories.id })
-        .from(agentMemories)
-        .where(eq(agentMemories.id, noteId))
-        .get();
-      if (exists) continue;
-      this.db
-        .insert(agentMemories)
-        .values({
-          id: noteId,
-          projectId,
-          agentRole: "pm",
-          memoryType: "project_fact",
-          sourceTaskId: `legacy:notes:${projectId}`,
-          title: line.slice(0, 80),
-          content: line,
-          keywords: [...tokenize(line)].slice(0, 12),
-          confidence: 0.95,
-          verificationStatus: "verified",
-          verificationEvidence: "legacy_migration",
-          trustSource: "owner",
-          createdAt: ts,
-          lastUsedAt: ts,
-          expiresAt: null,
-          eligibleAt: null,
-          version: 1,
-        })
-        .run();
-      migratedNotes++;
-    }
-
-    return { migratedLessons, migratedNotes };
+  /** Bring the copy of the factory's lessons and the project notes up to date (`sources.ts`). */
+  syncSources(projectId: string, sources: MemorySources): SourceSync {
+    return syncSources(this.db, projectId, sources);
   }
 
   private getRowOrThrow(id: string): typeof agentMemories.$inferSelect {
