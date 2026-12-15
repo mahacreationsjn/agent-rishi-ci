@@ -300,22 +300,18 @@ describe("M7: MemoryManager lifecycle, security governance, reviewer isolation &
       repoRoot: REPO_ROOT,
       projectId: activeEnv.project.id,
       memory: manager,
-      execute: ({ task, memoryEnabled, memoryBlock }) => {
+      execute: ({ memoryEnabled, memoryBlock }) => {
         const hasHelpfulMemory = memoryEnabled && memoryBlock.includes("USERDOMAIN");
         return {
           passed: true,
           reviseRounds: hasHelpfulMemory ? 0 : 1,
           tokens: {
-            inputTokens: hasHelpfulMemory
-              ? Math.round(task.baseline.tokens.inputTokens * 0.7)
-              : task.baseline.tokens.inputTokens,
-            outputTokens: task.baseline.tokens.outputTokens,
-            cacheReadTokens: task.baseline.tokens.cacheReadTokens,
+            inputTokens: hasHelpfulMemory ? 16_800 : 24_000,
+            outputTokens: 2_800,
+            cacheReadTokens: 12_000,
             cacheWriteTokens: 0,
           },
-          costUsd: hasHelpfulMemory
-            ? Math.round(task.baseline.costUsd * 0.75 * 1e6) / 1e6
-            : task.baseline.costUsd,
+          costUsd: hasHelpfulMemory ? 0.1 : 0.1326,
           durationMs: 20_000,
         };
       },
@@ -330,11 +326,16 @@ describe("M7: MemoryManager lifecycle, security governance, reviewer isolation &
       repoRoot: REPO_ROOT,
       projectId: activeEnv.project.id,
       memory: manager,
-      execute: ({ task, memoryEnabled }) => ({
+      execute: ({ memoryEnabled }) => ({
         passed: !memoryEnabled,
         reviseRounds: memoryEnabled ? 2 : 0,
-        tokens: task.baseline.tokens,
-        costUsd: task.baseline.costUsd,
+        tokens: {
+          inputTokens: 24_000,
+          outputTokens: 2_800,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+        },
+        costUsd: 0.1326,
         durationMs: 20_000,
       }),
     });

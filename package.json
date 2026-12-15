@@ -22,6 +22,7 @@
     "desktop:dist": "pnpm build && pnpm --filter @agent-rishi/desktop package",
     "e2e:desktop": "pnpm desktop:build && pnpm --filter @agent-rishi/desktop e2e",
     "db:generate": "pnpm --filter @agent-rishi/server run db:generate",
+    "eval:golden": "node --import tsx apps/server/src/services/evals/golden-cli.ts",
     "changelog:preview": "node scripts/release/bump-version.mjs patch --dry-run",
     "release": "node scripts/release/local-release.mjs"
   },

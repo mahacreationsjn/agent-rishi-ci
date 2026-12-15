@@ -1127,15 +1127,13 @@ Browser speech recognition doesn't work inside Electron, so dictation there uses
 
 Code that is in the repository, with tests, and that the app never calls (checked 2026-12-14). The 0.10.0 and 0.11.0 release notes list some of it as added. Nothing here may be shown in the UI or described as working until it is wired up; the owner decided on 2026-12-14 that all of it is wired up, in this order:
 
-1. Everything below except the memory. Wired up since: compacting nearly full conversations (§7.1) and the hygiene sweep's report (§10).
+1. Everything below except the memory. Wired up since: compacting nearly full conversations (§7.1), the hygiene sweep's report (§10) and the golden tasks, run by `pnpm eval:golden` ([evals.md](evals.md)). Removed on 2026-12-15, the owner's decision: the Batch API adapter. A batch takes up to a day and needs an API key, and nothing in Agent Rishi can wait that long; a golden task needs an agent's loop, which a batch can't run.
 2. The memory's defects listed after the table.
 3. The memory itself (v0.12).
 
 | What | Where | What happens today |
 |---|---|---|
 | Verified sub-agent memory, and the eval gate for it | `apps/server/src/services/memory/`, the `agent_memories` table | Nothing writes or reads a memory and no session is given one. Factory lessons and the project notes work as before. The gate has never been run with real agents. |
-| Golden tasks and their runner | `evals/golden-tasks/`, `services/evals/golden-runner.ts` | No command runs them; only tests load them. |
-| Batch API adapter | `services/evals/batch-adapter.ts`, `batch-codecs.ts` | Nothing sends a batch, so no batch discount applies to anything. |
 | Bubblewrap and AppContainer sandboxes | `apps/runner/src/workspace/sandbox.ts`, `windows-sandbox.ts` | No session, command or terminal runs in one ([unified-server-workspace.md](unified-server-workspace.md)). |
 | Sessions in WSL and SSH targets, and workspace roots | `apps/server/src/execution/wsl/`, `ssh/`, `workspace-isolation.ts` | Targets can be registered and checked only ([unified-server-workspace.md](unified-server-workspace.md)). |
 
