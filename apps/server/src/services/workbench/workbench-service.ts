@@ -19,7 +19,13 @@ import { badRequest, conflict, notFound, type ServiceError } from "../errors";
 import type { GitBroker } from "../git-broker";
 import { sameRealPath } from "../projects/detect";
 import type { ProjectService } from "../projects/project-service";
-import { type RunnerDeps, type RunnerPort, runnerForSession, toServiceError } from "../runner-port";
+import {
+  clonesWorkspaces,
+  type RunnerDeps,
+  type RunnerPort,
+  runnerForSession,
+  toServiceError,
+} from "../runner-port";
 import type { SessionRepo } from "../sessions/repo";
 import { sessionWorkdir } from "../sessions/workdir";
 import { statsFromPatch, toDiffFiles } from "./diff-files";
@@ -159,7 +165,8 @@ export class WorkbenchService {
       );
     }
     const runner = this.runner(session.id);
-    if (this.runner(other.id) !== runner) {
+    // Sessions on one WSL or SSH target share a runner, but each has a clone of its own.
+    if (this.runner(other.id) !== runner || clonesWorkspaces(runner)) {
       throw conflict(
         `"${name}" runs on another runner, so its code can't be compared with this session's`,
         "compare_other_runner",

@@ -1,58 +1,38 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import {
-  type CreateExecutionTargetRequest,
-  type DockerTargetConfig,
+import type {
+  CreateExecutionTargetRequest,
+  DockerTargetConfig,
   ExecutionTarget,
-  type ExecutionTargetTestResponse,
-  type RuntimeSandboxCapability,
-  type SshTargetConfig,
-  type UpdateExecutionTargetRequest,
-  type WslTargetConfig,
+  ExecutionTargetTestResponse,
+  RuntimeSandboxCapability,
+  SshTargetConfig,
+  UpdateExecutionTargetRequest,
+  WslTargetConfig,
 } from "@agent-rishi/contracts";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { projects, sessions, vaultItems } from "../../db/schema";
 import { executionTargets } from "../../db/schema-execution";
-import type { RemoteTargetAdapter } from "../../execution/remote-adapter";
+import type { TargetAdapters } from "../../execution/remote-adapter";
+import { remoteRecords, sessionsOn } from "../../execution/remote-records";
 import { probeDockerHardened, probeLocalRuntime } from "../../execution/sandbox-probe";
-import { SshBackend, validateLocalIdentityFile } from "../../execution/ssh/backend";
-import { WslBackend } from "../../execution/wsl/backend";
+import { validateLocalIdentityFile } from "../../execution/ssh/backend";
+import { targetAdapters } from "../../execution/target-adapters";
 import { badRequest, conflict, notFound } from "../errors";
+import { findExecutionTarget, rowToTarget, validateWorkspaceRoot } from "./target-rows";
 
 export interface ExecutionTargetServiceDeps {
   db: Db;
   home: string;
-  wsl?: WslBackend;
-  ssh?: SshBackend;
+  /** How targets are reached; the same ones their sessions use. */
+  adapters?: TargetAdapters;
 }
 
 const ACTIVE_SESSION_STATUSES = ["queued", "starting", "running", "waiting", "cancelling"] as const;
 const SAFE_NAME_RE = /^[a-zA-Z0-9._-]+$/;
 const SAFE_HOST_RE = /^[a-zA-Z0-9.-]+$/;
 const SAFE_BIN_RE = /^[a-zA-Z0-9._/~-]+$/;
-
-function validateWorkspaceRoot(path: string): string {
-  const trimmed = path.trim();
-  if (!trimmed) throw badRequest("workspaceRoot cannot be empty", "invalid_workspace_root");
-  const segments = trimmed.split(/[/\\]/);
-  if (segments.includes("..")) {
-    throw badRequest(
-      "workspaceRoot cannot contain '..' path traversal segments",
-      "invalid_workspace_root",
-    );
-  }
-  const isAbsoluteUnix = trimmed.startsWith("/");
-  const isHomeRelative = trimmed.startsWith("~/");
-  const isWindowsDrive = /^[a-zA-Z]:[\\/]/.test(trimmed);
-  if (!isAbsoluteUnix && !isHomeRelative && !isWindowsDrive) {
-    throw badRequest(
-      "workspaceRoot must be an absolute path or start with '~/'",
-      "invalid_workspace_root",
-    );
-  }
-  return trimmed;
-}
 
 function validateWslConfig(wsl: WslTargetConfig): WslTargetConfig {
   if (!SAFE_NAME_RE.test(wsl.distro)) {
@@ -90,46 +70,15 @@ function validateSshConfig(ssh: SshTargetConfig): SshTargetConfig {
   return ssh;
 }
 
-type TargetRow = typeof executionTargets.$inferSelect;
-
-function rowToTarget(row: TargetRow): ExecutionTarget {
-  const cfg = row.configJson ?? {};
-  const claimed = row.kind === "local" && row.isolationLevel === "os_sandbox"; // until 0.11.1
-  return ExecutionTarget.parse({
-    id: row.id,
-    name: row.name,
-    kind: row.kind,
-    isBuiltin: row.isBuiltin,
-    workspaceRoot: row.workspaceRoot,
-    wsl: row.kind === "wsl" ? (cfg.wsl ?? null) : null,
-    ssh: row.kind === "ssh" ? (cfg.ssh ?? null) : null,
-    docker: row.kind === "docker" ? (cfg.docker ?? null) : null,
-    vaultSecretId: row.vaultSecretId ?? null,
-    state: row.state,
-    isolationLevel: claimed ? "app_guard_only" : row.isolationLevel,
-    sandboxCapability: claimed ? null : (row.sandboxCapability ?? null),
-    lastCheckedAt: row.lastCheckedAt ?? null,
-    lastError: row.lastError ?? null,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  });
-}
-
 /**
  * Manages server-side `ExecutionTarget` records (`local`, `docker`, `wsl`, `ssh`).
  * Completely separate from the client-side `ServerConnection` registry.
  */
 export class ExecutionTargetService {
-  readonly wsl: WslBackend;
-  readonly ssh: SshBackend;
+  private readonly adapters: TargetAdapters;
 
   constructor(private readonly deps: ExecutionTargetServiceDeps) {
-    this.wsl = deps.wsl ?? new WslBackend();
-    this.ssh = deps.ssh ?? new SshBackend({ home: deps.home });
-  }
-
-  adapterFor(kind: "wsl" | "ssh"): RemoteTargetAdapter {
-    return kind === "wsl" ? this.wsl : this.ssh;
+    this.adapters = deps.adapters ?? targetAdapters(deps.home);
   }
 
   /** Idempotently ensure builtin `local` and `docker` targets exist. */
@@ -187,12 +136,7 @@ export class ExecutionTargetService {
 
   find(id: string): ExecutionTarget | null {
     this.ensureBuiltins();
-    const row = this.deps.db
-      .select()
-      .from(executionTargets)
-      .where(eq(executionTargets.id, id))
-      .get();
-    return row ? rowToTarget(row) : null;
+    return findExecutionTarget(this.deps.db, id);
   }
 
   get(id: string): ExecutionTarget {
@@ -303,7 +247,7 @@ export class ExecutionTargetService {
       .where(eq(executionTargets.id, id))
       .run();
 
-    // Note: updating a target never alters already-running sessions.
+    // Runners linked through the old settings are linked again (`RemoteTargets.targetChanged`).
     return this.get(id);
   }
 
@@ -323,6 +267,18 @@ export class ExecutionTargetService {
       throw conflict(
         `Execution target "${existing.name}" is still used by ${linkedProjects.length} project(s)`,
         "target_in_use_by_project",
+      );
+    }
+
+    // Sessions stay on the target they started on, also after their project moved elsewhere.
+    const here = remoteRecords(this.deps.db, id).reduce(
+      (n, record) => n + sessionsOn(this.deps.db, record.runnerId),
+      0,
+    );
+    if (here > 0) {
+      throw conflict(
+        `Execution target "${existing.name}" still has ${here} session(s); archive them first`,
+        "target_has_sessions",
       );
     }
 
@@ -413,7 +369,7 @@ export class ExecutionTargetService {
       reason = capability.reason;
       state = "degraded";
     } else {
-      const det = await this.adapterFor(target.kind).detect(target);
+      const det = await this.adapters[target.kind].detect(target);
       capability = det.capability;
       ok = det.available;
       reason = det.reason;

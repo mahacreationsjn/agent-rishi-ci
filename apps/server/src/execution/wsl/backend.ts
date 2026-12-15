@@ -6,11 +6,8 @@ import {
   assertSafeRemoteToken,
   isVersionCompatible,
   type RemoteDetectResult,
-  type RemoteProvisionSpec,
-  type RemoteRunnerState,
   type RemoteTargetAdapter,
-  type RemoteTargetRef,
-  remoteRunnerHome,
+  runnerLinkArgs,
 } from "../remote-adapter";
 
 export interface WslDistroInfo {
@@ -29,7 +26,6 @@ export interface WslBackendOptions {
 }
 
 const QUICK_TIMEOUT_MS = 15_000;
-const START_TIMEOUT_MS = 25_000;
 
 /**
  * Parse `wsl.exe --list --verbose` output (handling UTF-16LE null bytes from Windows `wsl.exe`).
@@ -72,19 +68,6 @@ function validateLinuxWorkspaceRoot(path: string): string {
   return assertSafeRemoteToken(path, "workspaceRoot");
 }
 
-function parseRunnerStatusJson(stdout: string): RemoteRunnerState | null {
-  try {
-    const parsed = JSON.parse(stdout.trim()) as { status?: string };
-    if (parsed.status === "running") return "running";
-    if (parsed.status === "stopped" || parsed.status === "stale" || parsed.status === "invalid") {
-      return "stopped";
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * WSL2 Execution Target Adapter (`wsl.exe`).
  * Runs `agent-rishi runner-link` inside a local Windows Subsystem for Linux distribution
@@ -96,8 +79,6 @@ export class WslBackend implements RemoteTargetAdapter {
   private readonly command: string;
   private readonly platform: NodeJS.Platform;
   private readonly serverVersion: string;
-  private readonly refs = new Map<string, RemoteTargetRef>();
-  private readonly provisioning = new Map<string, Promise<RemoteTargetRef>>();
   private readonly resolvedBinaries = new Map<string, string>();
 
   constructor(opts: WslBackendOptions = {}) {
@@ -340,7 +321,7 @@ export class WslBackend implements RemoteTargetAdapter {
         platform: "linux",
         mechanism: "app_path_guard",
         limitations: [
-          "Phase 3 WSL adapter runs with application-level path guards only; OS-level workspace sandbox is scheduled for Phase 4.",
+          "Agents there can reach whatever the WSL user can, the Windows drives included. Turn on the agent sandbox for a project to confine them.",
         ],
         reason: null,
       },
@@ -355,137 +336,13 @@ export class WslBackend implements RemoteTargetAdapter {
     return { version: det.version };
   }
 
-  async provision(spec: RemoteProvisionSpec): Promise<RemoteTargetRef> {
-    const existing = this.refs.get(spec.recordId);
-    if (existing) return existing;
-
-    const inflight = this.provisioning.get(spec.recordId);
-    if (inflight) return inflight;
-
-    const task = (async () => {
-      await this.prepare(spec.target);
-      validateLinuxWorkspaceRoot(spec.target.workspaceRoot);
-      const runnerHome = remoteRunnerHome(spec.target, spec.projectSlug, spec.projectId);
-      const mkdirRes = await this.exec(
-        this.command,
-        [...this.baseDistroArgs(spec.target), "--", "mkdir", "-p", runnerHome],
-        { timeoutMs: QUICK_TIMEOUT_MS },
-      );
-      if (mkdirRes.code !== 0) {
-        throw new BackendError(
-          `Failed to prepare WSL workspace: ${mkdirRes.stderr.trim() || `exit ${mkdirRes.code}`}`,
-          "command_failed",
-        );
-      }
-
-      const ref: RemoteTargetRef = {
-        backend: "wsl",
-        targetId: spec.target.id,
-        recordId: spec.recordId,
-        sessionId: spec.sessionId,
-        projectId: spec.projectId,
-        runnerHome,
-      };
-      this.refs.set(spec.recordId, ref);
-      return ref;
-    })();
-
-    this.provisioning.set(spec.recordId, task);
-    try {
-      return await task;
-    } finally {
-      this.provisioning.delete(spec.recordId);
-    }
-  }
-
-  openLink(target: ExecutionTarget, ref: RemoteTargetRef): ExecLinkConfig {
-    if (target.kind !== "wsl" || !target.wsl) {
-      throw new BackendError("Target is not a WSL execution target", "detect_failed");
-    }
-    const runnerBin = this.runnerBinaryFor(target);
-    const home = assertSafeRemoteToken(ref.runnerHome, "runnerHome");
+  openLink(target: ExecutionTarget, runnerHome: string, opts: { fake: boolean }): ExecLinkConfig {
     // stdout is exclusively runner protocol traffic; stderr is diagnostics.
     return execLink(this.command, [
       ...this.baseDistroArgs(target),
       "--",
-      runnerBin,
-      "runner-link",
-      "--home",
-      home,
+      this.runnerBinaryFor(target),
+      ...runnerLinkArgs("wsl", runnerHome, opts.fake),
     ]);
-  }
-
-  async state(target: ExecutionTarget, ref: RemoteTargetRef): Promise<RemoteRunnerState> {
-    if (this.platform !== "win32") return "unreachable";
-    try {
-      const distros = await this.listDistros();
-      const match = distros.find((d) => d.name === target.wsl?.distro);
-      if (!match) return "missing";
-      if (match.state.toLowerCase() === "stopped") return "stopped";
-
-      const runnerBin = this.runnerBinaryFor(target);
-      const home = assertSafeRemoteToken(ref.runnerHome, "runnerHome");
-      const res = await this.exec(
-        this.command,
-        [...this.baseDistroArgs(target), "--", runnerBin, "runner-status", "--home", home],
-        { timeoutMs: QUICK_TIMEOUT_MS },
-      );
-      const parsed = parseRunnerStatusJson(res.stdout);
-      if (parsed) return parsed;
-      return res.code === 0 ? "running" : "stopped";
-    } catch {
-      return "unreachable";
-    }
-  }
-
-  async start(target: ExecutionTarget, ref: RemoteTargetRef): Promise<void> {
-    const current = await this.state(target, ref);
-    if (current === "running") {
-      this.refs.set(ref.recordId, ref);
-      return;
-    }
-
-    await this.prepare(target);
-    const runnerBin = this.runnerBinaryFor(target);
-    const home = assertSafeRemoteToken(ref.runnerHome, "runnerHome");
-    const startRes = await this.exec(
-      this.command,
-      [...this.baseDistroArgs(target), "--", runnerBin, "runner-start", "--home", home],
-      { timeoutMs: START_TIMEOUT_MS },
-    );
-    if (startRes.code !== 0) {
-      const detail = startRes.stderr.trim() || startRes.stdout.trim() || `exit ${startRes.code}`;
-      throw new BackendError(`Failed to start WSL runner: ${detail}`, "command_failed");
-    }
-
-    const postState = await this.state(target, ref);
-    if (postState !== "running") {
-      throw new BackendError(
-        `WSL runner did not reach running state after startup (state: ${postState})`,
-        "command_failed",
-      );
-    }
-    this.refs.set(ref.recordId, ref);
-  }
-
-  async stop(target: ExecutionTarget, ref: RemoteTargetRef): Promise<void> {
-    if (this.platform !== "win32") return;
-    const runnerBin = this.runnerBinaryFor(target);
-    const home = assertSafeRemoteToken(ref.runnerHome, "runnerHome");
-    await this.exec(
-      this.command,
-      [...this.baseDistroArgs(target), "--", runnerBin, "stop", "--home", home],
-      { timeoutMs: QUICK_TIMEOUT_MS },
-    ).catch(() => {});
-  }
-
-  async remove(target: ExecutionTarget, ref: RemoteTargetRef): Promise<void> {
-    await this.stop(target, ref);
-    this.refs.delete(ref.recordId);
-  }
-
-  list(targetId?: string): RemoteTargetRef[] {
-    const all = [...this.refs.values()];
-    return targetId ? all.filter((r) => r.targetId === targetId) : all;
   }
 }

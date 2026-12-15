@@ -257,6 +257,22 @@ Agent Rishi is tested on Windows first. Things worth knowing:
 - **Keychain.** API keys are stored in **Windows Credential Manager** under the service name `agent-rishi`. If the keychain module can't load, Agent Rishi keeps keys in memory until it stops (start with `AGENT_RISHI_DEBUG=1` to see why).
 - **Files in use.** Antivirus scanners and editors with the worktree open can briefly lock files; if removing a session's worktree fails, close what has it open and try again. Programs Agent Rishi's agents started there (a dev server run through the agent's shell) are ended before the removal, and when the session stops; your own editors and terminals are left alone. A removal that still fails shows up in the inbox under **Worktrees not removed**, with **Try again**.
 
+## WSL and SSH targets
+
+A target is added in **Settings → Execution targets**, and a project picks it in **project page → Settings → Execution**. **Test** there says what is missing. The machine needs:
+
+- **The Agent Rishi CLI, in the version this computer runs.** Update it there when you update here: a target with another version is refused until then.
+- **Node.js 24 and `agent-rishi` where a plain command finds them.** `wsl.exe` and `ssh` run commands without your login profile, so a PATH set in `~/.profile` or by a version manager isn't used. Give the CLI's full path as the runner binary; when `node` isn't found either, point it at a small script that starts both by full path.
+- **git, and the agents' CLIs, installed and signed in there.** A session fails with "… isn't available in …" when its agent's CLI isn't. Commits use that machine's git name and email.
+- **An `origin` it can clone.** A GitHub project is cloned with your GitHub connection; any other `origin` with that machine's own access.
+
+Good to know:
+
+- **"has another runner than this project's sessions ran on"**: the project's folder on the target was deleted, or the target's settings point at another machine. The old sessions' clones aren't there. Point the target back, or archive those sessions and start new ones.
+- **A session that can't be archived because the machine is off** keeps its clone. Archive it again once the machine is back.
+- **WSL shuts a distro down when nothing from Windows uses it**, agents included, so closing Agent Rishi can end work that would go on with the Local target. The sessions go on from where they were when it runs again.
+- **Deleting a target leaves clones behind** that an archive kept for their unpushed work. They are in the target's workspace root.
+
 ## The database is damaged, or you want an earlier copy
 
 Agent Rishi keeps verified backups of its database in `~/.agent-rishi/backups/db/`, the newest seven:

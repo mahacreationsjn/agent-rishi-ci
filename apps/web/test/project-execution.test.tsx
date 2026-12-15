@@ -257,40 +257,65 @@ describe("ProjectExecution", () => {
     expect(procBadge.textContent).toContain("PID namespace");
   });
 
-  it("offers no target sessions can't run in, and says where they run when set to one", async () => {
-    const project = makeProject();
+  it("switches to a WSL target and back, and explains its isolation", async () => {
     const targets = makeTargets();
-    const client = setupClient(targets, project);
-
-    renderWithClient(<ProjectExecution project={project} />, client);
+    const local = makeProject();
+    const client = setupClient(targets, local);
+    renderWithClient(<ProjectExecution project={local} />, client);
 
     await screen.findByTestId("capability-filesystem");
-    for (const name of ["WSL", "SSH"]) {
-      expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
-    }
-    expect(screen.queryByTestId("target-not-running-notice")).toBeNull();
+    // A root on this machine isn't used: worktrees are in the data folder.
+    expect(screen.queryByText("Workspace root")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "WSL" }));
+    await waitFor(() => {
+      expect(client.updateProject).toHaveBeenCalledWith("proj-1", {
+        execution: { targetId: "wsl-ubuntu", backend: "wsl" },
+      });
+    });
 
     const wslProject = makeProject({ execution: { backend: "wsl", targetId: "wsl-ubuntu" } });
     cleanup();
     renderWithClient(<ProjectExecution project={wslProject} />, client);
-
     const appGuardWarning = await screen.findByTestId("warning-app-guard-only");
     expect(appGuardWarning.textContent).toContain(
       "Application-level guard only (not OS isolation)",
     );
-    expect(screen.getByTestId("target-not-running-notice").textContent).toContain(
-      "Sessions run on this machine, not in this target",
-    );
-    const configFields = screen.getByTestId("target-config-fields");
-    expect(configFields.textContent).toContain("Ubuntu");
-    expect(configFields.textContent).toContain("ubuntu");
-
-    // Switching back persists targetId + backend.
+    expect(screen.getByTestId("target-config-fields").textContent).toContain("Ubuntu");
     fireEvent.click(screen.getByRole("button", { name: "Local" }));
     await waitFor(() => {
       expect(client.updateProject).toHaveBeenCalledWith("proj-1", {
         execution: { targetId: "local", backend: "local" },
       });
+    });
+  });
+
+  it("gives a project its own workspace root on a target, and takes it away", async () => {
+    const execution = {
+      backend: "wsl",
+      targetId: "wsl-ubuntu",
+      workspaceRootOverride: "/mnt/fast",
+    };
+    const project = makeProject({ execution });
+    const client = setupClient(makeTargets(), project);
+    renderWithClient(<ProjectExecution project={project} />, client);
+
+    const field = (await screen.findByLabelText("Workspace root")) as HTMLInputElement;
+    expect(field.value).toBe("/mnt/fast");
+    expect(field.placeholder).toBe("/home/ubuntu/workspaces");
+    const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.change(field, { target: { value: " /mnt/other " } });
+    fireEvent.click(save);
+    const saved = (workspaceRootOverride: string | null) => ({
+      execution: { targetId: "wsl-ubuntu", backend: "wsl", workspaceRootOverride },
+    });
+    await waitFor(() => {
+      expect(client.updateProject).toHaveBeenCalledWith("proj-1", saved("/mnt/other"));
+    });
+    fireEvent.change(field, { target: { value: "" } });
+    fireEvent.click(save);
+    await waitFor(() => {
+      expect(client.updateProject).toHaveBeenLastCalledWith("proj-1", saved(null));
     });
   });
 

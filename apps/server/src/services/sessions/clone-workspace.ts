@@ -3,6 +3,8 @@ import { ServiceError } from "../errors";
 import type { GitBroker } from "../git-broker";
 import type { RunnerPort } from "../runner-port";
 import { slugWords } from "./conflicts";
+import { pinnedReviewWorkspace } from "./launcher-helpers";
+import type { SessionRepo } from "./repo";
 import { type SetupGateDeps, seenSetups, settleSetup } from "./setup-gate";
 
 /** What a prepared workspace is recorded as on the session. */
@@ -76,6 +78,7 @@ export async function prepareCloneWorkspace(
       setupCommands: req.setupCommands ?? [],
       ...(session.team?.permissions ? { runProjectSetup: false } : {}),
       seenSetups: seenSetups(project),
+      ...opts.gate.sandbox?.(project),
       ...(credential ? { credential } : {}),
     },
     opts.gate.timeoutMs,
@@ -88,4 +91,30 @@ export async function prepareCloneWorkspace(
     fallback: null,
     setupNote: await settleSetup(opts.gate, session, project, result),
   };
+}
+
+/**
+ * The clone of a session whose archive removed it from its WSL or SSH target, made again: on its
+ * branch as it was pushed, else a new one of that name from its base. The runner puts it at the
+ * same path.
+ */
+export async function restoreClone(
+  deps: { git?: GitBroker; repo: Pick<SessionRepo, "update">; gate: SetupGateDeps },
+  runner: RunnerPort,
+  session: Session,
+  project: Project,
+): Promise<{ session: Session; setupNote: string | null }> {
+  const req: WorkspaceRequest = {
+    mode: "worktree",
+    ...(session.branch ? { branch: session.branch } : {}),
+    ...(session.baseBranch ? { baseRef: session.baseBranch } : {}),
+    ...pinnedReviewWorkspace(session),
+  };
+  const made = await prepareCloneWorkspace(deps.git, runner, session, project, req, {
+    fork: false,
+    gate: deps.gate,
+  });
+  const restored = { cwd: made.cwd, branch: made.branch, worktreeRemovedAt: null };
+  const updated = deps.repo.update(session.id, (s) => ({ ...s, ...restored }));
+  return { session: updated, setupNote: made.setupNote };
 }

@@ -76,7 +76,11 @@ Agent and PM replies, the orchestrator, plan approvals, factory inbox items, Git
 ## Runners
 
 - The **home runner** runs next to the server on your machine and is trusted like the server. It is the only runner Agent Rishi connects today.
-- **Sandbox runners** (runners in a container or a remote sandbox, coming with remote runners) share their sandbox with an agent that has a shell, so Agent Rishi treats everything they send as untrusted input. The server checks:
+- **Runners on WSL and SSH targets** run as the Linux or SSH user you set, with that machine's CLIs and sign-ins. Agents there can do what that user can, unless the project uses [the agent sandbox](#the-agent-sandbox).
+  - Your GitHub token goes there only for a clone, fetch or push to `https://github.com`, for the git process that needs it, and is never stored. No API key or vault secret is sent.
+  - An SSH host is used only with the host key you verified; a changed key is refused. Neither your SSH agent nor any port is forwarded.
+  - Files you attach to a message are copied to the machine, and deleted with the session's clone.
+- **Sandbox runners** (runners in a container, or on a WSL or SSH target) share their sandbox with an agent that has a shell, so Agent Rishi treats everything they send as untrusted input. The server checks:
   - **Events against routing.** An event that names a session (agent output, turns, usage, approvals, provider crashes, checkpoints, setup output) is stored only when that session is routed to the runner that sent it. Anything else is dropped, logged and acknowledged, so a sandbox runner can't write into your other sessions.
   - **Terminals and the browser.** Terminal output and exits are shown only for terminals Agent Rishi opened on that runner, and browser frames, tabs and dialogs only for its own sessions, so a sandbox runner can't write into your other terminals or browser panels.
   - **Journal ids.** Each runner reports a journal id when it connects; it keys that runner's event stream and which sessions are sent to it. A runner reporting an id another runner already has is refused, so it can't stall or take over that runner's stream or its sessions. A sandbox runner's first id must also be new to Agent Rishi (no session or stored event uses it), and it must keep that id afterwards.

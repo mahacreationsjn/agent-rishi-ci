@@ -43,14 +43,15 @@ export function projectRoutes(s: AppServices) {
     .get("/:id", (c) => c.json(s.projects.get(c.req.param("id"))))
     .patch("/:id", jsonBody(UpdateProjectRequest), async (c) => {
       const patch = c.req.valid("json");
-      // A project switches only to a target its sessions can run in; Docker is checked now.
+      // A project switches only to a target its sessions can run in, checked now.
       if (patch.execution) {
         const target = patch.execution.targetId
           ? s.executionTargets.find(patch.execution.targetId)
           : undefined;
         const resolvedBackend = target?.kind ?? patch.execution.backend;
         if (resolvedBackend) {
-          await s.sandboxes.assertUsable(s.projects.get(c.req.param("id")), resolvedBackend);
+          const project = s.projects.get(c.req.param("id"));
+          await s.sandboxes.assertUsable(project, resolvedBackend, target?.id);
         }
       }
       return c.json(s.projects.update(c.req.param("id"), patch));

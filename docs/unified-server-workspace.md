@@ -1,13 +1,12 @@
 # Unified Server & Workspace Management — Contracts & Isolation Reference (v1.2)
 
-> Status: **server connections work; sessions run in Local and Docker targets only.**
+> Status: **server connections work; sessions run in Local, Docker, WSL and SSH targets.**
 >
-> - **Built:** the contracts, the `execution_targets` registry with its API and settings page, and the capability check of every kind of target.
-> - **Not built: running sessions in WSL or SSH targets.** Their adapters can check a target, but nothing starts, resumes or cleans up a session through them. Such a target can be registered and checked; a project can't be switched to one (`PATCH /api/projects/:id` answers `backend_unavailable`), and a project set to one before that was refused keeps running on this machine. Its settings page says so.
-> - **Not used: workspace roots.** Because of that, `ExecutionTarget.workspaceRoot` and `ProjectExecution.workspaceRootOverride` (`execution/workspace-isolation.ts`) decide nothing yet.
-> - **An OS sandbox, per project.** On Linux and WSL a project can run its agents, checks and setup commands in Bubblewrap (DESIGN.md §11.2, [security.md](security.md#the-agent-sandbox)). It is off by default and a setting of the project, not of the target, so the Local target reports `app_guard_only` on every platform and says where to turn it on. Nothing runs in `sandbox-exec` or a Windows sandbox. (An agent CLI's own sandbox, such as Codex's, is separate: see [security.md](security.md#permissions).)
+> - **WSL and SSH targets** run a project's agent sessions on one runner per project, started over the link and stopped after its last session. How it works: [remote-runners.md](remote-runners.md#81-sessions-in-wsl-and-ssh-targets) §8.1; what to install there: [troubleshooting.md](troubleshooting.md#wsl-and-ssh-targets).
+> - **Workspace roots** say where those projects live on the target. `ProjectExecution.workspaceRootOverride` goes before `ExecutionTarget.workspaceRoot`. Local and Docker targets have none: worktrees are in the data folder, and a container has its own volume.
+> - **An OS sandbox, per project.** On Linux and WSL a project can run its agents, checks and setup commands in Bubblewrap (DESIGN.md §11.2, [security.md](security.md#the-agent-sandbox)), on a WSL or SSH target too. It is off by default and a setting of the project, not of the target, so targets without containers report `app_guard_only` and say where to turn it on. Nothing runs in `sandbox-exec` or a Windows sandbox. (An agent CLI's own sandbox, such as Codex's, is separate: see [security.md](security.md#permissions).)
 >
-> The WSL and SSH rows below describe the design, not what runs today. A project folder in WSL works with the Local target on Windows (see [Windows notes](troubleshooting.md#windows-notes)).
+> A project folder in WSL also works with the Local target on Windows (see [Windows notes](troubleshooting.md#windows-notes)).
 
 ## 1. Separated Responsibilities
 
@@ -36,5 +35,5 @@ On Windows (`win32`), **Restricted Token and Job Object alone must NOT be treate
 |---|---|---|---|
 | **Local** | Loopback WebSocket | `app_guard_only` | Shell commands share the user's filesystem permissions, unless the project runs its agents in the sandbox (Linux, WSL). On Windows, Restricted Token / Job Object alone do not isolate filesystem reads. |
 | **Docker** | `docker exec -i` (`ExecLinkConfig`) | `container_isolation` | Shares host kernel (not VM/hypervisor isolation). Requires GitHub-backed repo cloning and Docker daemon availability. |
-| **WSL** | `wsl.exe -d <distro> -- agent-rishi runner-link` | `os_sandbox` (if `bwrap` available in distro) or `user_acl` / `app_guard_only` | Available only when the Agent Rishi Server runs on Windows (`win32`). `chmod 700` alone does not isolate projects sharing the same Linux UID. |
-| **SSH** | `ssh -T <host> agent-rishi runner-link` | `os_sandbox` / `user_acl` / `app_guard_only` | Requires `agent-rishi` CLI and `node` pre-installed on the remote host; isolation depends on remote OS user separation or remote sandbox tooling (`bwrap`). |
+| **WSL** | `wsl.exe -d <distro> -- agent-rishi runner-link --start` | `app_guard_only` | Available only when the Agent Rishi Server runs on Windows (`win32`). Needs the Agent Rishi CLI in the distro. Agents can reach what the Linux user can, the Windows drives included, unless the project uses the agent sandbox. `chmod 700` alone does not isolate projects sharing the same Linux UID. |
+| **SSH** | `ssh -T <host> agent-rishi runner-link --start` | `app_guard_only` | Needs the Agent Rishi CLI and `node` on the host, and a verified host key. Agents can reach what the SSH user can, unless the project uses the agent sandbox. |

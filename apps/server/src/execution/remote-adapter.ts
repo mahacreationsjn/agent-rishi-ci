@@ -1,19 +1,11 @@
 import {
   AGENT_RISHI_VERSION,
   type ExecutionTarget,
+  type Project,
   type RuntimeSandboxCapability,
 } from "@agent-rishi/contracts";
 import type { ExecLinkConfig } from "../runner/transport-exec";
 import { BackendError } from "./backend";
-
-export interface RemoteTargetRef {
-  backend: "wsl" | "ssh";
-  targetId: string;
-  recordId: string;
-  sessionId: string;
-  projectId: string;
-  runnerHome: string;
-}
 
 export interface RemoteDetectResult {
   available: boolean;
@@ -37,27 +29,27 @@ export interface RemoteDetectResult {
   capability: RuntimeSandboxCapability;
 }
 
-export interface RemoteProvisionSpec {
-  target: ExecutionTarget;
-  recordId: string;
-  sessionId: string;
-  projectId: string;
-  projectSlug: string;
-}
-
-export type RemoteRunnerState = "running" | "stopped" | "unreachable" | "missing";
-
+/**
+ * How a WSL or SSH target is reached. The runner on it has no life of its own here: its link
+ * starts it when it isn't running (`agent-rishi runner-link --start`), and it stops when asked to
+ * over that link (`runner.shutdown`).
+ */
 export interface RemoteTargetAdapter {
   readonly kind: "wsl" | "ssh";
+  /** Whether sessions can run there now, with the reason and the fix when not. */
   detect(target: ExecutionTarget): Promise<RemoteDetectResult>;
+  /** `detect`, failing with the reason; the version of the CLI installed there. */
   prepare(target: ExecutionTarget): Promise<{ version: string }>;
-  provision(spec: RemoteProvisionSpec): Promise<RemoteTargetRef>;
-  openLink(target: ExecutionTarget, ref: RemoteTargetRef): ExecLinkConfig;
-  state(target: ExecutionTarget, ref: RemoteTargetRef): Promise<RemoteRunnerState>;
-  start(target: ExecutionTarget, ref: RemoteTargetRef): Promise<void>;
-  stop(target: ExecutionTarget, ref: RemoteTargetRef): Promise<void>;
-  remove(target: ExecutionTarget, ref: RemoteTargetRef): Promise<void>;
-  list(targetId?: string): RemoteTargetRef[];
+  /** A link to the runner in `runnerHome`; `prepare` the target first. */
+  openLink(target: ExecutionTarget, runnerHome: string, opts: { fake: boolean }): ExecLinkConfig;
+}
+
+export type TargetAdapters = Record<"wsl" | "ssh", RemoteTargetAdapter>;
+
+/** The arguments of the CLI on a target for a link to the runner in `runnerHome`. */
+export function runnerLinkArgs(kind: "wsl" | "ssh", runnerHome: string, fake: boolean): string[] {
+  const home = assertSafeRemoteToken(runnerHome, "runnerHome");
+  return ["runner-link", "--start", "--backend", kind, "--home", home, ...(fake ? ["--fake"] : [])];
 }
 
 /**
@@ -101,23 +93,19 @@ export function isVersionCompatible(
   return r[0] === s[0];
 }
 
-/** Build the deterministic per-project, per-target isolated workspace root. */
-export function projectWorkspaceRoot(
-  target: ExecutionTarget,
-  projectSlug: string,
-  projectId: string,
-): string {
-  const safeSlug = assertSafeRemoteToken(projectSlug, "projectSlug");
-  const safeId = assertSafeRemoteToken(projectId.slice(0, 8), "projectId");
-  const base = assertSafeRemoteToken(target.workspaceRoot.replace(/\/+$/, ""), "workspaceRoot");
-  return `${base}/${safeSlug}--${safeId}`;
-}
-
-/** Build the deterministic per-project, per-target runner home path. */
+/**
+ * Where a project's runner lives on a target:
+ * `<workspace root>/<slug>--<project id>/.runner-<target id>`, its clones in `ws` there. The
+ * project's own workspace root goes before the target's. The target's id keeps a target that was
+ * deleted and added again, or two targets on one machine, from sharing a runner.
+ */
 export function remoteRunnerHome(
-  target: ExecutionTarget,
-  projectSlug: string,
-  projectId: string,
+  target: Pick<ExecutionTarget, "id" | "workspaceRoot">,
+  project: Pick<Project, "id" | "slug" | "execution">,
 ): string {
-  return `${projectWorkspaceRoot(target, projectSlug, projectId)}/.runner`;
+  const root = project.execution.workspaceRootOverride ?? target.workspaceRoot;
+  const base = assertSafeRemoteToken(root.replace(/\/+$/, ""), "workspaceRoot");
+  const slug = assertSafeRemoteToken(project.slug, "projectSlug");
+  const folder = `${slug}--${assertSafeRemoteToken(project.id.slice(0, 8), "projectId")}`;
+  return `${base}/${folder}/.runner-${assertSafeRemoteToken(target.id, "targetId")}`;
 }

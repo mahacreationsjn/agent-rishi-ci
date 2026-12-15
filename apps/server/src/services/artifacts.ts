@@ -262,14 +262,17 @@ export class ArtifactService {
    * The artifact whose own file is `path`, or `undefined`. Providers echo the input they were
    * given, so a user message's image or file comes back as the resolved path (and older
    * transcripts stored images that way); this maps it back to the artifact the browser can
-   * load. Only an exact match with an artifact's file inside the artifacts folder counts;
-   * nothing is read from disk.
+   * load. Only an exact match with an artifact's file inside the artifacts folder counts, or with
+   * its copy on a runner with its own disk (`<runner home>/artifacts/<session>/…`,
+   * `withRemoteAttachments`); nothing is read from disk.
    */
   artifactForPath(path: string): Artifact | undefined {
     const target = comparable(resolve(path));
-    return this.candidates(path).find(
-      (artifact) => comparable(resolve(this.dir, artifact.path)) === target,
-    );
+    const [, session, name] = /\/artifacts\/([^/]+)\/(.+)$/.exec(path) ?? [];
+    return this.candidates(path).find(({ path: stored }) => {
+      if (comparable(resolve(this.dir, stored)) === target) return true;
+      return stored === `${session}/${name}` || stored === `shared/${name}`;
+    });
   }
 
   /**

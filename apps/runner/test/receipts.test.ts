@@ -28,6 +28,7 @@ function makeCore(provider = new FakeProvider()): RunnerCore {
   host = new SessionHost(registry, () => {}, { receipts });
   return {
     instanceId: "inst-1",
+    backend: "local",
     receipts,
     registry,
     host,

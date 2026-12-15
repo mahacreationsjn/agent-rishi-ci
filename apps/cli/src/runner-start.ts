@@ -20,18 +20,26 @@ export interface RunnerStartLaunch {
 export function resolveRunnerStartLaunch(opts: {
   home: string;
   backend?: string;
+  /** Also load the scripted Fake provider (when the server has it on). */
+  fake?: boolean;
   moduleUrl?: string;
   preferSource?: boolean;
 }): RunnerStartLaunch {
   const moduleUrl = opts.moduleUrl ?? import.meta.url;
   const moduleFile = fileURLToPath(moduleUrl);
   const moduleDir = dirname(moduleFile);
-  const backend = opts.backend ?? "wsl";
+  const runnerArgs = [
+    "--home",
+    opts.home,
+    "--backend",
+    opts.backend ?? "wsl",
+    ...(opts.fake ? ["--fake"] : []),
+  ];
 
   const runnerJs = join(moduleDir, "runner.js");
   if (!opts.preferSource && existsSync(runnerJs)) {
     return {
-      args: [runnerJs, "--home", opts.home, "--backend", backend, "--no-builtin"],
+      args: [runnerJs, ...runnerArgs],
       cwd: moduleDir,
       mode: "bundled",
     };
@@ -43,28 +51,19 @@ export function resolveRunnerStartLaunch(opts: {
   const tsxImportUrl = pathToFileURL(tsxEntry).href;
 
   return {
-    args: [
-      "--import",
-      tsxImportUrl,
-      runnerTs,
-      "--home",
-      opts.home,
-      "--backend",
-      backend,
-      "--no-builtin",
-    ],
+    args: ["--import", tsxImportUrl, runnerTs, ...runnerArgs],
     cwd: moduleDir,
     mode: "tsx-fallback",
   };
 }
 
 /**
- * `agent-rishi runner-start --home <dir>`: start the detached runner daemon if not already
+ * `agent-rishi runner-start --home <dir>` (and `runner-link --start`): start the detached runner daemon if not already
  * healthy, keeping stdout clean and sending diagnostics to stderr.
  */
 export async function runnerStartCommand(
   home: string,
-  opts: { backend?: string; timeoutMs?: number } = {},
+  opts: { backend?: string; fake?: boolean; timeoutMs?: number } = {},
 ): Promise<number> {
   const { getRunnerStatus } = await import("@agent-rishi/runner/link");
   const existing = await getRunnerStatus({ home });
@@ -73,7 +72,7 @@ export async function runnerStartCommand(
     return 0;
   }
 
-  const launch = resolveRunnerStartLaunch({ home, backend: opts.backend });
+  const launch = resolveRunnerStartLaunch({ home, backend: opts.backend, fake: opts.fake });
   mkdirSync(join(home, "logs"), { recursive: true });
   const logFd = openSync(join(home, "logs", "runner.log"), "a");
   try {

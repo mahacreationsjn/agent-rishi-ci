@@ -40,7 +40,7 @@ import {
   sessionBudgetTarget,
   UncertainOperationError,
 } from "./claims";
-import { type PreparedWorkspace, prepareCloneWorkspace } from "./clone-workspace";
+import { type PreparedWorkspace, prepareCloneWorkspace, restoreClone } from "./clone-workspace";
 import { slugWords } from "./conflicts";
 import type { ForkStart } from "./fork";
 import { withHandoffBrief } from "./handoff";
@@ -439,18 +439,19 @@ export class SessionLauncher {
    * running the project's setup again. A no-op for sessions that still have their worktree.
    */
   async restoreWorktree(session: Session): Promise<{ session: Session; setupNote: string | null }> {
-    if (!session.worktreeRemovedAt || !session.worktreePath || !session.projectId) {
-      return { session, setupNote: null };
-    }
+    if (!session.worktreeRemovedAt || !session.projectId) return { session, setupNote: null };
     const project = this.deps.projects.get(session.projectId);
     const runner = runnerForSession(this.deps, session.id);
+    if (clonesWorkspaces(runner)) {
+      return restoreClone({ ...this.deps, gate: this.gate(runner) }, runner, session, project);
+    }
     const result = await runner.request(
       {
         name: "workspace.prepare",
         sessionId: session.id,
         repoPath: project.path,
         strategy: "worktree",
-        path: session.worktreePath,
+        path: session.worktreePath ?? undefined,
         branch: session.branch ?? undefined,
         baseRef: session.baseBranch ?? project.defaultBranch ?? undefined,
         ...pinnedReviewWorkspace(session),

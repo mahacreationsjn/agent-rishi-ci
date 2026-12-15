@@ -324,7 +324,7 @@ describe("Phase 2: ExecutionTarget Registry, Migration & ProjectService", () => 
     });
     expect(mismatchRes.status).toBe(400);
 
-    // 4. Sessions can't run in an SSH target yet, so a project can't be switched to one.
+    // 4. These services have no runner hub, so a project can't be switched to an SSH target.
     const assignRes = await projApp.request("/p-gh", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -334,7 +334,7 @@ describe("Phase 2: ExecutionTarget Registry, Migration & ProjectService", () => 
     expect(await assignRes.json()).toMatchObject({ code: "backend_unavailable" });
     expect(services.projects.get("p-gh").execution.backend).toBe("docker");
 
-    // One set to it before that was refused keeps it (backend derived from the target).
+    // Through the service, which checks no machine, the backend is derived from the target.
     const assigned = services.projects.update("p-gh", { execution: { targetId: sshTarget.id } });
     expect(assigned.execution).toEqual({ backend: "ssh", targetId: sshTarget.id });
 

@@ -12,8 +12,9 @@ export interface InProcessLink extends LinkProcess {
  * Start `runRunnerLink` for the runner in `home` with stdio on PassThrough streams, shaped like
  * a link child process: `kill()` drops its socket at once, as killing the process would, and
  * `onExit` reports null then (otherwise the link's exit code) after its stdout has been read.
+ * `ready` holds the link back until the runner it starts is up (`runner-link --start`).
  */
-export function startInProcessLink(home: string): InProcessLink {
+export function startInProcessLink(home: string, ready?: Promise<unknown>): InProcessLink {
   const stdin = new PassThrough();
   const stdout = new PassThrough();
   const stderr = new PassThrough();
@@ -24,7 +25,11 @@ export function startInProcessLink(home: string): InProcessLink {
   const abort = new AbortController();
   let exit: { code: number | null } | undefined;
   const listeners: Array<(code: number | null) => void> = [];
-  void runRunnerLink({ home, stdin, stdout, stderr, signal: abort.signal }).then((code) => {
+  const run = async () => {
+    await ready;
+    return runRunnerLink({ home, stdin, stdout, stderr, signal: abort.signal });
+  };
+  void run().then((code) => {
     const reported = abort.signal.aborted ? null : code;
     stdout.once("end", () => {
       exit = { code: reported };

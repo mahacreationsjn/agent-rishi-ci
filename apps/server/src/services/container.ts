@@ -15,6 +15,8 @@ import {
 } from "@agent-rishi/providers";
 import type { Db } from "../db/client";
 import type { EventStore } from "../events/store";
+import type { TargetAdapters } from "../execution/remote-adapter";
+import type { RemoteTargets } from "../execution/remote-targets";
 import { noSandboxes, type SandboxService } from "../execution/sandboxes";
 import { ToolRegistry } from "../mcp/registry";
 import { McpTokenStore } from "../mcp/tokens";
@@ -122,6 +124,9 @@ export interface ServicesOptions {
    * the server next to its runner hub. Without it every project runs locally.
    */
   sandboxes?: SandboxService;
+  /** Sessions in WSL and SSH targets, and how those are reached. */
+  remoteTargets?: RemoteTargets;
+  targetAdapters?: TargetAdapters;
   secrets: SecretStore;
   /**
    * The Vault, opened by the server. Without one a Vault over `secrets` is made but not opened,
@@ -201,6 +206,7 @@ export interface AppServices {
   sandboxes: SandboxService;
   /** Server-side registry of execution targets (`local`, `docker`, `wsl`, `ssh`). */
   executionTargets: ExecutionTargetService;
+  remoteTargets?: RemoteTargets;
   secrets: SecretStore;
   /** Secrets agents use, applied for them (`docs/foundation.md` §3). */
   vault: VaultService;
@@ -320,6 +326,7 @@ export function createServices(opts: ServicesOptions): AppServices {
   const executionTargets = new ExecutionTargetService({
     db: opts.db,
     home: opts.paths.home,
+    adapters: opts.targetAdapters,
   });
   executionTargets.ensureBuiltins();
   const projects = new ProjectService({
@@ -939,6 +946,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     teams,
     planning,
     executionTargets,
+    remoteTargets: opts.remoteTargets,
     userHome,
     questions,
     mcpTokens,

@@ -9,7 +9,9 @@ import { ExecutionTargetKind } from "./execution-targets";
  */
 
 /**
- * Where a project's new agent sessions run (`Project.execution.backend`):
+ * Where new agent sessions run without a registered target. A project can also use a WSL or SSH
+ * target (`ExecutionTargetKind`): one runner per project there, shared by its sessions, each with
+ * a clone of its own.
  * - `local`: worktrees on this machine, run by the home runner (the default);
  * - `docker`: a container of its own per session, with the whole runner inside, cloning the
  *   repository there. Experimental: GitHub projects only, and only providers that need no
@@ -17,14 +19,6 @@ import { ExecutionTargetKind } from "./execution-targets";
  */
 export const ProjectExecutionBackend = z.enum(["local", "docker"]);
 export type ProjectExecutionBackend = z.infer<typeof ProjectExecutionBackend>;
-
-/**
- * Whether sessions really run in a target of this kind. WSL and SSH targets can be registered and
- * checked, but nothing starts a session there yet: a project set to one runs on this machine.
- */
-export function targetRunsSessions(kind: ExecutionTargetKind): kind is ProjectExecutionBackend {
-  return ProjectExecutionBackend.safeParse(kind).success;
-}
 
 /**
  * A project's execution settings. Defaults to `local`, so projects from before it still parse.
@@ -35,7 +29,7 @@ export const ProjectExecution = z.object({
   backend: ExecutionTargetKind.default("local"),
   /** Authoritative execution target id (`execution_targets.id`); defaults to `backend` when omitted. */
   targetId: Id.optional(),
-  /** Optional per-project workspace root override inside the target's allowed workspace base. */
+  /** WSL and SSH targets: the project's own workspace root there, instead of the target's. */
   workspaceRootOverride: z.string().min(1).nullable().optional(),
 });
 export type ProjectExecution = z.infer<typeof ProjectExecution>;

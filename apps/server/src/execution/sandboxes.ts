@@ -10,7 +10,6 @@ import {
   type SandboxRef,
   type Session,
   sandboxRefFor,
-  targetRunsSessions,
   type WorktreeCleanupOutcome,
 } from "@agent-rishi/contracts";
 import type { Db } from "../db/client";
@@ -19,8 +18,16 @@ import type { RunnerHub } from "../runner/hub";
 import { errorMessage, ServiceError } from "../services/errors";
 import type { RunnerPort } from "../services/runner-port";
 import { BackendError, type ExecutionBackend } from "./backend";
-import { checkClone, deletedMessage, keptOutcome } from "./clone-check";
+import {
+  CONTAINER_CLONE,
+  checkClone,
+  deletedMessage,
+  keptOutcome,
+  reachContainer,
+} from "./clone-check";
 import { SANDBOX_HOME } from "./docker/args";
+import type { RemoteTargets } from "./remote-targets";
+import { waitFor, withTimeout } from "./wait";
 
 /** What sandboxes need of the runner hub: adding, finding and removing their runners. */
 export type SandboxHub = Pick<RunnerHub, "add" | "remove" | "client" | "forRunnerId">;
@@ -30,6 +37,8 @@ export interface SandboxServiceDeps {
   hub: SandboxHub;
   /** The Docker backend; absent where it can't be offered at all. */
   docker?: ExecutionBackend;
+  /** Sessions in WSL and SSH targets; absent where there is no runner hub. */
+  remote?: RemoteTargets;
   /** Load the Fake provider in sandboxes' runners (when the server has it on). */
   fake: boolean;
   /** CPU and memory per sandbox (default `DEFAULT_SANDBOX_LIMITS`). */
@@ -65,32 +74,14 @@ export const CREDENTIALS_UNAVAILABLE =
 const NOT_GITHUB =
   "Docker sandboxes need a GitHub project: each container clones the repository from GitHub";
 
-/** Why a project can't be switched to a WSL or SSH target. */
-const TARGET_NOT_RUNNABLE = "Sessions can't run in WSL or SSH targets yet. Choose Local or Docker.";
-
-/** Poll until `done` or the deadline; true when `done` came true. */
-async function waitFor(done: () => boolean, ms: number): Promise<boolean> {
-  const deadline = Date.now() + ms;
-  while (!done()) {
-    if (Date.now() >= deadline) return false;
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  return true;
-}
-
-function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new BackendError(message)), ms);
-  });
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
-}
+const NO_TARGETS = "WSL and SSH targets are not available in this copy of Agent Rishi";
 
 /**
  * Sandboxes for agent sessions (`docs/remote-runners.md` §8, Phase 4a): a project whose
  * `execution.backend` is `docker` gets a container of its own for each new agent session, with
- * the whole runner inside, reached through an exec link. The orchestrator, PMs and sessions
- * without a project stay on the home runner.
+ * the whole runner inside, reached through an exec link. In a `wsl` or `ssh` project they share a
+ * runner on that target (`RemoteTargets`). The orchestrator, PMs and sessions without a project
+ * stay on the home runner.
  */
 export class SandboxService {
   /** Settles once the sandboxes from before a server restart are linked again (`reattach`). */
@@ -143,11 +134,17 @@ export class SandboxService {
   }
 
   /** Refuse switching `project` to `backend` when it can't use it, with the reason (PATCH). */
-  async assertUsable(project: Project, backend: ExecutionTargetKind): Promise<void> {
-    if (backend === "local" || project.execution.backend === backend) return;
-    if (!targetRunsSessions(backend)) {
-      throw new ServiceError(400, "backend_unavailable", TARGET_NOT_RUNNABLE);
+  async assertUsable(
+    project: Project,
+    backend: ExecutionTargetKind,
+    targetId: string = backend,
+  ): Promise<void> {
+    if (backend === "wsl" || backend === "ssh") {
+      if (project.execution.targetId === targetId) return;
+      if (!this.deps.remote) throw new ServiceError(400, "backend_unavailable", NO_TARGETS);
+      return this.deps.remote.assertUsable(project, targetId);
     }
+    if (backend === "local" || project.execution.backend === backend) return;
     const status = await this.dockerStatus(project, { refresh: true });
     if (!status.available) {
       const reason = [status.reason, status.fix].filter(Boolean).join(". ");
@@ -155,18 +152,18 @@ export class SandboxService {
     }
   }
 
-  /** Whether a session of `role` in `project` would run in a sandbox. */
+  /** Whether a session of `role` in `project` would run on a runner of its project's target. */
   private sandboxed(role: Role, project: Project | null): boolean {
-    return role === "agent" && project?.execution.backend === "docker";
+    return role === "agent" && !!project && project.execution.backend !== "local";
   }
 
   /**
-   * Refuse a new session that can't run in its project's sandbox: a project that isn't on GitHub,
-   * or a provider that needs credentials (none reach containers yet). A provider the home runner
+   * Refuse a new session that can't run in its project's container: a project that isn't on
+   * GitHub, or a provider that needs credentials (none reach containers yet). A provider the home runner
    * hasn't loaded is checked again when the session starts.
    */
   assertStartable(role: Role, project: Project | null, provider: ProviderInfo | undefined): void {
-    if (!project || !this.sandboxed(role, project)) return;
+    if (role !== "agent" || project?.execution.backend !== "docker") return;
     if (project.kind !== "github") throw new ServiceError(400, "backend_unavailable", NOT_GITHUB);
     if (provider && !provider.capabilities.credentialFree) {
       throw new ServiceError(400, "sandbox_credentials_unavailable", CREDENTIALS_UNAVAILABLE);
@@ -174,8 +171,8 @@ export class SandboxService {
   }
 
   /**
-   * Whether this start makes the session a sandbox: an agent session in a `docker` project that
-   * has no runner yet. A fork stays on its source's runner, where the copied conversation is.
+   * Whether this start places the session on its project's target: an agent session in a project
+   * that isn't `local`, with no runner yet. A fork stays on its source's runner, where the copied conversation is.
    */
   wants(session: Session, project: Project | null, opts: { fork?: boolean } = {}): boolean {
     return this.sandboxed(session.role, project) && !session.runnerId && !opts.fork;
@@ -193,6 +190,10 @@ export class SandboxService {
     project: Project,
     home: Pick<ProviderInfo, "capabilities"> | undefined,
   ): Promise<string> {
+    if (project.execution.backend !== "docker") {
+      if (!this.deps.remote) throw new ServiceError(503, "backend_unavailable", NO_TARGETS);
+      return this.deps.remote.place(session, project);
+    }
     const docker = this.deps.docker;
     const status = await this.dockerStatus(project);
     if (!docker || !status.available) {
@@ -289,6 +290,7 @@ export class SandboxService {
   }
 
   private async reattachAll(): Promise<void> {
+    this.deps.remote?.reattach();
     const docker = this.deps.docker;
     const records = listRunnerRecords(this.deps.db).filter(
       (r) => r.backend === "docker" && r.state !== "deleted" && r.sandboxRef,
@@ -344,21 +346,24 @@ export class SandboxService {
   ): Promise<WorktreeCleanupOutcome | null> {
     const record = this.recordFor(session);
     if (!record) return null;
+    if (record.backend !== "docker") {
+      return this.deps.remote?.release(session, record, opts) ?? null;
+    }
     const docker = this.deps.docker;
     if (!docker) {
       return { status: "failed", message: "Docker sandboxes can't be removed by this copy" };
     }
     const ref = sandboxRefFor(record.sandboxRef as string);
+    const runner = this.deps.hub.forRunnerId(session.runnerId as string);
+    // Forced: what is connected is checked, to say what is deleted; nothing is started for it.
+    const wakeMs = opts.force ? 0 : (this.deps.connectTimeoutMs ?? 120_000);
     const check = await checkClone({
-      runner: this.deps.hub.forRunnerId(session.runnerId as string),
-      docker,
-      ref,
+      runner,
       cwd: session.cwd,
-      // Forced: what is connected is checked, to say what is deleted; nothing is started for it.
-      wakeMs: opts.force ? 0 : (this.deps.connectTimeoutMs ?? 120_000),
+      reach: () => reachContainer({ runner, docker, ref, wakeMs }),
     });
     if (!opts.force) {
-      const kept = keptOutcome(check);
+      const kept = keptOutcome(check, CONTAINER_CLONE);
       if (kept) {
         this.deps.log?.(
           `sandboxes: kept ${ref.container} of session ${session.id}: ${kept.message}`,
@@ -373,7 +378,7 @@ export class SandboxService {
       return { status: "failed", message: errorMessage(error) };
     }
     await this.deps.hub.remove(record.id, { deleted: true });
-    const deleted = deletedMessage(check);
+    const deleted = deletedMessage(check, CONTAINER_CLONE);
     this.deps.log?.(
       `sandboxes: removed ${ref.container} with session ${session.id}${deleted ? ` (${deleted})` : ""}`,
     );

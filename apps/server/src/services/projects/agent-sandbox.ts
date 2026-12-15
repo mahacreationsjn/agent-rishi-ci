@@ -23,7 +23,7 @@ export function agentSandbox(
       "The runner is too old to run this project's agents in an OS sandbox: restart Agent Rishi to update it",
     );
   }
-  // A runner with its own disk has none of the folders this server knows.
+  // A runner with its own disk has none of these folders; it hides the other projects it has.
   const others = clonesWorkspaces(runner)
     ? []
     : projects.list({ includeArchived: true }).filter((p) => p.id !== project.id);

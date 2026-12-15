@@ -7,7 +7,6 @@ import {
   type ProcessIsolationCapability,
   type Project,
   type RuntimeSandboxCapability,
-  targetRunsSessions,
   type WorkspaceIsolationLevel,
 } from "@agent-rishi/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -18,7 +17,7 @@ import { useClient } from "@/lib/api";
 import { useProjectActions } from "@/lib/project-actions";
 import { useSnapshotData } from "@/lib/queries";
 import { cn } from "@/lib/utils";
-import { TargetConfigFields, TargetNotRunningNotice } from "./execution-target-details";
+import { ProjectWorkspaceRoot, TargetConfigFields } from "./execution-target-details";
 
 const KIND_LABELS: Record<ExecutionTargetKind, string> = {
   local: "Local",
@@ -282,9 +281,8 @@ function TargetWarnings({
 }
 
 /**
- * Project page > Settings: select where the project's new agent sessions run (`Local` or
- * `Docker`; `WSL` and `SSH` targets can't host sessions yet) and inspect server-probed Filesystem,
- * Network, and Process isolation capabilities.
+ * Project page > Settings: select where the project's new agent sessions run and inspect
+ * server-probed Filesystem, Network, and Process isolation capabilities.
  */
 export function ProjectExecution({ project }: { project: Project }) {
   const client = useClient();
@@ -337,20 +335,17 @@ export function ProjectExecution({ project }: { project: Project }) {
     const matching = targets.filter((t) => t.kind === kind);
     const hasConfigured = matching.length > 0;
     const disabledByDocker = kind === "docker" && dockerBlocked;
-    const notYet = !targetRunsSessions(kind);
-    const disabled =
-      ((notYet || (targets.length > 0 && !hasConfigured)) && kind !== assignedKind) ||
-      disabledByDocker;
+    const unregistered = targets.length > 0 && !hasConfigured && kind !== assignedKind;
 
     return {
       value: kind,
       label: kind === "docker" ? "Docker (Experimental)" : KIND_LABELS[kind],
-      title: notYet
-        ? "Sessions can't run here yet"
+      title: unregistered
+        ? "Add a target in Settings first"
         : disabledByDocker
           ? (dockerBackend?.reason ?? undefined)
           : undefined,
-      disabled,
+      disabled: unregistered || disabledByDocker,
     };
   });
 
@@ -378,8 +373,9 @@ export function ProjectExecution({ project }: { project: Project }) {
         label="Execution target"
         help={
           <>
-            Choose whether new sessions run on this machine or in Docker. WSL and SSH targets can be
-            registered and checked, but sessions can't run in them yet.
+            Choose whether new sessions run on this machine, in Docker, or in a WSL or SSH target
+            registered in Settings. There, each session gets a clone of the project's origin, and
+            agents use the CLIs and sign-ins of that machine.
           </>
         }
         stacked
@@ -457,8 +453,6 @@ export function ProjectExecution({ project }: { project: Project }) {
             </div>
           )}
 
-          <TargetNotRunningNotice kind={assignedKind} />
-
           {targetsQuery.isLoading && (
             <div className="text-[12px] text-muted-foreground" data-testid="targets-loading">
               Loading execution targets...
@@ -522,10 +516,12 @@ export function ProjectExecution({ project }: { project: Project }) {
 
           {selectedTarget && (
             <div className="space-y-3 pt-1">
-              <TargetConfigFields
+              <ProjectWorkspaceRoot
+                key={selectedTarget.id}
+                project={project}
                 target={selectedTarget}
-                workspaceRootOverride={project.execution?.workspaceRootOverride}
               />
+              <TargetConfigFields target={selectedTarget} />
               <CapabilityIndicators capability={selectedTarget.sandboxCapability} />
               <TargetWarnings
                 target={selectedTarget}

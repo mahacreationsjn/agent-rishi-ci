@@ -19,6 +19,8 @@ Usage:
                          HTTPS addresses of a proxy on this computer that Agent Rishi trusts
   agent-rishi runner-link    Connect stdin/stdout to the runner in --home (run by the server
                          inside a sandbox; stdout carries only protocol frames)
+                         (--start: start that runner first when it isn't running,
+                         with --backend wsl|ssh: on a WSL or SSH target)
   agent-rishi runner-status  Print machine-readable JSON status of the runner in --home
 
 Options:
@@ -42,6 +44,9 @@ export function parseCli(args: string[]) {
       rollback: { type: "boolean", default: false },
       generate: { type: "boolean", default: false },
       "loopback-only": { type: "boolean", default: false },
+      start: { type: "boolean", default: false },
+      backend: { type: "string", default: "wsl" },
+      fake: { type: "boolean", default: false },
       version: { type: "boolean", short: "v", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
