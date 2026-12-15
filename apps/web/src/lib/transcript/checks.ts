@@ -23,3 +23,14 @@ export function checksRunning(state: TranscriptState, threadId: string): boolean
   const item = state.items[checkRunItemId(last)]?.item;
   return item?.kind === "notice" && item.status === "in_progress" && checkRunOf(item) !== null;
 }
+
+/**
+ * Whether a subagent the thread started still works, with no turn running: it works on in the
+ * background, and Stop ends it.
+ */
+export function subagentsWorking(state: TranscriptState, threadId: string): boolean {
+  return (state.threads[threadId]?.itemIds ?? []).some((id) => {
+    const item = state.items[id]?.item;
+    return item?.kind === "subagent" && item.status === "in_progress";
+  });
+}

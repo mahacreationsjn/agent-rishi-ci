@@ -30,6 +30,21 @@ describe("resolvePmModelSelection", () => {
     });
   });
 
+  it("takes a model named without its provider when the CLI lists only one such", () => {
+    const named = { provider: "opencode", model: "mimo" };
+    expect(resolvePmModelSelection(deps(), null, named)).toMatchObject({
+      kind: "selected",
+      target: { provider: "opencode", model: "opencode/mimo" },
+      fallbackFrom: null,
+    });
+    expect(resolvePmModelSelection(deps(), null, { model: "mimo" })).toMatchObject({
+      target: { provider: "opencode", model: "opencode/mimo" },
+    });
+    // Two providers have it: guessing could pick the paid one, so it stays as it was asked.
+    const two = deps({ providers: () => [provider("opencode", ["opencode/mimo", "other/mimo"])] });
+    expect(resolvePmModelSelection(two, null, named)).toMatchObject({ target: { model: "mimo" } });
+  });
+
   it("falls back to the model the owner chose for agents, not the CLI's own default", () => {
     const roleDefault = { provider: "opencode", model: "opencode/big-pickle" };
     const found = resolvePmModelSelection(deps({ roleDefault }), null, { model: "nobody/has-it" });

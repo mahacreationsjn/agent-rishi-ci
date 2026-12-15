@@ -1,5 +1,6 @@
 import { AgentEvent } from "@agent-rishi/contracts";
 import { describe, expect, it } from "vitest";
+import { stopBackgroundTasks } from "../src/claude/interrupt";
 import { ClaudeEventMapper } from "../src/claude/mapper";
 
 function setup() {
@@ -192,6 +193,40 @@ describe("ClaudeEventMapper", () => {
       "item.completed",
     ]);
     expect(events.some((e) => "item" in e && e.item.kind === "tool_call")).toBe(false);
+  });
+
+  it("stops the background subagents still working, and only those", async () => {
+    const { mapper } = setup();
+    mapper.beginTurn();
+    const launch = (id: string, task: string, background: boolean) => {
+      const input = { description: id, prompt: "go", subagent_type: "general-purpose" };
+      mapper.handle(assistant(`m-${id}`, [{ type: "tool_use", id, name: "Agent", input }]));
+      mapper.handle({
+        type: "system",
+        subtype: "task_started",
+        task_id: task,
+        tool_use_id: id,
+        is_backgrounded: background,
+      });
+    };
+    launch("a1", "task-done", true);
+    launch("a2", "task-working", true);
+    launch("a3", "task-foreground", false);
+    mapper.handle({
+      type: "system",
+      subtype: "task_notification",
+      tool_use_id: "a1",
+      status: "completed",
+    });
+    const stopped: string[] = [];
+    const query = {
+      stopTask: async (id: string) => {
+        stopped.push(id);
+        throw new Error("already over");
+      },
+    };
+    await stopBackgroundTasks(query, mapper.subagents);
+    expect(stopped).toEqual(["task-working"]);
   });
 
   it("runs background subagents as child threads until task_notification", () => {

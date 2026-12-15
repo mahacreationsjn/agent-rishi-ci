@@ -61,6 +61,7 @@ describe("local time for the PM and the orchestrator (#207)", () => {
       projectId: "p1",
       sessionId: "pm1",
       services: {
+        sessionRepo: { find: () => undefined },
         orchestration: {
           timezone: () => TZ,
           reminders: {

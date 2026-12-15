@@ -2,7 +2,7 @@ import { z } from "zod";
 import { ToolKindRule } from "./action-kinds";
 import { AutonomyLevel, Id, ProviderId, ReasoningEffort, Role, Timestamp } from "./common";
 import { ConnectionLevel } from "./connection-level";
-import { ApiProvider } from "./connections";
+import { ApiProvider, ModelLimits } from "./connections";
 import { ApprovalDecider, ApprovalDecision } from "./items";
 import { OsSandbox } from "./sandbox";
 
@@ -278,6 +278,11 @@ export const SessionApiConnection = z.strictObject({
   key: z.string().min(1).nullable(),
   /** The model ids the connection lists: the ones a session on it may run or switch to. */
   models: z.array(z.string().min(1)).max(1000).optional(),
+  /**
+   * Those models' limits, by id, where the provider publishes them, so a CLI compacts in time.
+   * Sent only to a runner with `RunnerCapabilities.modelLimits`: an older one refuses the field.
+   */
+  limits: z.record(z.string(), ModelLimits).optional(),
 });
 export type SessionApiConnection = z.infer<typeof SessionApiConnection>;
 

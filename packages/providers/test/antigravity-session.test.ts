@@ -74,6 +74,17 @@ const mcpCall = (id: string, server: string, tool: string) =>
     rawInput: { text: "probe", toolSummary: "Report progress" },
   });
 
+/** The same since agy 1.5.31: one tool for every server's, sent as a command without one. */
+const mcpCommand = (id: string, server: string, tool: string, extra: Step = {}) =>
+  permission({
+    toolCallId: id,
+    name: "call_mcp_tool",
+    kind: "execute",
+    title: `MCP Tool ${tool}`,
+    rawInput: { Arguments: {}, ServerName: server, ToolName: tool },
+    ...extra,
+  });
+
 const agentRishi = {
   transport: "http" as const,
   name: "agent-rishi",
@@ -272,6 +283,59 @@ describe("Antigravity CLI session over ACP", () => {
     await reader.turn("Look");
     expect(reader.asked).toEqual([]);
     expect(answers()).toEqual(["deny", "deny", "allow"]);
+  });
+
+  it("knows an MCP tool agy 1.5.31 sends as a command, and no command as an MCP tool", async () => {
+    const shell = { CommandLine: "rm -rf build", ServerName: "agent-rishi", ToolName: "x" };
+    const script = [
+      mcpCommand("m1", "agent-rishi", "list_sessions"),
+      mcpCommand("m2", "other", "do_things"),
+      mcpCommand("c1", "agent-rishi", "x", { name: "run_command", rawInput: shell }),
+      mcpCommand("c2", "agent-rishi", "x", { rawInput: shell }),
+    ];
+    const readOnly = await open(script, { mcpServers: [agentRishi], autonomy: "read_only" });
+    await readOnly.reader.turn("Look");
+    expect(answers()).toEqual(["allow", "deny", "deny", "deny"]);
+    const supervised = await open(script, { mcpServers: [agentRishi], autonomy: "supervised" });
+    await supervised.reader.turn("Work");
+    expect(supervised.reader.asked).toEqual(["call_mcp_tool", "run_command", "call_mcp_tool"]);
+    const cards = supervised.reader.all.flatMap((e) =>
+      e.type === "item.started" && e.item.kind === "approval_request" ? [e.item] : [],
+    );
+    expect(cards.map((c) => [c.action, c.title])).toEqual([
+      ["tool", "Run other: do_things"],
+      ["command", "Run `rm -rf build`"],
+      ["command", "Run `rm -rf build`"],
+    ]);
+  });
+
+  it("shows agy 1.5.31's MCP tool as that server's tool, through every update", async () => {
+    const call = {
+      toolCallId: "m1",
+      name: "call_mcp_tool",
+      kind: "execute",
+      title: "MCP Tool list_sessions",
+      rawInput: { Arguments: {}, ServerName: "agent-rishi", ToolName: "list_sessions" },
+    };
+    const { reader } = await open(
+      [
+        { update: { sessionUpdate: "tool_call", status: "in_progress", ...call } },
+        {
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "m1",
+            kind: "execute",
+            status: "completed",
+          },
+        },
+      ],
+      { mcpServers: [agentRishi] },
+    );
+    const events = await reader.turn("Look");
+    const done = events.find((e) => e.type === "item.completed" && e.item.kind === "tool_call");
+    expect(done).toMatchObject({
+      item: { toolKind: "mcp", server: "agent-rishi", tool: "list_sessions" },
+    });
   });
 
   it("says how to sign in when agy has no login", async () => {

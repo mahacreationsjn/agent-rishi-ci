@@ -201,6 +201,27 @@ describe("running a session on a connection", () => {
     expect(env[CONNECTION_KEY_ENV]).toBeUndefined();
   });
 
+  it("tells OpenCode a model's limits, so it compacts before the provider refuses", () => {
+    const config = openCodeSessionConnection(
+      options({
+        ...conn("sarvam-ai", "https://api.sarvam.ai/v2"),
+        models: ["m-1", "m-2", "m-3"],
+        limits: { "m-1": { context: 128000, output: 16384 }, "m-2": { context: 32000 } },
+      }),
+    );
+    expect(config).toMatchObject({
+      providers: {
+        [CONNECTION_PROVIDER_ID]: {
+          models: {
+            "m-1": { name: "m-1", limit: { context: 128000, output: 16384 } },
+            "m-2": { name: "m-2", limit: { context: 32000 } },
+            "m-3": { name: "m-3" },
+          },
+        },
+      },
+    });
+  });
+
   it("names a resumed session's model once, however OpenCode reported it", () => {
     const resumed = withConnection(
       "opencode",

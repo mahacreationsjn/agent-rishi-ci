@@ -1,5 +1,7 @@
 import type { AgentEvent, ItemOf } from "@agent-rishi/contracts";
+import type { TurnOutcome } from "./errors";
 import type { ToolState } from "./items";
+import type { UsageAccount } from "./usage";
 
 /** A thread plus the turn running in it. */
 export interface ThreadCtx {
@@ -16,13 +18,23 @@ interface SubagentRun {
   child: ThreadCtx;
   item: ItemOf<"subagent">;
   childSession?: string;
+  /** The usage of the turn that started it, which counts its calls too. */
+  account: UsageAccount | undefined;
+  /** OpenCode answered the call while the subagent works on. */
+  background: boolean;
+  /** How its session's work ended, when that came before the call's answer. */
+  ended?: SubagentOutcome;
+  /** The last message of its session: the result, for a run in the background. */
+  lastText?: string;
   done: boolean;
 }
 
 /**
  * OpenCode's `subagent` tool calls as child threads (§7.3). Each call opens a `subagent` item in
  * its parent thread plus a child thread, linked to the OpenCode child session that runs it
- * (from `session.created` or the tool's progress metadata). Runs last until their turn ends.
+ * (from `session.created` or the tool's progress metadata). A run lasts until the call is
+ * answered or its turn ends. OpenCode 2.4 answers at once and lets the subagent work on in the
+ * background: such a run lasts until its own session's work ends, whatever turn runs then.
  */
 export class OpenCodeSubagents {
   private readonly runs = new Map<string, SubagentRun>();
@@ -46,9 +58,22 @@ export class OpenCodeSubagents {
     return run && !run.done ? run.child : undefined;
   }
 
-  /** Whether an OpenCode session runs one of this turn's subagents (its usage counts). */
-  isChildSession(session: string): boolean {
-    return this.childSessions.has(session);
+  /** Where the use of a subagent's session counts. */
+  accountOf(session: string): UsageAccount | undefined {
+    return this.childSessions.get(session)?.account;
+  }
+
+  /** The OpenCode sessions of the runs working in the background. */
+  backgroundSessions(): string[] {
+    return [...this.runs.values()].flatMap((r) =>
+      r.background && !r.done && r.childSession ? [r.childSession] : [],
+    );
+  }
+
+  /** A message of a session: the latest is a background run's result. */
+  noteText(session: string, text: string): void {
+    const run = this.childSessions.get(session);
+    if (run && text.trim()) run.lastText = text.trim();
   }
 
   /** A new child session: it belongs to its parent's subagent call that has no child yet. */
@@ -67,7 +92,11 @@ export class OpenCodeSubagents {
     if (run && typeof child === "string") this.link(run, child);
   }
 
-  start(state: ToolState & { session: string }, parent: ThreadCtx): void {
+  start(
+    state: ToolState & { session: string },
+    parent: ThreadCtx,
+    account: UsageAccount | undefined,
+  ): void {
     if (this.runs.has(state.id)) return;
     const childThreadId = `${this.sessionId}:thread-${state.id}`;
     const agentType = typeof state.input.agent === "string" ? state.input.agent : "general";
@@ -89,6 +118,8 @@ export class OpenCodeSubagents {
       parent,
       child: { threadId: childThreadId, turnId: `${state.id}-turn` },
       item,
+      account,
+      background: false,
       done: false,
     };
     this.runs.set(state.id, run);
@@ -104,6 +135,32 @@ export class OpenCodeSubagents {
     });
     this.emit({ type: "item.started", ...parent, item });
     this.emit({ type: "turn.started", ...run.child });
+    // A call that names a session continues that subagent.
+    if (typeof state.input.sessionID === "string") this.link(run, state.input.sessionID);
+  }
+
+  /**
+   * Whether an answered call's subagent works on in the background (the answer's metadata says it
+   * is `running`); one whose work is already over ends here.
+   */
+  keepsWorking(callId: string, metadata: Record<string, unknown> | undefined): boolean {
+    const run = this.runs.get(callId);
+    if (!run || metadata?.status !== "running") return false;
+    if (typeof metadata.sessionID === "string") this.link(run, metadata.sessionID);
+    // Without its session nothing would tell when the work ends.
+    if (!run.childSession) return false;
+    run.background = true;
+    if (run.ended) this.finishRun(run, run.ended, run.lastText);
+    return true;
+  }
+
+  /** A subagent's session finished a round of work. */
+  executionEnded(session: string, outcome: TurnOutcome): void {
+    const run = this.childSessions.get(session);
+    if (!run || run.done) return;
+    run.ended = outcome.type;
+    const failed = outcome.type === "failed" ? outcome.message : undefined;
+    if (run.background) this.finishRun(run, outcome.type, failed ?? run.lastText);
   }
 
   /** The subagent tool call ended. */
@@ -112,17 +169,33 @@ export class OpenCodeSubagents {
     if (run) this.finishRun(run, outcome, summary);
   }
 
-  /** The turn ended: finish the runs still going and forget them all. */
+  /** The turn ended: finish its runs still going, except those in the background. */
   endTurn(ok: boolean): void {
-    for (const run of this.runs.values()) {
-      if (!run.done) this.finishRun(run, ok ? "completed" : "interrupted");
+    for (const run of [...this.runs.values()]) {
+      if (!run.done && !run.background) this.finishRun(run, ok ? "completed" : "interrupted");
+      if (run.done) this.forget(run);
     }
-    this.runs.clear();
-    this.childSessions.clear();
+  }
+
+  /** OpenCode itself stopped: nothing works on. */
+  interruptAll(): void {
+    for (const run of [...this.runs.values()]) {
+      if (!run.done) this.finishRun(run, "interrupted");
+      this.forget(run);
+    }
+  }
+
+  private forget(run: SubagentRun): void {
+    this.runs.delete(run.callId);
+    if (run.childSession && this.childSessions.get(run.childSession) === run)
+      this.childSessions.delete(run.childSession);
   }
 
   private link(run: SubagentRun, session: string): void {
     if (run.childSession === session) return;
+    // A later call took this subagent over: what it does from here on is that call's.
+    const before = this.childSessions.get(session);
+    if (before && !before.done) this.finishRun(before, "completed", before.lastText);
     run.childSession = session;
     this.childSessions.set(session, run);
   }

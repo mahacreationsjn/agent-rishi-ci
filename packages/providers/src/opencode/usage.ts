@@ -48,20 +48,27 @@ export class TurnUsage {
 
   /**
    * The turn's usage so far. Cost is left out when OpenCode reported none (free models, or
-   * providers without prices), so the usage ledger can price the model itself.
+   * providers without prices), so the usage ledger can price the model itself. The context size is
+   * the running turn's alone (`current`): the session shows the latest one reported.
    */
-  snapshot(): Usage {
+  snapshot(current = true): Usage {
     return {
       inputTokens: this.input,
       outputTokens: this.output + this.reasoning,
       cachedInputTokens: this.cacheRead,
       cacheWriteTokens: this.cacheWrite,
       reasoningTokens: this.reasoning,
-      ...(this.context !== undefined ? { contextTokens: this.context } : {}),
+      ...(current && this.context !== undefined ? { contextTokens: this.context } : {}),
       ...(this.contextWindow ? { contextWindow: this.contextWindow } : {}),
       ...(this.cost > 0 ? { costUsd: round(this.cost) } : {}),
     };
   }
+}
+
+/** A turn and its usage so far. */
+export interface UsageAccount {
+  turnId: string;
+  usage: TurnUsage;
 }
 
 const nonNegative = (value: number | undefined): number =>

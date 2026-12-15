@@ -95,6 +95,15 @@ export const ModelToolCheck = z.strictObject({
 });
 export type ModelToolCheck = z.infer<typeof ModelToolCheck>;
 
+/** What a model takes per request, in tokens, as its provider publishes it. */
+export const ModelLimits = z.strictObject({
+  /** The context window: the request and the answer together. */
+  context: z.int().positive(),
+  /** The longest answer; absent when the provider doesn't say. */
+  output: z.int().positive().optional(),
+});
+export type ModelLimits = z.infer<typeof ModelLimits>;
+
 /** A model as its connection lists it: its id, never hard-coded (§4.2). */
 export const ConnectionModel = z.strictObject({
   id: z.string().min(1).max(CONNECTION_MODEL_ID_MAX),
@@ -106,6 +115,10 @@ export const ConnectionModel = z.strictObject({
    * with a warning (the owner's choice).
    */
   toolCheck: ModelToolCheck.nullable(),
+  /** Its limits, when the provider's list gives them. */
+  limits: ModelLimits.optional(),
+  /** Why it may not run a session, from the provider's own list ("Not a chat model"). */
+  note: z.string().max(300).optional(),
 });
 export type ConnectionModel = z.infer<typeof ConnectionModel>;
 

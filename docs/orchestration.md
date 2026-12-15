@@ -126,7 +126,7 @@ Factory projects add a few more (see [The software factory and the dark factory]
 - **`ask_user`** (agent or PM → you) puts a question card in the transcript and the inbox. The tool waits up to 4 minutes; if you haven't answered, the agent is told to finish what it can, and your later answer is sent to the session as a new message. This works the same on every provider.
 - **`answer_question`** (PM → agent): a question from work the PM, the orchestrator or an automation started wakes the PM first. When the brief, its notes or the vision settle it, the PM answers it; the agent carries on and the inbox item closes as answered by the PM. Approvals, MCP servers' forms (their answers go to an external tool as data), and questions from sessions you started, always wait for you.
 - **`schedule_wakeup`** (orchestrator or PM → itself): wake me in N minutes, or at a time up to 7 days ahead, with a note. When it's due, Agent Rishi wakes them with the note and the usual status digest, so they can check on work or try again later without you prompting them. Wake-ups survive restarts; `list_wakeups` and `cancel_wakeup` manage them (at most 20 pending each).
-- **`start_session` with `reportTo: "orchestrator"`** (PM): for work the orchestrator passed on. When the session finishes (calls `finish`) or fails, the orchestrator is woken with the result too, so it can tell you.
+- **`start_session` with `reportTo: "orchestrator"`** (PM): for work the orchestrator passed on. It is set by itself when the PM starts work in a turn about such a request. When the session finishes (calls `finish`) or fails, the orchestrator is woken with the result too, so it can tell you.
 
 ## The inbox
 

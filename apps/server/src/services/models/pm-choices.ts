@@ -222,9 +222,10 @@ function evaluateSingleChoice(
 export function resolvePmModelSelection(
   deps: PmModelChoiceDeps,
   project: Pick<Project, "id" | "defaultProvider" | "path"> | null,
-  requested: RequestedPmModel,
+  asked: RequestedPmModel,
 ): PmModelResolution {
   const choices = listProjectModelChoices(deps, project);
+  const requested = { ...asked, model: listedName(deps, choices, asked) };
   const routingList = deps.routing?.list("agent") ?? [];
   const hasExplicit = Boolean(
     requested.connectionId ||
@@ -318,6 +319,31 @@ export function resolvePmModelSelection(
     heldBy: dedupedHolds,
     skipped,
   };
+}
+
+/**
+ * The model asked for, as its CLI lists it: OpenCode's ids start with a provider
+ * (`opencode/mimo`), which a PM leaves out easily, and the session would fail to start. Added
+ * only when one listed model fits; with two, the owner might pay for the wrong one.
+ */
+function listedName(
+  deps: PmModelChoiceDeps,
+  choices: readonly PmModelChoice[],
+  asked: RequestedPmModel,
+): string | null | undefined {
+  const { model, provider, connectionId } = asked;
+  if (!model || connectionId || model.includes("/")) return model;
+  const named = provider && provider !== "auto" ? provider : null;
+  const listed = deps
+    .providers()
+    .filter((p) => !named || p.id === named)
+    .flatMap((p) => p.models.flatMap((m) => [m.id, m.resolvedId ?? m.id]));
+  if (listed.includes(model)) return model;
+  if (choices.some((c) => c.model === model && (!named || c.source === signInSource(named)))) {
+    return model;
+  }
+  const fits = new Set(listed.filter((id) => id.endsWith(`/${model}`)));
+  return fits.size === 1 ? [...fits][0] : model;
 }
 
 function resolveRequestedCandidate(

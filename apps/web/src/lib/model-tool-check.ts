@@ -5,11 +5,18 @@ import type { ConnectionModel, ModelToolCheck } from "@agent-rishi/contracts";
  * that didn't pass can still be picked; it is shown with a warning (the owner's choice).
  */
 
-/** The state in a few words, for Settings › Connections. */
-export function toolCheckState(check: ModelToolCheck | null): {
+/**
+ * The state in a few words, for Settings › Connections. `note` is why the model may not run a
+ * session, from the provider's own list: it says more than a check that didn't pass.
+ */
+export function toolCheckState(
+  check: ModelToolCheck | null,
+  note?: string,
+): {
   text: string;
   tone: "done" | "warn" | "muted";
 } {
+  if (note && check?.result !== "passed") return { text: note, tone: "warn" };
   if (!check) return { text: "Not checked", tone: "muted" };
   if (check.result === "passed") return { text: "Passed the tool-call check", tone: "done" };
   if (check.result === "failed") return { text: "Didn't pass the tool-call check", tone: "warn" };
@@ -27,7 +34,7 @@ export function toolCheckSuffix(check: ModelToolCheck | null): string {
 export function toolCheckWarning(model: ConnectionModel | undefined): string | null {
   const check = model?.toolCheck;
   if (check?.result !== "failed") return null;
-  return `${model?.id} didn't pass the tool-call check (${check.message}), so an agent's tool calls on it may fail.`;
+  return `${model?.id} didn't pass the tool-call check (${model?.note ?? check.message}), so an agent's tool calls on it may fail.`;
 }
 
 /**

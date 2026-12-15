@@ -28,6 +28,9 @@ let sent: Command[];
 /** Whether the fake runner says it opens sessions on a connection. */
 let capable: boolean;
 let asked: Array<{ connectionId: string; model?: string | null }>;
+/** Whether it knows the models' limits, and whether a start asked for them. */
+let knowsLimits: boolean;
+let askedLimits: Array<boolean | undefined>;
 let checks: Array<{ connectionId: string; model: string; sessionId: string; role: string }>;
 
 function launcherWith(refuse = false): SessionLauncher {
@@ -37,6 +40,7 @@ function launcherWith(refuse = false): SessionLauncher {
     providers: () => [],
     mcpProxyUrl: () => null,
     apiConnections: () => capable,
+    modelLimits: () => knowsLimits,
     waitForConnection: async () => true,
     request: (async (command: Command) => {
       sent.push(command);
@@ -51,7 +55,8 @@ function launcherWith(refuse = false): SessionLauncher {
       checks.push({ connectionId, model, sessionId: s.id, role: s.role });
       return new Promise<void>(() => {});
     },
-    sessionConnection: (s: { connectionId: string; model?: string | null }) => {
+    sessionConnection: (s: { connectionId: string; model?: string | null; limits?: boolean }) => {
+      askedLimits.push(s.limits);
       asked.push({ connectionId: s.connectionId, model: s.model });
       return {
         connectionId: s.connectionId,
@@ -85,6 +90,8 @@ beforeEach(() => {
   asked = [];
   checks = [];
   capable = true;
+  knowsLimits = true;
+  askedLimits = [];
 });
 afterEach(() => env.close());
 
@@ -108,6 +115,24 @@ describe("starting a session on a connection", () => {
       options: { apiConnection: { connectionId: "con_1", key: TEST_KEY } },
     });
   });
+
+  it.each([true, false])(
+    "sends the models' limits only to a runner that knows them: %s",
+    async (knows) => {
+      knowsLimits = knows;
+      const session = env.addSession({
+        status: "starting",
+        provider: "opencode",
+        model: "m-1",
+        connectionId: "con_1",
+      });
+      await launcherWith().launch(session.id, {
+        workspace: { mode: "existing", path: env.dir },
+        input,
+      });
+      expect(askedLimits).toEqual([knows]);
+    },
+  );
 
   it("runs its model's tool-call check beside the first start, without waiting for it", async () => {
     const session = env.addSession({

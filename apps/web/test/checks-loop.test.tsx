@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 import { CheckRunCard } from "@/components/thread/cards/check-run-card";
 import { createMockClient } from "@/lib/api/mock";
 import { buildStartRequest, emptyChoice, resolveDraftChoice } from "@/lib/new-session";
-import { checkRunOf, checksRunning } from "@/lib/transcript/checks";
+import { checkRunOf, checksRunning, subagentsWorking } from "@/lib/transcript/checks";
 import { emptyTranscript } from "@/lib/transcript/reducer";
 import { renderWithClient } from "./utils";
 
@@ -120,5 +120,33 @@ describe("the check-run card", () => {
     state.items["checks-t1"] = { item: card("completed"), turnId: "t1", threadId: "t" };
     expect(checksRunning(state, "t")).toBe(false);
     expect(checkRunOf({ ...card("completed"), code: "other" })).toBeNull();
+  });
+
+  it("knows a subagent working on in the background after the turn", () => {
+    const state = emptyTranscript("s1");
+    const agent = (status: "in_progress" | "completed") => ({
+      item: {
+        id: "a1",
+        kind: "subagent" as const,
+        status,
+        childThreadId: "t-a1",
+        agentType: "explore",
+      },
+      turnId: "t1",
+      threadId: "t",
+    });
+    state.threads.t = {
+      id: "t",
+      parentThreadId: null,
+      parentItemId: null,
+      title: null,
+      agentType: null,
+      itemIds: ["a1"],
+      turnIds: ["t1"],
+    };
+    state.items.a1 = agent("in_progress");
+    expect(subagentsWorking(state, "t")).toBe(true);
+    state.items.a1 = agent("completed");
+    expect(subagentsWorking(state, "t")).toBe(false);
   });
 });

@@ -30,11 +30,13 @@ The billing mode comes from how each CLI reports its login: API keys and console
 
 ### The price table
 
-Agent Rishi bundles list prices for current Claude, OpenAI and Gemini models, taken from the providers' pricing pages (each row says when it was checked). Open **Prices** on the Usage page to see them and to add or override a model's price; your entries win over the bundled table. Turns whose model has no price and no reported cost are counted as **unpriced**, so a missing price never hides spend silently.
+Agent Rishi bundles list prices for current Claude, OpenAI and Gemini models and Sarvam's own two models, taken from the providers' pricing pages (each row says when it was checked). Open **Prices** on the Usage page to see them and to add or override a model's price; your entries win over the bundled table. Turns whose model has no price and no reported cost are counted as **unpriced**, so a missing price never hides spend silently.
 
 A Claude Code alias (`fable`, `opus`, `sonnet`, `haiku`) is reported and priced as the model it stands for now (`opus` is Opus 5.5), so a session started on the alias and one started on the full id add up in one row.
 
-OpenCode usually reports each turn's cost itself. When it doesn't (OpenCode's free models, or a provider it has no prices for), OpenCode model ids such as `anthropic/claude-opus-5-5` and `openai/gpt-5.5` are priced from the Claude and OpenAI rows; other vendors' models are unpriced unless you add a price for the full id under provider `opencode`.
+OpenCode usually reports each turn's cost itself. OpenCode's free models (`opencode/…-free`) count as zero. When it reports none for a provider it has no prices for, OpenCode model ids such as `anthropic/claude-opus-5-5` and `openai/gpt-5.5` are priced from the Claude and OpenAI rows; other vendors' models are unpriced unless you add a price for the full id under provider `opencode`.
+
+Sarvam also serves open-weight models (DeepSeek, GLM, Kimi and others). Other providers use the same ids at other prices, so those are unpriced until you enter Sarvam's price. A budget can only stop what has a price: enter prices before you rely on one.
 
 Cursor bills through your Cursor plan and reports no prices, so its turns show the token counts and context use the CLI reports (when it reports them) and count as **unpriced**. Add a price under provider `cursor` if you want an estimate.
 

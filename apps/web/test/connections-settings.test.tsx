@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { ConnectionSettings } from "@/components/settings/sections-connections";
 import { createMockClient } from "@/lib/api/mock";
+import { toolCheckState, toolCheckWarning } from "@/lib/model-tool-check";
 import { renderWithClient } from "./utils";
 
 const isDisabled = (el: Element) => (el as HTMLButtonElement).disabled;
@@ -89,6 +90,18 @@ describe("Settings › Connections", () => {
         .getAllByTestId("model-tool-check")
         .map((s) => s.textContent);
     expect(states()).toEqual(["Not checked", "Not checked"]);
+  });
+
+  it("says why a model can't run a session, instead of only that it didn't pass", () => {
+    const note = "Not a chat model (decision), so no session can run on it.";
+    const check = (result: "passed" | "failed") => ({ at: "", result, message: "HTTP 400" });
+    expect(toolCheckState(null, note)).toEqual({ text: note, tone: "warn" });
+    expect(toolCheckState(check("failed"), note).text).toBe(note);
+    expect(toolCheckState(check("failed")).text).toBe("Didn't pass the tool-call check");
+    // Access that was turned on since: the check knows better than the list.
+    expect(toolCheckState(check("passed"), note).tone).toBe("done");
+    const model = { id: "m", name: null, manual: false, toolCheck: check("failed"), note };
+    expect(toolCheckWarning(model)).toContain(note);
   });
 
   it("runs the tool-call check on a model, which verifies a server without a model list", async () => {

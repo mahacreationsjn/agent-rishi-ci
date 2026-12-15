@@ -232,6 +232,7 @@ describe("PM system prompt", () => {
       - You have no write access to project code. You act only through Agent Rishi tools on the \`agent-rishi\` MCP server; reading files and read-only git commands are fine.
       - Never read or list Agent Rishi's own home or database; use the Agent Rishi MCP tools for Agent Rishi state.
       - Never start work that duplicates running or queued work. Check the digest first; starting tools return \`conflict\` with the existing work instead of starting. Then choose one resolution yourself and say why: \`wait\` (queue behind it), \`skip\`, \`join\` (send your request to the existing session as a follow-up) or \`force\` (only with a concrete reason, which is recorded).
+      - When work you started or passed on is running, end your turn. You get a message when it finishes, fails or needs an answer; never wait by asking for the status again.
       - To follow up later, schedule it with \`schedule_wakeup\`; never promise a follow-up you haven't scheduled."
     `);
   });
@@ -307,6 +308,7 @@ describe("orchestrator system prompt", () => {
       - You have no write access to project code. You act only through Agent Rishi tools on the \`agent-rishi\` MCP server; reading files and read-only git commands are fine.
       - Never read or list Agent Rishi's own home or database; use the Agent Rishi MCP tools for Agent Rishi state.
       - Never start work that duplicates running or queued work. Check the digest first; starting tools return \`conflict\` with the existing work instead of starting. Then choose one resolution yourself and say why: \`wait\` (queue behind it), \`skip\`, \`join\` (send your request to the existing session as a follow-up) or \`force\` (only with a concrete reason, which is recorded).
+      - When work you started or passed on is running, end your turn. You get a message when it finishes, fails or needs an answer; never wait by asking for the status again.
       - To follow up later, schedule it with \`schedule_wakeup\`; never promise a follow-up you haven't scheduled."
     `);
   });

@@ -331,6 +331,83 @@ describe("connections", () => {
     expect(seen[0]?.headers.authorization).toBeUndefined();
   });
 
+  it("keeps what Sarvam AI's list says of a model: its limits, and why it can't run a session", async () => {
+    // The fields Sarvam AI's public list had on 2026-12-15 (ids changed).
+    const { fetch } = stub(() => ({
+      body: {
+        data: [
+          {
+            id: "chat-a",
+            type: "chat",
+            supports_tools: true,
+            access: "standard",
+            context_length: 128000,
+            default_parameters: { temperature: 0.5, max_tokens: 16384 },
+          },
+          { id: "judge-b", type: "decision", supports_tools: false, context_length: 65536 },
+          { id: "pro-c", type: "chat", supports_tools: true, access: "provisioned" },
+        ],
+      },
+    }));
+    const { service, vault } = await setup(fetch);
+    const key = vault.create({
+      kind: "api-credential",
+      name: "S",
+      provider: "sarvam-ai",
+      value: KEY,
+    });
+    const made = await service.create({
+      name: "Sarvam",
+      provider: "sarvam-ai",
+      vaultItemId: key.id,
+    });
+    expect(() => Connection.parse(made)).not.toThrow();
+    const [chat, judge, pro] = made.models;
+    expect(chat?.limits).toEqual({ context: 128000, output: 16384 });
+    expect(chat?.note).toBeUndefined();
+    expect(judge?.note).toBe("Not a chat model (decision), so no session can run on it.");
+    expect(pro?.note).toMatch(/provisioned/i);
+    expect(pro?.limits).toBeUndefined();
+    const session = { id: "s1", connectionId: made.id, role: "agent", projectId: null };
+    // An older runner refuses a connection with fields it doesn't know.
+    expect(service.sessionConnection(session)).not.toHaveProperty("limits");
+    expect(service.sessionConnection({ ...session, limits: true }).limits).toEqual({
+      "chat-a": { context: 128000, output: 16384 },
+      "judge-b": { context: 65536 },
+    });
+  });
+
+  it("reads a model's limits in the forms other OpenAI-style servers list them", async () => {
+    const list = (data: unknown[]) =>
+      listModels({
+        provider: "openai-compatible",
+        baseUrl: "https://llm.example.test/v1",
+        key: null,
+        fetch: stub(() => ({ body: { data } })).fetch,
+      });
+    const models = await list([
+      { id: "vllm", max_model_len: 32768 },
+      { id: "router", context_length: 200000, top_provider: { max_completion_tokens: 8192 } },
+      { id: "groq", context_window: 131072, max_completion_tokens: 65536 },
+      // A reply as long as the whole window would leave no room for the request.
+      { id: "whole", context_length: 4096, max_completion_tokens: 4096 },
+      { id: "odd", context_length: "big" },
+      { id: "zero", context_length: 0 },
+      { id: "image", type: "image", context_length: 1000 },
+    ]);
+    expect(models.map((m) => m.limits)).toEqual([
+      { context: 32768 },
+      { context: 200000, output: 8192 },
+      { context: 131072, output: 65536 },
+      { context: 4096 },
+      undefined,
+      undefined,
+      { context: 1000 },
+    ]);
+    // What `type` and `access` mean is known only for Sarvam AI.
+    expect(models.every((m) => m.note === undefined)).toBe(true);
+  });
+
   it("keeps hand-entered models for a server that doesn't list them", async () => {
     const { fetch } = stub(() => ({ status: 404 }));
     const { service, vault } = await setup(fetch);

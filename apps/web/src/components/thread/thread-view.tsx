@@ -15,7 +15,7 @@ import {
   useSnapshotData,
   useTranscript,
 } from "@/lib/queries";
-import { checksRunning } from "@/lib/transcript/checks";
+import { checksRunning, subagentsWorking } from "@/lib/transcript/checks";
 import { activeTurn } from "@/lib/transcript/reducer";
 import { latestFollowups } from "@/lib/transcript/timeline";
 import { useComposerStore } from "@/stores/composer";
@@ -100,6 +100,10 @@ export function ThreadView({
   const roleRunning = session?.role !== "agent" && session?.status === "running";
   const running = turnRunning || roleRunning;
   const checking = Boolean(transcript && threadId && checksRunning(transcript, threadId));
+  const background =
+    !running &&
+    session?.status === "idle" &&
+    Boolean(transcript && threadId && subagentsWorking(transcript, threadId));
   const followups = useMemo(
     () => (transcript && threadId ? latestFollowups(transcript, threadId) : null),
     [transcript, threadId],
@@ -195,7 +199,7 @@ export function ThreadView({
             <FollowupChips sessionId={sessionId} suggestions={followups} />
           )}
           <QueuedMessages session={session} running={running} progressSequence={transcript?.seq} />
-          <SessionComposer session={session} running={running} checking={checking} />
+          <SessionComposer session={session} running={running} stoppable={checking || background} />
         </>
       )}
     </div>

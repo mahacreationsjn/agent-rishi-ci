@@ -1,5 +1,10 @@
-import { type ApiProvider, CONNECTION_MODEL_ID_MAX } from "@agent-rishi/contracts";
+import {
+  type ApiProvider,
+  CONNECTION_MODEL_ID_MAX,
+  type ModelLimits,
+} from "@agent-rishi/contracts";
 import { hideValues } from "../vault/redaction";
+import { listedLimits, listedNote } from "./model-facts";
 import {
   endpoint,
   headerSafe,
@@ -71,6 +76,10 @@ export class ModelListError extends Error {
 export interface ListedModel {
   id: string;
   name: string | null;
+  /** What it takes per request, when the list says. */
+  limits?: ModelLimits;
+  /** Why it may not run a session, when the list says. */
+  note?: string;
 }
 
 export interface ListModelsOptions {
@@ -119,7 +128,13 @@ function clean(models: ListedModel[], key: string | null): ListedModel[] {
     if (m.id.length > MAX_ID || seen.has(m.id) || (key && m.id.includes(key))) continue;
     seen.add(m.id);
     const name = m.name && key ? hideValues(m.name, [key]) : m.name;
-    out.push({ id: m.id, name: name ? name.slice(0, MAX_ID) : null });
+    const note = m.note && key ? hideValues(m.note, [key]) : m.note;
+    out.push({
+      id: m.id,
+      name: name ? name.slice(0, MAX_ID) : null,
+      ...(m.limits ? { limits: m.limits } : {}),
+      ...(note ? { note } : {}),
+    });
     if (out.length >= MAX_MODELS) break;
   }
   return out;
@@ -223,6 +238,9 @@ async function listOpenAiStyle(opts: ListModelsOptions): Promise<ListedModel[]> 
   if (!Array.isArray(list)) throw notAList(url, opts.key);
   return (list as Json[]).flatMap((m) => {
     const id = text(m.id);
-    return id ? [{ id, name: text(m.name) }] : [];
+    if (!id) return [];
+    const limits = listedLimits(m);
+    const note = listedNote(opts.provider, m);
+    return [{ id, name: text(m.name), ...(limits ? { limits } : {}), ...(note ? { note } : {}) }];
   });
 }

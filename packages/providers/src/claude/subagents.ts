@@ -51,6 +51,13 @@ export class SubagentTracker {
     return this.runs.get(toolUseId)?.child;
   }
 
+  /** Claude Code's task ids of the runs working in the background. */
+  backgroundTasks(): string[] {
+    return [...this.runs.values()].flatMap((r) =>
+      r.background && !r.done && r.agentId ? [r.agentId] : [],
+    );
+  }
+
   start(parent: ThreadCtx, toolUseId: string, input: Raw): void {
     if (this.runs.has(toolUseId)) return;
     const childThreadId = `${this.sessionId}:thread-${toolUseId}`;

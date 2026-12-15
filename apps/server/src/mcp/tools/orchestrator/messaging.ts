@@ -3,22 +3,24 @@ import { z } from "zod";
 import { renderOverviewDigest } from "../../../services/orchestration/digest";
 import { defineTool } from "../../define";
 import { projectFor } from "../shared/helpers";
+import { statusOnce } from "../shared/unchanged";
 
 /** `get_overview` (§8.4, always loaded): every project rolled up. */
 export const getOverview = defineTool({
   name: "get_overview",
   description:
-    "Current state of every project: running and queued work (work key, purpose, status, progress, age), upcoming scheduled runs, open inbox items, recent finishes and failures, work running in several projects, and informational PM messages.",
+    "Current state of every project: running and queued work (work key, purpose, status, progress, age), upcoming scheduled runs, open inbox items, recent finishes and failures, work running in several projects, and informational PM messages. Not a way to wait: you get a message when work finishes.",
   roles: ["orchestrator"],
   scope: "global",
   alwaysLoad: true,
   input: z.object({}),
-  handler: async (_input, { services }) =>
-    renderOverviewDigest(
-      services.orchestration.overview(),
-      Date.now(),
-      services.orchestration.timezone(),
-    ),
+  handler: async (_input, { services, sessionId }) => {
+    const { orchestration } = services;
+    const overview = orchestration.overview();
+    return statusOnce(orchestration, sessionId, (now) =>
+      renderOverviewDigest(overview, now, orchestration.timezone()),
+    );
+  },
 });
 
 /** `list_inbox` (§11.1): what is waiting on the user. */
