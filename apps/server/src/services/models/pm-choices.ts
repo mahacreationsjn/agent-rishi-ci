@@ -15,13 +15,15 @@ import {
 import { projectDefaultProvider } from "../projects/project-config";
 import { autoOrder } from "../sessions/provider-order";
 import type { ModelService } from "./model-service";
+import { buildRequestedSkip, classifySkipReason } from "./pm-choice-skips";
 import type { RouteTarget, RoutingService } from "./routing";
 
 export interface PmModelChoiceDeps {
   connections: () => readonly Connection[];
   providers: () => readonly ProviderInfo[];
   connected: () => boolean;
-  roleDefaultProvider?: string | null;
+  /** The provider and model Settings name for the role. */
+  roleDefault?: { provider: string; model: string | null };
   routing?: Pick<RoutingService, "list" | "evaluateChoice" | "label" | "ready">;
   models?: Pick<ModelService, "refusal">;
   budgetHolds?: (source: ModelSource) => BudgetHold[];
@@ -75,9 +77,14 @@ export function listProjectModelChoices(
   };
 
   for (const r of routingList) push(r);
-  if (projectDefault) push({ source: signInSource(projectDefault), model: null });
-  if (deps.roleDefaultProvider && deps.roleDefaultProvider !== "auto") {
-    push({ source: signInSource(deps.roleDefaultProvider), model: null });
+  const { roleDefault } = deps;
+  if (projectDefault) {
+    // The role's model only means something on the role's own CLI.
+    const model = roleDefault?.provider === projectDefault ? roleDefault.model : null;
+    push({ source: signInSource(projectDefault), model });
+  }
+  if (roleDefault && roleDefault.provider !== "auto") {
+    push({ source: signInSource(roleDefault.provider), model: roleDefault.model });
   }
 
   // Verified connections with tool-check-passed models come ahead of unchecked ones.
@@ -349,73 +356,28 @@ function resolveRequestedCandidate(
   if (requested.model) {
     return (
       choices.find((c) => c.model === requested.model && c.allowedByPolicy && c.available) ??
-      choices.find((c) => c.model === requested.model)
+      choices.find((c) => c.model === requested.model) ??
+      signInListing(deps, choices, requested.model)
     );
   }
   return undefined;
 }
 
-function buildRequestedSkip(
+/** A CLI sign-in whose model list has `model`: the first that can run it, in `choices` order. */
+function signInListing(
   deps: PmModelChoiceDeps,
-  requested: RequestedPmModel,
-  choice: PmModelChoice | undefined,
-): RouteSkip {
-  if (choice) {
-    return {
-      choice: { source: choice.source, model: choice.model },
-      label: choice.connectionName ?? `${choice.provider} sign-in`,
-      reason: classifySkipReason(choice),
-      detail: choice.reason ?? "not allowed by project policy",
-      until: null,
-    };
-  }
-  if (requested.connectionId) {
-    const conn = deps.connections().find((c) => c.id === requested.connectionId);
-    const source: ModelSource = connectionSource(requested.connectionId);
-    if (!conn) {
-      return {
-        choice: { source, model: requested.model ?? "" },
-        label: requested.connectionId,
-        reason: "gone",
-        detail: "The connection is gone",
-        until: null,
-      };
-    }
-    return {
-      choice: { source, model: requested.model ?? "" },
-      label: conn.name,
-      reason: conn.level !== "verified" ? "not_verified" : "not_listed",
-      detail:
-        conn.level !== "verified"
-          ? `${conn.name} isn't verified`
-          : requested.model
-            ? `${conn.name} doesn't list ${requested.model}`
-            : `${conn.name} lists no models yet`,
-      until: null,
-    };
-  }
-  const provider =
-    requested.provider && requested.provider !== "auto" ? requested.provider : "auto";
-  return {
-    choice: { source: signInSource(provider), model: requested.model ?? null },
-    label: `${provider} sign-in`,
-    reason: "not_ready",
-    detail: "Requested model is not available",
-    until: null,
-  };
-}
-
-function classifySkipReason(choice: PmModelChoice): RouteSkip["reason"] {
-  const detail = (choice.reason ?? "").toLowerCase();
-  if (choice.toolCheck === "failed" || detail.includes("tool-call check"))
-    return "tool_check_failed";
-  if (!choice.allowedByPolicy) return "not_allowed";
-  if (detail.includes("isn't verified")) return "not_verified";
-  if (detail.includes("doesn't list") || detail.includes("lists no models")) return "not_listed";
-  if (detail.includes("usage limit")) return "usage_limit";
-  if (detail.includes("budget") || detail.includes("stopped by")) return "budget";
-  if (detail.includes("isn't loaded") || detail.includes("is gone")) return "gone";
-  return "not_ready";
+  choices: readonly PmModelChoice[],
+  model: string,
+): PmModelChoice | undefined {
+  const lists = (id: string) =>
+    deps.providers().some((p) => p.id === id && p.models.some((m) => m.id === model));
+  const ids = new Set(choices.filter((c) => c.kind === "sign-in").map((c) => c.provider));
+  const found = [...ids]
+    .filter(lists)
+    .map((id) =>
+      evaluateSingleChoice(deps, { source: signInSource(id), model }, new Map(), new Set(), null),
+    );
+  return found.find((c) => c.allowedByPolicy && c.available) ?? found[0];
 }
 
 function dedupeHolds(holds: BudgetHold[]): BudgetHold[] {

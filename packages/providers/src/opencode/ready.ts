@@ -1,4 +1,4 @@
-import type { OcModel, OcProvider } from "./protocol";
+import type { OcModel, OcModelRef, OcProvider } from "./protocol";
 
 /** Poll spacing for the catalog reads. */
 export const CATALOG_POLL_MS = 400;
@@ -82,6 +82,25 @@ export async function readProviderCatalog(
     if (streak >= settlePolls || Date.now() - startedAt >= deadlineMs) return snapshot;
     await sleep(pollMs, signal);
     if (signal.aborted) return snapshot;
+  }
+}
+
+/**
+ * Wait until OpenCode lists `model`, as its lists load after the server prints its URL (#651).
+ * False when it doesn't within the deadline.
+ */
+export async function waitForModel(
+  client: CatalogReader,
+  model: OcModelRef,
+  signal: AbortSignal,
+  opts: CatalogPolling = {},
+): Promise<boolean> {
+  const deadline = Date.now() + (opts.deadlineMs ?? CATALOG_DEADLINE_MS);
+  for (;;) {
+    const { data } = await client.get<{ data?: OcModel[] }>("/api/model", signal);
+    if (data?.some((m) => m.providerID === model.providerID && m.id === model.id)) return true;
+    if (signal.aborted || Date.now() >= deadline) return false;
+    await sleep(opts.pollMs ?? CATALOG_POLL_MS, signal);
   }
 }
 

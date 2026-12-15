@@ -159,7 +159,9 @@ describe("schedule_wakeup, list_wakeups and cancel_wakeup", () => {
     // The orchestrator can't cancel the PM's.
     const theirs = await call("orchestrator", "cancel_wakeup", { id }, "orch", null);
     expect(theirs.isError).toBe(true);
-    const cancelled = await call("pm", "cancel_wakeup", { id }, PM, h.projectId);
+    // The id without its prefix works too.
+    const bare = { id: id.replace("reminder:", "") };
+    const cancelled = await call("pm", "cancel_wakeup", bare, PM, h.projectId);
     expect(cancelled.isError).toBe(false);
     expect(
       JSON.parse((await call("pm", "list_wakeups", {}, PM, h.projectId)).text).wakeups,

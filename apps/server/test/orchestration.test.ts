@@ -313,6 +313,14 @@ describe("orchestration (§8): role sessions, digest, tools, notices, conflicts"
     expect(res.text).toContain("Question from the orchestrator (ask ");
     expect(res.text).toContain("automation:security-audit · waiting");
     await statusIs(pmId, "idle");
+
+    // The turn's reply answered the question. The result the PM sends later is news, not a repeat.
+    const replyTo = /\(ask ([0-9a-f]{8})\)/.exec(res.text)?.[1];
+    const result = { text: "The audit found nothing", replyTo, informational: true };
+    const report = () => call("pm", "message_orchestrator", result, pmId, h.projectId);
+    expect((await report()).text).toContain("next status digest");
+    const messages = h.server.services.orchestration.overview().pmMessages.map((m) => m.text);
+    expect(messages).toContain("The audit found nothing");
   });
 
   it("keeps informational PM messages out of the orchestrator's way and wakes it otherwise", async () => {

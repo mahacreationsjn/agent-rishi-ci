@@ -82,7 +82,8 @@ export const cancelWakeup = defineTool({
   roles: ["orchestrator", "pm"],
   scope: "session",
   input: z.object({ id: z.string().min(1) }),
-  handler: async ({ id }, ctx) => {
+  handler: async ({ id: given }, ctx) => {
+    const id = given.startsWith("reminder:") ? given : `reminder:${given}`;
     const owner = ownerOf(ctx);
     if (!ctx.services.orchestration.reminders.cancel(owner.target, owner.projectId, id)) {
       throw new ToolError(`You have no pending wake-up ${id}. Call list_wakeups for the ids.`);

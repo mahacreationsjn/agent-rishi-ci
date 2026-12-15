@@ -38,12 +38,15 @@ export interface PmAsksDeps {
   db: Db;
   /** A session by id (to tell PMs from other sessions). */
   session: (sessionId: string) => Session | undefined;
-  /** A reply that arrived after the `ask_pm` call gave up, or that no call waits for. */
-  onLateReply: (reply: LateReply) => void;
+  /**
+   * A reply that arrived after the `ask_pm` call gave up, or that no call waits for. False when
+   * the ask already had one (before a restart), so this one wasn't delivered.
+   */
+  onLateReply: (reply: LateReply) => boolean;
   log?: (message: string) => void;
 }
 
-/** Asks answered recently (kept so a turn's answer is never sent twice). */
+/** Asks answered recently, with their answer (kept so an answer is never sent twice). */
 const SETTLED_LIMIT = 500;
 
 const MAX_AGE_MS = 6 * 60 * 60_000;
@@ -55,10 +58,13 @@ const MAX_AGE_MS = 6 * 60 * 60_000;
  * `replyTo`, whichever comes first). If the call times out, the answer still reaches the
  * orchestrator later, as a message. So does the answer to an ask nothing tracks any more (a
  * restart, an ask older than six hours): the marker in the turn's input is enough.
+ *
+ * An ask is answered once. What the PM sends for it later is news (often the result of work
+ * whose start was the answer), so it goes to the orchestrator as an ordinary message.
  */
 export class PmAsks {
   private readonly waiters = new Map<string, Waiter>();
-  private readonly settled = new Set<string>();
+  private readonly settled = new Map<string, string>();
 
   constructor(private readonly deps: PmAsksDeps) {}
 
@@ -142,7 +148,10 @@ export class PmAsks {
     waiter.detach?.();
   }
 
-  /** An explicit reply (`message_orchestrator` with `replyTo`). True when it matched an ask. */
+  /**
+   * An explicit reply (`message_orchestrator` with `replyTo`). False when it answers no ask, or
+   * one that already had another answer: the caller has to deliver it.
+   */
   answer(askId: string, text: string, pm?: Session): boolean {
     const waiter = this.waiters.get(askId);
     if (waiter) {
@@ -150,13 +159,12 @@ export class PmAsks {
       this.finish(waiter, text);
       return true;
     }
+    const answered = this.settled.get(askId);
+    if (answered !== undefined) return answered === text;
     if (pm?.role !== "pm" || !pm.projectId || !this.sawAsk(pm.id, askId)) return false;
     // A restart loses the in-memory waiter, but not the PM's input marker or the notice id.
-    if (!this.settled.has(askId)) {
-      this.settle(askId);
-      this.deps.onLateReply({ askId, projectId: pm.projectId, pmSessionId: pm.id, text });
-    }
-    return true;
+    this.settle(askId, text);
+    return this.deps.onLateReply({ askId, projectId: pm.projectId, pmSessionId: pm.id, text });
   }
 
   private sawAsk(sessionId: string, askId: string): boolean {
@@ -218,7 +226,7 @@ export class PmAsks {
 
   private finish(waiter: Waiter, text: string): void {
     this.waiters.delete(waiter.askId);
-    this.settle(waiter.askId);
+    this.settle(waiter.askId, text);
     if (waiter.resolve) waiter.resolve(text);
     else if (waiter.late) {
       const { askId, projectId, pmSessionId } = waiter;
@@ -262,15 +270,15 @@ export class PmAsks {
     if (untracked.length === 0) return;
     const text = this.finalMessage(sessionId, turnId) ?? "(The PM finished without a reply.)";
     for (const askId of untracked) {
-      this.settle(askId);
+      this.settle(askId, text);
       this.replyLate({ askId, projectId, pmSessionId: sessionId, text });
     }
   }
 
-  private settle(askId: string): void {
-    this.settled.add(askId);
+  private settle(askId: string, text: string): void {
+    this.settled.set(askId, text);
     if (this.settled.size <= SETTLED_LIMIT) return;
-    const oldest = this.settled.values().next().value;
+    const oldest = this.settled.keys().next().value;
     if (oldest !== undefined) this.settled.delete(oldest);
   }
 

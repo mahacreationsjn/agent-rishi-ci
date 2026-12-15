@@ -158,7 +158,7 @@ export function withRoles(run: (env: RoleEnv) => Promise<void>) {
       const asks = new PmAsks({
         db: database.db,
         session: (id) => repo.find(id)?.session,
-        onLateReply: () => {},
+        onLateReply: () => true,
       });
       const moved: Pick<RoleLimitSwitch, "moved"> = { moved: (...args) => limits.moved(...args) };
       const { route, routeReset } = roleRouting({ repo, sessions });

@@ -634,6 +634,20 @@ describe("OpenCode utility model", () => {
     );
   });
 
+  it("waits for a chosen model that OpenCode is still loading", async () => {
+    process.env.FAKE_OPENCODE_MODE = "slow-models";
+    const util = adapter().utilityModel();
+    expect(await util.runOneShot({ prompt: "Title", model: "openai/gpt-5.5" })).toBe(
+      "echo: Title via openai/gpt-5.5",
+    );
+    // One that OpenCode never lists fails with OpenCode's own message.
+    const polling = { ...catalog, deadlineMs: 200 };
+    const brief = new OpenCodeAdapter({ executable: fakeOpenCode, catalog: polling });
+    await expect(
+      brief.utilityModel().runOneShot({ prompt: "Title", model: "openai/gone" }),
+    ).rejects.toThrow("Model not found: openai/gone");
+  });
+
   it("leaves the model to OpenCode when the model list can't be read", async () => {
     process.env.FAKE_OPENCODE_MODE = "models-error";
     const util = adapter().utilityModel();

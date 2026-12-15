@@ -429,9 +429,9 @@ export class OrchestrationService {
     text: string,
     informational: boolean,
     id = `pm.message:${randomUUID()}`,
-  ): void {
+  ): boolean {
     const name = projectId ? this.projectName(projectId) : "a project";
-    this.notify(
+    return !!this.notify(
       {
         id,
         type: "pm.message",
