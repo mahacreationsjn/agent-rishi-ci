@@ -85,6 +85,7 @@ The Agent Rishi server downloads the link **once**, when you press **Preview**, 
 | **UI review** | Wednesdays 06:00 | Walks the running app in the session browser at desktop and narrow widths, checks layout, accessibility and console errors, files issues with screenshots and fixes small defects | | |
 | **Test coverage gaps** | Thursdays 04:00 | Finds untested high-risk code, adds focused tests for the top gaps in one PR, files issues for the rest | yes | |
 | **Refactor sweep** | 1st and 15th, 04:00 | One small, behaviour-preserving cleanup of a hotspot, delivered as a focused PR | | |
+| **Continuous hygiene sweep** | Mondays 05:00 | Read-only: checks what the last week's changes added (TODOs, suppressed checks, repeated code, long files), then files at most three issues for what is worth fixing | | |
 | **Stale PR follow-up** | Weekdays 08:00 | Finds PRs idle for 5+ days; rebases and fixes Agent Rishi's own PRs, nudges people politely on theirs, never merges | yes | yes |
 | **Issue triage** | When an issue opens | The PM classifies the issue, labels and comments per policy, then starts a session or asks you | yes | yes |
 
@@ -270,6 +271,7 @@ Prompts, messages, titles and work keys can use:
 | Placeholder | Value |
 |---|---|
 | `{{project.name}}`, `{{date}}`, `{{time}}` | Always available |
+| `{{hygiene.report}}` | In a session's prompt: what the last 7 days' changes added that a tidy-up should look at (TODOs and suppressed checks, repeated blocks, files of 400 lines or more). Agent Rishi finds it in the diff, without a model |
 | `{{issue.number}}`, `{{issue.title}}`, `{{issue.url}}`, `{{issue.author}}`, `{{issue.labels}}`, `{{issue.body}}` | Issue events |
 | `{{comment.author}}`, `{{comment.body}}`, `{{comment.url}}` | `issue.commented` |
 | `{{pr.number}}`, `{{pr.title}}`, `{{pr.url}}`, `{{pr.branch}}`, `{{pr.base}}`, `{{pr.failedChecks}}`, `{{pr.reviewers}}` | PR events |

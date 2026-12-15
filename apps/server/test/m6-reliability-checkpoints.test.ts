@@ -1,19 +1,12 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { defineTool, ToolError } from "../src/mcp/define";
 import { ToolRegistry } from "../src/mcp/registry";
 import { parseAutomationMarkdown } from "../src/services/automations/templates";
 import type { AppServices } from "../src/services/container";
-import { runHygieneAudit } from "../src/services/evals/hygiene-audit";
-import {
-  applyProactiveCheckpoint,
-  evaluateContextThreshold,
-} from "../src/services/sessions/context-checkpoint";
-import { sampleSession } from "./helpers";
-import { createFactoryEnv, type FactoryEnv } from "./support/factory-env";
 
 const REPO_ROOT = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
 
@@ -125,89 +118,8 @@ describe("M6: tool reliability, outputSchema validation, timeouts, retries & tel
   });
 });
 
-describe("M6: proactive context checkpointing & long-running session recovery", () => {
-  let env: FactoryEnv | undefined;
-  afterEach(() => {
-    env?.close();
-    env = undefined;
-  });
-
-  it("evaluates thresholds and captures a zero-LLM checkpoint with immutable boundaries across a 22-turn task", async () => {
-    expect(
-      evaluateContextThreshold({ contextTokens: 100_000, contextWindow: 200_000 }),
-    ).toMatchObject({ shouldCheckpoint: false, recommendedAction: "none" });
-
-    const activeEnv = createFactoryEnv();
-    env = activeEnv;
-
-    activeEnv.repo.create(
-      {
-        ...sampleSession,
-        id: "s-22turns",
-        projectId: activeEnv.project.id,
-        workKey: "issue:77",
-        checks: {
-          untilPass: true,
-          maxRounds: 3,
-          commands: [{ command: "pnpm test" }],
-        },
-      },
-      { workspaceMode: "worktree", workspaceFallback: null, forced: null, queuedBehind: [] },
-    );
-
-    const deps = {
-      db: activeEnv.db.db,
-      repo: activeEnv.repo,
-      projects: activeEnv.factory.ctx.projects,
-      factory: activeEnv.factory,
-    };
-
-    let compactedSession: string | null = null;
-    const result = await applyProactiveCheckpoint(
-      deps,
-      {
-        projectId: activeEnv.project.id,
-        sessionId: "s-22turns",
-        contextTokens: 150_000, // 75% of 200k window (>= 72% threshold)
-        contextWindow: 200_000,
-        supportsCompact: true,
-        pendingStep: "Finish M6 integration test verification",
-      },
-      async (sid) => {
-        compactedSession = sid;
-        return "compacting";
-      },
-    );
-
-    expect(compactedSession).toBe("s-22turns");
-    expect(result.compactionStatus).toBe("compacting");
-    expect(result.snapshot).not.toBeNull();
-    expect(result.snapshot?.lastTestCommand).toBe("pnpm test");
-    expect(result.snapshot?.pendingStep).toBe("Finish M6 integration test verification");
-    expect(result.snapshot?.metrics.modelCalls).toBe(0);
-    expect(result.snapshot?.immutable).toEqual({
-      ownerApprovalsLocked: true,
-      budgetLedgerLocked: true,
-      githubStateLocked: true,
-      securityPoliciesLocked: true,
-    });
-
-    // Near exhaustion (>= 88%) forces clean handoff instead of waiting on inline compaction.
-    const urgent = await applyProactiveCheckpoint(deps, {
-      projectId: activeEnv.project.id,
-      sessionId: "s-22turns",
-      contextTokens: 180_000,
-      contextWindow: 200_000,
-      supportsCompact: true,
-      pendingStep: "Hand off cleanly before overflow",
-    });
-    expect(urgent.decision.recommendedAction).toBe("handoff");
-    expect(urgent.compactionStatus).toBe("fallback_handoff");
-  });
-});
-
-describe("M6: continuous hygiene sweep automation & deterministic audit", () => {
-  it("validates hygiene-sweep template as read_only audit and flags TODO/duplicate/size drift", () => {
+describe("the hygiene sweep template", () => {
+  it("is read-only and starts from the report", () => {
     const md = readFileSync(
       join(REPO_ROOT, "apps/server/templates/automations/hygiene-sweep.md"),
       "utf8",
@@ -215,16 +127,6 @@ describe("M6: continuous hygiene sweep automation & deterministic audit", () => 
     const parsed = parseAutomationMarkdown(md, "hygiene-sweep");
     expect(parsed.workKey).toBe("automation:hygiene-sweep");
     expect(parsed.frontmatter.autonomy).toBe("read_only");
-
-    const audit = runHygieneAudit([
-      {
-        path: "apps/server/src/example.ts",
-        totalLines: 410,
-        patch: "+// TODO: clean up legacy branch\n+export const a = 1;",
-      },
-    ]);
-    expect(audit.readOnlyAudit).toBe(true);
-    expect(audit.requiresOwnerOrFactoryApproval).toBe(true);
-    expect(audit.findings.map((f) => f.kind)).toEqual(["todo_drift", "oversized_module"]);
+    expect(md).toContain("{{hygiene.report}}");
   });
 });

@@ -1,16 +1,7 @@
 import { z } from "zod";
-import { Id, Timestamp } from "./common";
-import { HandoffMetrics, HandoffReportRef } from "./handoff";
+import { Timestamp } from "./common";
 
-/**
- * Phase M6 contracts:
- * 1. Typed tool policies & telemetry (`ToolRetryPolicy`, `ToolMetricsSnapshot`)
- * 2. Proactive context checkpoint & auto-compaction boundaries (`ContextCheckpointSnapshot`)
- * 3. Continuous hygiene audit findings (`HygieneSweepReport`)
- */
-
-export const CONTEXT_CHECKPOINT_DEFAULT_RATIO = 0.72;
-export const CONTEXT_HANDOFF_FORCE_RATIO = 0.88;
+/** How an MCP tool is retried, and what its calls are counted as (`ToolMetricsSnapshot`). */
 
 export const ToolCallErrorCode = z.enum([
   "none",
@@ -68,67 +59,3 @@ export const ToolMetricsSnapshot = z.strictObject({
   tools: z.array(ToolMetricsRow),
 });
 export type ToolMetricsSnapshot = z.infer<typeof ToolMetricsSnapshot>;
-
-export const ImmutableCheckpointBoundaries = z.strictObject({
-  ownerApprovalsLocked: z.literal(true),
-  budgetLedgerLocked: z.literal(true),
-  githubStateLocked: z.literal(true),
-  securityPoliciesLocked: z.literal(true),
-});
-export type ImmutableCheckpointBoundaries = z.infer<typeof ImmutableCheckpointBoundaries>;
-
-export const ContextCheckpointDecision = z.strictObject({
-  shouldCheckpoint: z.boolean(),
-  reason: z.string().min(1),
-  contextTokens: z.number().int().min(0),
-  contextWindow: z.number().int().min(0),
-  utilizationRatio: z.number().min(0),
-  thresholdRatio: z.number().min(0.1).max(0.99),
-  recommendedAction: z.enum(["none", "compact", "handoff"]),
-});
-export type ContextCheckpointDecision = z.infer<typeof ContextCheckpointDecision>;
-
-export const ContextCheckpointSnapshot = z.strictObject({
-  id: Id,
-  projectId: Id,
-  sessionId: Id,
-  workKey: z.string().min(1),
-  createdAt: Timestamp,
-  utilizationRatio: z.number().min(0),
-  contextTokens: z.number().int().min(0),
-  contextWindow: z.number().int().min(0),
-  recommendedAction: z.enum(["compact", "handoff"]),
-  changedFiles: z.array(z.string()),
-  lastTestCommand: z.string().nullable(),
-  pendingStep: z.string().nullable(),
-  handoffBrief: z.string(),
-  metrics: HandoffMetrics,
-  refs: z.array(HandoffReportRef),
-  immutable: ImmutableCheckpointBoundaries,
-});
-export type ContextCheckpointSnapshot = z.infer<typeof ContextCheckpointSnapshot>;
-
-export const HygieneFindingKind = z.enum([
-  "todo_drift",
-  "duplicate_helper",
-  "oversized_module",
-  "unused_dependency_hint",
-]);
-export type HygieneFindingKind = z.infer<typeof HygieneFindingKind>;
-
-export const HygieneFinding = z.strictObject({
-  file: z.string().min(1),
-  kind: HygieneFindingKind,
-  severity: z.enum(["low", "medium", "high"]),
-  detail: z.string().min(1),
-});
-export type HygieneFinding = z.infer<typeof HygieneFinding>;
-
-export const HygieneSweepReport = z.strictObject({
-  scannedFiles: z.number().int().min(0),
-  findings: z.array(HygieneFinding),
-  readOnlyAudit: z.literal(true),
-  requiresOwnerOrFactoryApproval: z.literal(true),
-  summary: z.string(),
-});
-export type HygieneSweepReport = z.infer<typeof HygieneSweepReport>;

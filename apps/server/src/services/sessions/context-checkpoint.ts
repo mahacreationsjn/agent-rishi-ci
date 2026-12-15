@@ -1,170 +1,42 @@
-import { randomUUID } from "node:crypto";
-import {
-  CONTEXT_CHECKPOINT_DEFAULT_RATIO,
-  CONTEXT_HANDOFF_FORCE_RATIO,
-  type ContextCheckpointDecision,
-  type ContextCheckpointSnapshot,
-} from "@agent-rishi/contracts";
-import { notFound } from "../errors";
-import { buildShortTermHandoff, type ShortTermHandoffDeps } from "./short-term-handoff";
+import type { MessageSender, Session, Settings, Usage } from "@agent-rishi/contracts";
+import type { SessionRepo } from "./repo";
 
 /**
- * Phase M6 proactive context checkpointing & auto-compaction guard.
- * When a long-running session approaches context limits (~72%), takes a deterministic
- * `buildShortTermHandoff` snapshot (changed files, last check, pending step) and triggers safe
- * compaction or clean handoff without ever mutating approvals, budgets, GitHub, or security.
+ * Compacting a nearly full conversation before its next message (§7.1). The agent CLIs compact by
+ * themselves only at their own limit, which can fall in the middle of a piece of work. Between two
+ * turns nothing is under way, and a conversation nobody writes to again costs nothing: so it is
+ * the next message that starts the compaction, and it goes once that is over.
  */
 
-export interface EvaluateContextInput {
-  contextTokens: number;
-  contextWindow: number;
-  thresholdRatio?: number;
-  supportsCompact?: boolean;
-}
+/** How full the context is, as a share of its window, from which it is compacted first. */
+export const COMPACT_AT = 0.72;
 
-export function evaluateContextThreshold(input: EvaluateContextInput): ContextCheckpointDecision {
-  const thresholdRatio = input.thresholdRatio ?? CONTEXT_CHECKPOINT_DEFAULT_RATIO;
-  const contextTokens = Math.max(0, Math.round(input.contextTokens));
-  const contextWindow = Math.max(0, Math.round(input.contextWindow));
-  if (contextWindow <= 0) {
-    return {
-      shouldCheckpoint: false,
-      reason: "Context window size is unknown; skipping proactive checkpoint.",
-      contextTokens,
-      contextWindow,
-      utilizationRatio: 0,
-      thresholdRatio,
-      recommendedAction: "none",
-    };
-  }
-  const utilizationRatio = Math.round((contextTokens / contextWindow) * 10_000) / 10_000;
-  if (utilizationRatio < thresholdRatio) {
-    return {
-      shouldCheckpoint: false,
-      reason: `Context usage (${Math.round(utilizationRatio * 100)}%) is below threshold (${Math.round(thresholdRatio * 100)}%).`,
-      contextTokens,
-      contextWindow,
-      utilizationRatio,
-      thresholdRatio,
-      recommendedAction: "none",
-    };
-  }
+/** After a compaction, this many turns pass before the next: one that freed nothing can't loop. */
+const TURNS_BETWEEN = 3;
 
-  const useHandoff =
-    utilizationRatio >= CONTEXT_HANDOFF_FORCE_RATIO || input.supportsCompact === false;
-  const recommendedAction = useHandoff ? "handoff" : "compact";
-  return {
-    shouldCheckpoint: true,
-    reason: `Context usage (${Math.round(utilizationRatio * 100)}%) reached threshold (${Math.round(thresholdRatio * 100)}%); recommending ${recommendedAction}.`,
-    contextTokens,
-    contextWindow,
-    utilizationRatio,
-    thresholdRatio,
-    recommendedAction,
-  };
-}
-
-export interface CreateCheckpointInput {
-  projectId: string;
-  sessionId: string;
-  contextTokens: number;
-  contextWindow: number;
-  thresholdRatio?: number;
-  supportsCompact?: boolean;
-  pendingStep?: string | null;
-  factoryItemId?: string;
+/** Whether the provider last reported a context that is nearly full; never without its size. */
+export function nearlyFull(usage: Usage | null | undefined): boolean {
+  const { contextTokens: used, contextWindow: window } = usage ?? {};
+  return used !== undefined && window !== undefined && used >= window * COMPACT_AT;
 }
 
 /**
- * Build a restart-durable `ContextCheckpointSnapshot` backed by `buildShortTermHandoff`.
+ * Whether the session's conversation should be compacted before the message `from` is sending it.
+ * Not for the factory, which compacts the sessions it reuses itself (§10.1), and not while a
+ * budget holds the session: the message is held then.
  */
-export function createContextCheckpoint(
-  deps: ShortTermHandoffDeps,
-  input: CreateCheckpointInput,
-): { decision: ContextCheckpointDecision; snapshot: ContextCheckpointSnapshot | null } {
-  const decision = evaluateContextThreshold(input);
-  if (!decision.shouldCheckpoint || decision.recommendedAction === "none") {
-    return { decision, snapshot: null };
-  }
-
-  const found = deps.repo.find(input.sessionId);
-  if (!found || found.session.projectId !== input.projectId) {
-    throw notFound(`Session ${input.sessionId} not found`, "session_not_found");
-  }
-  const session = found.session;
-  const changedFiles = [
-    ...new Set(deps.repo.fileEdits(session.id).flatMap((e) => e.changes.map((c) => c.path))),
-  ];
-  const lastTestCommand = session.checks?.commands.at(-1)?.command ?? null;
-  const pendingStep = input.pendingStep ?? null;
-
-  const taskSummary = pendingStep
-    ? `Resume ${session.workKey ?? session.id}: ${pendingStep}`
-    : `Resume ${session.workKey ?? session.id} cleanly from context checkpoint`;
-
-  const handoff = buildShortTermHandoff(deps, {
-    projectId: input.projectId,
-    tier: "short-term",
-    task: taskSummary,
-    sourceSessionId: session.id,
-    workKey: session.workKey ?? undefined,
-    factoryItemId: input.factoryItemId,
-  });
-
-  const snapshot: ContextCheckpointSnapshot = {
-    id: randomUUID(),
-    projectId: input.projectId,
-    sessionId: session.id,
-    workKey: session.workKey ?? `session:${session.id}`,
-    createdAt: new Date().toISOString(),
-    utilizationRatio: decision.utilizationRatio,
-    contextTokens: decision.contextTokens,
-    contextWindow: decision.contextWindow,
-    recommendedAction: decision.recommendedAction,
-    changedFiles,
-    lastTestCommand,
-    pendingStep,
-    handoffBrief: handoff.brief,
-    metrics: handoff.metrics,
-    refs: handoff.refs,
-    immutable: {
-      ownerApprovalsLocked: true,
-      budgetLedgerLocked: true,
-      githubStateLocked: true,
-      securityPoliciesLocked: true,
-    },
-  };
-
-  return { decision, snapshot };
-}
-
-/**
- * Check context threshold, take a deterministic snapshot, and invoke safe compaction when supported.
- */
-export async function applyProactiveCheckpoint(
-  deps: ShortTermHandoffDeps,
-  input: CreateCheckpointInput,
-  compactSession?: (
-    sessionId: string,
-  ) => Promise<"compacting" | "compacted" | "held" | "unavailable">,
-): Promise<{
-  decision: ContextCheckpointDecision;
-  snapshot: ContextCheckpointSnapshot | null;
-  compactionStatus: "not_needed" | "compacting" | "compacted" | "fallback_handoff";
-}> {
-  const { decision, snapshot } = createContextCheckpoint(deps, input);
-  if (!snapshot) {
-    return { decision, snapshot: null, compactionStatus: "not_needed" };
-  }
-  if (decision.recommendedAction === "compact" && compactSession) {
-    try {
-      const res = await compactSession(input.sessionId);
-      if (res === "compacting" || res === "compacted") {
-        return { decision, snapshot, compactionStatus: res };
-      }
-    } catch {
-      // Fall back cleanly to snapshot handoff when compaction cannot run now.
-    }
-  }
-  return { decision, snapshot, compactionStatus: "fallback_handoff" };
+export function compactFirst(
+  deps: {
+    repo: Pick<SessionRepo, "find" | "rootTurnIds" | "turn">;
+    settings: { get: () => Settings };
+  },
+  session: Session,
+  from: MessageSender,
+  budgetHolds: () => readonly unknown[],
+): boolean {
+  if (from === "factory" || !nearlyFull(deps.repo.find(session.id)?.usage)) return false;
+  if (!deps.settings.get().sessions.compactWhenFull) return false;
+  if (budgetHolds().length > 0) return false;
+  const recent = deps.repo.rootTurnIds(session).slice(-TURNS_BETWEEN);
+  return !recent.some((turnId) => deps.repo.turn(session.id, turnId)?.kind === "compact");
 }

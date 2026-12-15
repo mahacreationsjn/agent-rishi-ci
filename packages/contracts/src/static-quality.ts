@@ -31,6 +31,8 @@ export interface QualityPatchInput {
 const CODE_EXT_RE = /\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|rs)$/i;
 const TEST_PATH_RE = /(?:^|\/)(?:test|tests|__tests__)\/|\.(?:test|spec)\.[cm]?[jt]sx?$/i;
 const SUPPRESSION_OR_TODO_RE = /\b(?:TODO|FIXME|XXX)\b|@ts-ignore|@ts-expect-error|biome-ignore/;
+/** Whether the quality checks look at a file: code, and not a test. */
+export const isSourceFile = (path: string) => CODE_EXT_RE.test(path) && !TEST_PATH_RE.test(path);
 const DUPLICATE_WINDOW = 4;
 const BLOAT_ADDED_LINES = 350;
 
@@ -59,7 +61,7 @@ export function analyzePrDiffQuality(files: readonly QualityPatchInput[]): Stati
   const duplicateFlagged = new Set<string>();
 
   for (const file of files) {
-    if (!CODE_EXT_RE.test(file.path) || TEST_PATH_RE.test(file.path)) continue;
+    if (!isSourceFile(file.path)) continue;
     if (!file.patch) continue;
 
     const added = addedLinesOf(file.patch);
@@ -67,7 +69,7 @@ export function analyzePrDiffQuality(files: readonly QualityPatchInput[]): Stati
       findings.push({
         file: file.path,
         kind: "large_module_bloat",
-        detail: `Added ${added.length} lines in \`${file.path}\` (>= ${BLOAT_ADDED_LINES}); verify modularity (~400-line Constitution limit)`,
+        detail: `Added ${added.length} lines in \`${file.path}\` (>= ${BLOAT_ADDED_LINES}); check whether it should be split`,
       });
     }
 
