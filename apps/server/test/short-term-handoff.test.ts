@@ -363,6 +363,59 @@ describe("PM short-term low-token handoff", () => {
     expect(brief).toContain("3 earlier project decisions are in .agent-rishi/notes.md");
   });
 
+  it("carries what the user said and the decisions about the task once agents use the memory", async () => {
+    const lines = Array.from({ length: 8 }, (_, n) => `- Decision number ${n + 1}.`);
+    writeFileSync(
+      join(repoDir, ".agent-rishi", "notes.md"),
+      `- Invoices round to whole rupees.\n${lines.join("\n")}\n`,
+    );
+    const { orchestration, settings } = server.services;
+    orchestration.memory.remember(projectId, "The shop is closed on Sundays");
+    const ask = async () =>
+      (
+        (await buildHandoffBriefTool.handler(
+          { task: "Fix how invoices are rounded", tier: "long-term" },
+          pmCtx(),
+        )) as { brief: string }
+      ).brief;
+    expect(await ask()).not.toMatch(/Sundays|whole rupees/);
+    settings.update({ memory: { inAgentWork: true } });
+    const brief = await ask();
+    expect(brief).toMatch(/From the user, private.*: The shop is closed on Sundays/);
+    expect(brief).toContain("Project decision: Invoices round to whole rupees.");
+    expect(brief).not.toContain("Decision number 8.");
+    expect(brief).toContain("8 other project decisions are in .agent-rishi/notes.md");
+    // What a builder learned and the user approved, also with no notes file.
+    const learner = { id: "s1", role: "agent", projectId } as never;
+    orchestration.memory.work.learn(learner, undefined, ["Invoices need the tax table loaded"]);
+    const waiting = orchestration.memory.list().find((m) => m.content.includes("tax table"));
+    orchestration.memory.approve(waiting?.id as string);
+    writeFileSync(join(repoDir, ".agent-rishi", "notes.md"), "");
+    expect(await ask()).toContain("Invoices need the tax table loaded");
+    // Not into work of an author the project doesn't trust.
+    const { id } = server.services.factory.data.createItem({
+      projectId,
+      workKey: "issue:9",
+      title: "Fix rounding",
+      summary: "By a stranger",
+      source: "issue",
+      stage: "backlog",
+      trust: "admitted",
+    } as never);
+    const { brief: strangers } = (await buildHandoffBriefTool.handler(
+      { task: "Fix how invoices are rounded", tier: "long-term", factoryItemId: id },
+      pmCtx(),
+    )) as { brief: string };
+    expect(strangers).not.toContain("Sundays");
+    // Nor on a pull request, which anyone may have written.
+    const onPr = await buildHandoffBriefTool.handler(
+      { task: "Fix how invoices are rounded", tier: "long-term", workKey: "pr:5" },
+      pmCtx(),
+    );
+    expect((onPr as { brief: string }).brief).not.toContain("Sundays");
+    expect(brief).toContain("Always add a unit test next to the service module.");
+  });
+
   it("says a prompt is too long for a handoff brief instead of failing on it", async () => {
     await expect(
       startSession.handler(

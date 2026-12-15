@@ -55,7 +55,7 @@ export const remember = defineTool({
 export const recallMemory = defineTool({
   name: "recall_memory",
   description:
-    "Search the memory: what the user asked to remember, and the projects' notes and lessons. Finds entries that share a word with the query, so when it finds nothing try the other language the user works in, or leave the query out for everything (30 entries at most). `from` says whose it is: only `the user` is what they asked to remember; `notes` and `lesson` are what agents wrote.",
+    "Search the memory: what the user asked to remember, and the projects' notes and lessons. Finds entries that share a word with the query, so when it finds nothing try the other language the user works in, or leave the query out for everything (30 entries at most). `from` says whose it is: only `the user` is what they asked to remember; `notes`, `lesson` and `builder` are what agents wrote.",
   roles: ["orchestrator", "pm"],
   scope: "global",
   input: z.object({

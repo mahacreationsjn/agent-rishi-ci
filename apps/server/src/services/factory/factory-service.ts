@@ -99,10 +99,7 @@ export interface FactoryOptions {
   autoTick?: boolean;
   /** How long CI may take to start on a new head commit before it counts as never started (default 10 minutes). */
   ciGraceMs?: number;
-  /**
-   * How long the merge queue gives GitHub to work out the next pull request after a merge moved
-   * the default branch, before it reads it again (default 2 s; 0 in tests: no waiting).
-   */
+  /** How long GitHub gets to work out the next pull request after a merge (default 2 s; tests: 0). */
   settleMs?: number;
   now?: () => Date;
 }
@@ -118,6 +115,7 @@ export interface FactoryServiceDeps {
   inbox: InboxService;
   notify: (draft: NoticeDraft, wake?: boolean) => void;
   settings: SettingsStore;
+  memory?: FactoryContext["memory"];
   exec: Exec;
   github: FactoryGithub;
   /** The utility model, for the "Identify type" step (keywords decide without it). */
@@ -186,6 +184,7 @@ export class FactoryService {
       inbox: deps.inbox,
       notify: deps.notify,
       settings: deps.settings,
+      memory: deps.memory,
       exec: deps.exec,
       complete: deps.complete ?? (async () => null),
       archiveSessions: (ids) => this.archiver.push(ids),

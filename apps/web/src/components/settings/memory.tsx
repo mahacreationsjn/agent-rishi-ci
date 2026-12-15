@@ -1,6 +1,6 @@
 import type { MemoryEntry, Project } from "@agent-rishi/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ban, Pencil, Plus, Undo2, X } from "lucide-react";
+import { Ban, Check, Pencil, Plus, Undo2, X } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -43,11 +43,11 @@ export function MemorySettings() {
     <>
       <SettingsSection
         title="Memory"
-        description="What the orchestrator and the project managers know in every conversation, without being told again. Agent sessions don't get it."
+        description="What the orchestrator and the project managers know in every conversation, without being told again."
       >
         <SettingRow
           label="Use the memory"
-          help="Off: no conversation gets anything from it from its next message on, and the orchestrator can't save anything new. Nothing is deleted. What a conversation was already given stays in that conversation."
+          help="Off: no agent gets any of it, no conversation gets anything from it from its next message on, and the orchestrator can't save anything new. Nothing is deleted. What a conversation was already given stays in that conversation."
         >
           <Switch
             aria-label="Use the memory"
@@ -55,7 +55,19 @@ export function MemorySettings() {
             onCheckedChange={(v) => update({ memory: { inConversations: v } })}
           />
         </SettingRow>
+        <SettingRow
+          label="Also in agents' work"
+          help="Experimental: whether it makes agents better isn't measured yet. The factory's builders and reviewers, and long-term handoffs, get what is about their work, never in work where someone the project doesn't trust has a part. Builders suggest what they learned."
+        >
+          <Switch
+            aria-label="Also in agents' work"
+            disabled={!settings.memory.inConversations}
+            checked={settings.memory.inConversations && settings.memory.inAgentWork}
+            onCheckedChange={(v) => update({ memory: { inAgentWork: v } })}
+          />
+        </SettingRow>
       </SettingsSection>
+      <Suggestions entries={memory.data} />
       <SettingsSection
         title="What you want remembered"
         description="Add something here, or tell the orchestrator “remember that…”. Passwords and keys are refused. A project's notes and lessons are on its own page, under Settings."
@@ -71,7 +83,7 @@ export function MemorySettings() {
 export function ProjectMemory({ project }: { project: Project }) {
   const memory = useMemory(project.id);
   const on = useSnapshotData((s) => s.settings.memory.inConversations, true);
-  const copies = memory.data?.filter((m) => m.from !== "user") ?? [];
+  const others = memory.data?.filter((m) => m.from !== "user" && !m.waiting) ?? [];
   return (
     <>
       <SettingsSection
@@ -81,19 +93,83 @@ export function ProjectMemory({ project }: { project: Project }) {
         <AddForm projectId={project.id} />
         <Entries query={memory} empty="Nothing yet for this project." />
       </SettingsSection>
-      {copies.length > 0 && (
+      <Suggestions entries={memory.data} />
+      {others.length > 0 && (
         <SettingsSection
           title="Notes and lessons"
-          description="The project manager gets those that are about your message. The notes are the project's .agent-rishi/notes.md; the lessons are the factory's, on the Overview tab. Change them there; here you can keep one out of the memory."
+          description="The project manager gets those that are about your message. The notes are the project's .agent-rishi/notes.md; the lessons are the factory's, on the Overview tab. Change them there; here you can keep one out of the memory. What builders learned is kept only here."
         >
           <ul className="max-h-96 divide-y divide-border overflow-y-auto scroll-thin">
-            {copies.map((m) => (
-              <CopyRow key={m.id} entry={m} />
-            ))}
+            {others.map((m) =>
+              m.from === "agent" ? (
+                <LearnedRow key={m.id} entry={m} />
+              ) : (
+                <CopyRow key={m.id} entry={m} />
+              ),
+            )}
           </ul>
         </SettingsSection>
       )}
     </>
+  );
+}
+
+/** What builders say they learned, and the user hasn't decided on. Nothing while there is none. */
+function Suggestions({ entries = [] }: { entries?: MemoryEntry[] }) {
+  const waiting = entries.filter((m) => m.waiting);
+  if (waiting.length === 0) return null;
+  return (
+    <SettingsSection
+      title="Suggested by agents"
+      description="Builders learned these at work. One you approve goes to the project's manager and into its agents' briefs. Left here, it is used by later builders only, once the factory merged its work and CI passed. One you dismiss isn't suggested again."
+    >
+      <ul className="max-h-96 divide-y divide-border overflow-y-auto scroll-thin">
+        {waiting.map((m) => (
+          <LearnedRow key={m.id} entry={m} />
+        ))}
+      </ul>
+    </SettingsSection>
+  );
+}
+
+/** What a builder learned: to approve or dismiss while it waits, to forget once it is used. */
+function LearnedRow({ entry }: { entry: MemoryEntry }) {
+  const client = useClient();
+  const approve = useMemoryChange<void>(
+    () => client.memory.approve(entry.id),
+    "Couldn't approve it",
+  );
+  const dismiss = useMemoryChange<void>(
+    () => client.memory.forget(entry.id),
+    "Couldn't dismiss it",
+  );
+  const busy = approve.isPending || dismiss.isPending;
+  const away = entry.waiting ? "Dismiss" : "Forget";
+  return (
+    <li className="flex items-start gap-2 px-4 py-3" data-testid="memory-learned">
+      <EntryText entry={entry}>
+        {entry.waiting ? (entry.projectName ?? "One project") : "Learned by a builder"} ·{" "}
+        {ago(entry.createdAt)}
+      </EntryText>
+      {entry.waiting && (
+        <RowButton
+          label={`Approve: ${entry.text}`}
+          title="Approve"
+          disabled={busy}
+          onClick={() => approve.mutate()}
+        >
+          <Check />
+        </RowButton>
+      )}
+      <RowButton
+        label={`${away}: ${entry.text}`}
+        title={away}
+        disabled={busy}
+        onClick={() => dismiss.mutate()}
+      >
+        <X />
+      </RowButton>
+    </li>
   );
 }
 

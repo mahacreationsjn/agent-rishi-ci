@@ -1,6 +1,7 @@
 import type { Project } from "@agent-rishi/contracts";
 import type { AuthorTrust } from "../../../services/automations/triage";
 import type { AppServices } from "../../../services/container";
+import { untrustedCommenters } from "../../../services/factory/comment-trust";
 import { ToolError } from "../../define";
 
 /**
@@ -57,6 +58,40 @@ export async function assertMayStartOnIssues(
     const trust = await services.automations.triage.issueAuthorTrust(project, number);
     if (!trust.trusted) throw new ToolError(startRefusal(number, trust));
   }
+}
+
+/**
+ * Whether a handoff may carry the memory (§8.5): what the user said is private, so never to work
+ * on an issue a stranger opened or commented on, or when GitHub can't say, nor on a pull request
+ * (but a factory item's own, when only trusted people commented there).
+ */
+export async function mayCarryMemory(
+  services: AppServices,
+  project: Project,
+  input: {
+    issueNumber?: number;
+    workKey?: string;
+    factoryItemId?: string;
+    sourceSessionId?: string;
+  },
+): Promise<boolean> {
+  const { ctx } = services.factory;
+  if (!ctx.memory?.work.on() || input.workKey?.startsWith("pr:")) return false;
+  if (project.kind !== "github") return true;
+  const item = input.factoryItemId && services.factory.data.item(input.factoryItemId);
+  if (item && (await untrustedCommenters(ctx, item))?.length !== 0) return false;
+  for (const number of new Set([...issuesNamed(input), ...handoffIssues(services, input)])) {
+    const { trusted } = await services.automations.triage.issueAuthorTrust(project, number);
+    if (!trusted) return false;
+    const work = {
+      id: `issue:${number}`,
+      projectId: project.id,
+      issue: { number, url: "" },
+      pr: null,
+    };
+    if ((await untrustedCommenters(ctx, work))?.length !== 0) return false;
+  }
+  return true;
 }
 
 /** Refuse `factory_admit_issue` unless the user asked for it in this turn. */

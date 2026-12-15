@@ -109,6 +109,8 @@ A project manager also gets the lines of its notes (`.agent-rishi/notes.md`) and
 
 **Settings → Memory** lists everything you asked to remember; add, change or forget entries there, or turn the memory off. A project's own entries are also on **project page → Settings**, with its notes and lessons: change those where they are kept, or keep one out of the memory.
 
+**Also in agents' work**, on the same page, is an experiment and off by default. On, the factory's builders and reviewers, and the PM's long-term handoffs, get what you had remembered and the project's notes about their work, and builders suggest what they learned. Suggestions wait for you under **Suggested by agents**: approve one and it goes to the project's manager and into its agents' briefs, dismiss it and it isn't suggested again. Left alone, one is used by later builders only, once the factory merged its work and CI passed. Work in which someone the project doesn't trust has a part gets nothing from the memory, so nobody can make an agent repeat it in public.
+
 These entries are sent to the model as part of the conversation, once per conversation rather than with every message.
 
 ## Tools by role

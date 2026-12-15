@@ -1,7 +1,9 @@
 import {
+  type AgentMemory,
   type BuildHandoffRequest,
   BuildHandoffRequest as BuildHandoffRequestSchema,
   type BuildHandoffResponse,
+  type FactoryItem,
   type HandoffReportRef,
   type PlanningRun,
   type TeamRun,
@@ -12,6 +14,9 @@ import { factoryItems, planningRuns, teamRuns, turns } from "../../db/schema";
 import { notFound } from "../errors";
 import type { FactoryContext } from "../factory/context";
 import { lessonsInBriefs } from "../factory/lessons";
+import { oneLine } from "../memory/brief-block";
+import { copiedFrom } from "../memory/sources";
+import type { WorkMemory } from "../memory/work-memory";
 import { NOTES_PATH, ProjectNotes } from "../orchestration/notes";
 import type { ProjectService } from "../projects/project-service";
 import type { SessionRepo } from "./repo";
@@ -22,6 +27,26 @@ export interface ShortTermHandoffDeps {
   projects: ProjectService;
   /** Where the factory's lessons are read: a brief carries those the factory's own carry. */
   factory: { ctx: FactoryContext };
+  /** The memory, when this brief may carry it (`mayCarryMemory`). */
+  memory?: WorkMemory;
+}
+
+/** What the memory has for the task (§8.5); null while agents' work doesn't use it. */
+function remembered(
+  { memory }: ShortTermHandoffDeps,
+  req: { projectId: string; task: string; scope?: { paths?: string[]; area?: string } },
+  item: FactoryItem | null,
+): AgentMemory[] | null {
+  if (!memory?.on()) return null;
+  // The user's own words stay out of a stranger's work (`briefLessons`).
+  if (item && item.trust !== "trusted") return null;
+  return memory.entries({
+    projectId: req.projectId,
+    // The PM may hand over a review, so it gets only what a reviewer may see.
+    role: "reviewer",
+    text: [req.task, req.scope?.area ?? ""].join(" "),
+    paths: req.scope?.paths,
+  });
 }
 
 const MAX_ITEM = 260;
@@ -116,6 +141,7 @@ export function buildShortTermHandoff(
   }
 
   // 4. Factory item persisted state
+  let factoryItem: FactoryItem | null = null;
   if (req.factoryItemId) {
     const row = deps.db
       .select()
@@ -125,6 +151,7 @@ export function buildShortTermHandoff(
     if (!row)
       throw notFound(`Factory item ${req.factoryItemId} not found`, "factory_item_not_found");
     const item = row.item;
+    factoryItem = item;
     baselineChars += JSON.stringify(item).length;
     const summary = `factory item ${item.workKey} stage=${item.stage}${item.pr ? ` PR #${item.pr.number}` : ""}${item.note ? `: ${clip(item.note, 140)}` : ""}`;
     verified.push(summary);
@@ -139,9 +166,18 @@ export function buildShortTermHandoff(
   // 5. Tier-specific additions:
   // - temporary: volatile current session context
   // - short-term: ONLY durable task state & report references (no volatile context, no raw lessons dump)
-  // - long-term: verified project decisions (.agent-rishi/notes.md) + reusable active factory lessons
+  // - long-term: project decisions (.agent-rishi/notes.md: the newest, or with the memory on those
+  //   about the task and what the user asked to remember) + reusable active factory lessons
   const includeLongTerm = req.includeLongTerm ?? req.tier === "long-term";
   if (includeLongTerm) {
+    const known = remembered(deps, req, factoryItem);
+    for (const m of known ?? []) {
+      rules.push(
+        m.trustSource === "owner"
+          ? `From the user, private (never quote it in public): ${oneLine(m.content)}`
+          : `Project decision: ${clip(m.content, 160)}`,
+      );
+    }
     const notes = new ProjectNotes(deps.projects).read(project.id).trim();
     if (notes) {
       baselineChars += notes.length;
@@ -150,12 +186,13 @@ export function buildShortTermHandoff(
         .map((l) => l.trim())
         .filter((l) => l && !l.startsWith("#"));
       // The PM appends to its notes, so the newest are last.
-      const newest = decisions.slice(-MAX_DECISIONS);
+      const newest = known ? [] : decisions.slice(-MAX_DECISIONS);
       rules.push(...newest.map((l) => `Project decision: ${clip(l, 160)}`));
-      const left = decisions.length - newest.length;
+      const given = known?.filter((m) => copiedFrom(m.id) === "notes") ?? newest;
+      const left = Math.max(0, decisions.length - given.length);
       if (left > 0) {
         rules.push(
-          `${left} earlier project ${left === 1 ? "decision is" : "decisions are"} in ${NOTES_PATH}.`,
+          `${left} ${known ? "other" : "earlier"} project ${left === 1 ? "decision is" : "decisions are"} in ${NOTES_PATH}.`,
         );
       }
     }

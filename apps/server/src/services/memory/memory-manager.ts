@@ -105,6 +105,8 @@ export class MemoryManager {
       bypassDelay?: boolean;
       now?: Date;
       confidenceBoost?: number;
+      /** What the user's approval makes of it. */
+      as?: Pick<AgentMemory, "memoryType">;
     } = {},
   ): AgentMemory {
     const row = this.getRowOrThrow(memoryId);
@@ -141,6 +143,8 @@ export class MemoryManager {
         verificationStatus: "verified",
         verificationEvidence: evidence,
         confidence: Math.round(nextConfidence * 1000) / 1000,
+        // The user read it: nothing to wait for, and it holds for everyone.
+        ...(evidence === "owner_approval" ? { eligibleAt: null, ...opts.as } : {}),
         lastUsedAt: now.toISOString(),
         version: row.version + 1,
       })
@@ -205,6 +209,16 @@ export class MemoryManager {
       .select()
       .from(agentMemories)
       .where(eq(agentMemories.trustSource, "owner"))
+      .all()
+      .map(rowToMemory);
+  }
+
+  /** Every project's entries that nobody approved and nothing confirmed. */
+  listUnverified(): AgentMemory[] {
+    return this.db
+      .select()
+      .from(agentMemories)
+      .where(eq(agentMemories.verificationStatus, "unverified"))
       .all()
       .map(rowToMemory);
   }

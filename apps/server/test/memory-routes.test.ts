@@ -106,3 +106,41 @@ it("gives the models nothing while the memory is off, and everything again once 
   await set(true);
   expect((await call("recall_memory", {})).text).toContain("rupees");
 });
+
+it("shows what an agent learned until the user approves or dismisses it", async () => {
+  await h.api("PATCH", "/settings", { memory: { inAgentWork: true } } as SettingsPatch);
+  const started = await h.api("POST", "/sessions", {
+    projectId: h.projectId,
+    provider: "fake",
+    purpose: "Learn something",
+    input: { text: "hello" },
+  });
+  const { sessionId } = z.object({ sessionId: z.string() }).parse(started.body);
+  const finish = (learned: string[]) =>
+    h.server.services.tools.call(
+      "finish",
+      { outcome: "success", summary: "Done", learned },
+      {
+        role: Role.parse("agent"),
+        sessionId,
+        projectId: h.projectId,
+        caller: "mcp",
+        signal: new AbortController().signal,
+      },
+    );
+  const done = await finish(["The build needs Java", "The tests need port 4000"]);
+  expect(done.text).toContain("2 new of 2");
+  expect(h.server.services.sessionRepo.get(sessionId).result).not.toHaveProperty("learned");
+
+  const waiting = async () => (await list()).filter((m) => m.waiting);
+  const [java, port] = await waiting();
+  expect(java).toMatchObject({ text: "The build needs Java", from: "agent" });
+  const approved = await h.api("POST", `${at(java?.id ?? "")}/approve`);
+  expect(approved.body).toMatchObject({ from: "agent", waiting: false });
+  expect((await h.api("POST", `${at(java?.id ?? "")}/approve`)).status).toBe(409);
+  expect((await h.api("DELETE", at(port?.id ?? ""))).status).toBe(204);
+  expect(await waiting()).toEqual([]);
+  expect(await texts(h.projectId)).toContain("The build needs Java");
+  expect(await texts(h.projectId)).not.toContain("The tests need port 4000");
+  expect((await finish(["The tests need port 4000"])).text).toContain("0 new of 1");
+});

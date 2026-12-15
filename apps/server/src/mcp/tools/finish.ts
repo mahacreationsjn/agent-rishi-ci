@@ -12,10 +12,20 @@ export const finish = defineTool({
   alwaysLoad: true,
   input: SessionResult.omit({ at: true }).extend({
     summary: z.string().min(1).max(4_000).describe("What was done, in a few sentences"),
+    learned: z
+      .array(z.string())
+      .optional()
+      .describe(
+        "Only when your brief asks for it: up to 3 short facts about this repository that later agents should know. They are suggestions: nothing follows them until they are approved.",
+      ),
   }),
-  handler: async (input, { services, sessionId }) => {
+  handler: async ({ learned = [], ...input }, { services, sessionId }) => {
     const result = { ...input, at: new Date().toISOString() };
-    services.sessionRepo.update(sessionId, (s) => ({ ...s, result }));
-    return "Result recorded.";
+    const session = services.sessionRepo.update(sessionId, (s) => ({ ...s, result }));
+    if (learned.length === 0) return "Result recorded.";
+    const item =
+      session.projectId && services.factory.data.itemForSession(session.projectId, sessionId);
+    const kept = services.orchestration.memory.work.learn(session, item || undefined, learned);
+    return `Result recorded. What you learned: ${kept} new of ${learned.length} kept as a suggestion.`;
   },
 });

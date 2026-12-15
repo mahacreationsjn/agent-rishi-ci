@@ -12,6 +12,7 @@ import { briefBlock, estimateTokens } from "./brief-block";
 import { keyWords, wordMatcher } from "./match";
 import { MemoryManager } from "./memory-manager";
 import { copiedFrom, cut, type MemorySources, TITLE_MAX } from "./sources";
+import { isLearned, isUsable, isWaiting, WorkMemory } from "./work-memory";
 
 /** Most turns a conversation goes without the whole memory, in case it compacted unseen. */
 export const GIVE_AGAIN_AFTER_TURNS = 15;
@@ -31,6 +32,8 @@ export interface ChatMemoryDeps {
   lessons: (projectId: string) => MemorySources["lessons"];
   /** The memory is on (`Settings.memory`). Default: on. */
   on?: () => boolean;
+  /** Agents' work uses it too (`Settings.memory.inAgentWork`). Default: off. */
+  inWork?: () => boolean;
   log?: (message: string) => void;
 }
 
@@ -56,11 +59,19 @@ interface Conversation {
  * changed or went since is said to no longer hold.
  */
 export class ChatMemory {
+  /** The memory in agents' work. */
+  readonly work: WorkMemory;
   private readonly manager: MemoryManager;
   private readonly conversations = new Map<string, Conversation>();
 
   constructor(private readonly deps: ChatMemoryDeps) {
     this.manager = new MemoryManager(deps.db);
+    this.work = new WorkMemory({
+      manager: this.manager,
+      sync: (projectId) => this.sync(projectId),
+      on: () => this.on() && (deps.inWork?.() ?? false),
+      log: deps.log,
+    });
   }
 
   /** Whether conversations get the memory; off, only the user's own page reads and changes it. */
@@ -147,15 +158,27 @@ export class ChatMemory {
     return this.manager.restore(id);
   }
 
+  /** Use an agent's suggestion from now on. */
+  approve(id: string): AgentMemory {
+    return this.work.approve(id);
+  }
+
   /**
-   * For the user's own page: all they asked to remember, or one project's memory, with its notes
-   * and lessons, those kept out too.
+   * For the user's own page: all they asked to remember and every suggestion that waits for
+   * them, or one project's memory, with what agents learned and its notes and lessons, those
+   * kept out too.
    */
   list(projectId?: string): AgentMemory[] {
     if (projectId) this.sync(projectId);
-    const entries = projectId ? this.manager.listByProject(projectId) : this.manager.listOwned();
+    const entries = projectId
+      ? this.manager.listByProject(projectId)
+      : [...this.manager.listOwned(), ...this.manager.listUnverified().filter(isWaiting)];
+    const dismissed = (m: AgentMemory) => m.verificationStatus === "invalidated";
     return entries
-      .filter((m) => m.trustSource === "owner" || copiedFrom(m.id) !== null)
+      .filter(
+        (m) =>
+          m.trustSource === "owner" || copiedFrom(m.id) !== null || (isLearned(m) && !dismissed(m)),
+      )
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
@@ -174,11 +197,13 @@ export class ChatMemory {
 
   /**
    * Forget an entry. A lesson or a note is only kept out of the memory: its source still has it,
-   * and `source` says which.
+   * and `source` says which. What an agent learned stays known as dismissed, so it isn't
+   * suggested again.
    */
   forget(id: string): { memory: AgentMemory; source: "lesson" | "notes" | null } {
     const source = copiedFrom(id);
-    return { memory: source ? this.manager.invalidate(id) : this.manager.remove(id), source };
+    const keep = source !== null || isLearned(this.manager.get(id));
+    return { memory: keep ? this.manager.invalidate(id) : this.manager.remove(id), source };
   }
 
   private gather(session: Session, text: string): GivenMemory {
@@ -245,9 +270,7 @@ export class ChatMemory {
   }
 
   private verified(scopes: readonly string[]): AgentMemory[] {
-    return scopes
-      .flatMap((scope) => this.manager.listByProject(scope))
-      .filter((m) => m.verificationStatus === "verified");
+    return scopes.flatMap((scope) => this.manager.listByProject(scope)).filter((m) => isUsable(m));
   }
 
   /** What the user asked to remember, oldest first. */

@@ -451,7 +451,15 @@ What should outlast a conversation reaches the orchestrator and the PMs by itsel
 - **At most 100 entries** per project, and 100 for all. Secrets are refused (§13).
 - The memory failing never costs a turn its digest.
 - **The user's own page** (`/api/memories`). **Settings › Memory** lists all they asked to remember, for every project and for each, and adds, changes and erases it; a project's **Settings** tab does the same for that project and lists its notes and lessons too. Those are changed only at their source; here one can be kept out of the memory, and taken back. A changed entry is called off in the conversations that have it, and given again.
-- **The switch** (`memory.inConversations`, on by default). Off: no turn gets the block, and `remember` and `recall_memory` refuse; the page and `forget_memory` still work, and nothing is deleted. A conversation keeps what it was given before. Turned on again, it gets the whole.
+- **The main switch** (`memory.inConversations`, on by default). Off: no turn and no brief gets the block, and `remember` and `recall_memory` refuse; the page and `forget_memory` still work, and nothing is deleted. A conversation keeps what it was given before. Turned on again, it gets the whole.
+
+**In agents' work** (`memory.inAgentWork`, off by default until the eval gate passes, §22; `WorkMemory`). On, with the main switch on too:
+
+- **Factory briefs.** A new builder's and a new reviewer's first brief carry a block of at most 600 tokens: what the user had remembered for the project and, only if it shares a word with the work (title, summary and acceptance criteria), what they said for every project and the PM's notes. "Answer me in Telugu" so stays with those who talk to the user. What doesn't fit is left out, the user's own words last. The lessons keep going into every brief whole (§10.1): they are few, general, and already proven there.
+- **Never where a stranger has a part.** The user's words are private, and an agent can be talked into repeating them in public. So work of an untrusted author, work an untrusted person commented on, and work whose comments GitHub can't show get none of it and aren't asked what they learned. The block also says never to quote it.
+- **Long-term handoffs** (`build_handoff_brief`, and `handoff` in `start_session`) carry what the user said for the project and the notes about the task, in place of the five newest notes. They carry only what a reviewer may see, since a PM can hand over a review, and nothing from the memory on a pull request or on an issue the rule above keeps it from.
+- **What builders learn.** Builders are asked to pass up to three short facts about the repository to `finish` as `learned`. Each is kept as a suggestion (secrets masked, nothing twice, at most 30 waiting per project) and is used in one of two ways. The user approves it, in Settings › Memory or on the project's Settings tab, and it holds for the PM and all agents there at once. Or the factory merged the work it came from, with no stranger's part in it, and CI passed on the merge commit: then later builders get it, at least a day after it was suggested. Green CI shows the work held, not that each claim is true, so this is as far as it goes without the user: reviewers never get it, and a PM finds it only by searching. Where a person merges (auto-merge off), nothing confirms a suggestion but the user. One they dismiss isn't suggested again.
+- Reviewers add nothing here: what they learn are the lessons.
 
 ## 9. Git and GitHub
 
@@ -1159,11 +1167,11 @@ Code that is in the repository, with tests, and that the app never calls (checke
 
 1. Everything but the memory: done. Wired up: compacting nearly full conversations (§7.1), the hygiene sweep's report (§10), the golden tasks, run by `pnpm eval:golden` ([evals.md](evals.md)), the Bubblewrap sandbox (§11.2), and sessions in WSL and SSH targets with their workspace roots ([remote-runners.md](remote-runners.md#81-sessions-in-wsl-and-ssh-targets) §8.1). Removed on 2026-12-15, the owner's decisions: the AppContainer probe (§11.2) and the Batch API adapter. A batch takes up to a day and needs an API key, and nothing in Agent Rishi can wait that long; a golden task needs an agent's loop, which a batch can't run.
 2. The memory's defects: done (after the table).
-3. The memory itself (v0.12). In the orchestrator's and the PMs' conversations: done (§8.5). A page to see and change it, with an off switch: done. Left: builders' and reviewers' briefs and what agents learn, behind the eval gate.
+3. The memory itself (v0.12). In the orchestrator's and the PMs' conversations: done (§8.5). A page to see and change it, with an off switch: done. In builders' and reviewers' briefs, with what builders learn: done, off by default (§8.5). Left: run the eval gate with real agents, and turn it on by default if it passes.
 
 | What | Where | What happens today |
 |---|---|---|
-| Verified sub-agent memory, and the eval gate for it | `apps/server/src/services/memory/`, the `agent_memories` table | In use only in the orchestrator's and the PMs' conversations (§8.5). No agent session is given a memory, none writes one, and factory briefs carry the lessons as before. The gate has never been run with real agents. |
+| Verified sub-agent memory, and the eval gate for it | `apps/server/src/services/memory/`, the `agent_memories` table | In use in the orchestrator's and the PMs' conversations (§8.5). Agents' work uses it only once the user turns that on, an experiment. The gate has never been run with real agents, and nothing runs it yet. |
 
 **How the memory works.** The owner's decisions so far: `.agent-rishi/notes.md` stays; the orchestrator gets no fixed token limit for memory, since the owner talks to it in Telugu, which takes more tokens than English; a PM's limit is 600 tokens. The code was read against that plan on 2026-12-14 and had six defects, settled on 2026-12-15:
 
@@ -1177,5 +1185,4 @@ Code that is in the repository, with tests, and that the app never calls (checke
 Left for v0.12 to decide:
 
 - Matching needs a shared word, so a task written only in Telugu doesn't find a memory written only in English. In conversations what the user said is given without matching, and `recall_memory` tells the model to try the other language.
-- Every lesson in force reaches every brief today; from the memory, only those that match would.
-- `syncSources` runs before each PM turn and each search. Briefs must do the same, since a person can edit the notes file.
+- `syncSources` runs before each PM turn, each search and each brief, since a person can edit the notes file.

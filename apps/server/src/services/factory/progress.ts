@@ -9,6 +9,7 @@ import { errorMessage } from "../errors";
 import { type FactoryContext, factoryNotice, pauseLoop, raiseInbox } from "./context";
 import { stoppedSinceNudge } from "./idle";
 import { awaitingStart, awaitingStartNote } from "./late-start";
+import { confirmLearned } from "./lessons";
 import { MERGED_AFTER } from "./merge";
 import { failItem } from "./outcomes";
 import { prGone } from "./pr-gone";
@@ -209,7 +210,8 @@ export async function advanceWatching(
   };
   if (!item.mergeSha) return done("Merged (no merge commit reported)");
   // A revert whose merge is green ends the regression: the loop resumes (`revert.ts`).
-  const landed = () => {
+  const landed = async () => {
+    await confirmLearned(ctx, item);
     done(null);
     return item.source === "revert" ? revertLanded(ctx, project, loop, item) : loop;
   };

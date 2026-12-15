@@ -8,7 +8,7 @@ import {
   lessonInBriefsAt,
   lessonKey,
 } from "@agent-rishi/contracts";
-import { notFound } from "../errors";
+import { errorMessage, notFound } from "../errors";
 import { commentersText, untrustedCommenters } from "./comment-trust";
 import type { FactoryContext } from "./context";
 import { localDay } from "./policy";
@@ -58,14 +58,52 @@ export function lessonsInBriefs(ctx: FactoryContext, projectId: string): string[
 }
 
 /**
- * What a new builder's or reviewer's brief gets: the lessons in briefs (if learning), and who
+ * What a new builder's or reviewer's brief gets: the lessons in briefs (if learning), who
  * commented on the item's issue or pull request without the project's trust (none named when
- * GitHub can't be read; the brief's rules still cover them).
+ * GitHub can't be read; the brief's rules still cover them), and what the memory has for it. The
+ * memory holds what the user said in private, so it stays out of work in which a stranger has a
+ * part, or may have: they could make the agent repeat it in public.
  */
-export async function briefLessons(ctx: FactoryContext, item: FactoryItem): Promise<BriefLessons> {
-  const untrusted = (await untrustedCommenters(ctx, item)) ?? [];
-  if (!learnsFromReviews(ctx, item.projectId)) return { lessons: [], learn: false, untrusted };
-  return { lessons: lessonsInBriefs(ctx, item.projectId), learn: true, untrusted };
+export async function briefLessons(
+  ctx: FactoryContext,
+  item: FactoryItem,
+  role: "builder" | "reviewer",
+): Promise<BriefLessons> {
+  const commenters = await untrustedCommenters(ctx, item);
+  const learn = learnsFromReviews(ctx, item.projectId);
+  const work = ctx.memory?.work;
+  const { projectId, title, summary } = item;
+  const trusted = item.trust === "trusted" && commenters?.length === 0;
+  return {
+    lessons: learn ? lessonsInBriefs(ctx, projectId) : [],
+    learn,
+    untrusted: commenters ?? [],
+    ...(work?.on() && trusted
+      ? {
+          memory: work.forBrief({
+            projectId,
+            role,
+            text: [title, summary, ...item.acceptanceCriteria].join(" "),
+            now: ctx.now(),
+          }),
+          askLearned: role === "builder",
+        }
+      : {}),
+  };
+}
+
+/**
+ * CI on the default branch passed on the item's merge: what its builder learned is kept, unless
+ * a stranger had a part in the work or GitHub can't say. Then it waits for the user. Never throws.
+ */
+export async function confirmLearned(ctx: FactoryContext, item: FactoryItem): Promise<void> {
+  try {
+    const work = ctx.memory?.work;
+    if (item.trust !== "trusted" || !work?.waitingFrom(item).length) return;
+    if ((await untrustedCommenters(ctx, item))?.length === 0) work.confirm(item);
+  } catch (error) {
+    ctx.log?.(`factory: ${item.id}: what its builder learned: ${errorMessage(error)}`);
+  }
 }
 
 /** What became of a verdict's lessons: how many were kept, or why none were. */
