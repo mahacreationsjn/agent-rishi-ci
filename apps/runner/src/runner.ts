@@ -247,7 +247,7 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     registry,
     browser,
     files,
-    checks: new CheckRunner(supervisor),
+    checks: new CheckRunner(supervisor, process.env, opts.home),
     startedAt: new Date().toISOString(),
     emit,
     log,

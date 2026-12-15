@@ -12,6 +12,7 @@ import { useSetupStatus, useSnapshotData } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { type ThemePreference, useThemeStore } from "@/stores/theme";
 import { AgentEnvironmentSettings } from "./agent-environment";
+import { AgentSandboxSettings } from "./agent-sandbox";
 import { CustomModelSettings } from "./custom-models";
 import { ModelVisibilitySettings } from "./model-visibility";
 import { ProviderHistorySettings } from "./provider-history";
@@ -96,6 +97,7 @@ export function GeneralSettings() {
       </SettingsSection>
       <TokenSaverSettingsSection />
       <AgentEnvironmentSettings />
+      <AgentSandboxSettings />
       <SettingsSection title="Background work">
         <SettingRow
           label="Automations"

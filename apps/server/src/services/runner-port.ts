@@ -50,6 +50,8 @@ export interface RunnerPort {
    * §7). Absent or false: it would ignore them.
    */
   toolKinds?(): boolean;
+  /** Whether the connected runner knows the OS sandbox (`RunnerCapabilities.osSandbox`). */
+  osSandbox?(): boolean;
 }
 
 /** Where a runner other than the home runner runs, as it reported in `welcome`. */
@@ -210,6 +212,7 @@ export function runnerPort(
     mcpProxyUrl: () => get()?.mcpProxyUrl ?? null,
     apiConnections: () => get()?.capabilities?.apiConnections === true,
     toolKinds: () => get()?.capabilities?.toolKinds === true,
+    osSandbox: () => get()?.capabilities?.osSandbox === true,
     waitForConnection: async (timeoutMs) => {
       const client = get();
       if (!client) return false;

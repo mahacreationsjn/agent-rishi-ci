@@ -4,6 +4,7 @@ import { AutonomyLevel, Id, ProviderId, ReasoningEffort, Role, Timestamp } from 
 import { ConnectionLevel } from "./connection-level";
 import { ApiProvider } from "./connections";
 import { ApprovalDecider, ApprovalDecision } from "./items";
+import { OsSandbox } from "./sandbox";
 
 /**
  * What a provider can do (§7.1). The UI and orchestration read these flags and never branch
@@ -99,6 +100,8 @@ export const ProviderCapabilities = z.object({
    * through `SessionOptions.projectDir`. False or absent: `ProviderInfo.models` holds everywhere.
    */
   projectModels: z.boolean().optional(),
+  /** Its sessions can run in an OS sandbox (`SessionOptions.sandbox`). False or absent: refused. */
+  osSandbox: z.boolean().optional(),
 });
 export type ProviderCapabilities = z.infer<typeof ProviderCapabilities>;
 
@@ -353,6 +356,8 @@ export const SessionOptions = z.object({
    * session's process alone and never touches the CLI's own login.
    */
   apiConnection: SessionApiConnection.optional(),
+  /** Run the agent's process in an OS sandbox (§11.2). Absent: it runs without one. */
+  sandbox: OsSandbox.optional(),
 });
 export type SessionOptions = z.infer<typeof SessionOptions>;
 export type SessionOptionsInit = z.input<typeof SessionOptions>;

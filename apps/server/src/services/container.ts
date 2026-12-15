@@ -55,6 +55,7 @@ import {
 } from "./orchestration/orchestration-service";
 import type { AutomationPort, GithubPort } from "./orchestration/ports";
 import { ensureLocalOwner } from "./owner";
+import { agentSandbox } from "./projects/agent-sandbox";
 import { ProjectService } from "./projects/project-service";
 import { ProjectRedetector } from "./projects/redetector";
 import { ProviderHistoryService } from "./providers/history";
@@ -463,6 +464,7 @@ export function createServices(opts: ServicesOptions): AppServices {
         return undefined;
       }
     },
+    sandbox: (project, runner) => agentSandbox(projects, project, runner),
     runnerOf: (id) => runners.forSession(id),
     send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "agent-rishi"),
     hasPendingMessage: (id) => sessions.hasOutbox(id) || sessions.isDelivering(id),

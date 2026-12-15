@@ -69,6 +69,7 @@ export const ANTIGRAVITY_AGENT: AcpAgentSpec = {
  * rollback and fork.
  * Images and MCP servers follow what the CLI reports in `initialize`.
  */
+// No `osSandbox`: its sign-in is in the desktop's keyring, which the sandbox closes.
 const BASE_CAPABILITIES: ProviderCapabilities = {
   resume: true,
   steer: true,

@@ -14,6 +14,7 @@ import {
 } from "../adapter";
 import { executableFingerprint, ModelFreshness } from "../freshness";
 import { ModelCatalog } from "../models";
+import { withSandbox } from "../sandbox/session";
 import type { ResolvedCommand } from "../util/exec";
 import { ensureLocated, type LocateOptions, quickLocate } from "../util/locate";
 import type { UtilityModel } from "../utility";
@@ -52,6 +53,7 @@ const capabilities: ProviderCapabilities = {
   hookRuns: true,
   // `--append-system-prompt` is sent on every start and resume and survives compaction.
   systemPrompt: true,
+  osSandbox: true,
 };
 
 const EFFORTS: ReasoningEffort[] = ["low", "medium", "high", "xhigh", "max"];
@@ -174,7 +176,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     if (!executable) throw new Error("Claude Code is not installed (no `claude` on PATH)");
     const { query, getSubagentMessages } = await (this.options.loadSdk ?? loadClaudeSdk)();
     return new ClaudeSession(await withFork(this, opts), {
-      executable,
+      executable: withSandbox(executable, "claude", opts),
       query,
       ...(getSubagentMessages ? { getSubagentMessages } : {}),
       // Every session start reports the list of the `claude` it runs: the cheapest refresh.

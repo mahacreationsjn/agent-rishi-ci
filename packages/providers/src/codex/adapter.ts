@@ -15,6 +15,7 @@ import {
 } from "../adapter";
 import { executableFingerprint, ModelFreshness } from "../freshness";
 import { ModelCatalog } from "../models";
+import { withSandbox } from "../sandbox/session";
 import type { ResolvedCommand } from "../util/exec";
 import { ensureLocated, type LocateOptions, quickLocate } from "../util/locate";
 import { DEFAULT_MODEL_ID } from "../util/model";
@@ -59,6 +60,7 @@ const capabilities: ProviderCapabilities = {
   hookRuns: true,
   // `developerInstructions` goes with `thread/start` and `thread/resume` alike.
   systemPrompt: true,
+  osSandbox: true,
 };
 
 const CONFIGURED_MODEL = "The model configured in ~/.codex/config.toml";
@@ -172,7 +174,7 @@ export class CodexAdapter implements ProviderAdapter {
     const executable = this.executable();
     if (!executable) throw new Error("Codex is not installed (no `codex` on PATH)");
     const session = new CodexSession(await withFork(this, opts), {
-      executable,
+      executable: withSandbox(executable, "codex", opts),
       onModels: (models) => {
         const visible = visibleCodexModels(models);
         if (visible.length) this.setModels(visible, executable);

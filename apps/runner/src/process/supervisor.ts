@@ -1,4 +1,5 @@
 import { type ChildProcess, type SpawnOptions, spawn } from "node:child_process";
+import { type SandboxSpec, sandboxedCommand } from "@agent-rishi/providers";
 import { isInside } from "../util/paths";
 import { childEnv } from "./env";
 import {
@@ -32,6 +33,8 @@ export interface RunShellOptions {
    * that: it may come a moment before they are gone.
    */
   endTree?: boolean;
+  /** Run the command in an OS sandbox (§11.2). */
+  sandbox?: SandboxSpec;
 }
 
 /**
@@ -100,9 +103,12 @@ export class ProcessSupervisor {
     return new Promise((resolveResult) => {
       // Tells what the shell started from what an earlier process with its pid did.
       const life: ProcessLife = { startedAt: Date.now() };
-      const child = this.spawn(command, [], {
+      const [file, args] = opts.sandbox
+        ? sandboxedCommand("/bin/sh", ["-c", command], opts.sandbox)
+        : [command, []];
+      const child = this.spawn(file, args, {
         cwd: opts.cwd,
-        shell: true,
+        shell: !opts.sandbox,
         env: { ...childEnv(), ...opts.env },
         stdio: ["ignore", "pipe", "pipe"],
         label: opts.label ?? command,

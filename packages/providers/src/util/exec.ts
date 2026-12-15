@@ -1,16 +1,19 @@
 import { type ChildProcess, type SpawnOptions, spawn } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import { sandboxedCommand } from "../sandbox/bwrap";
+import type { SandboxSpec } from "../sandbox/mounts";
 
 /**
  * How to launch a resolved executable. On Windows, npm-style `.cmd` shims cannot be spawned
  * without a shell (Node rejects them with EINVAL), so we unwrap them to `node <script>` when
- * possible and fall back to `cmd.exe /d /s /c` otherwise.
+ * possible and fall back to `cmd.exe /d /s /c` otherwise. One with a `sandbox` runs in it (§11.2).
  */
-export type ResolvedCommand =
+export type ResolvedCommand = { sandbox?: SandboxSpec } & (
   | { kind: "native"; path: string }
   | { kind: "node-script"; path: string; script: string }
-  | { kind: "shell-script"; path: string };
+  | { kind: "shell-script"; path: string }
+);
 
 export interface ResolveOptions {
   /** Defaults to `process.env.PATH`. */
@@ -181,7 +184,8 @@ export function spawnResolved(
   args: readonly string[],
   options: SpawnOptions = {},
 ): ChildProcess {
-  const [file, argv] = spawnArgs(cmd, args);
+  const plain = spawnArgs(cmd, args);
+  const [file, argv] = cmd.sandbox ? sandboxedCommand(...plain, cmd.sandbox) : plain;
   const asNode = cmd.kind === "node-script" && scriptRuntime().electron;
   return spawn(file, argv, {
     windowsHide: true,

@@ -105,6 +105,24 @@ export function useProjectActions() {
           return false;
         }
       },
+      /** Run the project's agents in an OS sandbox; refused with a toast where there is none. */
+      setSandboxAgents: async (project: Project, sandboxAgents: boolean) => {
+        const set = (value: boolean) =>
+          setProjects((list) =>
+            list.map((p) => (p.id === project.id ? { ...p, sandboxAgents: value } : p)),
+          );
+        set(sandboxAgents);
+        try {
+          await client.updateProject(project.id, { sandboxAgents });
+          return true;
+        } catch (error) {
+          set(project.sandboxAgents);
+          toast.error(`Couldn't change ${project.name}'s agent sandbox`, {
+            description: message(error),
+          });
+          return false;
+        }
+      },
       /** Where the project's new agent sessions run (`Project.execution`); refused with a toast. */
       setExecutionBackend: async (project: Project, backend: ProjectExecutionBackend) => {
         const set = (value: ProjectExecutionBackend) =>

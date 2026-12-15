@@ -1,4 +1,5 @@
 import { type RunnerEvent, SETUP_TAIL_LIMIT } from "@agent-rishi/contracts";
+import type { SandboxSpec } from "@agent-rishi/providers";
 import type { ProcessSupervisor } from "../process/supervisor";
 
 export interface SetupStep {
@@ -15,6 +16,8 @@ export interface RunSetupOptions {
   commands: string[];
   supervisor: ProcessSupervisor;
   emit: (event: RunnerEvent) => void;
+  /** Run them in this OS sandbox (§11.2). */
+  sandbox?: SandboxSpec;
   /** Per-command timeout. Default 30 minutes. */
   timeoutMs?: number;
   /** Flush buffered output at least this often. Default 250ms. */
@@ -50,6 +53,7 @@ export async function runSetup(opts: RunSetupOptions): Promise<SetupStep[]> {
       cwd: opts.cwd,
       timeoutMs: opts.timeoutMs,
       label: `setup: ${command}`,
+      ...(opts.sandbox ? { sandbox: opts.sandbox } : {}),
       onOutput: (chunk) => {
         tail = (tail + chunk).slice(-SETUP_TAIL_LIMIT);
         if (truncated) return;

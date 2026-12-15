@@ -7,6 +7,7 @@ import type {
 import type { ProviderAdapter, ProviderSession, RefreshModelsOptions } from "../adapter";
 import { executableFingerprint, ModelFreshness } from "../freshness";
 import { ModelCatalog } from "../models";
+import { withSandbox } from "../sandbox/session";
 import type { ResolvedCommand } from "../util/exec";
 import { ensureLocated } from "../util/locate";
 import type { UtilityModel } from "../utility";
@@ -48,6 +49,7 @@ const capabilities: ProviderCapabilities = {
   readOnly: true,
   compact: true,
   projectModels: true,
+  osSandbox: true,
 };
 
 export interface OpenCodeAdapterOptions {
@@ -165,7 +167,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
       );
     };
     const session = new OpenCodeSession(opts, {
-      executable,
+      executable: withSandbox(executable, "opencode", opts),
       ...(this.options.noGuardPlugin ? {} : { pluginDir: guardPluginDir() }),
       modelEfforts: efforts,
       contextWindow: (model) => {

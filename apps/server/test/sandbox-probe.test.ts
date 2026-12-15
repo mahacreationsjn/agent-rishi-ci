@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { runArgs } from "../src/execution/docker/args";
 import {
-  buildBwrapAllowlistArgs,
-  probeBubblewrapRuntime,
   probeDockerHardened,
   probeLocalRuntime,
   probeWindowsLocal,
@@ -14,76 +12,19 @@ function execRes(code: number, stdout: string, stderr: string, notFound = false)
   return { code, stdout, stderr, notFound, timedOut: false, path: "probe" };
 }
 
-describe("Phase 4A: Minimal Allowlist & Independent Capability Probes", () => {
-  it("builds a minimal bwrap allowlist without full-root bind (--ro-bind / /)", () => {
-    const args = buildBwrapAllowlistArgs({
-      projectWorkspaceRoot: "/srv/ws/proj-a--12345678",
-    });
-
-    // Never bind full host root
-    for (let i = 0; i < args.length - 2; i++) {
-      expect(args.slice(i, i + 3)).not.toEqual(["--ro-bind", "/", "/"]);
-    }
-    expect(args).toContain("--tmpfs");
-    expect(args).toContain("--unshare-user");
-    expect(args).toContain("--unshare-pid");
-    expect(args).toContain("--die-with-parent");
-    expect(args).toContain("--new-session");
-    expect(args).toContain("/sandbox-home");
-    expect(args).toContain("/etc/resolv.conf");
-    expect(args).not.toContain("--unshare-net");
-
-    const isolatedArgs = buildBwrapAllowlistArgs({
-      projectWorkspaceRoot: "/srv/ws/proj-a--12345678",
-      networkMode: "isolated",
-    });
-    expect(isolatedArgs).toContain("--unshare-net");
-    expect(isolatedArgs).not.toContain("/etc/resolv.conf");
-  });
-
-  it("reports independent Filesystem, Network, and Process capabilities on bwrap probe success", async () => {
-    const cap = await probeBubblewrapRuntime({
-      networkMode: "unrestricted",
-      exec: async () => execRes(0, "PROBE_OK\n", ""),
-    });
-    expect(cap.status).toBe("supported");
-    expect(cap.isolationLevel).toBe("os_sandbox");
-    expect(cap.mechanism).toBe("bubblewrap");
-    expect(cap.process?.level).toBe("pid_namespace");
-    expect(cap.network?.mode).toBe("unrestricted");
-
-    const isoCap = await probeBubblewrapRuntime({
-      networkMode: "isolated",
-      exec: async () => execRes(0, "PROBE_OK\n", ""),
-    });
-    expect(isoCap.isolationLevel).toBe("os_sandbox");
-    expect(isoCap.network?.mode).toBe("isolated");
-    expect(isoCap.network?.status).toBe("supported");
-  });
-
-  it("never claims a sandbox for this machine, where sessions don't run in one", async () => {
-    const cap = await probeLocalRuntime({ exec: async () => execRes(0, "PROBE_OK\n", "") });
-    expect(cap.status).toBe("degraded");
-    expect(cap.isolationLevel).toBe("app_guard_only");
-    expect(cap.process?.level).toBe("shared_host");
-    expect(cap.network?.mode).toBe("unrestricted");
-    if (process.platform === "linux") {
-      expect(cap.limitations.join(" ")).toContain("Bubblewrap works on this machine, but");
-    }
-  });
-
-  it("reports app_guard_only with AppArmor remediation when Ubuntu 24.04 userns is blocked", async () => {
-    const cap = await probeBubblewrapRuntime({
-      networkMode: "isolated",
-      exec: async () => execRes(1, "", "bwrap: setting up uid map: Permission denied"),
-    });
-    expect(cap.status).toBe("degraded");
-    expect(cap.isolationLevel).toBe("app_guard_only");
-    expect(cap.reason).toContain("AppArmor");
-    expect(cap.limitations.some((l) => l.includes("Ubuntu 24.04"))).toBe(true);
-    expect(cap.process?.level).toBe("shared_host");
-    expect(cap.network?.mode).toBe("unsupported");
-  });
+describe("Runtime isolation capability probes", () => {
+  it.skipIf(process.platform === "win32")(
+    "never claims a sandbox for every session here, and says where to turn it on",
+    () => {
+      const cap = probeLocalRuntime({ problemOf: () => null });
+      expect(cap).toMatchObject({ status: "degraded", isolationLevel: "app_guard_only" });
+      expect(cap.process?.level).toBe("shared_host");
+      expect(cap.network?.mode).toBe("unrestricted");
+      expect(cap.limitations.join(" ")).toContain("turn on the agent sandbox for a project");
+      const without = probeLocalRuntime({ problemOf: () => "Bubblewrap isn't installed" });
+      expect(without.limitations.join(" ")).toContain("Bubblewrap isn't installed.");
+    },
+  );
 
   it("reports Docker hardened container capabilities and unreachable daemon honestly", async () => {
     const ok = await probeDockerHardened({

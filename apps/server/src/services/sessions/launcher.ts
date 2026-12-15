@@ -22,6 +22,7 @@ import { errorMessage, ServiceError } from "../errors";
 import type { GitBroker } from "../git-broker";
 import type { InboxService } from "../inbox-service";
 import type { ModelService } from "../models/model-service";
+import { agentSandbox } from "../projects/agent-sandbox";
 import type { ProjectService } from "../projects/project-service";
 import {
   clonesWorkspaces,
@@ -455,6 +456,7 @@ export class SessionLauncher {
         ...pinnedReviewWorkspace(session),
         setupCommands: [],
         seenSetups: seenSetups(project),
+        ...agentSandbox(this.deps.projects, project, runner),
       },
       PREPARE_TIMEOUT_MS,
     );
@@ -474,7 +476,8 @@ export class SessionLauncher {
 
   /** What settles setup the runner held (`setup-gate.ts`). */
   private gate(runner: RunnerPort) {
-    return { inbox: this.deps.inbox, runner, timeoutMs: PREPARE_TIMEOUT_MS };
+    const sandbox = (project: Project) => agentSandbox(this.deps.projects, project, runner);
+    return { inbox: this.deps.inbox, runner, timeoutMs: PREPARE_TIMEOUT_MS, sandbox };
   }
 
   private acknowledgeResumedDelivery(sessionId: string, delivery?: ResumedDelivery): void {
@@ -723,6 +726,7 @@ export class SessionLauncher {
       mcpServers,
       ...(ownBranch(session) ? { ownBranch: ownBranch(session) } : {}),
       ...(project?.agentCiEnv === false ? { ciEnv: false } : {}),
+      ...agentSandbox(this.deps.projects, project, runner),
       ...(session.connectionId ? { apiConnection: this.apiConnection(session, runner) } : {}),
     });
   }
@@ -893,6 +897,7 @@ export class SessionLauncher {
           setupCommands: req.setupCommands ?? [],
           ...(session.team?.permissions ? { runProjectSetup: false } : {}),
           seenSetups: seenSetups(project),
+          ...agentSandbox(this.deps.projects, project, runner),
           ...(fetch ? { fetch: true } : {}),
           ...(fork?.restoreCheckpoint ? { restoreCheckpoint: fork.restoreCheckpoint } : {}),
         },

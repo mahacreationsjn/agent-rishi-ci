@@ -25,6 +25,7 @@ function compactProject(p: Project) {
     autonomy: p.autonomy,
     autonomyMode: p.autonomyMode,
     agentCiEnv: p.agentCiEnv,
+    sandboxAgents: p.sandboxAgents,
   };
 }
 

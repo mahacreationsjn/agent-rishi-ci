@@ -23,6 +23,8 @@ import type { EventStore } from "../../events/store";
 import { badRequest, conflict, notFound, ServiceError } from "../errors";
 import type { Exec } from "../exec";
 import type { ExecutionTargetService } from "../execution/target-service";
+import { sandboxChoice } from "./agent-sandbox";
+import { defaultAgent } from "./default-agent";
 import {
   detectPlainFolder,
   detectProject,
@@ -43,6 +45,8 @@ export interface ProjectServiceDeps {
   projectsDir: string;
   /** Execution target registry for validating `execution.targetId` invariants. */
   targets?: ExecutionTargetService;
+  /** Why this machine has no OS sandbox, or null (tests; default: a real try). */
+  sandboxProblem?: () => string | null;
 }
 
 const CLONE_TIMEOUT_MS = 10 * 60_000;
@@ -61,30 +65,6 @@ export function slugify(name: string): string {
 
 const samePath = (a: string, b: string) =>
   process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
-
-type DefaultAgent = Pick<Project, "defaultProvider" | "defaultModel" | "defaultEffort">;
-
-/**
- * A project's default provider, model and effort after an update. A model id belongs to its
- * provider, so a new default provider without a model in the same update clears the model and
- * effort; a model or effort without a default provider is refused.
- */
-export function defaultAgent(current: DefaultAgent, patch: UpdateProjectRequest): DefaultAgent {
-  const provider =
-    patch.defaultProvider !== undefined ? patch.defaultProvider : current.defaultProvider;
-  const keep = provider === current.defaultProvider;
-  const model =
-    patch.defaultModel !== undefined ? patch.defaultModel : keep ? current.defaultModel : null;
-  const effort =
-    patch.defaultEffort !== undefined ? patch.defaultEffort : keep ? current.defaultEffort : null;
-  if (provider === null && (model !== null || effort !== null)) {
-    throw badRequest(
-      "A default model or effort needs a default provider",
-      "default_provider_required",
-    );
-  }
-  return { defaultProvider: provider, defaultModel: model, defaultEffort: effort };
-}
 
 /** Projects: add from a local folder or a git clone, update, archive (§9, §14 step 5). */
 export class ProjectService {
@@ -144,6 +124,9 @@ export class ProjectService {
     if (patch.pinned !== undefined) next.pinned = patch.pinned;
     // Applies to agent sessions opened from now on; running ones keep the environment they have.
     if (patch.agentCiEnv !== undefined) next.agentCiEnv = patch.agentCiEnv;
+    if (patch.sandboxAgents !== undefined) {
+      next.sandboxAgents = sandboxChoice(patch.sandboxAgents, this.deps.sandboxProblem);
+    }
     // Applies to sessions started from now on; running ones stay where they run.
     if (patch.execution !== undefined) {
       const requestedTargetId =
@@ -376,6 +359,7 @@ export class ProjectService {
       killSwitch: false,
       timezone: null,
       agentCiEnv: true,
+      sandboxAgents: false,
       execution: { backend: "local" as const },
       pinned: false,
       sortOrder: this.nextSortOrder(),

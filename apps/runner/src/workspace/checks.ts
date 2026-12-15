@@ -23,6 +23,7 @@ export class CheckRunner {
   constructor(
     private readonly supervisor: ProcessSupervisor,
     private readonly env: NodeJS.ProcessEnv = process.env,
+    private readonly home?: string,
   ) {}
 
   async run(cmd: RunnerCommandOf<"check.run">): Promise<RunnerCommandResult<"check.run">> {
@@ -42,6 +43,9 @@ export class CheckRunner {
         // Like an agent's shell (§4.2): tools behave as in CI and never wait on a prompt.
         env: cmd.ciEnv === false ? {} : { CI: this.env.CI || "true" },
         label: `check: ${cmd.command}`,
+        ...(cmd.sandbox
+          ? { sandbox: { ...cmd.sandbox, cwd: cmd.cwd, agentRishiHome: this.home } }
+          : {}),
         signal: abort.signal,
         // A server or watcher a check leaves behind goes with it, and can't hold up its end.
         endTree: true,

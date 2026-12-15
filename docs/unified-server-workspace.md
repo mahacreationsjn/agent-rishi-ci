@@ -5,7 +5,7 @@
 > - **Built:** the contracts, the `execution_targets` registry with its API and settings page, and the capability check of every kind of target.
 > - **Not built: running sessions in WSL or SSH targets.** Their adapters can check a target, but nothing starts, resumes or cleans up a session through them. Such a target can be registered and checked; a project can't be switched to one (`PATCH /api/projects/:id` answers `backend_unavailable`), and a project set to one before that was refused keeps running on this machine. Its settings page says so.
 > - **Not used: workspace roots.** Because of that, `ExecutionTarget.workspaceRoot` and `ProjectExecution.workspaceRootOverride` (`execution/workspace-isolation.ts`) decide nothing yet.
-> - **Not used: an OS sandbox.** No session, command or terminal runs in Bubblewrap, `sandbox-exec` or AppContainer. The Local target reports `app_guard_only` on every platform, and only mentions a Bubblewrap that works. The runner's `bwrap` arguments (`workspace/sandbox.ts`) and the AppContainer probe are there for later. (An agent CLI's own sandbox, such as Codex's, is separate: see [security.md](security.md#permissions).)
+> - **An OS sandbox, per project.** On Linux and WSL a project can run its agents, checks and setup commands in Bubblewrap (DESIGN.md §11.2, [security.md](security.md#the-agent-sandbox)). It is off by default and a setting of the project, not of the target, so the Local target reports `app_guard_only` on every platform and says where to turn it on. Nothing runs in `sandbox-exec` or a Windows sandbox. (An agent CLI's own sandbox, such as Codex's, is separate: see [security.md](security.md#permissions).)
 >
 > The WSL and SSH rows below describe the design, not what runs today. A project folder in WSL works with the Local target on Windows (see [Windows notes](troubleshooting.md#windows-notes)).
 
@@ -28,13 +28,13 @@
 - **`unsupported`:** Runtime sandbox capability detection (`RuntimeSandboxCapability`) determined the host/target lacks a supported OS-level filesystem sandbox mechanism.
 
 ### Windows Filesystem Isolation Note
-On Windows (`win32`), **Restricted Token and Job Object alone must NOT be treated as filesystem sandbox enforcement**: they restrict process privileges/resources, not arbitrary filesystem reads unless paired with a true filesystem ACL/AppContainer boundary. When no filesystem sandbox is available on Windows, `RuntimeSandboxCapability` reports `isolationLevel: "app_guard_only"` with explicit limitations.
+On Windows (`win32`), **Restricted Token and Job Object alone must NOT be treated as filesystem sandbox enforcement**: they restrict process privileges/resources, not arbitrary filesystem reads unless paired with a true filesystem ACL boundary. When no filesystem sandbox is available on Windows, `RuntimeSandboxCapability` reports `isolationLevel: "app_guard_only"` with explicit limitations.
 
 ## 3. Execution Target Limitations Matrix
 
 | Target | Link Transport | Isolation Level | Known Limitations |
 |---|---|---|---|
-| **Local** | Loopback WebSocket | `app_guard_only` | Shell commands share the user's filesystem permissions. On Windows, Restricted Token / Job Object alone do not isolate filesystem reads. |
+| **Local** | Loopback WebSocket | `app_guard_only` | Shell commands share the user's filesystem permissions, unless the project runs its agents in the sandbox (Linux, WSL). On Windows, Restricted Token / Job Object alone do not isolate filesystem reads. |
 | **Docker** | `docker exec -i` (`ExecLinkConfig`) | `container_isolation` | Shares host kernel (not VM/hypervisor isolation). Requires GitHub-backed repo cloning and Docker daemon availability. |
 | **WSL** | `wsl.exe -d <distro> -- agent-rishi runner-link` | `os_sandbox` (if `bwrap` available in distro) or `user_acl` / `app_guard_only` | Available only when the Agent Rishi Server runs on Windows (`win32`). `chmod 700` alone does not isolate projects sharing the same Linux UID. |
 | **SSH** | `ssh -T <host> agent-rishi runner-link` | `os_sandbox` / `user_acl` / `app_guard_only` | Requires `agent-rishi` CLI and `node` pre-installed on the remote host; isolation depends on remote OS user separation or remote sandbox tooling (`bwrap`). |

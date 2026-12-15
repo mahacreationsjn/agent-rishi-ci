@@ -205,7 +205,6 @@ export function mockProjectApi(world: MockWorld): MockProjectApi {
           .replace(/[^a-z0-9-]+/g, "-")
           .slice(0, 40) || "project";
       const now = new Date().toISOString();
-      const last = Math.max(-1, ...world.snapshot.projects.map((p) => p.sortOrder));
       const project: Project = {
         id: uid("p"),
         kind: "local",
@@ -224,9 +223,10 @@ export function mockProjectApi(world: MockWorld): MockProjectApi {
         killSwitch: false,
         timezone: null,
         agentCiEnv: true,
+        sandboxAgents: false,
         execution: { backend: "local" },
         pinned: false,
-        sortOrder: last + 1,
+        sortOrder: Math.max(-1, ...world.snapshot.projects.map((p) => p.sortOrder)) + 1,
         createdAt: now,
         updatedAt: now,
         archivedAt: null,

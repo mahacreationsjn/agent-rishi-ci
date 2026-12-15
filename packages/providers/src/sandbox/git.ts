@@ -1,0 +1,71 @@
+import { mkdirSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
+
+/** What of a checkout's git data a sandboxed process may write, and what it must not. */
+export interface GitPaths {
+  /** The folder `.git` is in. */
+  checkout?: string;
+  writable: string[];
+  /** Inside the writable ones: what git runs or follows when it is used outside the sandbox. */
+  protected: string[];
+}
+
+const NONE: GitPaths = { writable: [], protected: [] };
+
+/** The nearest `.git` at or above `cwd`. */
+function dotGit(cwd: string): { path: string; isFile: boolean } | undefined {
+  for (let dir = cwd; ; dir = path.dirname(dir)) {
+    const candidate = path.join(dir, ".git");
+    const stat = statSync(candidate, { throwIfNoEntry: false });
+    if (stat) return { path: candidate, isFile: stat.isFile() };
+    if (path.dirname(dir) === dir) return undefined;
+  }
+}
+
+function firstLine(file: string): string | undefined {
+  try {
+    return readFileSync(file, "utf8").split("\n")[0]?.trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The git folders a process in `cwd` needs to commit: the repository's, which for a worktree is
+ * in the project's own checkout. Git also runs commands that folder names (hooks, and settings
+ * such as `core.fsmonitor`) for whoever uses the repository next, outside the sandbox, so those
+ * stay read-only, and so does everything that says which folder is used: a worktree's `.git`
+ * file, its `commondir`, the other worktrees' folders and the submodules'.
+ */
+export function gitPaths(cwd: string): GitPaths {
+  const found = dotGit(cwd);
+  if (!found) return NONE;
+  const checkout = path.dirname(found.path);
+  let own = found.path;
+  if (found.isFile) {
+    const target = /^gitdir:\s*(.+)$/.exec(firstLine(found.path) ?? "")?.[1];
+    if (!target) return { checkout, writable: [], protected: [found.path] };
+    own = path.resolve(path.dirname(found.path), target);
+  }
+  const linked = firstLine(path.join(own, "commondir"));
+  const common = linked ? path.resolve(own, linked) : own;
+  const hooks = path.join(common, "hooks");
+  try {
+    // A missing folder can't be kept read-only, and the sandbox could then make it.
+    mkdirSync(hooks, { recursive: true });
+  } catch {
+    // Not ours to write: then it isn't the sandbox's either.
+  }
+  return {
+    checkout,
+    writable: own === common ? [common] : [common, own],
+    protected: [
+      ...(found.isFile ? [found.path] : []),
+      hooks,
+      path.join(common, "config"),
+      path.join(common, "worktrees"),
+      path.join(common, "modules"),
+      ...["commondir", "gitdir", "config.worktree"].map((name) => path.join(own, name)),
+    ],
+  };
+}

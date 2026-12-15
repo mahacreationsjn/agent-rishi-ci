@@ -1,0 +1,1 @@
+ALTER TABLE `projects` ADD `sandbox_agents` integer DEFAULT false NOT NULL;
