@@ -25,7 +25,7 @@ describe("M7: MemoryManager lifecycle, security governance, reviewer isolation &
         title: "Leaked key",
         content: "apiKey=sk-ant-1234567890abcdef123456",
       }),
-    ).toThrow(/cannot be stored/);
+    ).toThrow(/can't be kept/);
 
     // 2. Untrusted author / commenter memories can NEVER be promoted (promotion = 0).
     const untrusted = manager.observe(

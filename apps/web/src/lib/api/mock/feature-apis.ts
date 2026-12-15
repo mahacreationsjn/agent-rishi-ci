@@ -13,6 +13,7 @@ import { mockConnections } from "./connections";
 import { configContents, configFiles, mcpServers } from "./fixtures/config";
 import { mockHooksApi } from "./hooks";
 import { mockLocalStt } from "./local-stt";
+import { mockMemoryApi } from "./memory";
 import { mockModels } from "./models";
 import { mockSkillsApi } from "./skills";
 import { mockVault } from "./vault";
@@ -334,6 +335,7 @@ type FeatureApis = Pick<
   | "voice"
   | "secrets"
   | "vault"
+  | "memory"
   | "connections"
   | "models"
 >;
@@ -382,6 +384,7 @@ export function mockFeatureApis(world: MockWorld): FeatureApis {
     voice: mockVoice(),
     secrets,
     vault: mockVault(),
+    memory: mockMemoryApi(world),
     connections: mockConnections(),
     models: mockModels(),
   };

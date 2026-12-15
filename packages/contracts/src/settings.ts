@@ -320,6 +320,8 @@ export const Settings = z.object({
   sessions: SessionsSettings.prefault({}),
   /** The token saver note in agent system prompts (#602); see `TokenSaverSettings`. */
   tokenSaver: TokenSaverSettings.prefault({}),
+  /** The memory (§8.5). Off: no conversation is given any of it, and nothing new is saved. */
+  memory: z.object({ inConversations: z.boolean().default(true) }).prefault({}),
   /** Master switch; individual automations are still off by default (§10). */
   automations: z
     .object({

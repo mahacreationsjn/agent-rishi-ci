@@ -92,6 +92,7 @@ import type {
   VideoApi,
   VoiceApi,
 } from "./feature-apis";
+import type { MemoryApi } from "./memory-api";
 import type { AuthApi, NetworkApi } from "./network-api";
 import type { PlanningApi } from "./planning-api";
 import type { QueueApi } from "./queue-api";
@@ -304,6 +305,7 @@ export interface AgentRishiClient {
   updateSettings(patch: SettingsPatch): Promise<Settings>;
   /** One change to the owner's tool kinds (`docs/foundation.md` §7), made on the stored list. */
   changeToolKinds(change: ToolKindChange): Promise<Settings>;
+  readonly memory: MemoryApi;
   /** OS keychain secrets (API keys). Values are never echoed back. */
   readonly secrets: SecretsApi;
   /** The Vault (`docs/foundation.md` §3): items, grants and audit. Values are never echoed back. */

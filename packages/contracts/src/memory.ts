@@ -108,6 +108,38 @@ export const MemoryRetrievalResult = z.strictObject({
 });
 export type MemoryRetrievalResult = z.infer<typeof MemoryRetrievalResult>;
 
+/** The text of one thing the user asks to remember. */
+const MemoryText = z.string().trim().min(3).max(1_000);
+
+/** `POST /api/memories`: remember something, for one project or (null) for every project. */
+export const RememberRequest = z.strictObject({
+  text: MemoryText,
+  projectId: Id.nullable().default(null),
+});
+export type RememberRequest = z.input<typeof RememberRequest>;
+
+/** `PATCH /api/memories/:id`. Only what the user asked to remember can be changed. */
+export const EditMemoryRequest = z.strictObject({ text: MemoryText });
+export type EditMemoryRequest = z.infer<typeof EditMemoryRequest>;
+
+/** `GET /api/memories`: what the user asked to remember, or one project's whole memory. */
+export const MemoryListQuery = z.object({ projectId: Id.optional() });
+
+/** An entry as the memory page shows it. */
+export const MemoryEntry = z.strictObject({
+  id: z.string().min(1),
+  text: z.string(),
+  /** Null: for every project. */
+  projectId: Id.nullable(),
+  projectName: z.string().nullable(),
+  /** `user`: they asked to remember it. Notes and lessons are copies: their source decides. */
+  from: z.enum(["user", "notes", "lesson"]),
+  /** A copy the user keeps out of the memory, though its source still has it. */
+  keptOut: z.boolean(),
+  createdAt: Timestamp,
+});
+export type MemoryEntry = z.infer<typeof MemoryEntry>;
+
 const PROTECTED_RECORDS: readonly RegExp[] = [
   /(?:\bVAULT_SECRET\b|\bVAULT_KEY\b|PRIVATE KEY-----)/i,
   /\b(?:owner_approval_token|budget_ledger_override|security_policy_bypass)\b/i,

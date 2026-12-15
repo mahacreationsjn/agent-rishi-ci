@@ -51,19 +51,22 @@ function rowToMemory(row: typeof agentMemories.$inferSelect): AgentMemory {
   };
 }
 
+function assertAllowed(texts: readonly string[]): void {
+  if (!texts.some(isForbiddenMemoryContent)) return;
+  throw new ServiceError(
+    400,
+    "forbidden_memory_content",
+    "Passwords, keys and other secrets can't be kept in the memory",
+  );
+}
+
 export class MemoryManager {
   constructor(private readonly db: Db) {}
 
   /** Record a new observation. Always starts `unverified` and blocks secrets/governance records. */
   observe(raw: ObserveMemoryInput, now = new Date()): AgentMemory {
     const input = ObserveMemoryInputSchema.parse(raw);
-    if ([input.title, input.content, ...input.keywords].some(isForbiddenMemoryContent)) {
-      throw new ServiceError(
-        400,
-        "forbidden_memory_content",
-        "Secrets, Vault values, and governance/budget records cannot be stored in agent_memories",
-      );
-    }
+    assertAllowed([input.title, input.content, ...input.keywords]);
     const ts = now.toISOString();
     const eligibleAt =
       input.delayMs && input.delayMs > 0
@@ -161,6 +164,30 @@ export class MemoryManager {
     return rowToMemory(this.getRowOrThrow(memoryId));
   }
 
+  /** Use an invalidated entry again. */
+  restore(memoryId: string): AgentMemory {
+    return this.change(memoryId, { verificationStatus: "verified" });
+  }
+
+  /** Replace an entry's text. */
+  rewrite(memoryId: string, title: string, content: string): AgentMemory {
+    assertAllowed([title, content]);
+    return this.change(memoryId, { title: redactSecrets(title), content: redactSecrets(content) });
+  }
+
+  private change(
+    memoryId: string,
+    to: Partial<Pick<AgentMemory, "title" | "content" | "verificationStatus">>,
+  ): AgentMemory {
+    const { version } = this.getRowOrThrow(memoryId);
+    this.db
+      .update(agentMemories)
+      .set({ ...to, version: version + 1 })
+      .where(eq(agentMemories.id, memoryId))
+      .run();
+    return this.get(memoryId);
+  }
+
   /** Erase an entry. A copy of a lesson or a note would come back: `invalidate` it. */
   remove(memoryId: string): AgentMemory {
     const row = this.getRowOrThrow(memoryId);
@@ -170,6 +197,16 @@ export class MemoryManager {
 
   get(memoryId: string): AgentMemory {
     return rowToMemory(this.getRowOrThrow(memoryId));
+  }
+
+  /** What the user asked to remember, for every project and for each. */
+  listOwned(): AgentMemory[] {
+    return this.db
+      .select()
+      .from(agentMemories)
+      .where(eq(agentMemories.trustSource, "owner"))
+      .all()
+      .map(rowToMemory);
   }
 
   /** List all memories strictly scoped to a single project. */

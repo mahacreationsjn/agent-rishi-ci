@@ -110,7 +110,7 @@ describe("what a memory may hold", () => {
       { title: "Use https://bob:s3cretpass@db.example.com" },
       { keywords: ["deploy", "AKIAIOSFODNN7EXAMPLE"] },
     ]) {
-      expect(() => memory.observe({ ...base, ...bad })).toThrow(/cannot be stored/);
+      expect(() => memory.observe({ ...base, ...bad })).toThrow(/can't be kept/);
     }
     const sha = "0123456789abcdef0123456789abcdef01234567";
     expect(memory.observe({ ...base, content: `Broken since ${sha}` }).content).not.toContain(sha);

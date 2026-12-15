@@ -29,6 +29,8 @@ export interface ChatMemoryDeps {
   notes: (projectId: string) => string;
   /** The project's lessons that may steer an agent now (`lessonsReady`). */
   lessons: (projectId: string) => MemorySources["lessons"];
+  /** The memory is on (`Settings.memory`). Default: on. */
+  on?: () => boolean;
   log?: (message: string) => void;
 }
 
@@ -61,9 +63,19 @@ export class ChatMemory {
     this.manager = new MemoryManager(deps.db);
   }
 
+  /** Whether conversations get the memory; off, only the user's own page reads and changes it. */
+  on(): boolean {
+    return this.deps.on?.() ?? true;
+  }
+
   /** What to add to a role session's turn about `text`. Never throws. */
   forTurn(session: Session, text: string): GivenMemory {
     try {
+      if (!this.on()) {
+        // Turned on again, the conversation gets the whole: much may have changed meanwhile.
+        this.conversations.delete(session.id);
+        return NOTHING;
+      }
       return this.gather(session, text);
     } catch (error) {
       this.deps.log?.(`memory for ${session.role} ${session.id}: ${errorMessage(error)}`);
@@ -108,6 +120,43 @@ export class ChatMemory {
       confidence: 1,
     });
     return this.manager.promote(entry.id, "owner_approval");
+  }
+
+  /** Change what the user asked to remember. Conversations hear that the old text is off. */
+  edit(id: string, text: string): AgentMemory {
+    const entry = this.manager.get(id);
+    if (entry.trustSource !== "owner") {
+      throw new ServiceError(
+        409,
+        "memory_is_a_copy",
+        "Change it in the project's notes or lessons",
+      );
+    }
+    const same = (m: AgentMemory) => lessonKey(m.content) === lessonKey(text) && m.id !== id;
+    if (this.said([entry.projectId]).some(same)) {
+      throw new ServiceError(409, "memory_known", "This is remembered here already");
+    }
+    return this.manager.rewrite(id, cut(text.trim(), TITLE_MAX), text.trim());
+  }
+
+  /** Use a note or a lesson again that was kept out of the memory. */
+  restore(id: string): AgentMemory {
+    if (copiedFrom(id) === null) {
+      throw new ServiceError(409, "memory_not_a_copy", "Only a note or a lesson can be taken back");
+    }
+    return this.manager.restore(id);
+  }
+
+  /**
+   * For the user's own page: all they asked to remember, or one project's memory, with its notes
+   * and lessons, those kept out too.
+   */
+  list(projectId?: string): AgentMemory[] {
+    if (projectId) this.sync(projectId);
+    const entries = projectId ? this.manager.listByProject(projectId) : this.manager.listOwned();
+    return entries
+      .filter((m) => m.trustSource === "owner" || copiedFrom(m.id) !== null)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
   /** Entries about `query` (all without one), what the user said first. */
