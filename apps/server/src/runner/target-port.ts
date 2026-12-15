@@ -26,6 +26,7 @@ export function targetPort(port: () => RunnerPort, revive: () => Promise<void>):
     apiConnections: () => port().apiConnections?.() === true,
     toolKinds: () => port().toolKinds?.() === true,
     osSandbox: () => port().osSandbox?.() === true,
+    modelLimits: () => port().modelLimits?.() === true,
     waitForConnection: async (timeoutMs) => {
       // Starting a runner there takes its own time (`RemoteTargetsDeps.connectTimeoutMs`).
       if (!port().isConnected()) await revive();

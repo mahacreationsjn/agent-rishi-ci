@@ -119,6 +119,8 @@ export function AssistantMessage({
   item: ItemOf<"assistant_message">;
   streaming: boolean;
 }) {
+  // Some models send a blank line before each tool call: nothing to show or copy.
+  if (!streaming && !item.text.trim()) return null;
   return (
     <div className="group relative">
       <Markdown streaming={streaming}>{item.text}</Markdown>

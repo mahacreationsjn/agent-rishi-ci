@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { renderProjectDigest } from "../../../services/orchestration/digest";
 import { defineTool, ToolError } from "../../define";
+import { statusOnce } from "../shared/unchanged";
 
 /** `why_waiting`: single view of waiting runs, last completed step, blocker, and what clears it. */
 export const whyWaiting = defineTool({
@@ -18,17 +19,18 @@ export const whyWaiting = defineTool({
 export const getProjectStatus = defineTool({
   name: "get_project_status",
   description:
-    "Current state of this project: running and queued work (work key, purpose, status, progress, age), next scheduled automation runs, open inbox items, recent finishes and failures. The same digest you get with every message, refreshed now.",
+    "Current state of this project: running and queued work (work key, purpose, status, progress, age), next scheduled automation runs, open inbox items, recent finishes and failures. The same digest you get with every message, refreshed now. Not a way to wait: you get a message when work finishes.",
   roles: ["pm"],
   scope: "project",
   alwaysLoad: true,
   input: z.object({}),
-  handler: async (_input, { services, projectId }) =>
-    renderProjectDigest(
-      services.orchestration.projectStatus(projectId),
-      Date.now(),
-      services.orchestration.timezone(),
-    ),
+  handler: async (_input, { services, projectId, sessionId }) => {
+    const { orchestration } = services;
+    const status = orchestration.projectStatus(projectId);
+    return statusOnce(orchestration, sessionId, (now) =>
+      renderProjectDigest(status, now, orchestration.timezone()),
+    );
+  },
 });
 
 /** `list_scheduled_runs` (§8.4, always loaded). */

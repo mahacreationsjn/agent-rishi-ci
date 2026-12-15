@@ -87,6 +87,7 @@ export class ServerConnection implements McpLinkChannel {
             apiConnections: true,
             toolKinds: true,
             osSandbox: true,
+            modelLimits: true,
           },
           providers: this.core.registry.info(),
           sessions: this.core.host.list(),

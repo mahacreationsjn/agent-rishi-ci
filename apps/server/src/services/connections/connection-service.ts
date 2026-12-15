@@ -5,7 +5,6 @@ import type {
   BudgetTarget,
   Connection,
   ConnectionLevel,
-  ConnectionModel,
   CreateConnectionRequest,
   LocalOwner,
   ModelToolCheck,
@@ -18,20 +17,14 @@ import {
   CreateConnectionRequest as CreateConnectionSchema,
   connectionKind,
   isGithubIssuesCredential,
-  ModelToolCheck as ModelToolCheckSchema,
 } from "@agent-rishi/contracts";
 import { eq } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { connections } from "../../db/schema";
 import { badRequest, errorMessage, notFound, ServiceError } from "../errors";
 import type { VaultService } from "../vault/vault-service";
-import {
-  baseUrlFor,
-  type ListedModel,
-  listModels,
-  ModelListError,
-  privateAddress,
-} from "./model-list";
+import { modelChecks, modelLimits, models, passingCheck } from "./connection-models";
+import { baseUrlFor, listModels, ModelListError, privateAddress } from "./model-list";
 import { checkToolUse, type ToolCheckOutcome } from "./tool-check";
 
 export interface ConnectionServiceDeps {
@@ -294,6 +287,8 @@ export class ConnectionService {
     projectId: string | null;
     model?: string | null;
     team?: TeamSession | null;
+    /** Send the models' limits too: only to a runner that knows them (`modelLimits`). */
+    limits?: boolean;
   }): SessionApiConnection {
     const row = this.row(session.connectionId);
     const provider = row.provider as ApiProvider;
@@ -344,7 +339,9 @@ export class ConnectionService {
         );
       }
     }
-    return { connectionId: row.id, provider, baseUrl, key, models: models(row).map((m) => m.id) };
+    const ids = models(row).map((m) => m.id);
+    const limited = session.limits ? { limits: modelLimits(row) } : {};
+    return { connectionId: row.id, provider, baseUrl, key, models: ids, ...limited };
   }
 
   /**
@@ -722,63 +719,6 @@ function assertTransport(provider: ApiProvider, baseUrl: string | null, key: str
       "connection_insecure",
     );
   }
-}
-
-function parseList<T>(json: string): T[] {
-  try {
-    const parsed = JSON.parse(json) as unknown;
-    return Array.isArray(parsed) ? (parsed as T[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-/** Each model's last tool-call check, by model id (a `Map`, so any id is a plain key). */
-function modelChecks(row: Pick<Row, "modelChecks">): Map<string, ModelToolCheck> {
-  const out = new Map<string, ModelToolCheck>();
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(row.modelChecks);
-  } catch {
-    return out;
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return out;
-  for (const [id, value] of Object.entries(parsed)) {
-    const check = ModelToolCheckSchema.safeParse(value);
-    if (check.success) out.set(id, check.data);
-  }
-  return out;
-}
-
-/**
- * A model the connection still has whose last tool-call check passed, the latest such. With
- * `answered`, one that failed counts too: the server answered it with this key, which is what
- * keeps a connection verified by the check (a model that fails is still allowed, with a warning).
- */
-function passingCheck(row: Row, answered = false): { model: string; check: ModelToolCheck } | null {
-  let best: { model: string; check: ModelToolCheck } | null = null;
-  for (const m of models(row)) {
-    const check = m.toolCheck;
-    const counts = check?.result === "passed" || (answered && check?.result === "failed");
-    if (check && counts && (!best || check.at > best.check.at)) best = { model: m.id, check };
-  }
-  return best;
-}
-
-/** Listed models, then hand-entered ones the list doesn't have, each with its last check. */
-function models(row: Row): ConnectionModel[] {
-  const checks = modelChecks(row);
-  const toolCheck = (id: string) => checks.get(id) ?? null;
-  const listed = parseList<ListedModel>(row.models).map((m) => ({
-    ...m,
-    manual: false,
-    toolCheck: toolCheck(m.id),
-  }));
-  const ids = new Set(listed.map((m) => m.id));
-  const manual = parseList<string>(row.manualModels)
-    .filter((id) => !ids.has(id))
-    .map((id) => ({ id, name: null, manual: true, toolCheck: toolCheck(id) }));
-  return [...listed, ...manual];
 }
 
 function toConnection(row: Row): Connection {

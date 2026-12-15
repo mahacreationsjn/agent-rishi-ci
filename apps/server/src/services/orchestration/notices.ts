@@ -310,7 +310,7 @@ export class NoticeStore {
       .map((r) => r.notice);
   }
 
-  /** Notices of the given types for a project since `since`, newest first. */
+  /** A project's notices of the given types since `since`, newest first (its PM's, not copies). */
   recent(projectId: string, types: Notice["type"][], since: string, limit = 5): Notice[] {
     return this.db
       .select()
@@ -318,6 +318,7 @@ export class NoticeStore {
       .where(
         and(
           eq(notices.projectId, projectId),
+          eq(notices.target, "pm"),
           inArray(notices.type, types),
           gte(notices.createdAt, since),
         ),

@@ -24,6 +24,7 @@ import { interruptWithDeadline } from "../util/interrupt";
 import { explicitModel } from "../util/model";
 import { str, toJson } from "../util/text";
 import { policyHook, type ShellState } from "./hook";
+import { type InterruptibleQuery, stopBackgroundTasks } from "./interrupt";
 import { ClaudeEventMapper } from "./mapper";
 import { ClaudeMcpConfig } from "./mcp-config";
 import { McpStatusRefresher } from "./mcp-refresh";
@@ -35,17 +36,6 @@ import { PlanUsageReader } from "./plan-usage";
 import { askQuestion } from "./questions";
 import type { ClaudeSdkModule } from "./sdk";
 import { approvalTitle, PLAN_TOOL, QUESTION_TOOL } from "./tools";
-
-/**
- * `Query.interrupt` as the SDK implements it: `cancelQueued` also cancels user messages still
- * waiting in the CLI's queue (CLIs advertising `interrupt_cancel_queued_v1`; older ones ignore
- * it). The receipt lists the uuids that were cancelled.
- */
-type InterruptibleQuery = {
-  interrupt(opts?: {
-    cancelQueued?: boolean;
-  }): Promise<{ still_queued: string[]; cancelled?: string[] } | undefined>;
-};
 
 /** Claude Code's built-in command that compacts the conversation. */
 const COMPACT_COMMAND = "/compact";
@@ -264,7 +254,10 @@ export class ClaudeSession implements ProviderSession {
    */
   async interrupt(): Promise<void> {
     const turnId = this.mapper.turnId;
-    if (!turnId) return;
+    if (!turnId) {
+      this.broker.cancelAll();
+      return stopBackgroundTasks(this.q, this.mapper.subagents);
+    }
     this.mapper.requestInterrupt();
     this.broker.cancelAll();
     const q = this.q as InterruptibleQuery | undefined;

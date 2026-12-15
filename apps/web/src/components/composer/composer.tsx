@@ -212,12 +212,12 @@ export function Composer({
 export function SessionComposer({
   session,
   running,
-  checking = false,
+  stoppable = false,
 }: {
   session: Session;
   running: boolean;
-  /** The session's checks are running after its turn (§9 Project checks): Stop ends them. */
-  checking?: boolean;
+  /** Work goes on after the turn: the project's checks (§9) or a background subagent (§7.3). */
+  stoppable?: boolean;
 }) {
   const client = useClient();
   const providers = useSnapshotData((s) => s.runner.providers, []);
@@ -270,7 +270,7 @@ export function SessionComposer({
       }
       options={<SessionOptions session={session} running={running} />}
       running={running}
-      stoppable={checking}
+      stoppable={stoppable}
       canSteer={provider?.capabilities.steer ?? false}
       sending={send.isPending}
       onSend={(input, sendMode) => send.mutate({ sendMode, input })}

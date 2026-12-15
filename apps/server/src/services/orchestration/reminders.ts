@@ -11,6 +11,8 @@ export interface WakeupOwner {
   projectId: string | null;
   /** The role session that scheduled it. */
   sessionId: string | null;
+  /** The wake-up is about work the orchestrator passed on (`./passed-on`). */
+  reportTo?: "orchestrator";
 }
 
 export interface RemindersDeps {
@@ -82,7 +84,11 @@ export class Reminders {
       title: "Wake-up you scheduled",
       wake: true,
       notBefore: at.toISOString(),
-      data: { note, requestedBy: owner.sessionId },
+      data: {
+        note,
+        requestedBy: owner.sessionId,
+        ...(owner.reportTo ? { reportTo: owner.reportTo } : {}),
+      },
     });
     if (!notice) throw conflict("That wake-up already exists", "wakeup_exists");
     this.tick();

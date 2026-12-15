@@ -14,6 +14,7 @@ import {
 } from "@agent-rishi/contracts";
 import { z } from "zod";
 import type { AppServices } from "../../../services/container";
+import { reportToOf } from "../../../services/orchestration/passed-on";
 import { buildShortTermHandoff } from "../../../services/sessions/short-term-handoff";
 import { defineTool, ToolError } from "../../define";
 import { agentSessionOf, compactSession, compactWork, projectFor } from "../shared/helpers";
@@ -171,7 +172,7 @@ export const startSession = defineTool({
       .enum(["orchestrator"])
       .optional()
       .describe(
-        "'orchestrator' when the orchestrator passed this work on: its finish or failure also reaches the orchestrator, so it can tell the user",
+        "'orchestrator' when the orchestrator passed this work on: its finish or failure also reaches the orchestrator, so it can tell the user. Set for you in a turn the orchestrator's message started",
       ),
   }),
   handler: async (input, { services, projectId, sessionId, caller }) => {
@@ -230,7 +231,11 @@ export const startSession = defineTool({
       scope: input.scope,
       title: input.title,
       issue,
-      startedBy: { kind: "pm", id: sessionId ?? undefined, reportTo: input.reportTo },
+      startedBy: {
+        kind: "pm",
+        id: sessionId ?? undefined,
+        reportTo: input.reportTo ?? reportToOf(services, sessionId),
+      },
       parentSessionId: sessionId ?? undefined,
       // The brief is the session's first message: no sender line, but the transcript shows
       // it as the PM's.
@@ -248,6 +253,9 @@ export const startSession = defineTool({
           status: "started",
           sessionId: result.sessionId,
           ...startedOn(services, result.sessionId),
+          ...(input.conflict?.resolution === "wait"
+            ? { note: "The work you chose to wait for had already ended, so this started at once." }
+            : {}),
           ...metrics,
         };
       case "queued":

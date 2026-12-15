@@ -739,7 +739,6 @@ export class SessionLauncher {
    * The connection is checked again here, so a start that waited still runs on what was chosen.
    */
   private apiConnection(session: Session, runner: RunnerPort) {
-    const connectionId = session.connectionId as string;
     if (clonesWorkspaces(runner) || isRemoteRunner(runner)) {
       throw new ServiceError(
         409,
@@ -759,11 +758,12 @@ export class SessionLauncher {
     }
     return this.deps.connections.sessionConnection({
       id: session.id,
-      connectionId,
+      connectionId: session.connectionId as string,
       role: session.role,
       projectId: session.projectId,
       model: session.model,
       team: session.team,
+      limits: runner.modelLimits?.() === true,
     });
   }
 

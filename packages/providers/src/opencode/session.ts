@@ -233,13 +233,13 @@ export class OpenCodeSession implements ProviderSession {
   async interrupt(): Promise<void> {
     const turnId = this.mapper.currentTurnId;
     const server = this.server;
-    if (!turnId || !server) return;
+    // Between turns, Stop ends the subagents working on in the background.
+    const sessions = turnId ? [this.sessionId()] : this.mapper.backgroundSessions;
+    if (!sessions.length || !server) return;
     this.broker.cancelAll();
-    try {
-      await server.client.post(`/api/session/${seg(this.sessionId())}/interrupt`);
-    } catch {
-      // Server gone or the turn already over; the timeout below closes the turn.
-    }
+    const stop = (id: string) => server.client.post(`/api/session/${seg(id)}/interrupt`);
+    await Promise.allSettled(sessions.map(stop)); // a failure: gone, or already over
+    if (!turnId) return;
     setTimeout(() => {
       if (this.mapper.currentTurnId === turnId) this.mapper.endTurn({ type: "interrupted" });
     }, this.config.interruptTimeoutMs ?? 10_000).unref();
@@ -253,7 +253,7 @@ export class OpenCodeSession implements ProviderSession {
     if (this.closed) return;
     this.closed = true;
     this.broker.cancelAll();
-    this.mapper.endTurn({ type: "interrupted" });
+    this.mapper.stop({ type: "interrupted" });
     this.events.close();
     this.stream?.abort();
     await this.server?.close();
@@ -441,7 +441,7 @@ export class OpenCodeSession implements ProviderSession {
     if (this.closed || server !== this.server) return;
     this.stream?.abort();
     this.broker.cancelAll();
-    this.mapper.endTurn({
+    this.mapper.stop({
       type: "failed",
       code: "provider_exited",
       // The next message starts a new server and resumes the session.

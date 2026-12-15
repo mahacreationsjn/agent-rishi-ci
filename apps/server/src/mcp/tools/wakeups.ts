@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { localDateTime } from "../../services/automations/cron";
+import { reportToOf } from "../../services/orchestration/passed-on";
 import type { WakeupOwner } from "../../services/orchestration/reminders";
 import { type AnyServerTool, defineTool, ToolError } from "../define";
 
@@ -40,7 +41,8 @@ export const scheduleWakeup = defineTool({
     }),
   handler: async ({ inMinutes, at, note }, ctx) => {
     const when = at ? new Date(at) : new Date(Date.now() + (inMinutes ?? 0) * 60_000);
-    const reminder = ctx.services.orchestration.reminders.schedule(ownerOf(ctx), when, note);
+    const owner = { ...ownerOf(ctx), reportTo: reportToOf(ctx.services, ctx.sessionId) };
+    const reminder = ctx.services.orchestration.reminders.schedule(owner, when, note);
     const tz = ctx.services.orchestration.timezone();
     return `Wake-up ${reminder.id} scheduled for ${reminder.notBefore} (${localDateTime(when, tz)} ${tz}, the user's local time). You will be woken with your note then; nothing more to do now.`;
   },

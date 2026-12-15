@@ -49,6 +49,8 @@ export const RunnerCapabilities = z.object({
   toolKinds: z.boolean().optional(),
   /** Runs work that asks for it in an OS sandbox, or refuses it; an older one ignores the ask. */
   osSandbox: z.boolean().optional(),
+  /** Takes a connection's model limits (`SessionApiConnection.limits`); an older one refuses them. */
+  modelLimits: z.boolean().optional(),
 });
 export type RunnerCapabilities = z.infer<typeof RunnerCapabilities>;
 

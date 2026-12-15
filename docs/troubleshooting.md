@@ -114,6 +114,14 @@ OpenCode with no connected provider is a warning rather than an error: its own f
 
 The log says `Free usage limit reached. Free models work in OpenCode`. OpenCode's free models run whole sessions, but OpenCode refuses them for the short one-shot calls titles, follow-ups and read-aloud summaries use (Settings → **Utility model**). Choose a model from another signed-in provider there. Follow-ups the agent suggests itself still appear.
 
+### A long conversation on an API-key connection fails with "Invalid request"
+
+The conversation and the answer together no longer fit the model's context window. Open **Settings → Connections** and choose **Check** on that connection: Agent Rishi then reads each model's limits from the provider, and the session compacts itself at its next message. If the provider's list has no limits, use **Compact now** in the session, or start a fresh one.
+
+### Some of a connection's models don't pass the check
+
+Settings show the provider's reason beside the model when its list gives one: decision and embedding models can't chat, and some models must first be enabled for your organisation by the provider. Your key and the other models are fine.
+
 ### The orchestrator or a PM runs on a provider I can't use
 
 Their turns fail with the provider's own error, such as "Not logged in", and the model picker in their chat shows the other providers greyed out. A session can't change provider, so the picker can't move them. Open **Settings → Providers → Defaults per role** (the picker's **Change provider** goes there) and choose a provider you are signed in to for **Orchestrator** and **Project managers**. The next message you send starts a fresh orchestrator or PM on it, and messages that were still waiting for the old provider are sent to it. If the setting already named that provider and they still run on the old one (it was chosen in a version that couldn't move them), choose another provider and then that one again. See [orchestration](orchestration.md).

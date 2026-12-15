@@ -55,7 +55,7 @@ export class ClaudeEventMapper {
   readonly rootThreadId: string;
   private readonly emit: (event: AgentEvent) => void;
   private readonly newId: () => string;
-  private readonly subagents: SubagentTracker;
+  readonly subagents: SubagentTracker;
   private readonly tools: ToolTracker;
   private readonly hookRuns: ClaudeHookRuns;
   private rootTurnId: string | undefined;

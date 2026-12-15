@@ -2,8 +2,9 @@ import path from "node:path";
 import type { ItemOf, RuntimeResponse } from "@agent-rishi/contracts";
 import { select } from "../acp/approvals";
 import type { AcpExtensionHost, AcpExtensions } from "../acp/extensions";
-import type { AcpToolState } from "../acp/items";
-import type { AcpPermissionRequest, AcpPermissionResult } from "../acp/protocol";
+import type { AcpToolFacts, AcpToolState } from "../acp/items";
+import type { AcpPermissionRequest, AcpPermissionResult, AcpToolCall } from "../acp/protocol";
+import { str } from "../util/text";
 import { type AgyElicitation, answerAgyElicitation } from "./questions";
 
 /** The file Antigravity CLI writes its plan to, in plan mode, for the user's review. */
@@ -40,7 +41,20 @@ export function agyArtifact(call: AcpToolState, brainDir: string): AgyArtifact |
 }
 
 /**
+ * The MCP tool behind a `call_mcp_tool` call: since 1.5.31 agy sends every server's tools as this
+ * one tool, of kind `execute`, with the server and tool in its raw input. `name` is agy's own, so
+ * the model can't give a command this one; a call that carries a command line stays a command.
+ */
+export function agyToolFacts(call: AcpToolCall & { name?: unknown }): AcpToolFacts | undefined {
+  if (call.name !== "call_mcp_tool" || str(call.rawInput, "CommandLine")) return undefined;
+  const server = str(call.rawInput, "ServerName");
+  const tool = str(call.rawInput, "ToolName");
+  return server && tool ? { mcp: { server, tool }, actualKind: "other" } : undefined;
+}
+
+/**
  * How Agent Rishi reads Antigravity CLI beyond ACP itself (`permission`):
+ * - Its MCP tools, which it sends as commands (`toolCall`, `agyToolFacts`).
  * - Its own notes (an implementation plan, a task list, a walkthrough), written to its `brain`
  *   folder outside the worktree, are saved without asking: they are the agent's working notes,
  *   not project changes. A read-only session still refuses them.
@@ -53,6 +67,7 @@ export function agyArtifact(call: AcpToolState, brainDir: string): AgyArtifact |
 export function agyExtensions(brainDir: string): AcpExtensions {
   return {
     clientCapabilities: { elicitation: { form: {} } },
+    toolCall: agyToolFacts,
     request(method, params, host) {
       if (method !== "elicitation/create") return undefined;
       return answerAgyElicitation((params ?? {}) as AgyElicitation, host);

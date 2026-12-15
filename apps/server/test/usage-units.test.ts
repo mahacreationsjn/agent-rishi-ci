@@ -19,7 +19,13 @@ import {
 import { deltaFromTotals } from "../src/services/usage/backfill";
 import { billingFromAuthMethod } from "../src/services/usage/billing";
 import { reportedCost, sourceOf } from "../src/services/usage/ledger";
-import { canonicalModel, costOf, findPrice, priceTokens } from "../src/services/usage/prices";
+import {
+  BUNDLED_PRICES,
+  canonicalModel,
+  costOf,
+  findPrice,
+  priceTokens,
+} from "../src/services/usage/prices";
 import { buildReport, toCsv } from "../src/services/usage/report";
 
 const row = (extra: Partial<PricedRow> = {}): PricedRow => ({
@@ -69,6 +75,32 @@ describe("price table", () => {
     expect(findPrice("codex", "gpt-5.5")?.inputPerMTok).toBe(5);
     expect(findPrice("codex", "mystery-model")).toBeNull();
     expect(findPrice("fake", "default")).toBeNull();
+  });
+
+  it("prices Sarvam AI's own models from its rupee list, and no one else's by the same name", () => {
+    const price = findPrice("opencode", "sarvam-105b");
+    expect((price?.inputPerMTok ?? 0) * 92.27).toBeCloseTo(10, 1);
+    expect((price?.outputPerMTok ?? 0) * 92.27).toBeCloseTo(25, 1);
+    expect((price?.cacheReadPerMTok ?? 0) * 92.27).toBeCloseTo(0.25, 2);
+    expect(findPrice("opencode", "sarvam-105b-conversations")?.label).toBe(
+      "Sarvam 105B Conversations",
+    );
+    // Open-weight models have these ids on any server, a local one included.
+    expect(findPrice("opencode", "gemma4")).toBeNull();
+  });
+
+  it("prices OpenCode's free models at nothing, rather than as unpriced", () => {
+    const free = "opencode/deepseek-v4.1-flash-free";
+    expect(findPrice("opencode", free)).toMatchObject({ inputPerMTok: 0, outputPerMTok: 0 });
+    expect(costOf({ ...row(), provider: "opencode", model: free, reportedCostUsd: null })).toEqual({
+      costUsd: 0,
+      costSource: "estimated",
+    });
+    // Only OpenCode's own say so by name.
+    expect(findPrice("opencode", "someone/model-free")).toBeNull();
+    expect(findPrice("opencode", "opencode/kimi-k3.1")).toBeNull();
+    const own = { ...BUNDLED_PRICES[0], provider: "opencode", model: free, inputPerMTok: 2 };
+    expect(findPrice("opencode", free, [own as ModelPrice])?.inputPerMTok).toBe(2);
   });
 
   it("prices GPT-6.2 and the Gemini models of Gemini CLI and Antigravity CLI", () => {

@@ -13,11 +13,13 @@ import type { AcpContentBlock, AcpToolCall, AcpToolContent } from "./protocol";
 
 /**
  * What an agent's vendor fields say about a tool call, beyond ACP itself (`AcpExtensions.toolCall`):
- * the MCP server and tool it calls, and the folder a command runs in.
+ * the MCP server and tool it calls, the folder a command runs in, and its real kind.
  */
 export interface AcpToolFacts {
   mcp?: { server: string; tool: string };
   cwd?: string;
+  /** The call's real kind, when the agent sends another one (`kind` of every later update too). */
+  actualKind?: string;
 }
 
 /** What is known about one tool call: the merged `tool_call` and `tool_call_update`s. */
@@ -34,6 +36,8 @@ export interface AcpToolState extends AcpToolCall, AcpToolFacts {
 export function addFacts(state: AcpToolState, facts: AcpToolFacts | undefined): void {
   if (facts?.mcp?.server && facts.mcp.tool) state.mcp = { ...facts.mcp };
   if (facts?.cwd) state.cwd = facts.cwd;
+  if (facts?.actualKind) state.actualKind = facts.actualKind;
+  if (state.actualKind) state.kind = state.actualKind;
 }
 
 /** Context for mapping: the worktree (relative paths resolve against it) and MCP server names. */
@@ -93,7 +97,12 @@ export function workdirOf(state: Pick<AcpToolState, "rawInput" | "cwd">, cwd: st
     str(state.rawInput, "cwd") ??
     str(state.rawInput, "workdir") ??
     str(state.rawInput, "Cwd");
-  return dir ? path.resolve(cwd, dir) : cwd;
+  return dir ? path.resolve(cwd, localPath(dir)) : cwd;
+}
+
+/** `/C:/dir/file`, a Windows path written as a URL's path (Antigravity CLI), as `C:/dir/file`. */
+export function localPath(p: string, platform: NodeJS.Platform = process.platform): string {
+  return platform === "win32" && /^[\\/][a-z]:[\\/]/i.test(p) ? p.slice(1) : p;
 }
 
 /** Every path a tool call names: its locations, diffs and the usual raw-input fields. */
@@ -117,7 +126,7 @@ export function pathsOf(state: AcpToolCall, cwd: string): string[] {
     const value = str(state.rawInput, key);
     if (value) found.push(value);
   }
-  return [...new Set(found.map((p) => path.resolve(cwd, p)))];
+  return [...new Set(found.map((p) => path.resolve(cwd, localPath(p))))];
 }
 
 const lines = (text: string | null | undefined) =>
@@ -134,7 +143,7 @@ function changesOf(state: AcpToolState, cwd: string): FileChange[] {
     return diffs.map((d) => {
       const added = d.oldText === null || d.oldText === undefined;
       return {
-        path: path.resolve(cwd, d.path),
+        path: path.resolve(cwd, localPath(d.path)),
         change: kind === "delete" ? "delete" : added ? "add" : "modify",
         ...(added ? { additions: lines(d.newText) } : {}),
       };
@@ -271,7 +280,7 @@ export function toolCallItem(
         ...base,
         toolKind: "search",
         query,
-        ...(where ? { path: path.resolve(ctx.cwd, where) } : {}),
+        ...(where ? { path: path.resolve(ctx.cwd, localPath(where)) } : {}),
         title: title ?? `Search ${shorten(query, 60)}`,
       };
     }

@@ -1,4 +1,4 @@
-import type { AgentEvent, Item, ItemOf } from "@agent-rishi/contracts";
+import type { AgentEvent, Item } from "@agent-rishi/contracts";
 import { shorten } from "../util/text";
 import { modelId } from "./config";
 import { failure, type TurnOutcome } from "./errors";
@@ -8,12 +8,12 @@ import {
   subagentSummary,
   type ToolMapContext,
   type ToolState,
-  todosOf,
   toolCallItem,
 } from "./items";
 import type { OcEvent, OcEventOf } from "./protocol";
 import { OpenCodeSubagents, type ThreadCtx } from "./subagents";
-import { TurnUsage } from "./usage";
+import { OpenCodeTodos } from "./todos";
+import { TurnUsage, type UsageAccount } from "./usage";
 
 export type { ThreadCtx };
 
@@ -39,20 +39,21 @@ export class OpenCodeEventMapper {
   private turnId: string | undefined;
   private readonly ended = new Set<string>();
   private turnCount = 0;
-  private usage: TurnUsage | undefined;
+  private account: UsageAccount | undefined;
   private model: string | undefined;
   private readonly open = new Map<string, { ctx: ThreadCtx; item: Item }>();
   /** Running compactions' notice ids, by OpenCode session: the outcome replaces "compacting". */
   private readonly compactions = new Map<string, string>();
   private readonly tools = new Map<string, ToolState & { session: string }>();
   private readonly subagents: OpenCodeSubagents;
-  private todos: { id: string; ctx: ThreadCtx; item: ItemOf<"todo_list"> } | undefined;
+  private readonly todos: OpenCodeTodos;
 
   constructor(private readonly opts: MapperOptions) {
     this.rootThreadId = `${opts.sessionId}:thread-root`;
     this.subagents = new OpenCodeSubagents(opts.sessionId, opts.emit, (threadId, ok) =>
-      this.closeOpen(ok, threadId),
+      this.closeThread(threadId, ok),
     );
+    this.todos = new OpenCodeTodos(opts.emit);
   }
 
   get currentTurnId(): string | undefined {
@@ -76,6 +77,10 @@ export class OpenCodeEventMapper {
     return this.subagents.ctxFor(session);
   }
 
+  get backgroundSessions(): string[] {
+    return this.subagents.backgroundSessions();
+  }
+
   /** The tool call a permission request or form belongs to. */
   tool(callId: string | undefined): ToolState | undefined {
     return callId ? this.tools.get(callId) : undefined;
@@ -92,7 +97,7 @@ export class OpenCodeEventMapper {
     if (this.turnId) this.endTurn({ type: "interrupted" });
     this.turnId = turnId;
     this.turnCount += 1;
-    this.usage = new TurnUsage(this.opts.contextWindow?.(this.model));
+    this.account = { turnId, usage: new TurnUsage(this.opts.contextWindow?.(this.model)) };
     this.opts.emit({ type: "turn.started", threadId: this.rootThreadId, turnId });
   }
 
@@ -107,18 +112,16 @@ export class OpenCodeEventMapper {
         if (event.data.sessionID === this.rootSession) this.onExecutionStarted();
         return;
       case "session.execution.succeeded":
-        if (event.data.sessionID === this.rootSession) this.endTurn({ type: "completed" });
+        this.onExecutionEnded(event.data.sessionID, { type: "completed" });
         return;
       case "session.execution.failed":
-        if (event.data.sessionID === this.rootSession) this.endTurn(failure(event.data.error));
+        this.onExecutionEnded(event.data.sessionID, failure(event.data.error));
         return;
       case "session.execution.interrupted":
-        if (event.data.sessionID === this.rootSession) {
-          this.endTurn({
-            type: "interrupted",
-            reason: event.data.reason === "user" ? "user" : "provider",
-          });
-        }
+        this.onExecutionEnded(event.data.sessionID, {
+          type: "interrupted",
+          reason: event.data.reason === "user" ? "user" : "provider",
+        });
         return;
       case "session.step.started":
         if (event.data.sessionID === this.rootSession && event.data.model) {
@@ -207,26 +210,27 @@ export class OpenCodeEventMapper {
     if (state && diffs) state.diffs = diffs;
   }
 
-  /** Close the current turn (also when the server dies or the session closes). */
+  /** The server died or the session closes: the turn ends, and background subagents with it. */
+  stop(outcome: TurnOutcome): void {
+    this.endTurn(outcome);
+    this.subagents.interruptAll();
+    this.tools.clear();
+  }
+
+  /** Close the current turn. Subagents in the background work on. */
   endTurn(outcome: TurnOutcome): void {
     const turnId = this.turnId;
     if (!turnId) return;
     const ok = outcome.type === "completed";
     this.subagents.endTurn(ok);
-    this.closeOpen(ok);
-    if (this.todos) {
-      this.opts.emit({
-        type: "item.completed",
-        ...this.todos.ctx,
-        item: { ...this.todos.item, status: ok ? "completed" : "cancelled" },
-      });
-      this.todos = undefined;
-    }
+    this.closeThread(this.rootThreadId, ok);
     const ctx = { threadId: this.rootThreadId, turnId };
     this.turnId = undefined;
-    this.usage = undefined;
+    this.account = undefined;
     this.ended.add(turnId);
-    this.tools.clear();
+    for (const [id, tool] of this.tools) {
+      if (!this.subagents.ctxFor(tool.session)) this.tools.delete(id);
+    }
     if (outcome.type === "completed") {
       this.opts.emit({ type: "turn.completed", ...ctx, stopReason: "end_turn" });
     } else if (outcome.type === "interrupted") {
@@ -260,16 +264,22 @@ export class OpenCodeEventMapper {
     this.beginTurn(id);
   }
 
+  private onExecutionEnded(session: string, outcome: TurnOutcome): void {
+    if (session === this.rootSession) this.endTurn(outcome);
+    else this.subagents.executionEnded(session, outcome);
+  }
+
   private noteModel(model: string): void {
     if (model === this.model) return;
     this.model = model;
     this.opts.emit({ type: "session.updated", model });
   }
 
-  /** Complete the open items (of one thread, or all), as completed or cancelled. */
-  private closeOpen(ok: boolean, threadId?: string): void {
+  /** Complete a thread's open items, as completed or cancelled. */
+  private closeThread(threadId: string, ok: boolean): void {
+    this.todos.close(threadId, ok);
     for (const [id, { ctx, item }] of this.open) {
-      if (threadId && ctx.threadId !== threadId) continue;
+      if (ctx.threadId !== threadId) continue;
       this.opts.emit({
         type: "item.completed",
         ...ctx,
@@ -327,6 +337,7 @@ export class OpenCodeEventMapper {
     // The final text, or what streamed when the end event carries none (a cut-off step).
     const text = event.data.text || (open ? streamedText(open.item) : "");
     if (!reasoning && !text.trim() && !open) return;
+    if (!reasoning) this.subagents.noteText(event.data.sessionID, text);
     const item: Item = reasoning
       ? {
           id,
@@ -360,11 +371,11 @@ export class OpenCodeEventMapper {
     const ctx = this.ctxFor(sessionID);
     if (!ctx) return;
     if (state.name === "subagent") {
-      this.subagents.start(state, ctx);
+      this.subagents.start(state, ctx, this.accountOf(sessionID));
       return;
     }
     if (state.name === "todowrite") {
-      this.updateTodos(ctx, state.input);
+      this.todos.update(ctx, state.input);
       return;
     }
     const item = toolCallItem(state, this.opts.tools);
@@ -392,6 +403,7 @@ export class OpenCodeEventMapper {
       state.status = "completed";
     }
     if (this.subagents.has(id)) {
+      if (state.status === "completed" && this.subagents.keepsWorking(id, state.metadata)) return;
       this.subagents.finish(
         id,
         state.status === "completed"
@@ -412,22 +424,9 @@ export class OpenCodeEventMapper {
     this.opts.emit({ type: "item.completed", ...ctx, item });
   }
 
-  private updateTodos(ctx: ThreadCtx, input: Record<string, unknown>): void {
-    const todos = todosOf(input);
-    if (!todos) return;
-    if (this.todos) {
-      this.todos.item = { ...this.todos.item, todos };
-      this.opts.emit({ type: "item.updated", ...this.todos.ctx, item: this.todos.item });
-      return;
-    }
-    const item: ItemOf<"todo_list"> = {
-      id: `todos-${ctx.turnId}`,
-      kind: "todo_list",
-      status: "in_progress",
-      todos,
-    };
-    this.todos = { id: item.id, ctx, item };
-    this.opts.emit({ type: "item.started", ...ctx, item });
+  /** Where use counts: a subagent's in the turn that started it, even after it ended. */
+  private accountOf(session: string): UsageAccount | undefined {
+    return session === this.rootSession ? this.account : this.subagents.accountOf(session);
   }
 
   private addUsage(
@@ -435,14 +434,15 @@ export class OpenCodeEventMapper {
     tokens: Parameters<TurnUsage["add"]>[0],
     cost: number | undefined,
   ): void {
-    if (!this.usage || !this.turnId || (!tokens && !cost)) return;
-    if (session !== this.rootSession && !this.subagents.isChildSession(session)) return;
-    this.usage.add(tokens, cost, session === this.rootSession);
+    const account = this.accountOf(session);
+    if (!account || (!tokens && !cost)) return;
+    const { turnId, usage } = account;
+    usage.add(tokens, cost, session === this.rootSession);
     this.opts.emit({
       type: "usage.updated",
       threadId: this.rootThreadId,
-      turnId: this.turnId,
-      usage: this.usage.snapshot(),
+      turnId,
+      usage: usage.snapshot(turnId === this.turnId),
     });
   }
 

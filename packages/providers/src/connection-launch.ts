@@ -167,23 +167,30 @@ export function openCodeSessionConnection(
   if (!conn) return {};
   const chosen = connectionModel(opts.model ?? undefined, conn.models);
   const models = [...new Set([...(conn.models ?? []), ...(chosen ? [chosen] : [])])];
-  return openCodeConnectionConfig(proxyUrl ?? conn.baseUrl, models);
+  return openCodeConnectionConfig(proxyUrl ?? conn.baseUrl, models, conn.limits);
 }
 
 /**
  * OpenCode 2's inline config for an OpenAI-compatible connection at `baseUrl`, with the models
  * a session may switch between. It never holds a key: one is added by the proxy at `baseUrl`.
+ *
+ * `limits` are what each model takes per request. Without them OpenCode 2.x doesn't compact, and
+ * asks for a 32,000-token answer every time, so a long conversation ends in the provider refusing
+ * the request once the two no longer fit the model's window.
  */
 export function openCodeConnectionConfig(
   baseUrl: string,
   models: readonly string[],
+  limits: SessionApiConnection["limits"] = {},
 ): Record<string, unknown> {
   return {
     providers: {
       [CONNECTION_PROVIDER_ID]: {
         package: "@opencode/ai/providers/openai-compatible",
         settings: { baseURL: baseUrl },
-        models: Object.fromEntries(models.map((m) => [m, { name: m }])),
+        models: Object.fromEntries(
+          models.map((m) => [m, { name: m, ...(limits[m] ? { limit: limits[m] } : {}) }]),
+        ),
       },
     },
   };

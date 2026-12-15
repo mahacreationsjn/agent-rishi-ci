@@ -228,6 +228,17 @@ const SCRIPTS = {
     });
     say(sid, msg, "Delegated.", 1);
   },
+  // OpenCode 2.4: the call is answered at once and the child works on after the turn.
+  async background(sid, msg) {
+    const child = id("ses");
+    await tool(sid, msg, "subagent", { agent: "explore", description: "Look around", prompt: "list files" }, async () => {
+      sessions[child] = { id: child, parentID: sid, location: sessions[sid].location };
+      emit("session.created", { sessionID: child, parentID: sid, title: "Look around" });
+      return { text: "The subagent is working in the background.", metadata: { sessionID: child, status: "running" } };
+    });
+    say(sid, msg, "Launched.", 1);
+    setTimeout(() => void execute(child, "slow"), 50);
+  },
   async slow(sid, msg) {
     emit("session.text.started", { sessionID: sid, assistantMessageID: msg, ordinal: 0 });
     const run = running.get(sid);

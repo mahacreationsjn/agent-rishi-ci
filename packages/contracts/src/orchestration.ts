@@ -237,6 +237,8 @@ export const Notice = z.discriminatedUnion("type", [
       note: z.string(),
       /** The role session that scheduled it. */
       requestedBy: Id.nullable(),
+      /** Set by a PM in a turn about work the orchestrator passed on (`StartedBy.reportTo`). */
+      reportTo: z.literal("orchestrator").optional(),
     }),
   }),
 ]);

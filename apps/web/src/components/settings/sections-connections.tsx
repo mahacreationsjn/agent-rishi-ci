@@ -223,13 +223,13 @@ function ModelRow({ c, model }: { c: Connection; model: ConnectionModel }) {
         all?.map((x) => (x.id === next.id ? next : x)),
       );
       void queryClient.invalidateQueries({ queryKey: connectionsKey });
-      const check = next.models.find((m) => m.id === model.id)?.toolCheck;
-      if (check?.result === "passed") toast.success(`${model.id} passed the tool-call check`);
-      else if (check) toast.warning(toolCheckState(check).text, { description: check.message });
+      const { toolCheck: ran, note } = next.models.find((m) => m.id === model.id) ?? {};
+      if (ran?.result === "passed") toast.success(`${model.id} passed the tool-call check`);
+      else if (ran) toast.warning(toolCheckState(ran, note).text, { description: ran.message });
     },
     onError: (e) => toast.error("Check failed", { description: e.message }),
   });
-  const state = toolCheckState(model.toolCheck);
+  const state = toolCheckState(model.toolCheck, model.note);
   return (
     <div className="flex items-center gap-2" data-testid="connection-model">
       <span className="min-w-0 truncate rounded bg-accent px-1.5 py-0.5 font-mono text-2xs">
@@ -237,7 +237,7 @@ function ModelRow({ c, model }: { c: Connection; model: ConnectionModel }) {
       </span>
       <span
         className={cn("min-w-0 flex-1 truncate text-2xs", TONES[state.tone])}
-        title={model.toolCheck?.message}
+        title={[model.note, model.toolCheck?.message].filter(Boolean).join(" ")}
         data-testid="model-tool-check"
       >
         {run.isPending ? "Checking…" : state.text}

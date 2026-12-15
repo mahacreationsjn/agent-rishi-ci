@@ -363,6 +363,20 @@ describe("OpenCode session", () => {
     expect(validateEventStream(reader.all)).toEqual([]);
   });
 
+  it("stops a subagent working in the background, though no turn runs", async () => {
+    const { session, reader } = await open();
+    const events = await reader.turn("background");
+    expect(completed(events, "subagent")).toEqual([]);
+    await reader.until((e) => e.type === "item.delta" && !e.threadId.endsWith(":thread-root"));
+    await session.interrupt();
+    const card = await reader.until(
+      (e) => e.type === "item.completed" && e.item.kind === "subagent",
+    );
+    expect(card).toMatchObject({ item: { status: "cancelled" } });
+    expect(requests(/\/interrupt$/)).toHaveLength(1);
+    expect(validateEventStream(reader.all)).toEqual([]);
+  });
+
   it("injects Agent Rishi's MCP server with its headers and shows its tools as MCP calls", async () => {
     const { reader } = await open({
       mcpServers: [

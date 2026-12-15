@@ -44,6 +44,28 @@ const GEMINI: Row[] = [
   ["gemini-3.6-flash", "Gemini 3.6 Flash", 0.75, 3.75, 0.075, 0],
 ];
 
+/** Rupees in a dollar on 2026-12-15, for a provider that lists its prices in rupees. */
+const INR_PER_USD = 92.27;
+const SARVAM = "https://docs.sarvam.ai/api/getting-started/pricing";
+const rupees = (inr: number) => Math.round((inr / INR_PER_USD) * 1e5) / 1e5;
+
+/**
+ * Sarvam AI's own models (introductory prices, through the end of 2026; GST is extra). The
+ * open-weight models it serves (`gemma4`, `glm5.3`, …) are left out: other servers, a local one
+ * included, use the same ids, and a price here can't tell them apart.
+ */
+const SARVAM_MODELS: Row[] = [
+  ["sarvam-105b", "Sarvam 105B", rupees(10), rupees(25), rupees(0.25), 0],
+  [
+    "sarvam-105b-conversations",
+    "Sarvam 105B Conversations",
+    rupees(10),
+    rupees(25),
+    rupees(0.25),
+    0,
+  ],
+];
+
 /**
  * Bundled list prices in USD per million tokens, checked against the providers' pricing pages
  * (each row's `asOf`). Cache writes are the 5-minute rate for Claude and the 30-minute rate for
@@ -106,6 +128,7 @@ export const BUNDLED_PRICES: ModelPrice[] = [
     "2026-12-02",
   ),
   ...table("antigravity", GOOGLE, GEMINI, CHECKED),
+  ...table("opencode", SARVAM, SARVAM_MODELS, "2026-12-15"),
 ];
 
 /**
@@ -161,12 +184,23 @@ function crossTable(provider: string, model: string): { provider: string; model:
 }
 
 /**
+ * OpenCode's own free models (`opencode/<model>-free`) cost nothing. OpenCode reports no cost
+ * for them, which would otherwise read as "not priced" and, when unpriced models are refused
+ * (`failClosedUnpriced`), stop them.
+ */
+function freeModel(provider: string, model: string): ModelPrice | null {
+  if (provider !== "opencode" || !/^opencode\/.+-free$/.test(normalizeModel(model))) return null;
+  const zero = { inputPerMTok: 0, outputPerMTok: 0, cacheReadPerMTok: 0, cacheWritePerMTok: 0 };
+  return { provider, model, label: "Free on OpenCode", ...zero, asOf: "2026-12-15" };
+}
+
+/**
  * The price for a model: user overrides first, then the bundled table; within each, an exact
  * id match, else the longest entry the id starts with at a `-` boundary (dated snapshots such
  * as `claude-sonnet-4-5-20250929`). A Claude Code alias is priced as the model it stands for. A
  * `<vendor>/<model>` id with no price of its own falls back to the vendor's table (`anthropic/`
- * -> Claude, `openai/` -> Codex), and an Antigravity CLI Claude model to Claude's. Null when
- * nothing matches.
+ * -> Claude, `openai/` -> Codex), and an Antigravity CLI Claude model to Claude's. OpenCode's
+ * free models cost nothing. Null when nothing matches.
  */
 export function findPrice(
   provider: string,
@@ -193,7 +227,8 @@ export function findPrice(
     if (best) return best;
   }
   const other = crossTable(provider, model);
-  return other ? findPrice(other.provider, other.model, overrides) : null;
+  if (other) return findPrice(other.provider, other.model, overrides);
+  return freeModel(provider, model);
 }
 
 /** USD for token counts at a price. */
