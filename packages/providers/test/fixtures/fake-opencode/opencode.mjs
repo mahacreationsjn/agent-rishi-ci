@@ -3,7 +3,8 @@
 // are logged to FAKE_OPENCODE_LOG (one JSON line each, with the env Agent Rishi passed); sessions
 // persist to FAKE_OPENCODE_STATE so a new process can resume them.
 // FAKE_OPENCODE_MODE: "no-providers" (nothing configured), "models-error" (`/api/model` 500),
-// "v1" (`--version` reports 1.19.5), "hang" (never prints its URL), "no-archive" (PATCH
+// "v1" (`--version` reports 1.19.5), "hang" (never prints its URL), "slow-models" (the first
+// three `/api/model` reads are empty and no model is found until then), "no-archive" (PATCH
 // rejects `archived`, like an OpenCode without archiving).
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -44,6 +45,7 @@ const sessions = stateFile && existsSync(stateFile) ? JSON.parse(readFileSync(st
 const save = () => stateFile && writeFileSync(stateFile, JSON.stringify(sessions));
 const clients = new Set();
 const waiters = new Map(); // permission/form id -> resolve(reply)
+let modelReads = 0;
 const running = new Map(); // session id -> { interrupted, steers: [] }
 let seq = 0;
 const id = (p) => `${p}_${process.pid}_${++seq}`;
@@ -315,6 +317,7 @@ const server = createServer((req, res) => {
     if (path === "/api/credential") {
       return send(res, 200, { data: mode === "no-providers" ? [] : [{ id: "c1", integrationID: "anthropic", active: true }, { id: "c2", integrationID: "openai", active: false }] });
     }
+    if (path === "/api/model" && mode === "slow-models" && ++modelReads <= 3) return send(res, 200, { data: [] });
     if (path === "/api/model") return mode === "models-error" ? send(res, 500, { message: "models down" }) : send(res, 200, { data: [...(mode === "no-providers" ? [] : MODELS), ...CONFIG_MODELS] });
     if (path === "/api/model/default") return send(res, 200, { data: mode === "no-providers" ? null : MODELS[0] });
     if (path === "/api/mcp") return send(res, 200, { data: [{ name: "playwright", status: "connected" }, ...Object.keys(config.mcp?.servers ?? {}).map((name) => ({ name, status: "connected" }))] });
@@ -335,6 +338,7 @@ const server = createServer((req, res) => {
       setTimeout(() => execute(sid, `${body.name} ${body.text}`), 5);
       return send(res, 204);
     }
+    if (path === "/api/experimental/generate/text" && mode === "slow-models" && (modelReads <= 3 || body.model?.id === "gone")) return send(res, 404, { message: `Model not found: ${body.model?.providerID}/${body.model?.id}` });
     if (path === "/api/experimental/generate/text") return send(res, 200, { data: { text: ` echo: ${body.prompt} via ${body.model ? `${body.model.providerID}/${body.model.id}` : "default"} ` } });
     if (path === "/api/session" && req.method === "POST") {
       const sid = id("ses");

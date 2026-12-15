@@ -93,12 +93,14 @@ export function providerCheck(
         fix: login,
       };
     }
+    // A failure with a fix of its own isn't about signing in.
+    const problem = status.issues.find((i) => i.code === "detect_failed" && i.fix);
     return {
       ...fields,
       state: "warning",
-      message: `Could not confirm the ${label} login`,
+      message: problem?.message ?? `Could not confirm the ${label} login`,
       ...detail,
-      fix: login,
+      fix: problem ? fixFor(problem, id, env.platform) : login,
     };
   }
   if (level === "credential_found") {

@@ -9,7 +9,12 @@ import { createFactoryEnv, type FactoryEnv } from "./support/factory-env";
 // or that wasn't signed in, and `update_project` stored any provider id as the project's default.
 
 let env: FactoryEnv;
-afterEach(() => env?.close());
+/** What the scripted session service's started sessions look like in the database. */
+let stored: unknown;
+afterEach(() => {
+  stored = undefined;
+  env?.close();
+});
 
 const SIGNED_OUT: Partial<ProviderStatus> = {
   loggedIn: false,
@@ -40,6 +45,7 @@ const services = () =>
     sessions: env.sessions,
     projects: env.factory.ctx.projects,
     settings: env.settings,
+    sessionRepo: { find: () => stored },
   }) as unknown as AppServices;
 
 const ctx = (role: "pm" | "orchestrator") =>
@@ -126,6 +132,36 @@ describe("start_session without a provider", () => {
 
     expect(await startWithoutProvider({ provider: "codex" })).toBe("codex");
     expect(await startWithoutProvider({ conflict: { resolution: "skip" } })).toBeUndefined();
+  });
+});
+
+describe("start_session's result", () => {
+  const start = () =>
+    startSession.handler(
+      { prompt: "Fix it", purpose: "Fix it", workKey: "request:x", model: "nobody/has-it" },
+      ctx("pm"),
+    );
+
+  it("names the model the session started on, and why it isn't the one asked for", async () => {
+    env = createFactoryEnv({ providers: ["fake"] });
+    const session = { provider: "opencode", model: "opencode/big-pickle" };
+    stored = { session, startMeta: null };
+    const asked = await start();
+    expect(asked).toMatchObject({ status: "started", ...session });
+    expect(asked).not.toHaveProperty("insteadOf");
+
+    const skipped = [
+      {
+        choice: { source: "sign-in:auto", model: "nobody/has-it" },
+        label: "auto sign-in",
+        detail: "Requested model is not available",
+      },
+    ];
+    stored = { session: { ...session, model: null }, startMeta: { routing: { skipped } } };
+    expect(await start()).toMatchObject({
+      model: "the CLI's default",
+      insteadOf: "auto sign-in (nobody/has-it): Requested model is not available",
+    });
   });
 });
 

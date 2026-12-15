@@ -107,11 +107,27 @@ export const buildHandoffBriefTool = defineTool({
   },
 });
 
+/** What a session started on, and why when it isn't the model the PM asked for. */
+function startedOn(services: AppServices, sessionId: string) {
+  const found = services.sessionRepo.find(sessionId);
+  if (!found) return {};
+  const { provider, model } = found.session;
+  const skipped = found.startMeta?.routing?.skipped[0];
+  const asked = skipped?.choice.model
+    ? `${skipped.label} (${skipped.choice.model})`
+    : skipped?.label;
+  return {
+    provider,
+    model: model ?? "the CLI's default",
+    ...(skipped ? { insteadOf: `${asked}: ${skipped.detail}` } : {}),
+  };
+}
+
 /** `start_session` (§8.2, §8.4): start an agent session, with the conflict check built in. */
 export const startSession = defineTool({
   name: "start_session",
   description:
-    "Start an agent session to do one piece of work. It uses a worktree for a Git repository or works directly in the project folder for a plain workspace. Always pass a workKey (issue:<n>, pr:<n>, automation:<name> or request:<slug>) and a one-line purpose; add scope (paths or area) when known. You can pass `connectionId` + `model` from `list_model_choices` (for example a verified Sarvam AI connection and `sarvam-105b`); if the requested model is unavailable, an alternative permitted by project policy is used, or the work is queued until an eligible model is ready. For an issue whose author isn't trusted (not a trusted author, not Agent Rishi's GitHub account, no write access), it starts only in a turn the user's own message started; otherwise it is refused and you put the issue in the user's inbox with report_triage (decision 'ready'). If matching work is already running or queued, nothing starts and the result is 'conflict' with the existing work: choose the resolution yourself and call again with conflict = {resolution: 'wait'} (queue behind it), {resolution: 'skip'} (it is the same work), {resolution: 'join', sessionId} (send the prompt to the existing session) or {resolution: 'force', reason}.",
+    "Start an agent session to do one piece of work. It uses a worktree for a Git repository or works directly in the project folder for a plain workspace. Always pass a workKey (issue:<n>, pr:<n>, automation:<name> or request:<slug>) and a one-line purpose; add scope (paths or area) when known. You can pass `connectionId` + `model` from `list_model_choices` (for example a verified Sarvam AI connection and `sarvam-105b`); if the requested model is unavailable, an alternative permitted by project policy is used (the result names the model it started on, and `insteadOf` when it isn't the one asked for), or the work is queued until an eligible model is ready. For an issue whose author isn't trusted (not a trusted author, not Agent Rishi's GitHub account, no write access), it starts only in a turn the user's own message started; otherwise it is refused and you put the issue in the user's inbox with report_triage (decision 'ready'). If matching work is already running or queued, nothing starts and the result is 'conflict' with the existing work: choose the resolution yourself and call again with conflict = {resolution: 'wait'} (queue behind it), {resolution: 'skip'} (it is the same work), {resolution: 'join', sessionId} (send the prompt to the existing session) or {resolution: 'force', reason}.",
   roles: ["pm"],
   scope: "project",
   alwaysLoad: true,
@@ -228,7 +244,12 @@ export const startSession = defineTool({
     const metrics = handoffBuilt ? { handoffMetrics: handoffBuilt.metrics } : {};
     switch (result.status) {
       case "started":
-        return { status: "started", sessionId: result.sessionId, ...metrics };
+        return {
+          status: "started",
+          sessionId: result.sessionId,
+          ...startedOn(services, result.sessionId),
+          ...metrics,
+        };
       case "queued":
         return {
           status: "queued",

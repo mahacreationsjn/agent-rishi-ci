@@ -202,6 +202,21 @@ describe("provider rows: the runner's detection, with its level", () => {
     });
   });
 
+  it("shows why a login can't be confirmed when signing in isn't the fix", async () => {
+    const message = "This is the Windows OpenCode, which can't be used from WSL.";
+    const fix = { kind: "install" as const, command: "npm install -g @opencode/cli" };
+    const checks = await byId(
+      service([
+        provider("opencode", {
+          loggedIn: null,
+          level: "configured",
+          issues: [{ code: "detect_failed", message, fix }],
+        }),
+      ]),
+    );
+    expect(checks.opencode).toMatchObject({ state: "warning", message, fix: { kind: "install" } });
+  });
+
   it("reports not installed, broken and too old with the fix that applies", async () => {
     const shim = "C:\\Users\\Ada\\AppData\\Roaming\\npm\\claude.cmd";
     const checks = await byId(

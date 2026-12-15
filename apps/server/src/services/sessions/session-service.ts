@@ -2827,7 +2827,7 @@ export class SessionService {
       connections: () => this.deps.connections?.list?.() ?? [],
       providers: () => this.deps.runner.providers(),
       connected: () => this.deps.runner.isConnected(),
-      roleDefaultProvider: settings.providers[role].provider,
+      roleDefault: settings.providers[role],
       routing:
         this.deps.routing &&
         "evaluateChoice" in this.deps.routing &&

@@ -99,10 +99,7 @@ export async function detectOpenCode(opts: OpenCodeDetectOptions = {}): Promise<
       fix: { kind: "login", command: OPENCODE_LOGIN_COMMAND },
     });
   } else if (auth.loggedIn === null) {
-    issues.push({
-      code: "detect_failed",
-      message: `Could not read OpenCode's providers: ${auth.error ?? "unknown error"}`,
-    });
+    issues.push(probeFailure(executablePath, auth.error ?? "unknown error"));
   }
   return {
     ...status,
@@ -116,6 +113,25 @@ export async function detectOpenCode(opts: OpenCodeDetectOptions = {}): Promise<
     account: auth.account,
     issues,
   };
+}
+
+/**
+ * Why OpenCode's providers couldn't be read. A Windows copy that WSL finds on PATH answers
+ * `--version`, but its server listens on Windows' own loopback, which WSL can't reach.
+ */
+export function probeFailure(
+  executablePath: string,
+  reason: string,
+  platform: NodeJS.Platform = process.platform,
+): ProviderIssue {
+  if (platform === "linux" && /^\/mnt\/[a-z]\//.test(executablePath)) {
+    return {
+      code: "detect_failed",
+      message: `This is the Windows OpenCode (${executablePath}), which can't be used from WSL. Install OpenCode in WSL too.`,
+      fix: { kind: "install", command: OPENCODE_INSTALL_COMMAND },
+    };
+  }
+  return { code: "detect_failed", message: `Could not read OpenCode's providers: ${reason}` };
 }
 
 /** Login state from a probe. */

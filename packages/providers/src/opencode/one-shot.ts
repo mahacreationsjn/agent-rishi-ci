@@ -6,7 +6,7 @@ import type { OpenCodeClient } from "./client";
 import { modelRef } from "./config";
 import { cheapUtilityModel } from "./models";
 import type { OcModelRef } from "./protocol";
-import { type CatalogPolling, readProviderCatalog } from "./ready";
+import { type CatalogPolling, readProviderCatalog, waitForModel } from "./ready";
 import { OpenCodeServer } from "./server";
 
 /** Empty string = no model chosen in Settings: a cheap one is picked (`cheapUtilityModel`). */
@@ -42,11 +42,20 @@ export class OpenCodeUtilityModel implements UtilityModel {
       const prompt = request.system
         ? `${request.system.trim()}\n\n---\n\n${request.prompt}`
         : request.prompt;
-      const res = await server.client.post<{ data?: { text?: string } }>(
-        "/api/experimental/generate/text",
-        { prompt, ...(model ? { model } : {}) },
-        signal,
-      );
+      const { client } = server;
+      const generate = () =>
+        client.post<{ data?: { text?: string } }>(
+          "/api/experimental/generate/text",
+          { prompt, ...(model ? { model } : {}) },
+          signal,
+        );
+      const res = await generate().catch(async (error: unknown) => {
+        // A model chosen in Settings may not be loaded yet; nothing was generated or billed.
+        const loading = model && error instanceof Error && /model not found/i.test(error.message);
+        if (!loading) throw error;
+        if (!(await waitForModel(client, model, signal, this.catalog))) throw error;
+        return generate();
+      });
       return (res?.data?.text ?? "").trim();
     } catch (error) {
       if (signal.aborted) {

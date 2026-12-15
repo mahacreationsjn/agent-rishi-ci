@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { OpenCodeAdapter } from "../src/opencode/adapter";
-import { authFromProbe, detectOpenCode } from "../src/opencode/detect";
+import { authFromProbe, detectOpenCode, probeFailure } from "../src/opencode/detect";
 import { cheapUtilityModel } from "../src/opencode/models";
 import { probeOpenCode } from "../src/opencode/probe";
 
@@ -86,6 +86,16 @@ describe("OpenCode detection", () => {
     expect(status.loggedIn).toBeNull();
     expect(status.issues[0]).toMatchObject({ code: "detect_failed" });
     expect(status.issues[0]?.message).toContain("server down");
+  });
+
+  it("says when WSL found the Windows OpenCode, whose server it can't reach", () => {
+    const path = "/mnt/c/Users/me/.local/bin/opencode";
+    expect(probeFailure(path, "fetch failed", "linux")).toMatchObject({
+      message: expect.stringContaining("Install OpenCode in WSL"),
+      fix: { kind: "install" },
+    });
+    const own = probeFailure("/usr/local/bin/opencode", "fetch failed", "linux");
+    expect(own.message).toContain("fetch failed");
   });
 
   it("classifies how OpenCode is signed in", () => {

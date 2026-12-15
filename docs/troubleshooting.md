@@ -108,6 +108,12 @@ A Claude login close to expiry shows as a warning; signing in again clears it.
 
 OpenCode with no connected provider is a warning rather than an error: its own free models work without an account. `opencode auth login` connects a provider (Anthropic, OpenAI, and many more); API keys in your environment and providers in `opencode.json` count too. Agent Rishi checks with `opencode auth list --standalone`, which runs a private OpenCode server for a few seconds and never starts or touches OpenCode's background service.
 
+**"This is the Windows OpenCode …, which can't be used from WSL"**: Agent Rishi runs in WSL and found only the copy installed on Windows, through the Windows PATH. Install OpenCode in WSL too.
+
+### No session titles or follow-ups with OpenCode's free models
+
+The log says `Free usage limit reached. Free models work in OpenCode`. OpenCode's free models run whole sessions, but OpenCode refuses them for the short one-shot calls titles, follow-ups and read-aloud summaries use (Settings → **Utility model**). Choose a model from another signed-in provider there. Follow-ups the agent suggests itself still appear.
+
 ### The orchestrator or a PM runs on a provider I can't use
 
 Their turns fail with the provider's own error, such as "Not logged in", and the model picker in their chat shows the other providers greyed out. A session can't change provider, so the picker can't move them. Open **Settings → Providers → Defaults per role** (the picker's **Change provider** goes there) and choose a provider you are signed in to for **Orchestrator** and **Project managers**. The next message you send starts a fresh orchestrator or PM on it, and messages that were still waiting for the old provider are sent to it. If the setting already named that provider and they still run on the old one (it was chosen in a version that couldn't move them), choose another provider and then that one again. See [orchestration](orchestration.md).
