@@ -34,6 +34,11 @@ export function shouldEnableMemoryByDefault(comparison: EvalComparisonReport): b
  * Execute an A/B Golden Task comparison between `memoryOff` and `memoryOn` (with selective
  * verified memory retrieval from `MemoryManager`) and determine whether the eval gate passes.
  */
+/** The gate's own verdict per task: `passed: false` fails it whatever the checks say. */
+type GateExecution = GoldenCandidateExecution & { passed?: boolean };
+const verdict = (r: GateExecution): GoldenCandidateExecution =>
+  r.passed === false ? { ...r, error: r.error ?? "Not done" } : r;
+
 export async function runMemoryEvalGate(input: {
   tasks: readonly GoldenTask[];
   repoRoot: string;
@@ -43,33 +48,33 @@ export async function runMemoryEvalGate(input: {
     task: GoldenTask;
     memoryBlock: string;
     memoryEnabled: boolean;
-  }) => Promise<GoldenCandidateExecution> | GoldenCandidateExecution;
+  }) => Promise<GateExecution> | GateExecution;
 }): Promise<MemoryEvalGateResult> {
+  const here = async () => ({ root: input.repoRoot, dispose: async () => {} });
   const memoryOff = await evaluateGoldenSuite({
     tasks: input.tasks,
     variant: "memory_off",
-    repoRoot: input.repoRoot,
+    prepare: here,
     runCommandCheck: () => ({ passed: true, detail: "check ok" }),
-    executeTask: (task) => input.execute({ task, memoryBlock: "", memoryEnabled: false }),
+    executeTask: async (task) =>
+      verdict(await input.execute({ task, memoryBlock: "", memoryEnabled: false })),
   });
 
   const memoryOn = await evaluateGoldenSuite({
     tasks: input.tasks,
     variant: "memory_on",
-    repoRoot: input.repoRoot,
+    prepare: here,
     runCommandCheck: () => ({ passed: true, detail: "check ok" }),
-    executeTask: (task) => {
+    executeTask: async (task) => {
       const retrieved = input.memory.retrieveForTask({
         projectId: input.projectId,
         agentRole: "builder",
         taskText: `${task.title} ${task.prompt}`,
         changedModules: task.targetFiles,
       });
-      return input.execute({
-        task,
-        memoryBlock: retrieved.briefBlock,
-        memoryEnabled: true,
-      });
+      return verdict(
+        await input.execute({ task, memoryBlock: retrieved.briefBlock, memoryEnabled: true }),
+      );
     },
   });
 

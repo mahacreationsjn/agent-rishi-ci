@@ -1,5 +1,7 @@
-import { existsSync, readFileSync } from "node:fs";
-import { resolve, sep } from "node:path";
+import { readFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   analyzePrDiffQuality,
@@ -14,15 +16,16 @@ import {
   type GoldenTaskComplexity,
   GoldenTaskDataset,
   type GoldenTaskTokens,
-  type QualityPatchInput,
   summarizeEvalRuns,
 } from "@agent-rishi/contracts";
+import { errorMessage } from "../errors";
+import { runTool } from "../exec";
+import { splitPatch } from "../workbench/diff-files";
+import { checkTarget } from "./golden-checks";
 
 /**
- * Phase M5 Golden Task Evaluation Runner.
- * Loads the golden task dataset, verifies hidden/grading checks, computes static slop findings,
- * cost per successful task, revise rounds, and cache hit rates, and compares candidate changes
- * against the recorded dataset baseline.
+ * Golden task evals (docs/evals.md): each task is given to an agent in a snapshot of its base
+ * commit, then graded by its checks in that snapshot. `pnpm eval:golden` runs it.
  */
 
 export const DEFAULT_GOLDEN_DATASET_PATH = resolve(
@@ -41,37 +44,65 @@ export interface GoldenCheckOutcome {
   detail: string;
 }
 
+/** What the agent spent on a task; `error` when it didn't finish (the task then fails). */
 export interface GoldenCandidateExecution {
-  passed?: boolean;
   reviseRounds?: number;
   tokens: GoldenTaskTokens;
   costUsd: number;
   durationMs: number;
-  patches?: readonly QualityPatchInput[];
   error?: string | null;
 }
 
+/** Does the task in `root`, a snapshot of its base commit. */
 export type GoldenTaskExecutor = (
   task: GoldenTask,
-  checks: GoldenCheckOutcome[],
+  root: string,
 ) => Promise<GoldenCandidateExecution> | GoldenCandidateExecution;
 
 export type CommandCheckRunner = (
   check: GoldenGradingCheck,
-  repoRoot: string,
+  root: string,
 ) => Promise<{ passed: boolean; detail: string }> | { passed: boolean; detail: string };
+
+/** A folder holding one commit of the project, removed by `dispose`. */
+export interface GoldenWorkspace {
+  root: string;
+  dispose: () => Promise<void>;
+}
+export type GoldenWorkspacePreparer = (
+  task: GoldenTask,
+  commit: string,
+) => Promise<GoldenWorkspace>;
+/** Puts the reference commit's test files in `root` before it is graded. */
+export type GoldenTestRevealer = (task: GoldenTask, root: string) => Promise<void>;
 
 export interface GoldenEvalSuiteReport {
   variant: string;
   runs: EvalTaskRunResult[];
   metrics: EvalAggregateMetrics;
-  comparison: EvalComparisonReport;
+  /** Against the earlier run given as `baseline`; null without one. */
+  comparison: EvalComparisonReport | null;
 }
 
-/** Load and Zod-validate the repository golden task dataset. */
+/** A task whose checks don't tell its base commit from its reference commit can't grade work. */
+export interface GoldenDatasetCheck {
+  taskId: string;
+  ok: boolean;
+  problem: string | null;
+  base: GoldenCheckOutcome[];
+  reference: GoldenCheckOutcome[];
+}
+
+const NO_TOKENS: GoldenTaskTokens = {
+  inputTokens: 0,
+  outputTokens: 0,
+  cacheReadTokens: 0,
+  cacheWriteTokens: 0,
+};
+
+/** Load and validate the repository's golden task dataset. */
 export function loadGoldenDataset(datasetPath = DEFAULT_GOLDEN_DATASET_PATH): GoldenTaskDataset {
-  const raw = readFileSync(datasetPath, "utf8");
-  return GoldenTaskDataset.parse(JSON.parse(raw) as unknown);
+  return GoldenTaskDataset.parse(JSON.parse(readFileSync(datasetPath, "utf8")) as unknown);
 }
 
 /** Filter tasks by category, complexity, or explicit task ids while preserving dataset order. */
@@ -82,145 +113,151 @@ export function filterGoldenTasks(
   const categories = filter.categories ? new Set(filter.categories) : null;
   const complexities = filter.complexities ? new Set(filter.complexities) : null;
   const ids = filter.taskIds ? new Set(filter.taskIds) : null;
-  return dataset.tasks.filter((task) => {
-    if (categories && !categories.has(task.category)) return false;
-    if (complexities && !complexities.has(task.complexity)) return false;
-    if (ids && !ids.has(task.id)) return false;
-    return true;
-  });
+  return dataset.tasks.filter(
+    (task) =>
+      (!categories || categories.has(task.category)) &&
+      (!complexities || complexities.has(task.complexity)) &&
+      (!ids || ids.has(task.id)),
+  );
 }
 
-/** Materialize baseline `EvalTaskRunResult` records directly from each task's stored baseline. */
-export function baselineRunsFromTasks(
-  tasks: readonly GoldenTask[],
-  variant = "baseline",
-): EvalTaskRunResult[] {
-  return tasks.map((task) => ({
-    taskId: task.id,
-    passed: task.baseline.passRate >= 0.5,
-    reviseRounds: Math.round(task.baseline.reviseRounds),
-    slopFindings: task.baseline.slopFindings,
-    tokens: { ...task.baseline.tokens },
-    costUsd: task.baseline.costUsd,
-    cacheHitRate: computeCacheHitRate(task.baseline.tokens),
-    durationMs: task.baseline.durationMs,
-    variant,
-    checksPassed: task.gradingChecks.length,
-    checksTotal: task.gradingChecks.length,
-    error: null,
-  }));
-}
-
-function safeRepoTarget(repoRoot: string, relativeTarget: string): string | null {
-  const root = resolve(repoRoot);
-  const full = resolve(root, relativeTarget);
-  if (full !== root && !full.startsWith(`${root}${sep}`)) return null;
-  return full;
-}
-
-/**
- * Execute deterministic file/symbol grading checks against `repoRoot` and delegate command-based
- * checks (`vitest`, `typecheck`, `lint`) to `runCommandCheck` when supplied.
- */
+/** Run a task's checks in `root`. Command checks need `runCommandCheck`; without it they fail. */
 export async function runGoldenTaskChecks(
   task: GoldenTask,
-  repoRoot: string,
+  root: string,
   runCommandCheck?: CommandCheckRunner,
 ): Promise<GoldenCheckOutcome[]> {
   const outcomes: GoldenCheckOutcome[] = [];
   for (const check of task.gradingChecks) {
-    if (check.kind === "file_exists") {
-      const full = safeRepoTarget(repoRoot, check.target);
-      const passed = full !== null && existsSync(full);
-      outcomes.push({
-        checkId: check.id,
-        passed,
-        detail: passed ? `Found ${check.target}` : `Missing ${check.target}`,
-      });
-      continue;
-    }
-
-    if (check.kind === "symbol_check") {
-      const sepAt = check.target.indexOf("::");
-      const filePart = sepAt >= 0 ? check.target.slice(0, sepAt) : check.target;
-      const symbolPart = sepAt >= 0 ? check.target.slice(sepAt + 2) : "";
-      const full = safeRepoTarget(repoRoot, filePart);
-      if (!full || !existsSync(full)) {
-        outcomes.push({ checkId: check.id, passed: false, detail: `Missing file ${filePart}` });
-        continue;
-      }
-      const source = readFileSync(full, "utf8");
-      const passed = symbolPart.length === 0 || source.includes(symbolPart);
-      outcomes.push({
-        checkId: check.id,
-        passed,
-        detail: passed
-          ? `Symbol ${symbolPart || filePart} verified`
-          : `Symbol ${symbolPart} not found in ${filePart}`,
-      });
-      continue;
-    }
-
-    if (runCommandCheck) {
-      const res = await runCommandCheck(check, repoRoot);
-      outcomes.push({ checkId: check.id, passed: res.passed, detail: res.detail });
-    } else {
-      outcomes.push({
-        checkId: check.id,
-        passed: false,
-        detail: `No command runner registered for ${check.kind}:${check.target}`,
-      });
-    }
+    const res =
+      check.kind === "file_exists" || check.kind === "symbol_check"
+        ? checkTarget(check, root)
+        : runCommandCheck
+          ? await runCommandCheck(check, root)
+          : { passed: false, detail: `No command runner for ${check.kind}` };
+    outcomes.push({ checkId: check.id, ...res });
   }
   return outcomes;
 }
 
-/**
- * Evaluate a candidate configuration/prompt/memory variant across `tasks` and produce a
- * full `EvalComparisonReport` against the recorded dataset baseline.
- */
+/** Give every task to `executeTask` in a snapshot of its base commit, then grade it there. */
 export async function evaluateGoldenSuite(input: {
   tasks: readonly GoldenTask[];
   variant: string;
-  repoRoot: string;
+  prepare: GoldenWorkspacePreparer;
   executeTask: GoldenTaskExecutor;
   runCommandCheck?: CommandCheckRunner;
-  baselineVariant?: string;
+  revealTests?: GoldenTestRevealer;
+  /** An earlier run's results to compare with. */
+  baseline?: readonly EvalTaskRunResult[];
   maxPassRateDrop?: number;
 }): Promise<GoldenEvalSuiteReport> {
-  const baseline = baselineRunsFromTasks(input.tasks, input.baselineVariant ?? "baseline");
   const runs: EvalTaskRunResult[] = [];
-
   for (const task of input.tasks) {
-    const checks = await runGoldenTaskChecks(task, input.repoRoot, input.runCommandCheck);
-    const checksPassed = checks.filter((c) => c.passed).length;
-    const allChecksPassed = checks.length > 0 && checksPassed === checks.length;
-    const exec = await input.executeTask(task, checks);
-    const slopFindings = exec.patches?.length
-      ? analyzePrDiffQuality(exec.patches).findings.length
-      : 0;
-    const passed = exec.passed ?? allChecksPassed;
-
-    runs.push({
-      taskId: task.id,
-      passed,
-      reviseRounds: exec.reviseRounds ?? 0,
-      slopFindings,
-      tokens: exec.tokens,
-      costUsd: exec.costUsd,
-      cacheHitRate: computeCacheHitRate(exec.tokens),
-      durationMs: exec.durationMs,
-      variant: input.variant,
-      checksPassed,
-      checksTotal: checks.length,
-      error: exec.error ?? null,
-    });
+    const ws = await input.prepare(task, task.baseCommit);
+    try {
+      const exec = await Promise.resolve(input.executeTask(task, ws.root)).catch(
+        (error): GoldenCandidateExecution => ({
+          tokens: NO_TOKENS,
+          costUsd: 0,
+          durationMs: 0,
+          error: errorMessage(error),
+        }),
+      );
+      const patches = await changesIn(ws.root);
+      await input.revealTests?.(task, ws.root);
+      const checks = await runGoldenTaskChecks(task, ws.root, input.runCommandCheck);
+      const checksPassed = checks.filter((c) => c.passed).length;
+      runs.push({
+        taskId: task.id,
+        passed: !exec.error && checksPassed === checks.length,
+        reviseRounds: exec.reviseRounds ?? 0,
+        slopFindings: patches.length ? analyzePrDiffQuality(patches).findings.length : 0,
+        tokens: exec.tokens,
+        costUsd: exec.costUsd,
+        cacheHitRate: computeCacheHitRate(exec.tokens),
+        durationMs: exec.durationMs,
+        variant: input.variant,
+        checksPassed,
+        checksTotal: checks.length,
+        error: exec.error ?? null,
+      });
+    } finally {
+      await ws.dispose();
+    }
   }
-
   return {
     variant: input.variant,
     runs,
     metrics: summarizeEvalRuns(runs),
-    comparison: compareEvalRuns(baseline, runs, { maxPassRateDrop: input.maxPassRateDrop }),
+    comparison: input.baseline
+      ? compareEvalRuns(input.baseline, runs, { maxPassRateDrop: input.maxPassRateDrop })
+      : null,
   };
+}
+
+/**
+ * Check the dataset itself, without a model: at its base commit some check of a task must
+ * fail, and at its reference commit all of them must pass.
+ */
+export async function checkGoldenDataset(input: {
+  tasks: readonly GoldenTask[];
+  prepare: GoldenWorkspacePreparer;
+  runCommandCheck?: CommandCheckRunner;
+  revealTests?: GoldenTestRevealer;
+}): Promise<GoldenDatasetCheck[]> {
+  const at = async (task: GoldenTask, commit: string) => {
+    const ws = await input.prepare(task, commit);
+    try {
+      await input.revealTests?.(task, ws.root);
+      return await runGoldenTaskChecks(task, ws.root, input.runCommandCheck);
+    } finally {
+      await ws.dispose();
+    }
+  };
+  const results: GoldenDatasetCheck[] = [];
+  for (const task of input.tasks) {
+    const base = await at(task, task.baseCommit);
+    const reference = await at(task, task.referenceCommit);
+    const failing = reference.filter((c) => !c.passed).map((c) => c.checkId);
+    const problem = base.every((c) => c.passed)
+      ? "Its checks already pass at the base commit"
+      : failing.length
+        ? `At the reference commit these fail: ${failing.join(", ")}`
+        : null;
+    results.push({ taskId: task.id, ok: problem === null, problem, base, reference });
+  }
+  return results;
+}
+
+/** What the agent changed in `root`, new files included, without touching its index. */
+async function changesIn(root: string): Promise<{ path: string; patch: string }[]> {
+  const dir = await mkdtemp(join(tmpdir(), "agent-rishi-golden-index-"));
+  try {
+    const env = { ...process.env, GIT_INDEX_FILE: join(dir, "index") };
+    const git = async (...args: string[]) => {
+      const res = await runTool("git", ["-C", root, ...args], {
+        env,
+        timeoutMs: 120_000,
+        maxOutput: 16 * 1024 * 1024,
+      });
+      if (res.code !== 0) throw new Error(res.stderr.trim() || "git failed");
+      return res.stdout;
+    };
+    await git("read-tree", "HEAD");
+    await git("add", "-A");
+    const diff = await git(
+      "diff",
+      "--cached",
+      "--no-color",
+      "--no-ext-diff",
+      "--src-prefix=a/",
+      "--dst-prefix=b/",
+    );
+    return [...splitPatch(diff)].map(([path, patch]) => ({ path, patch }));
+  } catch {
+    return [];
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }

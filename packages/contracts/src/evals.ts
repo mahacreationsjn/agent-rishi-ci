@@ -1,13 +1,9 @@
 import { z } from "zod";
-import { Timestamp } from "./common";
 
 /**
- * Phase M5: Golden Task Evaluation System & Offline Batch Processing contracts.
- * Measure prompt, model, and memory changes scientifically ("measure, don't guess").
+ * Golden tasks (docs/evals.md): real changes from this repository's history, given to an agent
+ * at their base commit and graded by checks, to measure a prompt, model or memory change.
  */
-
-export const MAX_OFFLINE_BATCH_REQUESTS = 5_000;
-export const OFFLINE_BATCH_DISCOUNT = 0.5;
 
 export const GoldenTaskCategory = z.enum([
   "bugfix",
@@ -30,18 +26,6 @@ export const GoldenTaskTokens = z.strictObject({
 });
 export type GoldenTaskTokens = z.infer<typeof GoldenTaskTokens>;
 
-export const GoldenTaskBaseline = z.strictObject({
-  provider: z.string().min(1),
-  model: z.string().min(1),
-  passRate: z.number().min(0).max(1),
-  reviseRounds: z.number().min(0),
-  slopFindings: z.number().int().min(0).default(0),
-  tokens: GoldenTaskTokens,
-  costUsd: z.number().min(0),
-  durationMs: z.number().min(0),
-});
-export type GoldenTaskBaseline = z.infer<typeof GoldenTaskBaseline>;
-
 export const GoldenGradingCheck = z.strictObject({
   id: z.string().min(1),
   kind: z.enum(["vitest", "typecheck", "lint", "file_exists", "symbol_check"]),
@@ -56,14 +40,11 @@ export const GoldenTask = z.strictObject({
   category: GoldenTaskCategory,
   complexity: GoldenTaskComplexity,
   baseCommit: z.string().regex(/^[a-f0-9]{7,40}$/i),
-  referenceCommit: z
-    .string()
-    .regex(/^[a-f0-9]{7,40}$/i)
-    .optional(),
+  /** The commit that did the work: every check passes there, and at least one fails at the base. */
+  referenceCommit: z.string().regex(/^[a-f0-9]{7,40}$/i),
   prompt: z.string().min(1),
   targetFiles: z.array(z.string().min(1)).min(1),
   gradingChecks: z.array(GoldenGradingCheck).min(1),
-  baseline: GoldenTaskBaseline,
 });
 export type GoldenTask = z.infer<typeof GoldenTask>;
 
@@ -117,77 +98,6 @@ export const EvalComparisonReport = z.strictObject({
   summary: z.string(),
 });
 export type EvalComparisonReport = z.infer<typeof EvalComparisonReport>;
-
-export const BatchProvider = z.enum(["anthropic", "openai"]);
-export type BatchProvider = z.infer<typeof BatchProvider>;
-
-/** Strictly non-interactive offline purposes; live coding loops must never submit batches. */
-export const BatchPurpose = z.enum([
-  "golden_eval",
-  "issue_triage",
-  "classification",
-  "offline_analysis",
-]);
-export type BatchPurpose = z.infer<typeof BatchPurpose>;
-
-export const BatchRequestItem = z.strictObject({
-  customId: z.string().min(1).max(128),
-  model: z.string().min(1),
-  system: z.string().optional(),
-  userPrompt: z.string().min(1),
-  maxTokens: z.number().int().min(1).max(65_536).default(1024),
-  temperature: z.number().min(0).max(2).optional(),
-  estimatedInputTokens: z.number().int().min(0).optional(),
-  estimatedOutputTokens: z.number().int().min(0).optional(),
-});
-export type BatchRequestItem = z.infer<typeof BatchRequestItem>;
-
-export const BatchJobSubmission = z.strictObject({
-  provider: BatchProvider,
-  purpose: BatchPurpose,
-  requests: z.array(BatchRequestItem).min(1).max(MAX_OFFLINE_BATCH_REQUESTS),
-});
-export type BatchJobSubmission = z.infer<typeof BatchJobSubmission>;
-
-export const BatchJobState = z.enum([
-  "submitted",
-  "in_progress",
-  "completed",
-  "failed",
-  "canceled",
-]);
-export type BatchJobState = z.infer<typeof BatchJobState>;
-
-export const BatchJobStatus = z.strictObject({
-  batchId: z.string().min(1),
-  provider: BatchProvider,
-  purpose: BatchPurpose,
-  state: BatchJobState,
-  totalRequests: z.number().int().min(0),
-  completedRequests: z.number().int().min(0),
-  failedRequests: z.number().int().min(0),
-  resultsUrl: z.string().nullable().default(null),
-  createdAt: Timestamp.optional(),
-});
-export type BatchJobStatus = z.infer<typeof BatchJobStatus>;
-
-export const BatchJobResultItem = z.strictObject({
-  customId: z.string().min(1),
-  status: z.enum(["succeeded", "errored", "canceled", "expired"]),
-  text: z.string().nullable(),
-  tokens: GoldenTaskTokens.optional(),
-  error: z.string().nullable().default(null),
-});
-export type BatchJobResultItem = z.infer<typeof BatchJobResultItem>;
-
-export const BatchCostEstimate = z.strictObject({
-  standardCostUsd: z.number().min(0),
-  batchCostUsd: z.number().min(0),
-  savingsUsd: z.number().min(0),
-  pricedRequests: z.number().int().min(0),
-  unpricedRequests: z.number().int().min(0),
-});
-export type BatchCostEstimate = z.infer<typeof BatchCostEstimate>;
 
 const round4 = (n: number) => Math.round(n * 10_000) / 10_000;
 const round6 = (n: number) => Math.round(n * 1_000_000) / 1_000_000;

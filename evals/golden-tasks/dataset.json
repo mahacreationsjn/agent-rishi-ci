@@ -32,64 +32,37 @@
           "target": "apps/server/test/ssh-backend.test.ts",
           "description": "SSH backend and known_hosts ACL tests pass"
         }
-      ],
-      "baseline": {
-        "provider": "claude",
-        "model": "claude-sonnet-4-5",
-        "passRate": 1,
-        "reviseRounds": 1,
-        "slopFindings": 0,
-        "tokens": {
-          "inputTokens": 24000,
-          "outputTokens": 2800,
-          "cacheReadTokens": 12000,
-          "cacheWriteTokens": 4000
-        },
-        "costUsd": 0.1326,
-        "durationMs": 42000
-      }
+      ]
     },
     {
       "id": "gt-02-zombie-process-alive",
       "title": "Treat Linux zombie processes as dead in isAlive and set Linux desktopName",
       "category": "bugfix",
       "complexity": "standard",
-      "baseCommit": "cc485a4",
+      "baseCommit": "28f607e",
       "referenceCommit": "696d90f",
       "prompt": "Ensure Linux /proc/<pid>/stat state Z is treated as not alive in runner process liveness checks and configure Linux desktopName in electron-builder.",
-      "targetFiles": [
-        "apps/runner/src/process/tree.ts",
-        "apps/desktop/electron-builder.config.mjs"
-      ],
+      "targetFiles": ["apps/runner/src/process/tree.ts", "apps/desktop/package.json"],
       "gradingChecks": [
         {
-          "id": "file-tree",
-          "kind": "file_exists",
-          "target": "apps/runner/src/process/tree.ts",
-          "description": "Process tree helper exists"
+          "id": "sym-proc-stat",
+          "kind": "symbol_check",
+          "target": "apps/runner/src/process/tree.ts::/proc/",
+          "description": "isAlive reads the process state from /proc"
         },
         {
-          "id": "sym-is-alive",
+          "id": "sym-desktop-name",
           "kind": "symbol_check",
-          "target": "apps/runner/src/process/tree.ts::isAlive",
-          "description": "isAlive helper checks liveness safely"
-        }
-      ],
-      "baseline": {
-        "provider": "codex",
-        "model": "gpt-5.4",
-        "passRate": 1,
-        "reviseRounds": 0,
-        "slopFindings": 0,
-        "tokens": {
-          "inputTokens": 18000,
-          "outputTokens": 1900,
-          "cacheReadTokens": 9000,
-          "cacheWriteTokens": 0
+          "target": "apps/desktop/package.json::\"desktopName\"",
+          "description": "The desktop package names its .desktop entry"
         },
-        "costUsd": 0.07575,
-        "durationMs": 28000
-      }
+        {
+          "id": "typecheck-runner",
+          "kind": "typecheck",
+          "target": "apps/runner",
+          "description": "The runner still typechecks"
+        }
+      ]
     },
     {
       "id": "gt-03-f11-usage-settings-typecheck",
@@ -99,30 +72,31 @@
       "baseCommit": "4e12a5b",
       "referenceCommit": "649fb37",
       "prompt": "Update UsageSettings schema defaults, mock client settings, and contract assertions for failClosedUnpriced and inrPerUsd without breaking backward compatibility.",
-      "targetFiles": ["packages/contracts/src/usage.ts", "packages/contracts/test/usage.test.ts"],
+      "targetFiles": [
+        "apps/web/src/components/usage/mock-data.ts",
+        "packages/contracts/test/usage.test.ts",
+        "apps/server/src/services/teams/parallel-validate.ts"
+      ],
       "gradingChecks": [
         {
-          "id": "sym-fail-closed",
-          "kind": "symbol_check",
-          "target": "packages/contracts/src/usage.ts::failClosedUnpriced",
-          "description": "UsageSettings defines failClosedUnpriced"
-        }
-      ],
-      "baseline": {
-        "provider": "codex",
-        "model": "gpt-5.4-mini",
-        "passRate": 1,
-        "reviseRounds": 0,
-        "slopFindings": 0,
-        "tokens": {
-          "inputTokens": 11000,
-          "outputTokens": 1200,
-          "cacheReadTokens": 6000,
-          "cacheWriteTokens": 0
+          "id": "typecheck-server",
+          "kind": "typecheck",
+          "target": "apps/server",
+          "description": "The server typechecks"
         },
-        "costUsd": 0.0141,
-        "durationMs": 19000
-      }
+        {
+          "id": "typecheck-web",
+          "kind": "typecheck",
+          "target": "apps/web",
+          "description": "The web app typechecks"
+        },
+        {
+          "id": "vitest-usage",
+          "kind": "vitest",
+          "target": "packages/contracts/test/usage.test.ts",
+          "description": "Usage settings defaults (the reference test)"
+        }
+      ]
     },
     {
       "id": "gt-04-v101-runner-shutdown",
@@ -135,33 +109,12 @@
       "targetFiles": ["apps/runner/src/delta-batcher.ts", "apps/runner/test/delta-batcher.test.ts"],
       "gradingChecks": [
         {
-          "id": "sym-delta-batcher",
-          "kind": "symbol_check",
-          "target": "apps/runner/src/delta-batcher.ts::DeltaBatcher",
-          "description": "DeltaBatcher class handles lifecycle flushes"
-        },
-        {
           "id": "vitest-delta-batcher",
           "kind": "vitest",
           "target": "apps/runner/test/delta-batcher.test.ts",
-          "description": "DeltaBatcher shutdown tests pass"
+          "description": "Delta batcher lifecycle (the reference test)"
         }
-      ],
-      "baseline": {
-        "provider": "claude",
-        "model": "claude-opus-4-5",
-        "passRate": 1,
-        "reviseRounds": 0,
-        "slopFindings": 0,
-        "tokens": {
-          "inputTokens": 28000,
-          "outputTokens": 3100,
-          "cacheReadTokens": 18000,
-          "cacheWriteTokens": 3500
-        },
-        "costUsd": 0.248375,
-        "durationMs": 51000
-      }
+      ]
     },
     {
       "id": "gt-05-track-a-server-switcher",
@@ -170,40 +123,33 @@
       "complexity": "standard",
       "baseCommit": "696d90f",
       "referenceCommit": "cc485a4",
-      "prompt": "Implement Desktop header Quick Server Switcher UI, SSH tunnel reconnect lifecycle, and host-key fingerprint verification without exposing credentials.",
+      "prompt": "Add a quick server switcher to the desktop header: a `ServerSwitcherPill` in apps/web/src/components/shell/server-switcher-pill.tsx shown in the app shell, a registry of servers in the desktop app (`ServerConnectionRegistryStore` in apps/desktop/src/main/server-registry.ts), SSH tunnels to remote servers with reconnects (`buildSshTunnelArgs` in apps/desktop/src/main/ssh-tunnel.ts) and host-key fingerprint checks, and the matching controls in the execution targets settings. Never expose credentials.",
       "targetFiles": [
-        "apps/web/src/components/settings/server-switcher.tsx",
-        "apps/web/test/server-switcher.test.tsx"
+        "apps/web/src/components/shell/server-switcher-pill.tsx",
+        "apps/desktop/src/main/server-registry.ts",
+        "apps/desktop/src/main/ssh-tunnel.ts",
+        "apps/web/src/components/settings/execution-targets-settings.tsx"
       ],
       "gradingChecks": [
         {
-          "id": "sym-server-switcher",
-          "kind": "symbol_check",
-          "target": "apps/web/src/components/settings/server-switcher.tsx::ServerSwitcher",
-          "description": "ServerSwitcher component exported"
+          "id": "vitest-pill",
+          "kind": "vitest",
+          "target": "apps/web/test/server-switcher-pill.test.tsx",
+          "description": "Server switcher pill (the reference test)"
         },
         {
-          "id": "vitest-server-switcher",
+          "id": "vitest-tunnel",
           "kind": "vitest",
-          "target": "apps/web/test/server-switcher.test.tsx",
-          "description": "Server switcher UI tests pass"
-        }
-      ],
-      "baseline": {
-        "provider": "claude",
-        "model": "claude-sonnet-4-5",
-        "passRate": 1,
-        "reviseRounds": 1,
-        "slopFindings": 0,
-        "tokens": {
-          "inputTokens": 32000,
-          "outputTokens": 4200,
-          "cacheReadTokens": 22000,
-          "cacheWriteTokens": 5000
+          "target": "apps/desktop/test/ssh-tunnel.test.ts",
+          "description": "SSH tunnel and registry (the reference test)"
         },
-        "costUsd": 0.18435,
-        "durationMs": 64000
-      }
+        {
+          "id": "vitest-targets",
+          "kind": "vitest",
+          "target": "apps/web/test/execution-targets-settings.test.tsx",
+          "description": "Execution targets settings (the reference test)"
+        }
+      ]
     },
     {
       "id": "gt-06-track-b-zen-sarvam-billing",
@@ -230,22 +176,7 @@
           "target": "apps/web/test/provider-billing-summary.test.tsx",
           "description": "Provider billing summary tests pass"
         }
-      ],
-      "baseline": {
-        "provider": "claude",
-        "model": "claude-sonnet-4-5",
-        "passRate": 1,
-        "reviseRounds": 0,
-        "slopFindings": 0,
-        "tokens": {
-          "inputTokens": 22000,
-          "outputTokens": 3100,
-          "cacheReadTokens": 15000,
-          "cacheWriteTokens": 3000
-        },
-        "costUsd": 0.12825,
-        "durationMs": 45000
-      }
+      ]
     },
     {
       "id": "gt-07-m4-cost-aware-routing",
@@ -272,22 +203,7 @@
           "target": "apps/server/test/m4-quality-routing.test.ts",
           "description": "M4 quality and routing tests pass"
         }
-      ],
-      "baseline": {
-        "provider": "claude",
-        "model": "claude-sonnet-4-5",
-        "passRate": 1,
-        "reviseRounds": 1,
-        "slopFindings": 0,
-        "tokens": {
-          "inputTokens": 26000,
-          "outputTokens": 3600,
-          "cacheReadTokens": 19000,
-          "cacheWriteTokens": 4500
-        },
-        "costUsd": 0.154575,
-        "durationMs": 55000
-      }
+      ]
     },
     {
       "id": "gt-08-wsl-ssh-cross-platform",
@@ -311,22 +227,7 @@
           "target": "apps/cli/test/runner-start.test.ts",
           "description": "CLI runner-start tests pass"
         }
-      ],
-      "baseline": {
-        "provider": "claude",
-        "model": "claude-opus-4-5",
-        "passRate": 1,
-        "reviseRounds": 1,
-        "slopFindings": 0,
-        "tokens": {
-          "inputTokens": 30000,
-          "outputTokens": 3400,
-          "cacheReadTokens": 20000,
-          "cacheWriteTokens": 4000
-        },
-        "costUsd": 0.27,
-        "durationMs": 68000
-      }
+      ]
     },
     {
       "id": "gt-09-bwrap-allowlist-security",
@@ -347,22 +248,7 @@
           "target": "apps/server/src/execution/sandbox-probe.ts::buildBwrapAllowlistArgs",
           "description": "Minimal allowlist bwrap argument builder exists"
         }
-      ],
-      "baseline": {
-        "provider": "claude",
-        "model": "claude-opus-4-5",
-        "passRate": 1,
-        "reviseRounds": 0,
-        "slopFindings": 0,
-        "tokens": {
-          "inputTokens": 34000,
-          "outputTokens": 4500,
-          "cacheReadTokens": 24000,
-          "cacheWriteTokens": 5000
-        },
-        "costUsd": 0.32575,
-        "durationMs": 72000
-      }
+      ]
     },
     {
       "id": "gt-10-windows-appcontainer-failclosed",
@@ -389,22 +275,7 @@
           "target": "apps/runner/test/windows-sandbox.test.ts",
           "description": "Windows sandbox unit tests pass"
         }
-      ],
-      "baseline": {
-        "provider": "claude",
-        "model": "claude-opus-4-5",
-        "passRate": 1,
-        "reviseRounds": 0,
-        "slopFindings": 0,
-        "tokens": {
-          "inputTokens": 29000,
-          "outputTokens": 3800,
-          "cacheReadTokens": 21000,
-          "cacheWriteTokens": 4000
-        },
-        "costUsd": 0.2755,
-        "durationMs": 58000
-      }
+      ]
     },
     {
       "id": "gt-11-m3-test-integrity-guard",
@@ -431,61 +302,7 @@
           "target": "packages/contracts/test/m3-contracts.test.ts",
           "description": "M3 test integrity contract tests pass"
         }
-      ],
-      "baseline": {
-        "provider": "codex",
-        "model": "gpt-5.4",
-        "passRate": 1,
-        "reviseRounds": 0,
-        "slopFindings": 0,
-        "tokens": {
-          "inputTokens": 20000,
-          "outputTokens": 2400,
-          "cacheReadTokens": 14000,
-          "cacheWriteTokens": 0
-        },
-        "costUsd": 0.0895,
-        "durationMs": 33000
-      }
-    },
-    {
-      "id": "gt-12-cross-platform-adversarial-symlink",
-      "title": "Make adversarial symlink boundary test cross-platform by avoiding POSIX /etc dependency",
-      "category": "test_writing",
-      "complexity": "low",
-      "baseCommit": "d85d21c",
-      "referenceCommit": "b8c2606",
-      "prompt": "Update workspace-sandbox-adversarial.test.ts symlink boundary check to target an outside temp directory rather than POSIX-only /etc so it passes on win32.",
-      "targetFiles": ["apps/runner/test/workspace-sandbox-adversarial.test.ts"],
-      "gradingChecks": [
-        {
-          "id": "sym-tmpdir-symlink",
-          "kind": "symbol_check",
-          "target": "apps/runner/test/workspace-sandbox-adversarial.test.ts::tmpdir",
-          "description": "Adversarial symlink test uses os.tmpdir() outside target"
-        },
-        {
-          "id": "vitest-adversarial",
-          "kind": "vitest",
-          "target": "apps/runner/test/workspace-sandbox-adversarial.test.ts",
-          "description": "Cross-platform workspace adversarial tests pass"
-        }
-      ],
-      "baseline": {
-        "provider": "codex",
-        "model": "gpt-5.4-mini",
-        "passRate": 1,
-        "reviseRounds": 0,
-        "slopFindings": 0,
-        "tokens": {
-          "inputTokens": 9500,
-          "outputTokens": 900,
-          "cacheReadTokens": 5000,
-          "cacheWriteTokens": 0
-        },
-        "costUsd": 0.01155,
-        "durationMs": 15000
-      }
+      ]
     }
   ]
 }

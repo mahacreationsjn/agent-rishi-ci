@@ -1,11 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  BatchJobSubmission,
   compareEvalRuns,
   computeCacheHitRate,
   type EvalTaskRunResult,
-  GoldenTaskDataset,
-  MAX_OFFLINE_BATCH_REQUESTS,
   summarizeEvalRuns,
 } from "../src";
 
@@ -28,7 +25,7 @@ const run = (patch: Partial<EvalTaskRunResult> = {}): EvalTaskRunResult => ({
   ...patch,
 });
 
-describe("M5 contracts: golden task evals and offline batch limits", () => {
+describe("golden task eval metrics", () => {
   it("computes cache hit rates, aggregate KPIs, and comparison deltas", () => {
     expect(
       computeCacheHitRate({
@@ -96,33 +93,5 @@ describe("M5 contracts: golden task evals and offline batch limits", () => {
     const agg = summarizeEvalRuns([run({ passed: false, costUsd: 0.3 })]);
     expect(agg.passRate).toBe(0);
     expect(agg.costPerSuccessfulTaskUsd).toBeNull();
-  });
-
-  it("validates offline-only batch purposes and request bounds", () => {
-    const valid = BatchJobSubmission.safeParse({
-      provider: "anthropic",
-      purpose: "golden_eval",
-      requests: [{ customId: "r1", model: "claude-sonnet-4-5", userPrompt: "Evaluate diff" }],
-    });
-    expect(valid.success).toBe(true);
-
-    expect(
-      BatchJobSubmission.safeParse({
-        provider: "anthropic",
-        purpose: "coding_loop",
-        requests: [{ customId: "r1", model: "claude-sonnet-4-5", userPrompt: "Run loop" }],
-      }).success,
-    ).toBe(false);
-
-    expect(
-      BatchJobSubmission.safeParse({
-        provider: "openai",
-        purpose: "issue_triage",
-        requests: [],
-      }).success,
-    ).toBe(false);
-
-    expect(MAX_OFFLINE_BATCH_REQUESTS).toBe(5_000);
-    expect(GoldenTaskDataset.safeParse({ version: 2, tasks: [] }).success).toBe(false);
   });
 });
