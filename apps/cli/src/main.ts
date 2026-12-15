@@ -9,7 +9,7 @@
  *   agent-rishi password [--generate]
  *   agent-rishi network [on [--loopback-only]|off]
  *   agent-rishi network origin add|remove|list [<https-url>]
- *   agent-rishi runner-link [--home <dir>]
+ *   agent-rishi runner-link [--home <dir>] [--start [--backend wsl|ssh] [--fake]]
  * Loaded by `cli.ts` once the launcher has picked the version to run. Kept light: the server
  * code (`commands.ts`) loads only for the commands that need it, never for `runner-link`.
  */
@@ -20,12 +20,19 @@ import { homeFromArgs } from "./launcher";
 /**
  * `agent-rishi runner-link`: splice this process's stdin and stdout to the runner in `home`
  * (`docs/remote-runners.md` §6). Stdout carries only protocol frames; everything else goes to
- * stderr. Exits with a `RunnerLinkExit` code once the link ends.
+ * stderr. Exits with a `RunnerLinkExit` code once the link ends. With `--start` (a WSL or SSH
+ * target, §8) the runner is started first when it isn't running, so a link the server opens
+ * again after the machine restarted finds one.
  */
-async function runnerLinkCommand(home: string, extraArgs: boolean): Promise<number> {
-  if (extraArgs) {
-    console.error("Usage: agent-rishi runner-link [--home <dir>]");
+async function runnerLinkCommand(home: string, { values, positionals }: ParsedCli) {
+  if (positionals.length > 1 || !["wsl", "ssh"].includes(values.backend)) {
+    console.error("Usage: agent-rishi runner-link [--home <dir>] [--start [--backend wsl|ssh]]");
     return RunnerLinkExit.usage;
+  }
+  if (values.start) {
+    const { runnerStartCommand } = await import("./runner-start");
+    const started = await runnerStartCommand(home, { backend: values.backend, fake: values.fake });
+    if (started !== 0) return RunnerLinkExit.noRunner;
   }
   const { runRunnerLink } = await import("@agent-rishi/runner/link");
   const code = await runRunnerLink({
@@ -64,7 +71,7 @@ async function main(): Promise<number> {
     return 1;
   }
   if (positionals[0] === "runner-link") {
-    return runnerLinkCommand(homeFromArgs(args), positionals.length > 1);
+    return runnerLinkCommand(homeFromArgs(args), parsed);
   }
   if (positionals[0] === "runner-status") {
     if (positionals.length > 1) {

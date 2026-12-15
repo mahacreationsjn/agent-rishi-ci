@@ -222,7 +222,7 @@ describe("YAML team runs", () => {
     expect(catalog.errors).toHaveLength(2);
   });
 
-  it("offers roles that write code wherever sessions run on this machine", () => {
+  it("offers roles that write code only where sessions run on this machine", () => {
     const { store, projects, teams } = server.services;
     write("researcher", { ...role("researcher"), rights: ["write-code"] });
     const unavailableOn = (backend: "local" | "wsl" | "docker") => {
@@ -231,9 +231,9 @@ describe("YAML team runs", () => {
       return teams.catalog(projectId).teams[0]?.unavailable;
     };
     expect(unavailableOn("local")).toBeNull();
-    // Sessions of a project set to a WSL target run on this machine too.
-    expect(unavailableOn("wsl")).toBeNull();
-    expect(unavailableOn("docker")).toContain("needs a local Git worktree");
+    for (const backend of ["wsl", "docker"] as const) {
+      expect(unavailableOn(backend)).toContain("needs a local Git worktree");
+    }
   });
 
   it("requires owner permission before a role receives worktree and browser tools", async () => {

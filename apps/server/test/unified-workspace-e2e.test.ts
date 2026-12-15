@@ -80,7 +80,7 @@ describe("Unified Server & Workspace Management — Phase 8 E2E", () => {
     expect(createWsl.status).toBe(201);
     const { target: wslTarget } = (await createWsl.json()) as { target: ExecutionTarget };
 
-    // 3. Create project; switching it to a target sessions can't run in is refused
+    // 3. Create project; switching it to a target it can't use is refused
     const createProj = await api("/api/projects", {
       method: "POST",
       body: JSON.stringify({ name: "E2E Project", source: { type: "local", path: repoDir } }),
@@ -96,7 +96,7 @@ describe("Unified Server & Workspace Management — Phase 8 E2E", () => {
     });
     expect(assignRes.status).toBe(400);
     expect(await assignRes.json()).toMatchObject({
-      error: { code: "backend_unavailable", message: expect.stringContaining("WSL or SSH") },
+      error: { code: "backend_unavailable", message: expect.stringContaining("origin") },
     });
 
     // 4. Reject backend/targetKind mismatch

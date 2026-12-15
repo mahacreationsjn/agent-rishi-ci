@@ -17,7 +17,10 @@ import { dbBackupDir, prepareDatabase, startDbBackups } from "./db/safety";
 import { EventStore } from "./events/store";
 import type { ExecutionBackend } from "./execution/backend";
 import { DockerBackend } from "./execution/docker/backend";
+import type { TargetAdapters } from "./execution/remote-adapter";
+import { RemoteTargets } from "./execution/remote-targets";
 import { SandboxService } from "./execution/sandboxes";
+import { targetAdapters } from "./execution/target-adapters";
 import { writeJsonFile } from "./json-file";
 import { createMcpHandler } from "./mcp/endpoint";
 import { NetworkAccess } from "./network/access";
@@ -169,10 +172,9 @@ export interface StartServerOptions {
   /** Clone URLs and brokered git credentials for sandbox runners (tests inject one). */
   gitBroker?: ServicesOptions["gitBroker"];
   /**
-   * Execution backends for projects whose sessions run in sandboxes (`docs/remote-runners.md`
-   * §5): Docker through the `docker` CLI by default; tests script one.
+   * How containers and targets are reached (`docs/remote-runners.md` §5, §8): tests script them.
    */
-  executionBackends?: { docker?: ExecutionBackend };
+  executionBackends?: { docker?: ExecutionBackend } & Partial<TargetAdapters>;
   /** How long a new sandbox's runner may take to answer (default 2 minutes). */
   sandboxConnectTimeoutMs?: number;
   /** Network interfaces for the address list (tests). */
@@ -236,6 +238,8 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
     mcpUpstreamUrl: () => `http://127.0.0.1:${port}/mcp`,
     // Sandboxed runners reach the same MCP handler over their link (`/mcp` stays loopback).
     mcpLink: (request, mcpOpts) => mcp(request, mcpOpts),
+    artifactsDir: paths.artifacts,
+    revive: (record) => remoteTargets.revive(record),
     onStatus: () => hub.broadcastRunner(runners.status()),
     onStream: (stream) => {
       if (stream.kind === "pty.output") terminals.onStream(stream);
@@ -274,7 +278,18 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
   store.setRedactor(vault.redactor());
   const builtin = opts.builtinProviders ?? process.env.AGENT_RISHI_BUILTIN_PROVIDERS !== "0";
   const exec = opts.exec ?? runTool;
+  const adapters = targetAdapters(paths.home, exec, opts.executionBackends);
+  const remoteTargets = new RemoteTargets({
+    db: database.db,
+    hub: runners,
+    adapters,
+    exec,
+    fake: opts.enableFakeProvider === true,
+    connectTimeoutMs: opts.sandboxConnectTimeoutMs,
+    log,
+  });
   const sandboxes = new SandboxService({
+    remote: remoteTargets,
     db: database.db,
     hub: runners,
     docker:
@@ -293,6 +308,8 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
     runner: runners.home(),
     runners,
     sandboxes,
+    remoteTargets,
+    targetAdapters: adapters,
     secrets,
     vault,
     connections: opts.connections,
@@ -502,7 +519,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
     else started.catch((error: unknown) => log(`runner: ${String(error)}`));
   }
 
-  // Sessions in containers from before this start continue there, through new links.
+  // Sessions in containers and targets from before this start continue there, through new links.
   void sandboxes.reattach();
 
   async function close(closeOpts: { stopRunner?: boolean } = {}): Promise<void> {
@@ -534,6 +551,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
       await redetectorStopped;
       stopUpdateEvents();
       stopTerminalEvents();
+      remoteTargets.close();
       await runners.close({ stopHome: closeOpts.stopRunner });
       hub.close();
       wss.close();

@@ -151,6 +151,11 @@ describe("legacy path attachments", () => {
     ).toBeUndefined();
     expect(artifacts.artifactForPath(join(artifactsDir, "s1", "other.png"))).toBeUndefined();
     expect(artifacts.artifactForPath(`${path}.png`)).toBeUndefined();
+    // Its copy on a runner with a disk of its own, in the same session's folder there.
+    const copy = (session: string) =>
+      `/srv/ws/app--1/.runner/artifacts/${session}/${artifactId}.png`;
+    expect(artifacts.artifactForPath(copy("s1"))?.id).toBe(artifactId);
+    expect(artifacts.artifactForPath(copy("s2"))).toBeUndefined();
     if (process.platform === "win32") {
       const shouting = path.replace(artifactsDir, artifactsDir.toUpperCase());
       expect(artifacts.artifactForPath(shouting)?.id).toBe(artifactId);

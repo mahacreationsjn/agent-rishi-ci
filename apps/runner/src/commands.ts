@@ -26,6 +26,7 @@ import { listPorts } from "./ports";
 import type { ProcessSupervisor } from "./process/supervisor";
 import type { TerminalHost } from "./pty/terminal-host";
 import type { OperationReceipts } from "./receipts";
+import { onThisHost, removeClone } from "./remote-host";
 import { assertSandbox } from "./sandbox-gate";
 import type { SessionHost } from "./session-host";
 import type { CheckRunner } from "./workspace/checks";
@@ -87,7 +88,8 @@ export async function stopSession(core: RunnerCore, sessionId: string): Promise<
   });
 }
 
-export async function executeCommand(core: RunnerCore, command: RunnerCommand): Promise<AnyResult> {
+export async function executeCommand(core: RunnerCore, given: RunnerCommand): Promise<AnyResult> {
+  const command = onThisHost(given, core);
   if ("sessionId" in command && typeof command.sessionId === "string") {
     return core.host.guarded(command.sessionId, () => runCommand(core, command));
   }
@@ -233,6 +235,14 @@ async function runCommand(core: RunnerCore, command: RunnerCommand): Promise<Any
       });
     case "workspace.remove":
       return removeWithLeftovers(command, {
+        home: core.home,
+        supervisor: core.supervisor,
+        terminals,
+        log: core.log,
+      });
+
+    case "workspace.removeClone":
+      return removeClone(command, {
         home: core.home,
         supervisor: core.supervisor,
         terminals,

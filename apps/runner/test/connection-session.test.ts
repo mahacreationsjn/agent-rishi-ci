@@ -140,7 +140,7 @@ describe("a session on an API-key connection", () => {
       return session;
     };
     host = new SessionHost(new ProviderRegistry([adapter]), () => {});
-    const core = { host, isDraining: () => false } as unknown as RunnerCore;
+    const core = { host, backend: "local", isDraining: () => false } as unknown as RunnerCore;
     // The first message goes with the start.
     const started = executeCommand(core, {
       name: "session.start",

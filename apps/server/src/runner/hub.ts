@@ -19,6 +19,8 @@ import { ServiceError } from "../services/errors";
 import { type RunnerPort, type RunnerRouter, runnerPort } from "../services/runner-port";
 import { RunnerClient } from "./client";
 import type { RunnerLaunchConfig, RunnerStartTimeouts } from "./launcher";
+import { withRemoteAttachments } from "./remote-attachments";
+import { targetPort } from "./target-port";
 import type { ExecLinkConfig } from "./transport-exec";
 
 /** A runner to drive: its record and how to reach it. */
@@ -55,6 +57,10 @@ export interface RunnerHubOptions {
    * can't reach the loopback endpoint, so its proxy tunnels over its link to this instead.
    */
   mcpLink?: McpHandler;
+  /** The server's artifacts folder: files attached to messages are sent from it to runners. */
+  artifactsDir?: string;
+  /** Link again to a stopped runner on a WSL or SSH target (`RemoteTargets.revive`). */
+  revive?: (record: RunnerRecord) => Promise<void>;
   /** Any runner's connection changed. */
   onStatus?: () => void;
   /** Ephemeral stream data from any runner (terminal output, browser frames). */
@@ -97,6 +103,8 @@ const DISABLED: RunnerConnectionStatus = {
  */
 export class RunnerHub implements RunnerRouter {
   private readonly entries = new Map<string, Entry>();
+  /** One port for each runner on a target, whether linked or not: ports are compared. */
+  private readonly targetPorts = new Map<string, RunnerPort>();
   private readonly homePort: RunnerPort;
   private closed = false;
 
@@ -170,7 +178,13 @@ export class RunnerHub implements RunnerRouter {
     const remote = record.home
       ? undefined
       : () => ({ platform: client.hostInfo?.platform, backend: client.hostInfo?.backend });
-    this.entries.set(spec.id, { spec, client, port: runnerPort(() => client, describe, remote) });
+    const own = runnerPort(() => client, describe, remote);
+    const { artifactsDir } = this.opts;
+    const port =
+      mcpOverLink && artifactsDir
+        ? withRemoteAttachments(own, { artifactsDir, runnerHome: () => client.hostInfo?.home })
+        : own;
+    this.entries.set(spec.id, { spec, client, port });
     return client;
   }
 
@@ -223,9 +237,18 @@ export class RunnerHub implements RunnerRouter {
   forRunnerId(runnerId: string): RunnerPort {
     const record = findRunnerByRunnerId(this.opts.db, runnerId);
     if (!record || record.home) return this.homePort;
-    const entry = this.entries.get(record.id);
-    if (entry && record.state !== "deleted") return entry.port;
-    return unavailablePort(record);
+    if (record.state === "deleted") return unavailablePort(record);
+    const current = () =>
+      this.entries.get(record.id)?.port ??
+      unavailablePort(findRunnerRecord(this.opts.db, record.id) ?? record);
+    const { revive } = this.opts;
+    if (!revive || (record.backend !== "wsl" && record.backend !== "ssh")) return current();
+    let port = this.targetPorts.get(record.id);
+    if (!port) {
+      port = targetPort(current, () => revive(record));
+      this.targetPorts.set(record.id, port);
+    }
+    return port;
   }
 
   /** The home runner's connection and every runner record with its live state. */

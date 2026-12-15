@@ -4,8 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AGENT_RISHI_VERSION, type ExecutionTarget } from "@agent-rishi/contracts";
 import { afterEach, describe, expect, it } from "vitest";
-import { openDatabase } from "../src/db/client";
-import { EventStore } from "../src/events/store";
 import {
   formatUserKnownHostsOption,
   SshBackend,
@@ -16,7 +14,6 @@ import {
   computeSshKeyFingerprint,
   enrollHostKey,
 } from "../src/execution/ssh/known-hosts";
-import { RunnerHub } from "../src/runner/hub";
 import type { Exec, ExecResult } from "../src/services/exec";
 
 function execRes(code: number, stdout: string, stderr: string, path = "ssh"): ExecResult {
@@ -211,66 +208,20 @@ describe("Phase 3: SshBackend", () => {
     }
   });
 
-  it("reconciles remote session state, prevents duplicate provision, and integrates with RunnerHub", async () => {
-    const home = mkdtempSync(join(tmpdir(), "agent-rishi-ssh-hub-"));
-    cleanup.push(() => rmSync(home, { recursive: true, force: true }));
-
-    let remoteRunning = true;
-    const backend = new SshBackend({
-      home,
-      exec: async (cmd, args) => {
-        if (cmd === "ssh-keyscan") {
-          return execRes(0, `dev.internal ssh-ed25519 ${SAMPLE_PUBKEY_B64}\n`, "", cmd);
-        }
-        if (args.includes("--version")) {
-          return execRes(0, `${AGENT_RISHI_VERSION}\n`, "", cmd);
-        }
-        if (args.includes("runner-status")) {
-          return execRes(0, remoteRunning ? "running\n" : "stopped\n", "", cmd);
-        }
-        return execRes(0, "", "", cmd);
-      },
-    });
-
-    const target = makeSshTarget();
-    const ref1 = await backend.provision({
-      target,
-      recordId: "rn-ssh-1",
-      sessionId: "sess-1",
-      projectId: "proj-12345678",
-      projectSlug: "clean-app",
-    });
-    const ref2 = await backend.provision({
-      target,
-      recordId: "rn-ssh-1",
-      sessionId: "sess-1",
-      projectId: "proj-12345678",
-      projectSlug: "clean-app",
-    });
-    // Duplicate provision returns identical ref without recreating.
-    expect(ref2).toEqual(ref1);
-
-    expect(await backend.state(target, ref1)).toBe("running");
-    remoteRunning = false;
-    expect(await backend.state(target, ref1)).toBe("stopped");
-
-    // Verify RunnerHub accepts an SSH runner spec with ExecLinkConfig.
-    const db = openDatabase(join(home, "agent-rishi.db"));
-    cleanup.push(() => db.close());
-    const hub = new RunnerHub({ db: db.db, store: new EventStore(db.db) });
-    const link = backend.openLink(target, ref1);
-    hub.add({
-      id: ref1.recordId,
-      backend: "ssh",
-      link,
-      dir: ref1.runnerHome,
-      lockFile: join(home, "unused.json"),
-      launch: null,
-      projectId: ref1.projectId,
-      sessionId: ref1.sessionId,
-    });
-    expect(hub.list().some((r) => r.id === "rn-ssh-1" && r.backend === "ssh")).toBe(true);
-    await hub.close();
+  it.skipIf(process.platform === "win32")("links with a runner that the link starts", async () => {
+    // `echo` in place of the command: what the link says is how it was called.
+    const said = async (opts: { fake: boolean }) => {
+      const link = new SshBackend({ home: tmpdir(), command: "echo" })
+        .openLink(makeSshTarget(), "/srv/w/app--p1/.runner", opts)
+        .start();
+      const chunks: string[] = [];
+      link.stdout.on("data", (chunk: Buffer) => chunks.push(chunk.toString()));
+      await new Promise((resolve) => link.onExit(resolve));
+      return chunks.join("").trim();
+    };
+    const call = "agent-rishi runner-link --start --backend ssh --home /srv/w/app--p1/.runner";
+    expect(await said({ fake: false })).toMatch(new RegExp(` ${call}$`));
+    expect(await said({ fake: true })).toMatch(new RegExp(`${call} --fake$`));
   });
 
   it("validates Windows/space identityFile paths, rejects missing files, and enforces Windows icacls ACLs", () => {

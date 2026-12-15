@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { Id } from "../common";
 import { SessionFileEntry } from "../session-files";
 
 /**
@@ -152,6 +153,12 @@ export const WorkspaceFsCommands = [
     transferId: TransferId,
     commit: z.boolean().optional(),
   }),
+  /**
+   * Delete a session's clone (`workspace.prepare` with `clone`) and the files attached to its
+   * messages, ending what still runs there. The server asked `git.unpushed` first. The runner
+   * finds both by the session's id; one that has neither is fine.
+   */
+  z.object({ name: z.literal("workspace.removeClone"), sessionId: Id }),
 ] as const;
 
 /** `fs.stat` of an existing path. */
@@ -187,6 +194,7 @@ export const WorkspaceFsCommandResults = {
   "transfer.read": z.object({ data: base64Of(TRANSFER_CHUNK_BYTES), eof: z.boolean() }),
   "transfer.write": z.object({ sizeBytes: z.int().nonnegative() }),
   "transfer.close": z.object({ committed: z.boolean() }),
+  "workspace.removeClone": z.object({}),
 };
 
 /**

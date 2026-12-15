@@ -1,23 +1,12 @@
-import {
-  type ExecutionTarget,
-  type ExecutionTargetKind,
-  targetRunsSessions,
-} from "@agent-rishi/contracts";
+import type { ExecutionTarget, Project } from "@agent-rishi/contracts";
+import { useId, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { useProjectActions } from "@/lib/project-actions";
 
-/** What a target is set up with: its workspace root, and its distro, host or container limits. */
-export function TargetConfigFields({
-  target,
-  workspaceRootOverride,
-}: {
-  target: ExecutionTarget;
-  workspaceRootOverride?: string | null;
-}) {
-  const rows: Array<{ label: string; value: string }> = [
-    {
-      label: "Workspace root",
-      value: workspaceRootOverride || target.workspaceRoot,
-    },
-  ];
+/** What a target is set up with: its distro, host or container limits; nothing for Local. */
+export function TargetConfigFields({ target }: { target: ExecutionTarget }) {
+  const rows: Array<{ label: string; value: string }> = [];
 
   if (target.kind === "wsl" && target.wsl) {
     rows.push({ label: "WSL distro", value: target.wsl.distro });
@@ -43,6 +32,7 @@ export function TargetConfigFields({
     });
   }
 
+  if (rows.length === 0) return null;
   return (
     <div
       data-testid="target-config-fields"
@@ -58,19 +48,58 @@ export function TargetConfigFields({
   );
 }
 
-/** Says where sessions really run when the project is set to a target that can't host them yet. */
-export function TargetNotRunningNotice({ kind }: { kind: ExecutionTargetKind }) {
-  if (targetRunsSessions(kind)) return null;
+/**
+ * WSL and SSH targets: the project's own workspace root there, in place of the target's. Empty
+ * means the target's. Sessions that already run stay where they are.
+ */
+export function ProjectWorkspaceRoot({
+  project,
+  target,
+}: {
+  project: Project;
+  target: ExecutionTarget;
+}) {
+  const { setExecutionTarget } = useProjectActions();
+  const saved = project.execution.workspaceRootOverride ?? "";
+  const [value, setValue] = useState(saved);
+  const [saving, setSaving] = useState(false);
+  const id = useId();
+  if (target.kind !== "wsl" && target.kind !== "ssh") return null;
+  const next = value.trim();
+
+  const save = async () => {
+    setSaving(true);
+    if (await setExecutionTarget(project, target, next || null)) setValue(next);
+    setSaving(false);
+  };
+
   return (
-    <div
-      data-testid="target-not-running-notice"
-      className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[12px] text-amber-700 dark:text-amber-300"
+    <form
+      className="space-y-1.5"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
     >
-      <div className="font-medium">Sessions run on this machine, not in this target</div>
-      <div className="mt-0.5 opacity-90">
-        Agent Rishi can't start sessions in {kind === "wsl" ? "WSL" : "SSH"} targets yet, so this
-        project's sessions run as if it were set to Local, without the isolation shown below.
+      <label htmlFor={id} className="text-[12px] text-muted-foreground">
+        Workspace root
+      </label>
+      <div className="flex items-center gap-2">
+        <Input
+          id={id}
+          value={value}
+          placeholder={target.workspaceRoot}
+          onChange={(e) => setValue(e.target.value)}
+          className="h-8 font-mono text-[12px]"
+        />
+        <Button type="submit" variant="outline" size="sm" disabled={saving || next === saved}>
+          Save
+        </Button>
       </div>
-    </div>
+      <p className="text-[11.5px] text-muted-foreground">
+        Folder on the target for this project's clones. Leave it empty to use the target's. Applies
+        to new sessions.
+      </p>
+    </form>
   );
 }

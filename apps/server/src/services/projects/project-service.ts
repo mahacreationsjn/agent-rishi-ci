@@ -22,6 +22,7 @@ import { projects, sessions } from "../../db/schema";
 import type { EventStore } from "../../events/store";
 import { badRequest, conflict, notFound, ServiceError } from "../errors";
 import type { Exec } from "../exec";
+import { workspaceRootFor } from "../execution/target-rows";
 import type { ExecutionTargetService } from "../execution/target-service";
 import { sandboxChoice } from "./agent-sandbox";
 import { defaultAgent } from "./default-agent";
@@ -124,9 +125,6 @@ export class ProjectService {
     if (patch.pinned !== undefined) next.pinned = patch.pinned;
     // Applies to agent sessions opened from now on; running ones keep the environment they have.
     if (patch.agentCiEnv !== undefined) next.agentCiEnv = patch.agentCiEnv;
-    if (patch.sandboxAgents !== undefined) {
-      next.sandboxAgents = sandboxChoice(patch.sandboxAgents, this.deps.sandboxProblem);
-    }
     // Applies to sessions started from now on; running ones stay where they run.
     if (patch.execution !== undefined) {
       const requestedTargetId =
@@ -161,23 +159,24 @@ export class ProjectService {
         );
       }
 
-      const workspaceRootOverride =
-        patch.execution.workspaceRootOverride !== undefined
-          ? patch.execution.workspaceRootOverride
-          : (current.execution?.workspaceRootOverride ?? null);
-
-      if (workspaceRootOverride?.split(/[/\\]/).includes("..")) {
-        throw badRequest(
-          "workspaceRootOverride cannot contain '..' path traversal segments",
-          "invalid_workspace_root",
-        );
-      }
+      const workspaceRootOverride = workspaceRootFor(
+        resolvedBackend,
+        patch.execution.workspaceRootOverride,
+        current.execution?.workspaceRootOverride,
+      );
 
       next.execution = {
         backend: resolvedBackend,
         targetId: resolvedTargetId,
         ...(workspaceRootOverride ? { workspaceRootOverride } : {}),
       };
+    }
+    if (patch.sandboxAgents !== undefined) {
+      // On a WSL or SSH target its own machine decides, when a session starts there.
+      const { backend } = next.execution;
+      const elsewhere = backend === "wsl" || backend === "ssh";
+      const problemOf = elsewhere ? () => null : this.deps.sandboxProblem;
+      next.sandboxAgents = sandboxChoice(patch.sandboxAgents, problemOf);
     }
     this.deps.store.append([
       { type: "project.updated", sessionId: null, payload: { project: next } },
@@ -314,11 +313,12 @@ export class ProjectService {
     const current = this.get(id);
     if (current.kind !== "github") return { project: current };
     const { github: _github, remoteWarning: _warning, ...rest } = current;
-    // Docker sandboxes clone from GitHub: a local project's sessions run locally again.
+    // Docker sandboxes clone from GitHub: a local project's sessions run locally again. A WSL or
+    // SSH target clones from any origin.
     const next: Project = {
       ...rest,
       kind: "local",
-      execution: { backend: "local" },
+      execution: current.execution.backend === "docker" ? { backend: "local" } : current.execution,
       updatedAt: new Date().toISOString(),
     };
     this.deps.store.append([

@@ -96,7 +96,7 @@ export function deleteFailed(root: string, error: unknown): CommandError {
  * the junctions that point at them, so it fails halfway, after removing `.git`. Node's
  * recursive `rm` is no better here: on Windows it waits for as long as a file stays locked.
  *
- * `.git` goes first, so a delete that a locked file interrupts leaves an orphan folder the
+ * A worktree's `.git` file goes first, so a delete that a locked file interrupts leaves an orphan folder the
  * next attempt cleans up (never a damaged worktree that looks dirty). Each locked entry is
  * retried for about 1.5s, then this throws `worktree_in_use`.
  */
@@ -105,7 +105,9 @@ export async function deleteTree(root: string): Promise<void> {
     const stat = await lstat(root).catch(() => undefined);
     if (!stat) return;
     if (stat.isSymbolicLink() || !stat.isDirectory()) return await removeFile(root);
-    await removeFile(join(root, ".git"));
+    const git = await lstat(join(root, ".git")).catch(() => undefined);
+    // A clone's `.git` is a folder, and goes with the rest.
+    if (git && !git.isDirectory()) await removeFile(join(root, ".git"));
     await emptyDir(root);
     await retry(() => rmdir(root));
   } catch (error) {

@@ -67,24 +67,27 @@ export function isGitHubHttpsRemote(remoteUrl: string): boolean {
   }
 }
 
+/** The URL another machine clones `project` from; null when it has no usable `origin`. */
+export async function projectCloneUrl(exec: Exec, project: Project): Promise<string | null> {
+  // A GitHub project clones over https, so the brokered token works whatever its remote is
+  // locally (ssh, scp-style).
+  if (project.kind === "github") {
+    return githubCloneUrl(project.github.owner, project.github.repo);
+  }
+  const result = await exec(
+    "git",
+    ["-C", project.path, ...gitTrustArgs(), "remote", "get-url", "origin"],
+    { timeoutMs: 10_000 },
+  );
+  const origin = result.code === 0 ? result.stdout.trim() : "";
+  if (!origin) return null;
+  const github = parseGitHubRemote(origin);
+  return github ? githubCloneUrl(github.owner, github.repo) : withoutUserInfo(origin);
+}
+
 export function createGitBroker(deps: GitBrokerDeps): GitBroker {
   const broker: GitBroker = {
-    async cloneUrl(project) {
-      // A GitHub project clones over https, so the brokered token works whatever its remote is
-      // locally (ssh, scp-style).
-      if (project.kind === "github") {
-        return githubCloneUrl(project.github.owner, project.github.repo);
-      }
-      const result = await deps.exec(
-        "git",
-        ["-C", project.path, ...gitTrustArgs(), "remote", "get-url", "origin"],
-        { timeoutMs: 10_000 },
-      );
-      const origin = result.code === 0 ? result.stdout.trim() : "";
-      if (!origin) return null;
-      const github = parseGitHubRemote(origin);
-      return github ? githubCloneUrl(github.owner, github.repo) : withoutUserInfo(origin);
-    },
+    cloneUrl: (project) => projectCloneUrl(deps.exec, project),
     async credentialFor(runner, remoteUrl) {
       if (!isRemoteRunner(runner) || !remoteUrl || !isGitHubHttpsRemote(remoteUrl)) {
         return undefined;

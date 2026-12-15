@@ -14,6 +14,7 @@ import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
 import { type RunnerDeps, runnerErrorCode, runnerForSession } from "../runner-port";
 import { archivedRoleRefusal, isArchivedRoleSession } from "./archived-role";
+import { cloneHolder, keptCloneItem } from "./kept-clone";
 import type { SessionRepo } from "./repo";
 
 export interface WorktreeCleanupDeps extends RunnerDeps {
@@ -152,7 +153,7 @@ export class WorktreeCleanup {
     // A session in a container has a clone there instead of a worktree: the container goes,
     // unless the clone holds work that exists nowhere else.
     const sandbox = await this.deps.sandboxes?.release(this.deps.repo.get(id), { force });
-    if (sandbox?.status === "removed") this.clearFailure(id);
+    if (sandbox?.status === "removed") this.sandboxRemoved(id);
     const worktree = sandbox ?? (await this.removeWorktree(id, { force }));
     return { session: this.deps.repo.get(id), worktree };
   }
@@ -307,10 +308,11 @@ export class WorktreeCleanup {
       const sandbox = await this.deps.sandboxes?.release(session, { force: false });
       if (sandbox?.status === "removed") {
         removed.push(session.id);
-        this.clearFailure(session.id);
+        this.sandboxRemoved(session.id);
       } else if (sandbox && sandbox.status !== "none") {
         kept.push({ sessionId: session.id, message: sandbox.message });
-        this.reportKeptContainer(session, sandbox);
+        const holder = cloneHolder(runnerForSession(this.deps, session.id));
+        this.putCleanupItem(session, keptCloneItem(session, sandbox, holder));
       }
       if (sandbox || !session.worktreePath || session.worktreeRemovedAt) continue;
       const result = await this.removeWorktree(session.id, { force: false });
@@ -319,18 +321,12 @@ export class WorktreeCleanup {
     return { removed, kept };
   }
 
-  /** A project archive kept a session's container: say why in the inbox (`cleanup_failed`). */
-  private reportKeptContainer(session: Session, result: WorktreeCleanupOutcome): void {
-    const unpushed = result.status === "kept_changes";
-    this.putCleanupItem(session, {
-      title: `Kept the container of ${session.title ?? session.purpose}`,
-      body: `${result.message ?? "Its container couldn't be removed."}\n\n${
-        unpushed
-          ? "Push the branch from the session, then try again to remove the container. To delete this work instead, try again and choose Delete anyway."
-          : "Try again once the container can be reached."
-      }`,
-      notify: unpushed ? "needs_you" : "failure",
-    });
+  /** A target's clone is gone, not its runner: the next message makes the clone again. */
+  private sandboxRemoved(id: string): void {
+    this.clearFailure(id);
+    if (cloneHolder(runnerForSession(this.deps, id)) !== "clone") return;
+    const at = this.now().toISOString();
+    this.deps.repo.update(id, (s) => ({ ...s, worktreeRemovedAt: at }));
   }
 
   private onEvents(events: RawEventEnvelope[]): void {

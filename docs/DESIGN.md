@@ -1107,7 +1107,7 @@ Browser speech recognition doesn't work inside Electron, so dictation there uses
 | Remote runners | Sandboxed agent sessions | Eight phases ([remote-runners.md](remote-runners.md) §18): several runners with per-session routing; the exec link (`agent-rishi runner-link`); clone workspaces, file access and MCP over the link; the Docker backend; the runner picker and health; the Upstash Box backend; idle pause, cleanup and compute cost; the self-hosting guide |
 | Gemini CLI | Fifth provider | Gemini CLI through its ACP server (`gemini --acp`) on the generic ACP client (§7.2): setup without `authenticate`, its model aliases, approvals with its MCP metadata, plan mode through its `exit_plan_mode`, interrupt and resume |
 | Antigravity CLI | Sixth provider | Antigravity CLI through its ACP server (`agy acp`) on the generic ACP client (§7.2): strict settings of Agent Rishi's own so every tool action asks, setup without `authenticate`, approvals from its tool names, effort through its `thought_level`, plan mode through its plan artifact and a go-ahead prompt, questions through ACP form elicitation, steering, subagents, its `/` commands and skills, interrupt and resume |
-| Later | | More ACP agents, OpenCode's revert, fork and plan agent, more runner backends (Docker Sandboxes, SSH/VPS, a dial-out link), local-only projects in sandboxes, webhooks, GitLab and other forges, remote/mobile access |
+| Later | | More ACP agents, OpenCode's revert, fork and plan agent, more runner backends (Docker Sandboxes, a dial-out link), local-only projects in sandboxes, webhooks, GitLab and other forges, remote/mobile access |
 
 ## 20. Spikes before M1 (de-risk first)
 
@@ -1134,14 +1134,13 @@ Browser speech recognition doesn't work inside Electron, so dictation there uses
 
 Code that is in the repository, with tests, and that the app never calls (checked 2026-12-14). The 0.10.0 and 0.11.0 release notes list some of it as added. Nothing here may be shown in the UI or described as working until it is wired up; the owner decided on 2026-12-14 that all of it is wired up, in this order:
 
-1. Everything below except the memory. Wired up since: compacting nearly full conversations (§7.1), the hygiene sweep's report (§10), the golden tasks, run by `pnpm eval:golden` ([evals.md](evals.md)), and the Bubblewrap sandbox (§11.2). Removed on 2026-12-15, the owner's decisions: the AppContainer probe (§11.2) and the Batch API adapter. A batch takes up to a day and needs an API key, and nothing in Agent Rishi can wait that long; a golden task needs an agent's loop, which a batch can't run.
+1. Everything but the memory: done. Wired up: compacting nearly full conversations (§7.1), the hygiene sweep's report (§10), the golden tasks, run by `pnpm eval:golden` ([evals.md](evals.md)), the Bubblewrap sandbox (§11.2), and sessions in WSL and SSH targets with their workspace roots ([remote-runners.md](remote-runners.md#81-sessions-in-wsl-and-ssh-targets) §8.1). Removed on 2026-12-15, the owner's decisions: the AppContainer probe (§11.2) and the Batch API adapter. A batch takes up to a day and needs an API key, and nothing in Agent Rishi can wait that long; a golden task needs an agent's loop, which a batch can't run.
 2. The memory's defects listed after the table.
 3. The memory itself (v0.12).
 
 | What | Where | What happens today |
 |---|---|---|
 | Verified sub-agent memory, and the eval gate for it | `apps/server/src/services/memory/`, the `agent_memories` table | Nothing writes or reads a memory and no session is given one. Factory lessons and the project notes work as before. The gate has never been run with real agents. |
-| Sessions in WSL and SSH targets, and workspace roots | `apps/server/src/execution/wsl/`, `ssh/`, `workspace-isolation.ts` | Targets can be registered and checked only ([unified-server-workspace.md](unified-server-workspace.md)). |
 
 **Before the memory is wired up.** It comes last (v0.12). The owner's decisions so far: `.agent-rishi/notes.md` stays, once its sync below is fixed; the orchestrator gets no fixed token limit for memory, since the owner talks to it in Telugu, which takes more tokens than the estimate says; a PM's limit is 600 tokens. Its code was read against that plan on 2026-12-14, and these must be settled in the first step, before anything writes or reads a memory:
 

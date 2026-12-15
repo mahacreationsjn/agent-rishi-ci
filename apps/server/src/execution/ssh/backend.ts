@@ -8,11 +8,8 @@ import {
   assertSafeRemoteToken,
   isVersionCompatible,
   type RemoteDetectResult,
-  type RemoteProvisionSpec,
-  type RemoteRunnerState,
   type RemoteTargetAdapter,
-  type RemoteTargetRef,
-  remoteRunnerHome,
+  runnerLinkArgs,
 } from "../remote-adapter";
 import { verifyHostKey } from "./known-hosts";
 
@@ -99,19 +96,6 @@ export function formatUserKnownHostsOption(knownHostsFile: string): string {
   return /\s/.test(trimmed) ? `UserKnownHostsFile="${trimmed}"` : `UserKnownHostsFile=${trimmed}`;
 }
 
-function parseRunnerStatusJson(stdout: string): RemoteRunnerState | null {
-  try {
-    const parsed = JSON.parse(stdout.trim()) as { status?: string };
-    if (parsed.status === "running") return "running";
-    if (parsed.status === "stopped" || parsed.status === "stale" || parsed.status === "invalid") {
-      return "stopped";
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * SSH Execution Target Adapter (`ssh -T`).
  * Connects to a remote host over stdio `ExecLinkConfig` with zero port forwarding,
@@ -123,8 +107,6 @@ export class SshBackend implements RemoteTargetAdapter {
   private readonly command: string;
   private readonly knownHostsFile: string;
   private readonly serverVersion: string;
-  private readonly refs = new Map<string, RemoteTargetRef>();
-  private readonly provisioning = new Map<string, Promise<RemoteTargetRef>>();
 
   constructor(opts: SshBackendOptions) {
     this.exec = opts.exec ?? runTool;
@@ -180,21 +162,9 @@ export class SshBackend implements RemoteTargetAdapter {
     return args;
   }
 
-  /** Fixed remote entrypoint builder; rejects any unsafe characters or traversal. */
-  private remoteCommand(
-    target: ExecutionTarget,
-    subcommand: "--version" | "runner-link" | "runner-status" | "stop",
-    runnerHome?: string,
-  ): string[] {
-    if (target.kind !== "ssh" || !target.ssh) {
-      throw new BackendError("Target is not an SSH execution target", "detect_failed");
-    }
-    const runnerBin = assertSafeRemoteToken(target.ssh.runnerBinary, "ssh.runnerBinary");
-    if (subcommand === "--version") {
-      return [runnerBin, "--version"];
-    }
-    const home = assertSafeRemoteToken(runnerHome ?? "", "runnerHome");
-    return [runnerBin, subcommand, "--home", home];
+  /** The CLI on the host; rejects any unsafe characters or traversal. */
+  private runnerBinaryFor(target: ExecutionTarget): string {
+    return assertSafeRemoteToken(target.ssh?.runnerBinary ?? "agent-rishi", "ssh.runnerBinary");
   }
 
   async detect(target: ExecutionTarget): Promise<RemoteDetectResult> {
@@ -223,7 +193,7 @@ export class SshBackend implements RemoteTargetAdapter {
       assertSafeRemoteToken(target.workspaceRoot, "workspaceRoot");
       sshArgs = this.buildSshArgs(target, { checkIdentityExists: true });
       host = assertSafeRemoteToken(target.ssh.host, "ssh.host");
-      verCmd = this.remoteCommand(target, "--version");
+      verCmd = [this.runnerBinaryFor(target), "--version"];
     } catch (err) {
       const reason = err instanceof Error ? err.message : "Invalid SSH target config";
       return {
@@ -365,7 +335,7 @@ export class SshBackend implements RemoteTargetAdapter {
         platform: "linux",
         mechanism: "app_path_guard",
         limitations: [
-          "Phase 3 SSH adapter runs with application-level path guards only; OS-level workspace sandbox is scheduled for Phase 4.",
+          "Agents there can reach whatever the SSH user can. Turn on the agent sandbox for a project to confine them.",
         ],
         reason: null,
       },
@@ -380,93 +350,11 @@ export class SshBackend implements RemoteTargetAdapter {
     return { version: det.version };
   }
 
-  async provision(spec: RemoteProvisionSpec): Promise<RemoteTargetRef> {
-    const existing = this.refs.get(spec.recordId);
-    if (existing) return existing;
-
-    const inflight = this.provisioning.get(spec.recordId);
-    if (inflight) return inflight;
-
-    const task = (async () => {
-      await this.prepare(spec.target);
-      const runnerHome = remoteRunnerHome(spec.target, spec.projectSlug, spec.projectId);
-      const ref: RemoteTargetRef = {
-        backend: "ssh",
-        targetId: spec.target.id,
-        recordId: spec.recordId,
-        sessionId: spec.sessionId,
-        projectId: spec.projectId,
-        runnerHome,
-      };
-      this.refs.set(spec.recordId, ref);
-      return ref;
-    })();
-
-    this.provisioning.set(spec.recordId, task);
-    try {
-      return await task;
-    } finally {
-      this.provisioning.delete(spec.recordId);
-    }
-  }
-
-  openLink(target: ExecutionTarget, ref: RemoteTargetRef): ExecLinkConfig {
-    const sshArgs = this.buildSshArgs(target, { checkIdentityExists: true });
-    const cmd = this.remoteCommand(target, "runner-link", ref.runnerHome);
-    return execLink(this.command, [...sshArgs, ...cmd]);
-  }
-
-  /**
-   * Reconcile remote runner state before retrying or launching duplicate work
-   * after an SSH disconnect.
-   */
-  async state(target: ExecutionTarget, ref: RemoteTargetRef): Promise<RemoteRunnerState> {
-    let sshArgs: string[];
-    try {
-      sshArgs = this.buildSshArgs(target);
-    } catch {
-      return "unreachable";
-    }
-    const cmd = this.remoteCommand(target, "runner-status", ref.runnerHome);
-    const res = await this.exec(this.command, [...sshArgs, ...cmd], {
-      timeoutMs: QUICK_TIMEOUT_MS,
-    }).catch(() => ({ code: 255, stdout: "", stderr: "unreachable" }));
-
-    if (res.code === 255) return "unreachable";
-    const parsed = parseRunnerStatusJson(res.stdout);
-    if (parsed) return parsed;
-    if (res.code !== 0) return "stopped";
-    const out = res.stdout.trim().toLowerCase();
-    if (out.includes("running")) return "running";
-    if (out.includes("stopped")) return "stopped";
-    return this.refs.has(ref.recordId) ? "running" : "stopped";
-  }
-
-  async start(target: ExecutionTarget, ref: RemoteTargetRef): Promise<void> {
-    const current = await this.state(target, ref);
-    if (current === "running") {
-      this.refs.set(ref.recordId, ref);
-      return;
-    }
-    await this.prepare(target);
-    this.refs.set(ref.recordId, ref);
-  }
-
-  async stop(target: ExecutionTarget, ref: RemoteTargetRef): Promise<void> {
-    const sshArgs = this.buildSshArgs(target);
-    const cmd = this.remoteCommand(target, "stop", ref.runnerHome);
-    await this.exec(this.command, [...sshArgs, ...cmd], {
-      timeoutMs: QUICK_TIMEOUT_MS,
-    }).catch(() => {});
-  }
-
-  async remove(target: ExecutionTarget, ref: RemoteTargetRef): Promise<void> {
-    await this.stop(target, ref);
-    this.refs.delete(ref.recordId);
-  }
-
-  list(targetId?: string): RemoteTargetRef[] {
-    const all = [...this.refs.values()];
-    return targetId ? all.filter((r) => r.targetId === targetId) : all;
+  openLink(target: ExecutionTarget, runnerHome: string, opts: { fake: boolean }): ExecLinkConfig {
+    return execLink(this.command, [
+      ...this.buildSshArgs(target, { checkIdentityExists: true }),
+      this.runnerBinaryFor(target),
+      ...runnerLinkArgs("ssh", runnerHome, opts.fake),
+    ]);
   }
 }

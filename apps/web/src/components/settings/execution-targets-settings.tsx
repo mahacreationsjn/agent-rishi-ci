@@ -336,7 +336,7 @@ export function ExecutionTargetsSettings() {
   return (
     <SettingsSection
       title="Execution targets"
-      description="Register and test execution targets on this server. Sessions run in Local and Docker targets; WSL and SSH targets can't host sessions yet."
+      description="Register and test the places where this server can run sessions. A WSL or SSH target needs the Agent Rishi CLI, git and the agents' CLIs installed and signed in there."
     >
       <div className="flex items-center justify-between gap-3 px-4 py-3.5">
         <div className="text-[12.5px] text-muted-foreground">

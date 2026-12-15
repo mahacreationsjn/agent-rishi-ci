@@ -7,11 +7,11 @@ export const WORKTREE_REMOVED_MESSAGE =
 
 /**
  * Directory a session's files, git commands and terminals use: its worktree, else its cwd.
- * Throws `worktree_removed` (409) once cleanup removed the worktree; the next message to the
+ * Throws `worktree_removed` (409) once cleanup removed the worktree (or a target's clone); the next message to the
  * session recreates it (§9).
  */
 export function sessionWorkdir(session: Session): string {
-  if (session.worktreePath && session.worktreeRemovedAt) {
+  if (session.worktreeRemovedAt) {
     throw conflict(WORKTREE_REMOVED_MESSAGE, "worktree_removed");
   }
   return session.worktreePath ?? session.cwd;

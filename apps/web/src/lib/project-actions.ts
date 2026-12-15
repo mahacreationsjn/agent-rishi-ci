@@ -142,10 +142,15 @@ export function useProjectActions() {
         }
       },
       /**
-       * Assign a project's authoritative execution target (`targetId` + derived `backend`).
+       * Assign a project's authoritative execution target (`targetId` + derived `backend`), and
+       * with `workspaceRoot` its own workspace root there (null: the target's).
        * Rolls back to the previous execution settings and shows a toast if the server rejects it.
        */
-      setExecutionTarget: async (project: Project, target: ExecutionTarget) => {
+      setExecutionTarget: async (
+        project: Project,
+        target: ExecutionTarget,
+        workspaceRoot?: string | null,
+      ) => {
         const previous = project.execution;
         const nextExecution = {
           ...(previous ?? {}),
@@ -160,6 +165,7 @@ export function useProjectActions() {
             execution: {
               targetId: target.id,
               backend: target.kind,
+              ...(workspaceRoot === undefined ? {} : { workspaceRootOverride: workspaceRoot }),
             },
           });
           setProjects((list) => list.map((p) => (p.id === project.id ? updated : p)));

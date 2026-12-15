@@ -248,6 +248,22 @@ The question stays open for two later cases:
 - **Placement.** A project setting `execution.backend` (`local` default, `docker`, `upstash-box`) with a per-session override at start. A sandboxed agent session gets a **sandbox of its own** by default: clean isolation, simple cleanup, and "each sandbox clones its own copy". A warm pool per project is a later optimisation.
 - **Versions.** A sandbox image or snapshot is per Agent Rishi version. On a version mismatch a sandbox runner is drained like today; its sessions resume in a fresh sandbox, cloned from the session's pushed branch or, if nothing was pushed, from a bundle of its last checkpoint (Phase 7).
 
+### 8.1 Sessions in WSL and SSH targets
+
+A project set to a WSL or SSH target runs its agent sessions there (`apps/server/src/execution/remote-targets.ts`). Such a machine is the user's own, not a throwaway sandbox, so it differs from a container:
+
+- **One runner per project and target**, not per session. It lives in `<workspace root>/<project>--<id>/.runner-<target id>`, and every session has a clone of its own in `ws` there (§9.1). The record's `sandboxRef` is `<target id>:<that folder>`.
+- **The link starts it.** The server runs `agent-rishi runner-link --start --backend wsl|ssh --home <folder>` through `wsl.exe` or `ssh`; a runner that is gone (the machine restarted) comes back with the next connection. The machine's own CLIs, sign-ins and git identity are used.
+- **It stops after its last session.** A session needs it until it is archived or its clone is deleted. The next one, or a message to an old one, starts it again. `session.start`, `session.send` and `workspace.prepare` wait for that; everything else fails with `runner_unavailable` while the runner is away.
+- **After a server restart** the server links again, in the background, to the runners sessions still need, and keeps trying (5 s up to 1 minute apart) while the machine can't be reached.
+- **The CLI there must match the server's version.** When it was upgraded under a running runner, the server drains that runner once and the next link starts the new version.
+- **Another runner in the same place** (the folder was deleted, or the target points at another machine) has a new journal id. If no session needs the old one, the server goes on with the new one (or takes up one it knew there before); otherwise starts and messages fail with `target_runner_changed`.
+- **Archiving** checks the clone first, as for a container (§16), then `workspace.removeClone` deletes it and its attached files. Nothing is deleted while the machine can't be reached, forced or not. An archived session that is shown again gets its clone back with the next message, from its pushed branch.
+- **Switching a project to a target** needs an `origin` the target can clone (any host, not only GitHub) and a target that passes its check. A target can't be deleted while sessions are on it.
+- **Paths are the target's.** The runner replaces the server's data folder in a session's options with its own, and the agent sandbox hides the other projects of the same workspace root (`apps/runner/src/remote-host.ts`).
+
+**Not supported:** forking a session there, comparing two sessions' code (each has its own clone), YAML teams with a role that writes code (as in Docker: they need a local worktree), API-key connections (they would leave this machine), and installing the CLI for the user.
+
 ## 9. Workspaces in a sandbox
 
 ### 9.1 Clone, at a path the runner chooses
@@ -325,6 +341,7 @@ Running agent processes as a different Unix user from the runner would close the
   - Agent-config discovery, which reads the project folder, never the runner's path.
   - Diffs and checkpoints already went through the runner.
 - **Unchanged.** A home-runner session keeps its current behaviour, including `share_to_chat` from the temp folder and artifacts.
+- **Files attached to messages** (`runner/remote-attachments.ts`) are copied to `<runner home>/artifacts/<session>` before the message is sent, and the message names the copy. Only stored files of that session, or shared ones, are ever sent; any other path in a message stays as it is.
 
 ## 11. MCP over the link
 
@@ -620,7 +637,6 @@ Each phase is one pull request well under 5,000 changed lines, written as an iss
 
 - Local-only projects in sandboxes through git bundles.
 - A Docker Sandboxes (`sbx`) backend.
-- An SSH backend (the exec link over `ssh`).
 - The dial-out transport and attach listener (after the §7 decision).
 - Running agent processes as a separate Unix user inside the sandbox.
 - Warm sandbox pools per project.

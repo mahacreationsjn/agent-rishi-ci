@@ -37,12 +37,16 @@ export type LaunchDecision =
   | { kind: "self"; warning: string | null }
   | { kind: "switch"; version: string; entry: string };
 
+/** `~/x` is the user's home: a command line from a WSL or SSH target may not have expanded it. */
+const folder = (path: string) =>
+  /^~[\\/]/.test(path) ? join(homedir(), path.slice(2)) : resolve(path);
+
 /** The data directory, resolved like `resolveHome` in the server (`--home`, AGENT_RISHI_HOME, ~). */
 export function homeFromArgs(args: string[], env: NodeJS.ProcessEnv = process.env): string {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i] as string;
-    if (arg === "--home" && args[i + 1]) return resolve(args[i + 1] as string);
-    if (arg.startsWith("--home=")) return resolve(arg.slice("--home=".length));
+    if (arg === "--home" && args[i + 1]) return folder(args[i + 1] as string);
+    if (arg.startsWith("--home=")) return folder(arg.slice("--home=".length));
   }
   return env.AGENT_RISHI_HOME ? resolve(env.AGENT_RISHI_HOME) : join(homedir(), ".agent-rishi");
 }

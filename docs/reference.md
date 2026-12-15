@@ -60,6 +60,8 @@ agent-rishi password       Set the network access password (--generate: make one
 agent-rishi network on|off Let phones on your network open Agent Rishi, or stop it
 agent-rishi runner-link    Connect stdin/stdout to the runner in --home (run by the server
                        inside a sandbox; stdout carries only protocol frames)
+                       (--start: start that runner first when it isn't running,
+                       with --backend wsl|ssh: on a WSL or SSH target)
 
 Options:
   --port <n>     Port to listen on (default 4317)

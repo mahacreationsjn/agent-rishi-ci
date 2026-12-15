@@ -1,7 +1,7 @@
 import { AGENT_RISHI_VERSION, type ExecutionTarget } from "@agent-rishi/contracts";
 import { describe, expect, it } from "vitest";
 import { parseWslListVerbose, WslBackend } from "../src/execution/wsl/backend";
-import type { Exec, ExecResult } from "../src/services/exec";
+import type { ExecResult } from "../src/services/exec";
 
 const NOW = "2026-12-12T11:35:00.000Z";
 
@@ -117,62 +117,20 @@ describe("Phase 3: WslBackend", () => {
     expect((await wrongVer.detect(makeWslTarget())).code).toBe("version_mismatch");
   });
 
-  it("provisions, builds safe openLink, stops, and removes WSL runner", async () => {
-    const calls: string[][] = [];
-    const exec: Exec = async (_cmd, args) => {
-      calls.push(args);
-      if (args.includes("--list")) {
-        return execRes(0, "* Ubuntu-24.04 Running 2\n", "");
-      }
-      if (args.includes("--version")) {
-        return execRes(0, `${AGENT_RISHI_VERSION}\n`, "");
-      }
-      if (args.includes("runner-status")) {
-        const running = calls.some((c) => c.includes("runner-start"));
-        return execRes(
-          running ? 0 : 1,
-          JSON.stringify({ status: running ? "running" : "stopped" }),
-          "",
-        );
-      }
-      return execRes(0, "", "");
+  it.skipIf(process.platform === "win32")("links with a runner that the link starts", async () => {
+    // `echo` in place of the command: what the link says is how it was called.
+    const said = async (opts: { fake: boolean }) => {
+      const link = new WslBackend({ platform: "win32", command: "echo" })
+        .openLink(makeWslTarget(), "/srv/w/app--p1/.runner", opts)
+        .start();
+      const chunks: string[] = [];
+      link.stdout.on("data", (chunk: Buffer) => chunks.push(chunk.toString()));
+      await new Promise((resolve) => link.onExit(resolve));
+      return chunks.join("").trim();
     };
-
-    const backend = new WslBackend({ platform: "win32", exec });
-    const target = makeWslTarget();
-
-    // Concurrent provision calls for the same recordId coalesce without duplicate mkdir.
-    const [ref1, ref2] = await Promise.all([
-      backend.provision({
-        target,
-        recordId: "rn-wsl-1",
-        sessionId: "sess-1",
-        projectId: "proj-12345678",
-        projectSlug: "my-app",
-      }),
-      backend.provision({
-        target,
-        recordId: "rn-wsl-1",
-        sessionId: "sess-1",
-        projectId: "proj-12345678",
-        projectSlug: "my-app",
-      }),
-    ]);
-    expect(ref1).toEqual(ref2);
-    expect(calls.filter((c) => c.includes("mkdir"))).toHaveLength(1);
-    expect(backend.list("wsl-ubuntu")).toHaveLength(1);
-
-    // Before start, runner-status reports stopped; start launches daemon and verifies running.
-    expect(await backend.state(target, ref1)).toBe("stopped");
-    await backend.start(target, ref1);
-    expect(await backend.state(target, ref1)).toBe("running");
-
-    const link = backend.openLink(target, ref1);
-    expect(link.kind).toBe("exec");
-
-    await backend.remove(target, ref1);
-    expect(backend.list("wsl-ubuntu")).toHaveLength(0);
-    expect(calls.some((c) => c.includes("stop"))).toBe(true);
+    const call = "agent-rishi runner-link --start --backend wsl --home /srv/w/app--p1/.runner";
+    expect(await said({ fake: false })).toMatch(new RegExp(`^-d Ubuntu-24.04 .*-- ${call}$`));
+    expect(await said({ fake: true })).toMatch(new RegExp(`${call} --fake$`));
   });
 
   it("resolves runner binary from ~/.local/bin and explicit absolute Linux paths", async () => {

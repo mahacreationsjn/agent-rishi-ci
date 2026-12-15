@@ -22,12 +22,18 @@ export type CloneCheck =
   | { kind: "unknown"; reason: string };
 
 export interface CloneCheckInput {
-  /** The sandbox's runner. */
+  /** The runner the clone is on. */
+  runner: RunnerPort;
+  /** The clone (the session's cwd). */
+  cwd: string;
+  /** Makes the runner answer first; resolves with why it can't, else null. */
+  reach?: () => Promise<string | null>;
+}
+
+export interface ContainerWake {
   runner: RunnerPort;
   docker: Pick<ExecutionBackend, "state" | "start">;
   ref: SandboxRef;
-  /** The clone (the session's cwd). */
-  cwd: string;
   /**
    * When the runner isn't connected: start its container if it stopped, and wait this long for
    * the runner to answer. 0 checks only a runner that is connected now.
@@ -37,9 +43,9 @@ export interface CloneCheckInput {
 
 const CHECK_TIMEOUT_MS = 30_000;
 
-/** Ask the sandbox's runner what exists only in its clone; never throws. */
+/** Ask the runner what exists only in the clone; never throws. */
 export async function checkClone(input: CloneCheckInput): Promise<CloneCheck> {
-  const unreachable = await reach(input);
+  const unreachable = await input.reach?.();
   if (unreachable) return { kind: "unknown", reason: unreachable };
   try {
     const work = await input.runner.request(
@@ -54,7 +60,8 @@ export async function checkClone(input: CloneCheckInput): Promise<CloneCheck> {
 }
 
 /** Null once the runner can answer; else why it can't. Starts a stopped container (`wakeMs`). */
-async function reach({ runner, docker, ref, wakeMs }: CloneCheckInput): Promise<string | null> {
+export async function reachContainer(wake: ContainerWake): Promise<string | null> {
+  const { runner, docker, ref, wakeMs } = wake;
   if (runner.isConnected()) return null;
   const name = runner.describe?.() ?? "The sandbox's runner";
   if (wakeMs <= 0) return `${name} is not connected, so its clone couldn't be checked`;
@@ -70,34 +77,50 @@ async function reach({ runner, docker, ref, wakeMs }: CloneCheckInput): Promise<
   return `${name} didn't answer within ${Math.round(wakeMs / 1000)} s, so its clone couldn't be checked`;
 }
 
+/** How messages name what a clone is deleted with. */
+export interface HeldClone {
+  /** "The container's clone". */
+  in: string;
+  /** "the container and its volume were kept". */
+  kept: string;
+  /** "the container". */
+  with: string;
+}
+
+export const CONTAINER_CLONE: HeldClone = {
+  in: "The container's clone",
+  kept: "the container and its volume were kept",
+  with: "the container",
+};
+
 /**
  * The archive outcome for a sandbox whose removal `check` decided on: kept (not forced, with
  * work or an unknown state), else removed with what was deleted with it.
  */
-export function keptOutcome(check: CloneCheck): WorktreeCleanupOutcome | null {
+export function keptOutcome(check: CloneCheck, held: HeldClone): WorktreeCleanupOutcome | null {
   if (check.kind === "work") {
     return {
       status: "kept_changes",
-      message: `The container's clone has ${describeUnpushedWork(check.work)}, so the container and its volume were kept`,
+      message: `${held.in} has ${describeUnpushedWork(check.work)}, so ${held.kept}`,
       unpushed: check.work,
     };
   }
   if (check.kind === "unknown") {
     return {
       status: "failed",
-      message: `${check.reason}. The container and its volume were kept.`,
+      message: `${check.reason}. ${held.kept[0]?.toUpperCase()}${held.kept.slice(1)}.`,
     };
   }
   return null;
 }
 
 /** What a forced removal deleted, for its outcome's message; null when nothing was at stake. */
-export function deletedMessage(check: CloneCheck): string | null {
+export function deletedMessage(check: CloneCheck, held: HeldClone): string | null {
   if (check.kind === "work") {
-    return `Deleted with the container: ${describeUnpushedWork(check.work)}`;
+    return `Deleted with ${held.with}: ${describeUnpushedWork(check.work)}`;
   }
   if (check.kind === "unknown") {
-    return "Its clone couldn't be checked first, so anything it hadn't pushed was deleted with the container";
+    return `Its clone couldn't be checked first, so anything it hadn't pushed was deleted with ${held.with}`;
   }
   return null;
 }

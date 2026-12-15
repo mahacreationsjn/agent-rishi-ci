@@ -47,11 +47,14 @@ export function executionRoutes(s: AppServices) {
       return c.json<ExecutionTargetResponse>({ target }, 201);
     })
     .patch("/targets/:id", jsonBody(UpdateExecutionTargetRequest), (c) => {
-      const target = s.executionTargets.update(c.req.param("id"), c.req.valid("json"));
+      const patch = c.req.valid("json");
+      const target = s.executionTargets.update(c.req.param("id"), patch);
+      if (patch.wsl || patch.ssh) s.remoteTargets?.targetChanged(target.id);
       return c.json<ExecutionTargetResponse>({ target });
     })
-    .delete("/targets/:id", (c) => {
+    .delete("/targets/:id", async (c) => {
       s.executionTargets.remove(c.req.param("id"));
+      await s.remoteTargets?.targetDeleted(c.req.param("id"));
       return c.json({ ok: true });
     })
     .post("/targets/:id/test", async (c) => {
