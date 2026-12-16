@@ -10,6 +10,7 @@ import { BudgetFields } from "./budget-fields";
 import { WIP_HELP } from "./meta";
 import { type ScoutDraft, ScoutTuning } from "./scout-tuning";
 import { SpotCheckField } from "./spot-check-tuning";
+import { SwitchRow } from "./switch-row";
 
 /**
  * The tuning knobs the editor exposes. It saves them as a patch, so the rest (review areas, the
@@ -23,6 +24,7 @@ export type TuningDraft = AgentsDraft &
     | "maxChangedLines"
     | "maxChangedFiles"
     | "auditCommand"
+    | "projectChecks"
     | "maxFixAttempts"
     | "watchTimeoutMin"
     | "maxOpenPrs"
@@ -39,6 +41,7 @@ export function tuningDraft(t: FactoryTuning): TuningDraft {
     maxChangedLines: t.maxChangedLines,
     maxChangedFiles: t.maxChangedFiles,
     auditCommand: t.auditCommand,
+    projectChecks: t.projectChecks,
     maxFixAttempts: t.maxFixAttempts,
     watchTimeoutMin: t.watchTimeoutMin,
     learnFromReviews: t.learnFromReviews,
@@ -366,35 +369,24 @@ export function LimitsEditor({
               />
             </Field>
           </div>
-          <div className="flex items-start gap-2.5 text-xs">
-            <Switch
-              checked={tuning.requireCi}
-              aria-label="Require CI"
-              onCheckedChange={(requireCi) => onTuningChange({ ...tuning, requireCi })}
-            />
-            <span>
-              Require CI
-              <span className="block text-3xs text-muted-foreground">
-                Off: a repository without CI can still merge automatically.
-              </span>
-            </span>
-          </div>
-          <div className="flex items-start gap-2.5 text-xs">
-            <Switch
-              checked={tuning.learnFromReviews}
-              aria-label="Learn from reviews"
-              onCheckedChange={(learnFromReviews) =>
-                onTuningChange({ ...tuning, learnFromReviews })
-              }
-            />
-            <span>
-              Learn from reviews
-              <span className="block text-3xs text-muted-foreground">
-                Reviewers record general lessons, and new builders and reviewers get them in their
-                briefs. Off: none are asked for, kept or briefed.
-              </span>
-            </span>
-          </div>
+          <SwitchRow
+            label="Require CI"
+            help="Off: a repository without CI can still merge automatically."
+            checked={tuning.requireCi}
+            onChange={(requireCi) => onTuningChange({ ...tuning, requireCi })}
+          />
+          <SwitchRow
+            label="Learn from reviews"
+            help="Reviewers record general lessons, and new builders and reviewers get them in their briefs. Off: none are asked for, kept or briefed."
+            checked={tuning.learnFromReviews}
+            onChange={(learnFromReviews) => onTuningChange({ ...tuning, learnFromReviews })}
+          />
+          <SwitchRow
+            label="Run the project's checks"
+            help="The checks in .agent-rishi/project.json must also pass, in the builder's worktree, before a merge. A failure goes back to the builder."
+            checked={tuning.projectChecks}
+            onChange={(projectChecks) => onTuningChange({ ...tuning, projectChecks })}
+          />
           <Field
             label="Audit command"
             htmlFor={`${id}-audit`}

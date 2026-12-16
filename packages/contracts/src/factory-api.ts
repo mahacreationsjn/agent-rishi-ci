@@ -347,10 +347,8 @@ export type ReviewerFallback = z.infer<typeof ReviewerFallback>;
 
 /** Knobs of the loop beyond the required limits; all have safe defaults. */
 export const FactoryTuning = z.object({
-  /**
-   * Largest change merged automatically: added + deleted lines, not counting lockfiles and
-   * generated or vendored files. `null`: no limit.
-   */
+  /** Largest change merged automatically: added + deleted lines, lockfiles, generated and
+   * vendored files not counted. `null`: no limit. */
   maxChangedLines: z.int().positive().nullable().default(5_000),
   /** Most files changed (same files not counted). `null` (the default): no limit. */
   maxChangedFiles: z.int().positive().nullable().default(null),
@@ -358,6 +356,8 @@ export const FactoryTuning = z.object({
   requireCi: z.boolean().default(true),
   /** Security/dependency scan run in the builder's worktree (e.g. `pnpm audit --prod`). */
   auditCommand: z.string().min(1).nullable().default(null),
+  /** Also require the project's own checks (§9 Project checks), run in the builder's worktree. */
+  projectChecks: z.boolean().default(false),
   /** Revise rounds (failed review or merge checks) before an item fails. */
   maxFixAttempts: z.int().nonnegative().default(2),
   /**

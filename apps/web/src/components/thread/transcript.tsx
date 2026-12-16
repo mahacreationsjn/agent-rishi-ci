@@ -1,10 +1,16 @@
+import { rolledBackTurns } from "@agent-rishi/contracts";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, ArrowUp, Loader2 } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import type { EarlierTurns } from "@/lib/queries";
+import { type EarlierTurns, useSession } from "@/lib/queries";
 import type { TranscriptState } from "@/lib/transcript/reducer";
-import { buildTimeline, rowIndexOfItem, type TimelineRow } from "@/lib/transcript/timeline";
+import {
+  buildTimeline,
+  foldOfItem,
+  rowIndexOfItem,
+  type TimelineRow,
+} from "@/lib/transcript/timeline";
 import { cn } from "@/lib/utils";
 import { TimelineRowView } from "./timeline-row";
 
@@ -15,6 +21,7 @@ const gapAfter = (row: TimelineRow, next: TimelineRow | undefined): number => {
   // An assistant message's Copy action hangs 20px below it; the next row would cover it.
   if (row.type === "user" || next.type === "user" || row.type === "assistant") return 24;
   if (next.type === "turn-end" || row.type === "turn-end") return 18;
+  if (next.type === "rolled-back" || row.type === "rolled-back") return 18;
   return 14;
 };
 
@@ -51,7 +58,24 @@ export function Transcript({
   className?: string;
   contentClassName?: string;
 }) {
-  const rows = useMemo(() => buildTimeline(transcript, threadId), [transcript, threadId]);
+  const rollbacks = useSession(sessionId)?.rollbacks;
+  const rolledBack = useMemo(() => rolledBackTurns({ rollbacks }), [rollbacks]);
+  // Folds of rolled-back turns that are open; a search hit inside one opens it.
+  const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set());
+  const hitFold = focusItemId ? foldOfItem(transcript, threadId, rolledBack, focusItemId) : null;
+  const rows = useMemo(() => {
+    const open = new Set(toggled);
+    if (hitFold) open.has(hitFold) ? open.delete(hitFold) : open.add(hitFold);
+    return buildTimeline(transcript, threadId, { turns: rolledBack, open });
+  }, [transcript, threadId, rolledBack, toggled, hitFold]);
+  const toggle = (key: string) => {
+    stick.current = false;
+    setToggled((was) => {
+      const next = new Set(was);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  };
   const scrollRef = useRef<HTMLDivElement>(null);
   const [atBottom, setAtBottom] = useState(true);
   const stick = useRef(true);
@@ -71,7 +95,8 @@ export function Transcript({
     getScrollElement: () => scrollRef.current,
     estimateSize: (i) => {
       const type = rows[i]?.type;
-      return type === "work" || type === "hook" ? 30 : type === "turn-end" ? 24 : 120;
+      if (type === "turn-end" || type === "rolled-back") return 24;
+      return type === "work" || type === "hook" ? 30 : 120;
     },
     getItemKey: (i) => rows[i]?.key ?? i,
     // Earlier turns go in above the rows on screen: keep those rows where they are (by key).
@@ -201,12 +226,14 @@ export function Transcript({
                     className={cn(
                       "rounded-xl transition-[background-color,box-shadow] duration-700",
                       focused && "bg-primary/[0.06] ring-1 ring-primary/30",
+                      row.rolledBack && "opacity-70",
                     )}
                   >
                     <TimelineRowView
                       row={row}
                       sessionId={sessionId}
                       focusItemId={focused ? focusItemId : undefined}
+                      onToggle={toggle}
                     />
                   </div>
                 </div>

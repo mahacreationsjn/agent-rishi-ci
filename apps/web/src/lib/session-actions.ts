@@ -155,8 +155,9 @@ export function announceArchive(
  * Fork a session (§9): at its latest moment, or from a finished turn of its own ("Fork from
  * here"), then open the fork. `canFork` says whether the provider can fork at all, `blocked`
  * why it can't right now (null when it can), `notARepo` that it never can in this project.
+ * `earlier`: for an earlier turn, which can be forked while a later one runs.
  */
-export function useForkSession(session: Session) {
+export function useForkSession(session: Session, { earlier = false } = {}) {
   const client = useClient();
   const navigate = useNavigate();
   // Copying the conversation can take a moment (a provider may start a process for it).
@@ -186,7 +187,11 @@ export function useForkSession(session: Session) {
   const canFork = forkSupported(session, provider);
   return {
     canFork,
-    blocked: canFork ? (fork.isPending ? "Forking…" : forkBlocked(session, project)) : null,
+    blocked: canFork
+      ? fork.isPending
+        ? "Forking…"
+        : forkBlocked(session, project, earlier)
+      : null,
     /** The project folder isn't a git repository, so no fork can be made there (§9). */
     notARepo: notARepoReason(project) !== null,
     /** A fork is under way (its "Forking the session…" toast is showing). */

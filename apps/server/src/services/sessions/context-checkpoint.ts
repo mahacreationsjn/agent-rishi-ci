@@ -1,5 +1,6 @@
 import type { MessageSender, Session, Settings, Usage } from "@agent-rishi/contracts";
 import type { SessionRepo } from "./repo";
+import { turnLine } from "./turn-line";
 
 /**
  * Compacting a nearly full conversation before its next message (§7.1). The agent CLIs compact by
@@ -37,6 +38,6 @@ export function compactFirst(
   if (from === "factory" || !nearlyFull(deps.repo.find(session.id)?.usage)) return false;
   if (!deps.settings.get().sessions.compactWhenFull) return false;
   if (budgetHolds().length > 0) return false;
-  const recent = deps.repo.rootTurnIds(session).slice(-TURNS_BETWEEN);
+  const recent = turnLine(deps.repo, session).slice(-TURNS_BETWEEN);
   return !recent.some((turnId) => deps.repo.turn(session.id, turnId)?.kind === "compact");
 }

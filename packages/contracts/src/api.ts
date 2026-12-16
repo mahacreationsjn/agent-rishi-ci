@@ -16,6 +16,7 @@ import { InboxItem, InboxItemKind, InboxItemStatus } from "./entities/inbox";
 import { GitHubRepo, Project } from "./entities/project";
 import { ItemRecord, Session, SessionStatus, Thread, Turn } from "./entities/session";
 import { ExecutionTargetKind } from "./execution-targets";
+import { HandoffFrom } from "./handoff-preview";
 import { UserInput } from "./input";
 import { IntegrationApprovalDecision } from "./integrations";
 import { FollowupsItem } from "./items";
@@ -290,9 +291,6 @@ export const SessionTranscriptExport = z.object({
 });
 export type SessionTranscriptExport = z.infer<typeof SessionTranscriptExport>;
 
-/** Longest note a handoff passes on ("What should it do next?"). */
-export const HANDOFF_NOTE_MAX = 4_000;
-
 /**
  * `POST /api/sessions/:id/handoff`: continue an agent session in a new one, on any provider
  * (§9). The new session gets the source's code as a fork does (a new branch from the source's
@@ -312,8 +310,7 @@ export const HandoffSessionRequest = z.object({
   effort: ReasoningEffort.nullable().optional(),
   /** Defaults to the source's title followed by "(to <provider>)". */
   title: z.string().trim().min(1).max(200).optional(),
-  /** What the new session should do next, added to the brief; "continue" when omitted. */
-  note: z.string().trim().min(1).max(HANDOFF_NOTE_MAX).optional(),
+  ...HandoffFrom.shape,
 });
 export type HandoffSessionRequest = z.infer<typeof HandoffSessionRequest>;
 

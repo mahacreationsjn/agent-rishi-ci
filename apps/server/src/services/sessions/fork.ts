@@ -13,13 +13,14 @@ import type { ProjectService } from "../projects/project-service";
 import { type RunnerPort, toServiceError } from "../runner-port";
 import { freezeChecks } from "./checks";
 import { BudgetHoldError, sessionConnectionKey } from "./claims";
-import { confirmedCheckpoint, forkPointMissing, forkTurn } from "./fork-turn";
+import { forkPointMissing, forkTurn } from "./fork-turn";
 import type { LaunchFork } from "./launcher";
 import { inheritedStarter } from "./origin";
 import { isTransientRunnerError } from "./outbox-holds";
 import type { SessionRepo, StoredStartMeta } from "./repo";
 import { requireGitRepo } from "./start-workspace";
 import type { ToolKindsSync } from "./tool-kinds-sync";
+import { confirmedCheckpoint } from "./turn-line";
 
 const BUSY = new Set(["running", "waiting"]);
 const NOT_STARTED = new Set(["created", "queued", "starting"]);
@@ -49,11 +50,13 @@ export interface ForkPlan {
 /**
  * Why `source` can't be forked right now, or null when it can. A fork needs an agent session
  * on a provider that reports `capabilities.fork`, with a conversation (a resume token) and a
- * git branch, and no turn running or still to start.
+ * git branch, and no turn running or still to start. An earlier turn (`earlier`) can be forked
+ * from while a later one runs: what it needs was settled when it ended.
  */
 export function forkBlocker(
   source: Session,
   provider: ProviderInfo | undefined,
+  earlier = false,
 ): ServiceError | null {
   if (source.role !== "agent")
     return badRequest("Only agent sessions can be forked", "fork_unsupported");
@@ -61,13 +64,13 @@ export function forkBlocker(
     const name = provider?.displayName ?? source.provider;
     return conflict(`${name} cannot fork a conversation`, "unsupported");
   }
-  if (source.status === "waiting") {
+  if (source.status === "waiting" && !earlier) {
     return conflict(
       "Answer what the session is waiting on (an approval, a question or its plan) before forking",
       "turn_running",
     );
   }
-  if (BUSY.has(source.status)) {
+  if (BUSY.has(source.status) && !earlier) {
     return conflict("Wait for the running turn to finish before forking", "turn_running");
   }
   if (NOT_STARTED.has(source.status)) {
@@ -101,7 +104,8 @@ export function forkTitle(source: Session): string {
  *
  * With `req.turnId` of an earlier turn ("Fork from here"), the code is that turn's checkpoint
  * and the copy ends with that turn (`upTo`, its fork point). Neither changes once the turn has
- * ended, so later turns don't affect it. The latest turn forks as above. Throws `ServiceError`s.
+ * ended, so later turns, one running now included, don't affect it. The latest turn forks as
+ * above. Throws `ServiceError`s.
  */
 export async function planFork(
   deps: {
@@ -120,7 +124,7 @@ export async function planFork(
   const { repo, runner } = deps;
   const source = repo.get(sourceId);
   const provider = runner.providers().find((p) => p.id === source.provider);
-  const project = forkProject(deps.projects, source, provider);
+  const project = forkProject(deps, source, provider, req);
   const sessionId = deps.sessionId ?? randomUUID();
   const checkBudget = () => {
     const holds =
@@ -144,7 +148,7 @@ export async function planFork(
     .catch(rethrow);
   const checkpoint = earlier
     ? confirmedCheckpoint(
-        earlier,
+        earlier.checkpoint,
         checkpoints.map((c) => c.index),
       )
     : (checkpoints.at(-1)?.index ?? null);
@@ -156,7 +160,7 @@ export async function planFork(
         name: "provider.fork",
         operationId: forkOpId,
         providerId: source.provider,
-        resumeToken: source.resumeToken as string,
+        resumeToken: earlier?.resumeToken ?? (source.resumeToken as string),
         cwd: project.path,
         ...(earlier ? { upTo: earlier.upTo } : {}),
         ...(toolKindsDigest ? { toolKindsDigest } : {}),
@@ -210,14 +214,18 @@ function sourceMoved(
   return null;
 }
 
-/** The source's project, after checking the source can be forked at all. */
+/** The source's project, after checking the source can be forked at all (from `req.turnId`). */
 function forkProject(
-  projects: ProjectService,
+  { repo, projects }: { repo: SessionRepo; projects: ProjectService },
   source: Session,
   provider: ProviderInfo | undefined,
+  req: ForkSessionRequest,
 ): Project {
-  const blocker = forkBlocker(source, provider);
-  if (blocker) throw blocker;
+  const never = forkBlocker(source, provider, true);
+  if (never) throw never;
+  const earlier = req.turnId !== undefined && !forkTurn(repo, source, req.turnId).latest;
+  const now = forkBlocker(source, provider, earlier);
+  if (now) throw now;
   if (!source.projectId) throw badRequest("Only agent sessions can be forked", "fork_unsupported");
   const project = projects.get(source.projectId);
   if (project.archivedAt) throw badRequest("The project is archived", "project_archived");
@@ -331,7 +339,7 @@ export function forkSessionSkeleton(
 ): { session: Session; meta: StoredStartMeta } {
   const source = deps.repo.get(sourceId);
   const provider = deps.runner.providers().find((p) => p.id === source.provider);
-  const project = forkProject(deps.projects, source, provider);
+  const project = forkProject(deps, source, provider, req);
   const plan = forkPlan(source, project, { checkpoint: null, resumeToken: "" }, req, sessionId);
   return {
     session: { ...plan.session, resumeToken: null, status: "queued" },

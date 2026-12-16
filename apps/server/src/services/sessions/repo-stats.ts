@@ -1,7 +1,8 @@
-import type { ToolCallItem } from "@agent-rishi/contracts";
+import type { Session, ToolCallItem, Turn } from "@agent-rishi/contracts";
 import { and, asc, eq, gte, sql } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { items, turns } from "../../db/schema";
+import { rollbacksBefore } from "./turn-line";
 
 type FileEditCall = Extract<ToolCallItem, { toolKind: "file_edit" }>;
 
@@ -55,10 +56,33 @@ export function readSessionExecutionStats(
   };
 }
 
-/** Reads every `file_edit` tool call of `sessionId` in execution order. */
-export function readSessionFileEdits(db: Db, sessionId: string): FileEditCall[] {
+/**
+ * The `file_edit` tool calls of a session in execution order, subagents' included: those its
+ * rollbacks took out are left out, and with `upTo` (a finished turn) so is what came after it.
+ */
+export function readSessionFileEdits(
+  db: Db,
+  session: Pick<Session, "id" | "rollbacks">,
+  upTo?: Turn,
+): FileEditCall[] {
+  const sessionId = session.id;
+  // A subagent's turns aren't on the rollback's list: what it ran meanwhile goes by its time.
+  const gaps = rollbacksBefore(session, upTo).flatMap((r) => {
+    const first = r.turnIds[0];
+    const from = first
+      ? db
+          .select({ at: turns.startedAt })
+          .from(turns)
+          .where(and(eq(turns.sessionId, sessionId), eq(turns.id, first)))
+          .get()?.at
+      : undefined;
+    return from ? [{ from, to: r.at }] : [];
+  });
+  const end = upTo?.completedAt ?? null;
+  const counts = (at: string) =>
+    (end === null || at <= end) && !gaps.some((g) => at >= g.from && at <= g.to);
   return db
-    .select({ data: items.data })
+    .select({ data: items.data, at: items.createdAt })
     .from(items)
     .where(
       and(
@@ -70,6 +94,8 @@ export function readSessionFileEdits(db: Db, sessionId: string): FileEditCall[] 
     .orderBy(asc(items.createdAt), asc(items.position))
     .all()
     .flatMap((r) =>
-      r.data.kind === "tool_call" && r.data.toolKind === "file_edit" ? [r.data] : [],
+      counts(r.at) && r.data.kind === "tool_call" && r.data.toolKind === "file_edit"
+        ? [r.data]
+        : [],
     );
 }

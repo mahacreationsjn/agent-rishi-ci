@@ -6,6 +6,7 @@ import { listProjectInbox, resolveInboxItem } from "./inbox";
 import { messageOrchestrator, readProjectNotes, updateProjectNotes } from "./notes";
 import { getPlanningRun, startPlanningRun } from "./planning";
 import { answerQuestion } from "./questions";
+import { handOffSession, requestReview } from "./second-opinion";
 import { getSession } from "./session-detail";
 import {
   buildHandoffBriefTool,
@@ -45,6 +46,8 @@ export const pmTools: AnyServerTool[] = [
   startSession,
   messageSession,
   stopSession,
+  requestReview,
+  handOffSession,
   answerQuestion,
   listProjectInbox,
   resolveInboxItem,

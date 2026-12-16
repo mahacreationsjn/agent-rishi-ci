@@ -6,6 +6,7 @@ import {
   type AgentEvent,
   agentEventToNewEvent,
   type BillingMode,
+  type CheckResult,
   FactoryLimits,
   type ModelInfo,
   type Notice,
@@ -79,6 +80,9 @@ export interface FactoryEnv {
   archived: string[];
   /** Commands the factory ran (the audit), with their working directory. */
   execs: Array<{ command: string; args: string[]; cwd: string | undefined }>;
+  /** Project checks the factory ran, and how each ends (passed unless a test says otherwise). */
+  checked: Array<{ sessionId: string; command: string }>;
+  onCheck: (command: string) => Promise<Partial<CheckResult>>;
   notices: NoticeDraft[];
   spend: { usd: number; tokens: number };
   /** Session filters the budget asked spend for (null: the whole project). */
@@ -204,6 +208,8 @@ export function createFactoryEnv(
     stopped: [],
     archived: [],
     execs,
+    checked: [],
+    onCheck: async () => ({}),
     notices: [],
     spend: { usd: 0, tokens: 0 },
     spendFilters: [],
@@ -358,6 +364,10 @@ export function createFactoryEnv(
       },
       settings,
       exec,
+      runCheck: async (session, { command }) => {
+        env.checked.push({ sessionId: session.id, command });
+        return { command, status: "passed", exitCode: 0, ...(await env.onCheck(command)) };
+      },
       github: gh,
       complete: (_job, system, prompt) => env.model(system, prompt),
       archiveSession: async (sessionId) => {

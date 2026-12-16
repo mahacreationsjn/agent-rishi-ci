@@ -1,16 +1,17 @@
-import type {
-  Checkpoint,
-  DiffResult,
-  DiffScope,
-  GitCommitRequest,
-  GitCommitResponse,
-  GitPushRequest,
-  GitPushResponse,
-  GitStatusResponse,
-  Project,
-  RestoreFilesRequest,
-  RestoreFilesResponse,
-  Session,
+import {
+  type Checkpoint,
+  type DiffResult,
+  type DiffScope,
+  type GitCommitRequest,
+  type GitCommitResponse,
+  type GitPushRequest,
+  type GitPushResponse,
+  type GitStatusResponse,
+  type Project,
+  type RestoreFilesRequest,
+  type RestoreFilesResponse,
+  rolledBackTurns,
+  type Session,
 } from "@agent-rishi/contracts";
 import { asc, eq } from "drizzle-orm";
 import type { Db } from "../../db/client";
@@ -98,18 +99,26 @@ export class WorkbenchService {
       .all();
   }
 
+  /**
+   * The turns a diff can be picked from, named by their number in the session: a checkpoint's
+   * own number differs once one failed to write or a rollback wrote its own (§9).
+   */
+  private turnList(session: Session, all: Checkpoint[]): DiffResult["turns"] {
+    const ids = this.deps.repo.rootTurnIds(session);
+    const gone = rolledBackTurns(session);
+    return all.flatMap(({ turnId, index, createdAt }) => {
+      if (turnId === null) return [];
+      const n = ids.indexOf(turnId) + 1 || index;
+      const label = gone.has(turnId) ? `Turn ${n} (rolled back)` : `Turn ${n}`;
+      return [{ id: turnId, index, label, at: createdAt }];
+    });
+  }
+
   async diff(sessionId: string, scope: DiffScope): Promise<DiffResult> {
     const session = this.deps.repo.get(sessionId);
     const cwd = workdir(session);
     const all = this.checkpoints(sessionId);
-    const turns = all
-      .filter((c) => c.turnId !== null)
-      .map((c) => ({
-        id: c.turnId as string,
-        index: c.index,
-        label: `Turn ${c.index}`,
-        at: c.createdAt,
-      }));
+    const turns = this.turnList(session, all);
 
     if (scope.kind === "uncommitted") {
       const result = await this.runner(sessionId)

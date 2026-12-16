@@ -77,10 +77,12 @@ import { compactingRefusal, compactionRunning, compactRefusal, startCompaction }
 import { derivePurpose, deriveWorkKey, findConflicts } from "./conflicts";
 import { compactFirst } from "./context-checkpoint";
 import { continuationId } from "./continuations";
-import { forkSessionSkeleton, planFork } from "./fork";
+import { SessionFollowups } from "./followups";
+import { type ForkPlan, forkSessionSkeleton, planFork } from "./fork";
 import { planHandoff } from "./handoff";
 import type { InputDecorator } from "./input-decorator";
 import type { LaunchFork, SessionLauncher } from "./launcher";
+import type { StartedFrom } from "./origin";
 import type { Outbox } from "./outbox";
 import { isTransientRunnerError, isTurnRunningError, OutboxHolds } from "./outbox-holds";
 import { planModeUnsupported, readOnlyUnsupported } from "./permissions";
@@ -90,6 +92,7 @@ import { clearDispatched, reconcileOperation, recordDispatched } from "./reconci
 import { applyPendingConfig, hostedModel, updateSession } from "./reconfigure";
 import type { PendingStart, RoutableStart, SessionRepo, StoredStartMeta } from "./repo";
 import { planReview } from "./review";
+import type { RollbackBusy } from "./rollback";
 import { startWorkspace } from "./start-workspace";
 import type { ToolKindsSync } from "./tool-kinds-sync";
 
@@ -187,7 +190,11 @@ export class SessionService {
   private readonly retiring = new Set<string>();
   private readonly recovering = new Set<RunnerPort>();
 
+  /** Handoff previews, review findings and rollbacks (§9). */
+  readonly followups: SessionFollowups;
+
   constructor(private readonly deps: SessionServiceDeps) {
+    this.followups = new SessionFollowups(deps, this);
     this.claims = deps.claims ?? new DispatchClaims();
     this.budgetGateFn = deps.budgetGate;
     this.heldChangedFn = deps.onHeldChanged;
@@ -712,17 +719,24 @@ export class SessionService {
       this.notifyHeldChanged();
       return { sessionId: skeleton.session.id, status: "queued", heldBy: error.holds };
     }
-    this.assertModelAllowed(plan.session);
-    const holds = this.budgetHolds(sessionBudgetTarget(plan.session, plan.session.id));
+    return this.launchPlan(plan, operationId);
+  }
+
+  /** Create a planned fork, handoff or review and launch it, or queue it while a budget holds it. */
+  private launchPlan(plan: ForkPlan, operationId = randomUUID()): ForkSessionResponse {
+    const { repo } = this.deps;
+    const { session, meta, start } = plan;
+    this.assertModelAllowed(session);
+    const holds = this.budgetHolds(sessionBudgetTarget(session, session.id));
     if (holds.length > 0) {
       const orderKey = this.nextOrder();
       repo.create(
-        { ...plan.session, status: "queued" },
+        { ...session, status: "queued" },
         {
-          ...plan.meta,
+          ...meta,
           pending: {
-            workspace: plan.start.workspace,
-            fork: plan.start.fork,
+            workspace: start.workspace,
+            fork: start.fork,
             ...(orderKey !== undefined ? { orderKey } : {}),
             operationId,
             heldBy: holds,
@@ -730,13 +744,11 @@ export class SessionService {
         },
       );
       this.notifyHeldChanged();
-      return { sessionId: plan.session.id, status: "queued", heldBy: holds };
+      return { sessionId: session.id, status: "queued", heldBy: holds };
     }
-    repo.create(plan.session, plan.meta);
-    this.launchInBackground(plan.session.id, undefined, plan.start.workspace, plan.start.fork, {
-      operationId,
-    });
-    return { sessionId: plan.session.id };
+    repo.create(session, meta);
+    this.launchInBackground(session.id, undefined, start.workspace, start.fork, { operationId });
+    return { sessionId: session.id };
   }
 
   /**
@@ -745,36 +757,15 @@ export class SessionService {
    * worktree is made in the background. The brief is kept with the start metadata, and the
    * launcher sends it with whichever start opens the session, so a failed first start keeps it.
    */
-  async handoff(id: string, req: HandoffSessionRequest): Promise<HandoffSessionResponse> {
+  async handoff(
+    id: string,
+    req: HandoffSessionRequest,
+    by?: StartedFrom,
+  ): Promise<HandoffSessionResponse> {
     const { repo, projects, utility } = this.deps;
     await this.sourceProjectChecked(id);
-    const plan = await planHandoff({ repo, projects, runner: this.runnerOf(id), utility }, id, req);
-    this.assertModelAllowed(plan.session);
-    const operationId = randomUUID();
-    const holds = this.budgetHolds(sessionBudgetTarget(plan.session, plan.session.id));
-    if (holds.length > 0) {
-      const orderKey = this.nextOrder();
-      repo.create(
-        { ...plan.session, status: "queued" },
-        {
-          ...plan.meta,
-          pending: {
-            workspace: plan.start.workspace,
-            fork: plan.start.fork,
-            ...(orderKey !== undefined ? { orderKey } : {}),
-            operationId,
-            heldBy: holds,
-          },
-        },
-      );
-      this.notifyHeldChanged();
-      return { sessionId: plan.session.id, status: "queued", heldBy: holds };
-    }
-    repo.create(plan.session, plan.meta);
-    this.launchInBackground(plan.session.id, undefined, plan.start.workspace, plan.start.fork, {
-      operationId,
-    });
-    return { sessionId: plan.session.id };
+    const deps = { repo, projects, runner: this.runnerOf(id), utility };
+    return this.launchPlan(await planHandoff(deps, id, req, by));
   }
 
   /**
@@ -783,36 +774,41 @@ export class SessionService {
    * message, which starts a turn (`review.ts`). The worktree is made in the background, and the
    * launcher delivers the brief as it does a handoff's.
    */
-  async review(id: string, req: ReviewSessionRequest): Promise<ReviewSessionResponse> {
+  async review(
+    id: string,
+    req: ReviewSessionRequest,
+    by?: StartedFrom,
+  ): Promise<ReviewSessionResponse> {
     const { repo, projects } = this.deps;
     await this.sourceProjectChecked(id);
-    const plan = await planReview({ repo, projects, runner: this.runnerOf(id) }, id, req);
-    this.assertModelAllowed(plan.session);
-    const operationId = randomUUID();
-    const holds = this.budgetHolds(sessionBudgetTarget(plan.session, plan.session.id));
-    if (holds.length > 0) {
-      const orderKey = this.nextOrder();
-      repo.create(
-        { ...plan.session, status: "queued" },
-        {
-          ...plan.meta,
-          pending: {
-            workspace: plan.start.workspace,
-            fork: plan.start.fork,
-            ...(orderKey !== undefined ? { orderKey } : {}),
-            operationId,
-            heldBy: holds,
-          },
-        },
-      );
-      this.notifyHeldChanged();
-      return { sessionId: plan.session.id, status: "queued", heldBy: holds };
-    }
-    repo.create(plan.session, plan.meta);
-    this.launchInBackground(plan.session.id, undefined, plan.start.workspace, plan.start.fork, {
-      operationId,
+    const deps = { repo, projects, runner: this.runnerOf(id) };
+    return this.launchPlan(await planReview(deps, id, req, by));
+  }
+
+  /** Do `work` while no turn can start: messages that arrive meanwhile queue, and go after it. */
+  async whileIdle<T>(
+    id: string,
+    refuse: (busy: Omit<RollbackBusy, "shared">) => ServiceError | null,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    const releaseClaim = this.claims.tryClaim(id, randomUUID());
+    const refusal = refuse({
+      delivering: !releaseClaim || this.delivering.has(id) || this.retiring.has(id),
+      queued: this.deps.outbox.count(id),
+      checking: this.checkRuns?.isRunning(id) ?? false,
     });
-    return { sessionId: plan.session.id };
+    if (refusal || !releaseClaim) {
+      releaseClaim?.();
+      throw refusal ?? conflict("Wait for the running turn to finish", "turn_running");
+    }
+    this.delivering.add(id);
+    try {
+      return await work();
+    } finally {
+      this.delivering.delete(id);
+      releaseClaim();
+      this.flushIfSettled(id);
+    }
   }
 
   /** Fork, handoff and review refuse a project that isn't a git repository: check it first. */

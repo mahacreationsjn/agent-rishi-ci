@@ -7,6 +7,7 @@ import {
 } from "@agent-rishi/contracts";
 import { errorMessage } from "../errors";
 import { settleApproval, verdictHead } from "./approval";
+import { auditOf } from "./audit";
 import { codeFiles, evaluateChecks, hasTestResults, sameChecks } from "./checks";
 import { CI_KICK_NUDGE, kickCi } from "./ci-kick";
 import { type FactoryContext, visionOf } from "./context";
@@ -15,7 +16,7 @@ import type { FactoryPr, PrEvidence } from "./github-port";
 import { inheritedCi } from "./inherited-ci";
 import { stopBeforeAgentTurn } from "./item-budget";
 import { prDecidedOutside, readyForYou, readyInboxId } from "./merge";
-import { escalate, failItem, runAudit } from "./outcomes";
+import { escalate, failItem } from "./outcomes";
 import { changedPaths, isUiFile, withVisionFile } from "./policy";
 import { decidedPr } from "./pr-gone";
 import { joinQueue, leaveQueue } from "./queue";
@@ -24,10 +25,7 @@ import {
   baseBranchOf,
   restoreForAudit,
   settleConflict,
-  trackedHead,
   trackHead,
-  UPDATE,
-  worktreeSettled,
 } from "./rebase";
 import { adoptAgentPr } from "./rebuild";
 import { recheckCause } from "./recheck";
@@ -36,8 +34,6 @@ import { ensureReviewer, reviewerStalled } from "./reviewer";
 import { endStopped, stoppedOnPurpose } from "./stops";
 import { mayAutoMerge } from "./trust";
 
-/** Audit results per item and head commit (re-run after a restart is fine). */
-const auditCache = new Map<string, { ok: boolean; detail: string }>();
 /** Evidence found per item and head commit (only what was found; misses are looked up again). */
 const evidenceCache = new Map<string, PrEvidence>();
 
@@ -131,17 +127,8 @@ export async function advanceVerifying(
   const now = ctx.now();
   const conflicting = pr.mergeable === "conflicting";
   const builder = item.builderSessionId ? ctx.repo.find(item.builderSessionId)?.session : undefined;
-  const worktree = builder?.worktreePath ?? null;
-  const auditConfigured = Boolean(loop.tuning.auditCommand && worktree);
   const headKey = `${item.id}:${pr.headSha ?? ""}`;
-  carryAuditOver(item, pr, headKey);
-  // The audit runs in the builder's settled worktree: not once cleanup removed it, not while
-  // the builder is mid-turn, and not on a head a rebase is about to replace. Until then it is
-  // pending (still required before a merge), never skipped.
-  const auditable = builder !== undefined && worktreeSettled(builder) && !conflicting;
-  if (auditable && worktree && loop.tuning.auditCommand && !auditCache.has(headKey)) {
-    auditCache.set(headKey, await runAudit(ctx, loop.tuning.auditCommand, worktree));
-  }
+  const audit = await auditOf(ctx, item, pr, loop.tuning, builder);
   const evidence = await gatherEvidence(ctx, project, item, pr, headKey);
   // An exact revert's automated check stands in for the agent review (`revert.ts`).
   const checked = await checkRevert(ctx, project, item, pr);
@@ -168,8 +155,8 @@ export async function advanceVerifying(
     type: item.type,
     evidence: evidence.screenshots,
     testOutput: evidence.testOutput,
-    audit: auditCache.get(headKey) ?? null,
-    auditConfigured,
+    audit: audit.result,
+    auditConfigured: audit.configured,
     ciTimedOut: !kicking && now.getTime() - Date.parse(head.since) > ctx.ciGraceMs,
     ciInherited,
     limits: project.factoryLimits,
@@ -200,7 +187,7 @@ export async function advanceVerifying(
       );
     }
     // The audit is due but cleanup removed the builder's worktree: bring it back first.
-    if (auditConfigured && builder?.worktreeRemovedAt && !auditCache.has(headKey)) {
+    if (audit.configured && builder?.worktreeRemovedAt && !audit.result) {
       return (
         (await beforeAgentTurn(current)) ??
         restoreForAudit(ctx, project, loop, current, builder, pr.headSha)
@@ -225,17 +212,6 @@ export async function advanceVerifying(
   }
   joinQueue(ctx, current);
   return loop;
-}
-
-/**
- * A head the merge queue made with GitHub's update-branch only merged the default branch in:
- * the audit result of the head before it still holds (it ran in the builder's worktree).
- */
-function carryAuditOver(item: FactoryItem, pr: FactoryPr, headKey: string): void {
-  const prev = trackedHead(item);
-  if (!prev || prev === pr.headSha || !item.nudges[`${UPDATE}${prev}`]) return;
-  const was = auditCache.get(`${item.id}:${prev}`);
-  if (was && !auditCache.has(headKey)) auditCache.set(headKey, was);
 }
 
 /** Screenshots (UI changes) and test output (code changes), cached once found. */

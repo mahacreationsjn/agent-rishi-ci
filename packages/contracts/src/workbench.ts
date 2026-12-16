@@ -2,6 +2,7 @@ import { z } from "zod";
 import { Id, Timestamp } from "./common";
 import { MessageSender, UserInput } from "./input";
 import { CheckpointIndex, PtyId } from "./runner/commands";
+import { SessionReview } from "./session-review";
 import { BudgetHold } from "./usage";
 
 /**
@@ -102,6 +103,8 @@ export const SessionResult = z.object({
   tests: z.string().optional(),
   /** Anything a human or PM should do next. */
   nextSteps: z.array(z.string()).optional(),
+  /** A review session's verdict on the changes it read (§9 Reviewing a session). */
+  review: SessionReview.optional(),
   at: Timestamp,
 });
 export type SessionResult = z.infer<typeof SessionResult>;

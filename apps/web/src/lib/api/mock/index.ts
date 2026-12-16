@@ -19,6 +19,7 @@ import { startFactoryDemo } from "./factory-demo";
 import { mockFeatureApis } from "./feature-apis";
 import { makeSession } from "./fixtures/helpers";
 import { setupChecks } from "./fixtures/ops";
+import { mockFollowups } from "./followups";
 import { mockInboxBulkApi } from "./inbox-bulk";
 import { type Script, scriptedTurn, uid } from "./live";
 import { mockOrchestration } from "./orchestration";
@@ -286,104 +287,7 @@ export function createMockClient(opts: MockClientOptions = {}): AgentRishiClient
       return delay({ sessionId: id }, 200);
     },
     exportSession: (sessionId) => delay(mockExportSession(world.sessionSnapshot(sessionId)), 150),
-    async handoffSession(sessionId, req) {
-      const source = world.snapshot.sessions.find((s) => s.id === sessionId);
-      if (!source) throw new Error("Session not found");
-      if (running.has(sessionId)) throw new Error("Wait for the running turn to finish");
-      const target = world.snapshot.runner.providers.find((p) => p.id === req.provider);
-      if (!target) throw new Error(`Provider ${req.provider} is not available`);
-      const id = uid("s");
-      const project = world.snapshot.projects.find((p) => p.id === source.projectId);
-      const same = target.id === source.provider;
-      const now = new Date().toISOString();
-      const session = makeSession({
-        ...source,
-        id,
-        provider: target.id,
-        model: req.model ?? (same ? source.model : null),
-        effort: req.effort ?? (same ? source.effort : null),
-        title: req.title ?? `${source.title ?? source.purpose} (to ${target.displayName})`,
-        status: "starting",
-        startedBy: { kind: "user" },
-        parentSessionId: null,
-        pr: null,
-        progress: null,
-        result: null,
-        resumeToken: null,
-        archivedAt: null,
-        worktreeRemovedAt: null,
-        branch: `agent-rishi/${id.slice(2, 10)}`,
-        worktreePath: `~/.agent-rishi/wt/${project?.slug ?? "project"}/${id.slice(2, 10)}`,
-        forkedFrom: { sessionId, checkpoint: null, kind: "handoff" },
-        rootThreadId: `t-${id.slice(2)}`,
-        createdAt: now,
-        updatedAt: now,
-        endedAt: null,
-      });
-      world.emitDomain({ type: "session.created", sessionId: null, payload: { session } });
-      const brief = [
-        `You are taking over a coding task from another Agent Rishi session, "${source.title ?? source.purpose}". You don't have its conversation: this brief is what it did.`,
-        `## The task\n\n${source.purpose}`,
-        "## Where it got to\n\nThe server writes this from the session's transcript.",
-        req.note
-          ? `## What to do next (from the user)\n\n${req.note}`
-          : "## What to do next\n\nContinue the work where it left off.",
-      ].join("\n\n");
-      runTurn(id, brief, "agent-rishi");
-      return delay({ sessionId: id }, 400);
-    },
-    async reviewSession(sessionId, req) {
-      const source = world.snapshot.sessions.find((s) => s.id === sessionId);
-      if (!source) throw new Error("Session not found");
-      if (running.has(sessionId)) throw new Error("Wait for the running turn to finish");
-      const target = world.snapshot.runner.providers.find((p) => p.id === req.provider);
-      if (!target) throw new Error(`Provider ${req.provider} is not available`);
-      if (!target.capabilities.readOnly) {
-        throw new Error(`${target.displayName} cannot run sessions with read-only permissions`);
-      }
-      const id = uid("s");
-      const project = world.snapshot.projects.find((p) => p.id === source.projectId);
-      const same = target.id === source.provider;
-      const now = new Date().toISOString();
-      const session = makeSession({
-        ...source,
-        id,
-        provider: target.id,
-        model: req.model ?? (same ? source.model : null),
-        effort: req.effort ?? (same ? source.effort : null),
-        autonomy: "read_only",
-        planMode: false,
-        title: req.title ?? `Review: ${source.title ?? source.purpose}`,
-        workKey: `review:${source.id}`,
-        status: "starting",
-        startedBy: { kind: "user" },
-        parentSessionId: null,
-        pr: null,
-        progress: null,
-        result: null,
-        resumeToken: null,
-        archivedAt: null,
-        worktreeRemovedAt: null,
-        branch: `agent-rishi/${id.slice(2, 10)}`,
-        worktreePath: `~/.agent-rishi/wt/${project?.slug ?? "project"}/${id.slice(2, 10)}`,
-        forkedFrom: { sessionId, checkpoint: null, kind: "review" },
-        rootThreadId: `t-${id.slice(2)}`,
-        createdAt: now,
-        updatedAt: now,
-        endedAt: null,
-      });
-      world.emitDomain({ type: "session.created", sessionId: null, payload: { session } });
-      const brief = [
-        `You are an independent reviewer. Review the changes another Agent Rishi session made, "${source.title ?? source.purpose}". This session is read-only.`,
-        `## The task\n\n${source.purpose}`,
-        req.focus ? `## What to focus on (from the user)\n\n${req.focus}` : "",
-        "## Your review\n\nThe verdict (**Approve** or **Request changes**), then the findings, most severe first.",
-      ]
-        .filter(Boolean)
-        .join("\n\n");
-      runTurn(id, brief, "agent-rishi");
-      return delay({ sessionId: id }, 400);
-    },
+    ...mockFollowups(world, { running, runTurn }),
     queue: queue.api({
       running: (sessionId) => running.has(sessionId),
       steer: (sessionId, input) => client.sendMessage(sessionId, input, "steer"),

@@ -11,8 +11,9 @@ import { QuestionCard } from "./cards/question-card";
 import { SharedArtifactCard, sharedArtifactOf } from "./cards/shared-artifact-card";
 import { ErrorCard, NoticeCard, PlanCard, TodoCard } from "./cards/simple-cards";
 import { SubagentCard } from "./cards/subagent-card";
-import { ForkFromHere } from "./fork-from-here";
+import { TurnActions } from "./fork-from-here";
 import { AssistantMessage, UserMessage } from "./messages";
+import { RolledBackRow } from "./roll-back";
 import { HookRow } from "./work/hook-row";
 import { WorkGroup } from "./work/work-group";
 
@@ -54,23 +55,26 @@ function TurnFooter({
   if (row.filesChanged > 0) parts.push(`${plural(row.filesChanged, "file")} changed`);
   if (cost) parts.push(cost);
   return (
-    <div className="group relative flex items-center gap-3 py-1 text-3xs text-subtle-foreground">
-      <div className="h-px flex-1 bg-border/70" />
-      {turn.status === "failed" ? (
-        <span className="flex items-center gap-1 text-status-failed">
-          <OctagonX className="size-3" />
-          {turn.kind === "compact" ? "Compaction failed" : "Turn failed"}
-          {turn.error ? ` · ${turn.error.message}` : ""}
-        </span>
-      ) : turn.status === "interrupted" ? (
-        <span className="flex items-center gap-1">
-          <CircleSlash className="size-3" /> Interrupted
-        </span>
-      ) : (
-        <span>{parts.join(" · ") || "Done"}</span>
-      )}
-      <div className="h-px flex-1 bg-border/70" />
-      <ForkFromHere sessionId={sessionId} row={row} />
+    <div className="@container">
+      <div className="group relative flex items-center gap-3 py-1 text-3xs text-subtle-foreground">
+        {/* In a narrow thread the summary moves over for the actions, which would cover it. */}
+        <div className="h-px flex-1 bg-border/70 @max-[34rem]:group-focus-within:hidden @max-[34rem]:group-hover:hidden" />
+        {turn.status === "failed" ? (
+          <span className="flex items-center gap-1 text-status-failed">
+            <OctagonX className="size-3" />
+            {turn.kind === "compact" ? "Compaction failed" : "Turn failed"}
+            {turn.error ? ` · ${turn.error.message}` : ""}
+          </span>
+        ) : turn.status === "interrupted" ? (
+          <span className="flex items-center gap-1">
+            <CircleSlash className="size-3" /> Interrupted
+          </span>
+        ) : (
+          <span>{parts.join(" · ") || "Done"}</span>
+        )}
+        <div className="h-px flex-1 bg-border/70" />
+        <TurnActions sessionId={sessionId} row={row} />
+      </div>
     </div>
   );
 }
@@ -80,10 +84,13 @@ export function TimelineRowView({
   row,
   sessionId,
   focusItemId,
+  onToggle,
 }: {
   row: Row;
   sessionId: string;
   focusItemId?: string;
+  /** Open or close a fold of rolled-back turns, by its key. */
+  onToggle: (key: string) => void;
 }) {
   switch (row.type) {
     case "user":
@@ -103,6 +110,8 @@ export function TimelineRowView({
       return <HookRow run={row.item} warn />;
     case "working":
       return <Working startedAt={row.turn.startedAt} />;
+    case "rolled-back":
+      return <RolledBackRow row={row} onToggle={onToggle} />;
     case "turn-end":
       return <TurnFooter row={row} sessionId={sessionId} />;
     case "card": {

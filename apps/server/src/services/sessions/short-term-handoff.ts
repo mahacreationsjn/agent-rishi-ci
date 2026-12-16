@@ -121,7 +121,7 @@ export function buildShortTermHandoff(
       .orderBy(desc(turns.startedAt))
       .limit(1)
       .get();
-    const edits = deps.repo.fileEdits(s.id);
+    const edits = deps.repo.fileEdits(s);
     const editedFiles = edits.flatMap((e) => e.changes.map((c) => c.path));
     const uniqueFiles = [...new Set(editedFiles)].slice(0, 12);
     const statusNote = s.result

@@ -18,7 +18,7 @@ export type HookRun = ItemOf<"hook_run">;
 export type WorkStep = WorkEntry | HookRun;
 
 /** A row in the rendered transcript. Pure data so it can be virtualised and tested. */
-export type TimelineRow =
+export type TimelineRow = (
   | { key: string; type: "user"; item: ItemOf<"user_message"> }
   | { key: string; type: "assistant"; item: ItemOf<"assistant_message">; streaming: boolean }
   | { key: string; type: "work"; turnId: string; entries: WorkStep[]; live: boolean }
@@ -34,7 +34,13 @@ export type TimelineRow =
       /** The thread's latest turn (forking from it copies the whole conversation, §9). */
       latest: boolean;
     }
-  | { key: string; type: "working"; turn: TurnState };
+  | { key: string; type: "working"; turn: TurnState }
+  /** Turns in a row that rollbacks took out of the conversation; their rows follow when open. */
+  | { key: string; type: "rolled-back"; turns: number; open: boolean }
+) & {
+  /** Of a turn a rollback took out of the conversation (§9), in an open fold. */
+  rolledBack?: boolean;
+};
 
 const CARD_KINDS = new Set<Item["kind"]>([
   "plan",
@@ -63,9 +69,16 @@ function isWork(item: Item): item is WorkStep {
  * - a hook run that failed or blocked gets a row of its own;
  * - plans, todos, approvals, questions, subagents, notices and errors become cards;
  * - follow-ups are not rows (they render as chips above the composer);
- * - a finished turn gets a slim footer, the running turn a "working" row.
+ * - a finished turn gets a slim footer, the running turn a "working" row;
+ * - turns rolled back (`rolled.turns`) fold into one row, opened by its key (`rolled.open`).
  */
-export function buildTimeline(state: TranscriptState, threadId: string): TimelineRow[] {
+export function buildTimeline(
+  state: TranscriptState,
+  threadId: string,
+  rolled: { turns: ReadonlySet<string>; open?: ReadonlySet<string> } = NONE_ROLLED_BACK,
+): TimelineRow[] {
+  const turnIds = state.threads[threadId]?.turnIds ?? [];
+  const latestTurn = turnIds.findLast((id) => !rolled.turns.has(id));
   const entries = threadItems(state, threadId);
   const rows: TimelineRow[] = [];
   let group: { turnId: string; entries: WorkStep[]; firstId: string } | null = null;
@@ -102,8 +115,19 @@ export function buildTimeline(state: TranscriptState, threadId: string): Timelin
       turn,
       filesChanged: filesByTurn.get(turnId)?.size ?? 0,
       durationMs: duration,
-      latest: state.threads[threadId]?.turnIds.at(-1) === turnId,
+      latest: latestTurn === turnId,
     });
+  };
+
+  // Where each run of rolled-back turns starts, to fold it once its rows are there.
+  const folds: Array<{ from: number; to: number; turns: string[] }> = [];
+  const fold = (previous: string | null, next: string | null) => {
+    const was = previous !== null && rolled.turns.has(previous);
+    const open = folds.at(-1);
+    if (was && open && (next === null || !rolled.turns.has(next))) open.to = rows.length;
+    if (next === null || !rolled.turns.has(next)) return;
+    if (was && open) open.turns.push(next);
+    else folds.push({ from: rows.length, to: rows.length, turns: [next] });
   };
 
   let currentTurn: string | null = null;
@@ -116,6 +140,7 @@ export function buildTimeline(state: TranscriptState, threadId: string): Timelin
       flush();
       lastTurnRows(currentTurn);
     }
+    if (turnId !== currentTurn) fold(currentTurn, turnId);
     currentTurn = turnId;
     if (item.kind === "tool_call" && item.toolKind === "file_edit") {
       const set = filesByTurn.get(turnId) ?? new Set<string>();
@@ -148,7 +173,31 @@ export function buildTimeline(state: TranscriptState, threadId: string): Timelin
   }
   flush();
   lastTurnRows(currentTurn);
+  fold(currentTurn, null);
+  for (const { from, to, turns } of folds.reverse()) {
+    const key = `rolled:${turns[0]}`;
+    const open = rolled.open?.has(key) ?? false;
+    const inside = open ? rows.slice(from, to).map((r) => ({ ...r, rolledBack: true })) : [];
+    const row: TimelineRow = { key, type: "rolled-back", turns: turns.length, open };
+    rows.splice(from, to - from, row, ...inside);
+  }
   return rows;
+}
+
+const NONE_ROLLED_BACK = { turns: new Set<string>() };
+
+/** The key of the folded row that holds `itemId`, when its turn was rolled back. */
+export function foldOfItem(
+  state: TranscriptState,
+  threadId: string,
+  rolledBack: ReadonlySet<string>,
+  itemId: string,
+): string | null {
+  const turnIds = state.threads[threadId]?.turnIds ?? [];
+  let at = turnIds.indexOf(state.items[itemId]?.turnId ?? "");
+  if (at < 0 || !rolledBack.has(turnIds[at] ?? "")) return null;
+  while (at > 0 && rolledBack.has(turnIds[at - 1] ?? "")) at -= 1;
+  return `rolled:${turnIds[at]}`;
 }
 
 /** Index of the row showing `itemId` (a work group shows several items), or -1. */
@@ -172,9 +221,10 @@ export function rowIndexOfItem(rows: TimelineRow[], itemId: string): number {
 export function latestFollowups(
   state: TranscriptState,
   threadId: string,
+  rolledBack: ReadonlySet<string> = NONE_ROLLED_BACK.turns,
 ): FollowupSuggestion[] | null {
   const thread = state.threads[threadId];
-  const lastTurnId = thread?.turnIds.at(-1);
+  const lastTurnId = thread?.turnIds.findLast((id) => !rolledBack.has(id));
   if (!lastTurnId || state.turns[lastTurnId]?.status !== "completed") return null;
   const items: ItemEntry[] = threadItems(state, threadId).filter((e) => e.turnId === lastTurnId);
   for (let i = items.length - 1; i >= 0; i--) {

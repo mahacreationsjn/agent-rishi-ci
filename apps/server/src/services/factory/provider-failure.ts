@@ -1,6 +1,7 @@
 import type { FactoryItem, Session } from "@agent-rishi/contracts";
 import type { InboxService } from "../inbox-service";
 import type { SessionRepo } from "../sessions/repo";
+import { turnLine } from "../sessions/turn-line";
 import { unansweredStartAt } from "../sessions/unanswered-start";
 import { PROVIDER_FAILURE_BACKOFF_MS, type ProviderCause, type Unavailable } from "./availability";
 
@@ -45,7 +46,7 @@ export function providerFailure(
   s: Session,
 ): ProviderCause | null {
   if (s.status !== "failed" && s.status !== "idle") return null;
-  const last = repo.rootTurnIds(s).at(-1);
+  const last = turnLine(repo, s).at(-1);
   if (!last) {
     if (s.status !== "failed") return null;
     if (s.startError?.kind === "setup") return { reason: TOO_OLD, until: null };

@@ -4,10 +4,8 @@ import {
   type CheckResult,
   CheckRunData,
   type CheckRunOutcome,
-  checkTimeoutMs,
   type NewEvent,
-  type OsSandbox,
-  type Project,
+  type ProjectCheck,
   type RawEventEnvelope,
   type Session,
   type UserInput,
@@ -17,24 +15,16 @@ import type { Db } from "../../db/client";
 import { items } from "../../db/schema";
 import type { EventStore } from "../../events/store";
 import { errorMessage } from "../errors";
-import type { RunnerPort } from "../runner-port";
 import { checksMessage, failingChecks, loopSkipReason } from "./checks";
 import { checkCardEvent } from "./continuations";
 import type { SessionRepo } from "./repo";
+import { type RunCheckDeps, runCheck } from "./run-check";
 
-/** Added to a check's own timeout before Agent Rishi stops waiting for the runner's answer. */
-const RUNNER_MARGIN_MS = 60_000;
-
-export interface ChecksLoopDeps {
+export interface ChecksLoopDeps extends RunCheckDeps {
   db: Db;
   store: EventStore;
   repo: SessionRepo;
-  /** The session's project, for its agent environment setting (`agentCiEnv`). */
-  project: (projectId: string) => Project | undefined;
-  /** The OS sandbox its checks run in, when the project has one (`agentSandbox`). */
-  sandbox?: (project: Project | undefined, runner: RunnerPort) => { sandbox?: OsSandbox };
-  /** The runner that hosts the session. */
-  runnerOf: (sessionId: string) => RunnerPort;
+
   /** Send Agent Rishi's message to an idle session, starting a turn. */
   send: (sessionId: string, input: UserInput) => Promise<unknown>;
   /** A message waits for the session or is on its way to it: it takes over from the loop. */
@@ -90,6 +80,10 @@ export class ChecksLoop {
     this.unsubscribe?.();
     for (const id of [...this.runs.keys()]) void this.cancel(id, "interrupted");
   }
+
+  /** Run one check of a session; also how the factory runs a builder's (`factory/audit.ts`). */
+  readonly runCheck = (session: Session, check: ProjectCheck) =>
+    runCheck(this.deps, session, check);
 
   /** Whether checks are running for the session now. */
   isRunning(sessionId: string): boolean {
@@ -174,40 +168,12 @@ export class ChecksLoop {
   private async runChecks(session: Session, run: ActiveRun): Promise<void> {
     const sessionId = session.id;
     const commands = session.checks?.commands ?? [];
-    const project = session.projectId ? this.deps.project(session.projectId) : undefined;
     for (const [index, check] of commands.entries()) {
       if (run.outcome) return;
       this.setCheck(sessionId, run, index, { status: "running" });
-      const timeoutMs = checkTimeoutMs(check);
       let result: CheckResult;
       try {
-        const runner = this.deps.runnerOf(sessionId);
-        const r = await runner.request(
-          {
-            name: "check.run",
-            sessionId,
-            cwd: session.cwd,
-            command: check.command,
-            timeoutMs,
-            ...(project?.agentCiEnv === false ? { ciEnv: false } : {}),
-            ...this.deps.sandbox?.(project, runner),
-          },
-          timeoutMs + RUNNER_MARGIN_MS,
-        );
-        result = {
-          command: check.command,
-          status: r.cancelled
-            ? "cancelled"
-            : r.timedOut
-              ? "timed_out"
-              : r.exitCode === 0
-                ? "passed"
-                : "failed",
-          exitCode: r.exitCode,
-          durationMs: r.durationMs,
-          ...(r.output ? { output: r.output } : {}),
-          ...(r.truncated ? { truncated: true } : {}),
-        };
+        result = await this.runCheck(session, check);
       } catch (error) {
         if (run.outcome) return;
         // The runner went away or the folder is gone: the run can't finish.

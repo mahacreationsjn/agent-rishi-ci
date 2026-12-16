@@ -207,6 +207,42 @@ describe("handing a session off", () => {
     ).toEqual({ sessionId: finished.id, checkpoint: null, kind: "handoff" });
   });
 
+  it("shows the brief to edit first, and sends it as edited", async () => {
+    const client = createMockClient();
+    const handoff = vi.spyOn(client, "handoffSession");
+    vi.spyOn(client, "previewHandoff").mockResolvedValue({ brief: "The brief", turns: 3 });
+    const other = providers.find(
+      (p) => p.id !== finished.provider && p.id !== "codex",
+    ) as ProviderInfo;
+    renderWithClient(<HandoffDialog />, client, { withRouter: true });
+    act(() => useUiStore.getState().setHandoff({ sessionId: finished.id, provider: other.id }));
+
+    const dialog = await screen.findByTestId("handoff-dialog");
+    fireEvent.change(within(dialog).getByLabelText(/What should it do next/), {
+      target: { value: "Add tests" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Preview and edit the brief" }));
+    const brief = await within(dialog).findByLabelText<HTMLTextAreaElement>(/The brief/);
+    expect(brief.value).toBe("The brief");
+    expect(client.previewHandoff).toHaveBeenCalledWith(finished.id, { note: "Add tests" });
+    // The note is in the brief now: there is one text to edit, not two.
+    expect(within(dialog).queryByLabelText(/What should it do next/)).toBeNull();
+
+    const send = within(dialog).getByRole<HTMLButtonElement>("button", { name: /Continue in new/ });
+    fireEvent.change(brief, { target: { value: "  " } });
+    expect(send.disabled).toBe(true);
+    fireEvent.change(brief, { target: { value: "My own brief" } });
+    fireEvent.click(send);
+    await waitFor(() =>
+      expect(handoff).toHaveBeenCalledWith(finished.id, {
+        provider: other.id,
+        note: "Add tests",
+        brief: "My own brief",
+        briefTurns: 3,
+      }),
+    );
+  });
+
   it("counts the turns of the loaded transcript, as the server does", async () => {
     const client = createMockClient();
     const handoff = vi.spyOn(client, "handoffSession");

@@ -117,6 +117,7 @@ export interface FactoryServiceDeps {
   settings: SettingsStore;
   memory?: FactoryContext["memory"];
   exec: Exec;
+  runCheck: FactoryContext["runCheck"];
   github: FactoryGithub;
   /** The utility model, for the "Identify type" step (keywords decide without it). */
   complete?: (job: string, system: string, prompt: string) => Promise<string | null>;
@@ -129,9 +130,7 @@ export interface FactoryServiceDeps {
 /** Resolve after `ms` (at once for 0); the timer never keeps the process alive. */
 function wait(ms: number): Promise<void> {
   if (ms <= 0) return Promise.resolve();
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms).unref?.();
-  });
+  return new Promise((resolve) => void setTimeout(resolve, ms).unref?.());
 }
 
 /**
@@ -186,6 +185,7 @@ export class FactoryService {
       settings: deps.settings,
       memory: deps.memory,
       exec: deps.exec,
+      runCheck: deps.runCheck,
       complete: deps.complete ?? (async () => null),
       archiveSessions: (ids) => this.archiver.push(ids),
       slots: new SlotBoard(),

@@ -277,8 +277,8 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     requestId: Id,
     response: RuntimeResponse,
   }),
-  /** Close the provider session (resumable later via its resume token). */
-  z.object({ name: z.literal("session.stop"), sessionId: Id }),
+  /** Close the provider session; `resumable`: only its process, the session's status stays (§9 Rollback). */
+  z.object({ name: z.literal("session.stop"), sessionId: Id, resumable: z.boolean().optional() }),
   /**
    * Change model/effort for the next turn, and/or the autonomy level (§11.2): from the next
    * tool call when the provider reports `liveAutonomy`, otherwise from the next turn. `planMode`

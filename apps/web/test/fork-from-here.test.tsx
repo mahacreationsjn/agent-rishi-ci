@@ -1,7 +1,7 @@
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { ForkFromHere } from "@/components/thread/fork-from-here";
+import { TurnActions } from "@/components/thread/fork-from-here";
 import { createMockClient } from "@/lib/api/mock";
 import { useSession } from "@/lib/queries";
 import { renderWithClient } from "./utils";
@@ -33,7 +33,7 @@ describe("Fork from here", () => {
     const user = userEvent.setup();
     const client = createMockClient();
     const fork = vi.spyOn(client, "forkSession");
-    renderWithClient(<ForkFromHere sessionId="s-search" row={row} />, client, {
+    renderWithClient(<TurnActions sessionId="s-search" row={row} />, client, {
       withRouter: true,
     });
     const button = await screen.findByRole("button", { name: /Fork from here/ });
@@ -67,7 +67,7 @@ describe("Fork from here", () => {
     };
     renderWithClient(
       <>
-        <ForkFromHere sessionId="s-search" row={row} />
+        <TurnActions sessionId="s-search" row={row} />
         <SnapshotLoaded />
       </>,
       client,

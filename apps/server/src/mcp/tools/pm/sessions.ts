@@ -25,6 +25,7 @@ import {
   fallbackProvider,
 } from "../shared/provider-choices";
 import { assertMayStartOnIssues, handoffIssues, issuesNamed, mayCarryMemory } from "./issue-trust";
+import { ChecksOptions } from "./second-opinion";
 
 const ENDED = new Set(["completed", "failed", "stopped"]);
 
@@ -176,6 +177,7 @@ export const startSession = defineTool({
     provider: ProviderId.optional(),
     model: z.string().min(1).optional(),
     effort: ReasoningEffort.optional(),
+    ...ChecksOptions,
     conflict: ConflictDecision.optional(),
     reportTo: z
       .enum(["orchestrator"])
@@ -254,6 +256,8 @@ export const startSession = defineTool({
       // it as the PM's.
       input: { text: promptText, from: "pm" },
       conflict: input.conflict,
+      untilChecksPass: input.untilChecksPass,
+      checkRounds: input.checkRounds,
     });
     const result = await services.sessions.start(
       req,
