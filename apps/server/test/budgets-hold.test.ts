@@ -1774,6 +1774,7 @@ describe("F10b1b budget holds & release", () => {
     runner.hosted.add("s-unarch");
     services.usage.saveSettings({
       ...services.usage.settings(),
+      timezone: "UTC",
       budgets: [budget({ id: "b-daily", period: "daily", limitUsd: 2 })],
     });
     recordSpend(s, "t-day1", 4);

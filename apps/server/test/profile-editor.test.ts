@@ -129,7 +129,10 @@ describe("saving a profile", () => {
     const store = new ProfileStore(profiles);
     const saved = store.save("team", { profile: team, digest: store.file("team").digest });
     expect(saved.text).toContain("# filled in by the team lead");
-    expect(statSync(join(profiles, "team.yaml")).mode & 0o777).toBe(0o600);
+    // Windows has no permission bits: the folder's access list applies there.
+    if (process.platform !== "win32") {
+      expect(statSync(join(profiles, "team.yaml")).mode & 0o777).toBe(0o600);
+    }
     expect(saved.profile).toEqual(team);
   });
 });

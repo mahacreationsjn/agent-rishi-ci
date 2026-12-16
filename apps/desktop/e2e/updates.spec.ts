@@ -44,7 +44,7 @@ test.beforeAll(async () => {
     "",
   ].join("\n");
   feed = createServer((req, res) => {
-    const url = req.url ?? "/";
+    const url = decodeURIComponent(req.url ?? "/");
     if (url.startsWith("/latest.yml")) {
       res.writeHead(200, { "content-type": "text/yaml" });
       res.end(latest);
