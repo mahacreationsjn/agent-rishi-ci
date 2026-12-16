@@ -6,6 +6,78 @@ All notable changes to Agent Rishi are documented here. The format follows [Keep
 
 The notes for the next release are in [`changes/`](changes/README.md), one file per change. The release moves them into a version section here.
 
+## [0.12.0] - 2026-12-16
+
+### Added
+
+- **Agent sandbox on Linux and WSL.** Settings → General → Agent sandbox runs a project's agents, checks and setup commands in an OS sandbox (Bubblewrap): they can write only their own folder and don't see your other projects, other agents' sign-ins or cloud credentials. Off by default. See [the agent sandbox](docs/security.md#the-agent-sandbox) for what it doesn't cover.
+- **Long conversations are compacted before they fill up.** When a conversation takes 72% of the model's context, Agent Rishi compacts it before sending the next message, instead of leaving it to the agent CLI, which does it at its own limit and sometimes in the middle of work. It applies to the orchestrator and project managers too, where the provider can compact on demand. Switch it off under **Settings → General → Compact long conversations**.
+- **Why a connection's model can't be used.** Settings say when a model isn't a chat model, or must first be enabled by the provider.
+- **Prices for Sarvam's own models, and zero for OpenCode's free ones,** so they no longer count as unpriced.
+- **`pnpm eval:golden` runs the golden tasks** (for developing Agent Rishi). Each of the 7 tasks from this repository's history is given to an agent through Agent Rishi, in a snapshot of the commit before it, and graded by its checks there; the report has each task's result, tokens, cost and time, and compares with an earlier one. `pnpm eval:golden --check` checks the dataset itself without a model. See `docs/evals.md`.
+- **Agents can use the memory too (experimental, off by default).** Turn on **Also in agents' work** in **Settings › Memory**, and the factory's builders and reviewers, and long-term handoffs, get what you had remembered and the project's notes about their work. They get none of it in work where someone the project doesn't trust has a part.
+- **Builders suggest what they learned.** While that is on, their suggestions wait under **Suggested by agents** in **Settings › Memory** and on the project's Settings tab. Approve one and it goes to the project's manager and into its agents' briefs; dismiss it and it isn't suggested again. One you leave is used by later builders only, once the factory merged its work and CI passed.
+- **The orchestrator remembers what you ask it to.** Say "remember that…" and it, and the project managers, know it in every later conversation, for one project or for all. Ask what it remembers, or tell it to forget. Only your own message can change it, and passwords and keys are refused.
+- **Project managers get the notes and lessons that are about your message** by themselves, instead of having to look them up.
+- **Settings → Memory** shows everything you asked Agent Rishi to remember. Add, change or forget entries there, for every project or for one, or turn the memory off. A project's Settings tab shows its own entries, and its notes and lessons, where you can keep one out of the memory.
+- **Sessions in WSL and SSH targets.** A project can now run its agents in a WSL distro (from Windows) or on an SSH host, not only on this machine or in Docker. Every session gets its own clone of the project's `origin` there, and agents use that machine's CLIs and sign-ins. Sessions go on after the server or the machine restarts, files attached to messages are sent along, and archiving a session removes its clone unless it holds work that wasn't pushed. The machine needs the same version of the Agent Rishi CLI. A project that was already set to such a target has been running on this computer; its new sessions now run in the target. Teams whose roles write code, forks and API-key connections still need the Local target.
+- **Workspace roots.** The folder a target keeps its projects in is now used, and a project can have its own (**project page → Settings → Execution**).
+
+### Changed
+
+- **Correction to the 0.11.0 notes.** Sub-agent memory, golden task evaluation, batch processing and proactive context checkpoints were in the code but weren't used by the app. `docs/DESIGN.md` §22 lists what isn't wired up.
+- **The factory no longer stops healthy work at fixed limits.** Every builder was stopped as stuck after 40 turns, 120 tool calls or 30 minutes of work (a reviewer after 15, 45 or 15), and nothing in the settings could change it. These limits are now off unless you set them, under **Session limits per item** in the factory settings. Retrying an item counts afresh, and finished work waiting to merge isn't thrown away.
+- **The weekly hygiene sweep starts from what changed.** Agent Rishi checks the last 7 days' changes for TODOs, suppressed checks, repeated code and long files, without a model, and hands the agent the list, so it doesn't search the whole project first. Your own automations can use it as `{{hygiene.report}}`. The template also no longer mentions rules that only apply to Agent Rishi's own code.
+
+### Removed
+
+- **The experimental Windows AppContainer check** (`AGENT_RISHI_WINDOWS_SANDBOX_EXPERIMENTAL`). It could never succeed, and nothing ran in an AppContainer.
+- **The golden tasks' made-up baselines and the unused Batch API adapter.** The tasks' cost and pass-rate figures were never measured; runs are now compared with earlier reports. The Batch API adapter was never called: nothing in Agent Rishi can wait up to a day for an answer.
+
+### Fixed
+
+- **A failure in background work no longer stops the server.** If Agent Rishi couldn't read its database or a file for a moment (a full disk, for example) while it checked a schedule, team and planning runs, GitHub, budgets, the video queue, wake-ups or restart recovery, the whole server could stop. It now logs the problem and tries again.
+- **A project manager's agents run on the model it asked for.** When it named a model without its provider, the session started on the CLI's own default model and nobody was told. The model is now found, and the project manager is told which model a session started on, and why when it is another one.
+- **The orchestrator gets the project manager's final result.** When a project manager answered a question by saying that work had started, the result it sent later was dropped, so the orchestrator never told you.
+- **Titles and follow-ups work with an OpenCode model chosen in Settings.** They failed with "Model not found" because OpenCode was still loading its models.
+- **The setup checklist says when WSL found the Windows OpenCode**, which can't be used from there, instead of asking you to sign in.
+- **Project managers can cancel a wake-up by its short id.**
+- **A signed-out CLI isn't started after every turn.** When a provider keeps failing to write session titles and follow-up suggestions, Agent Rishi leaves it alone for 10 minutes instead of trying it again each time.
+- **A project manager's long-term handoff brief follows the factory's rules for lessons.** It carried lessons learned less than a day ago, advice Agent Rishi has retired, and lessons with **Learn from reviews** switched off.
+- **Newer project decisions reach that brief.** It carried the five oldest lines of the project notes; it now carries the five newest and says how many more there are.
+- **A long prompt with a handoff brief gets a clear answer.** It failed with a validation error; the project manager is now told how to send it.
+- **Triage work held by a budget survives a GitHub outage.** If GitHub couldn't confirm the issue's author when the budget opened again, the session was stopped for good. It now waits and is tried again every minute.
+- **One failure no longer stops other waiting work.** When Agent Rishi started work that had waited, for a budget, a model or earlier work, and one session failed (for example because the runner didn't answer in time), the server could stop. The failure is now logged, and the rest still starts.
+- **The light theme is readable.** Links, badges, statuses, diffs, small print, project letters and the text on filled buttons have enough contrast, in the dark theme's small print too. With **System** the page changes along with your system, it no longer flashes dark while it loads, and the browser's bar takes the page's colour. Terminals darken colours meant for a dark background, and code in files and diffs no longer fades on changed lines in either theme.
+- **Settings fit on phones**: a wide field goes below its label instead of over it, page buttons wrap instead of running off the screen, and Usage shows its amounts in full.
+- **Settings › Video generation and Approvals** say what their key field is for, every list has the same arrow, and the switches and delete buttons have names for screen readers. The keyboard's focus shows on project names and the usage chart.
+- **Execution targets** say what they isolate in words, and **Usage** shows OpenCode and Sarvam only when they were used, and whether models without a price may run in plain words. It no longer says such models are blocked while the setting is still loading.
+- **The vision page** counts a section written as a paragraph. Protected areas still need a bullet each.
+- **One unreadable API key no longer stops the other image and speech engines.** Automatic choice now passes over an engine whose key can't be read.
+- **Long conversations on an API-key connection no longer get stuck on "Invalid request".** Agent Rishi now reads each model's context and answer limits from the provider and compacts in time. Choose **Check** on an existing connection in Settings once to get them.
+- **Background subagents are followed to the end.** With OpenCode, a subagent working on after its turn showed as finished at once, its tokens were missing from the turn and from budgets, and what it asked for was refused without showing you. All of that now works as for other subagents.
+- **Stop also ends subagents in the background,** with Claude Code and OpenCode: the button stays while one works on after the turn.
+- **The orchestrator and project managers stop asking for the same status over and over,** which could fill their whole context while they waited.
+- **The orchestrator hears the result of work a project manager started for it,** even when the project manager forgot to ask for that.
+- **A model named without its provider is found** when only one fits.
+- **Antigravity CLI 1.5.31:** Agent Rishi's own tools are recognised again instead of asking you each time, and paths on Windows are read correctly.
+- **Empty messages no longer show** in a conversation.
+- **The desktop app no longer crashes when `ssh` isn't installed.** An SSH server connection now says that `ssh` couldn't be started. Switching to another connection while one is still connecting also no longer closes the new one.
+- **A message sent while a WSL or SSH target's runner is being replaced after an upgrade** no longer waits up to a minute longer than it has to.
+- **A team no longer restarts the same step on a connection at its usage limit.** Without a routing list, planning and team runs picked that connection again each time, starting one session after another. They now use another model, or wait for one.
+- **An old tap no longer blocks Telegram approvals.** A button pressed while Agent Rishi was off could keep every later approval from being sent or read.
+- **Tools that take long finish again.** Generating an image, or waiting for your answer or the project manager's, failed after 30 seconds. A tool now has a deadline only when it sets one.
+- **Agents get what they read whole.** Project notes, team files and long lists over 16,000 characters reached agents with the middle cut out, so a project manager that rewrote its notes could lose part of them. Only the browser's logs are still shortened.
+- **A video that can't be delivered stops being retried after a week,** and says that it is saved in Agent Rishi. Before, it was retried forever when its session's workspace was gone.
+- **"Why is this waiting?" names the right budget.** For a planning or team run held by a budget, project managers could be pointed at another budget's Inbox card.
+- **A session waiting for a model starts again once a usage limit resets.** It said it would resume by itself, but it stayed queued until something else happened in Agent Rishi. It now checks every minute.
+- **Sessions start in projects kept in WSL folders on Windows.** Git refused them ("dubious ownership") and the session failed with "is not a git repository". Git now works there for sessions, terminals and setup scripts, without changing your git configuration. When git refuses a folder for another reason, the error says which.
+
+### Security
+
+- **A handoff brief can't be used to start work on a stranger's issue.** Without your own request, a project manager may not start work on an issue whose author isn't trusted. That was checked for the issue it named, but not for the issue behind a work item or session it handed over. Both are checked now.
+- **"This machine" no longer claims an OS sandbox.** On Linux with Bubblewrap, a project's execution settings showed "OS sandbox" for this machine, though no session or terminal ran in it. They now show what applies: path checks only.
+
 ## [0.11.1] - 2026-12-14
 
 Maintenance release.
