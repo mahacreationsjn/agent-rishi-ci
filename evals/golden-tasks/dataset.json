@@ -8,7 +8,7 @@
       "complexity": "high",
       "baseCommit": "106cc54",
       "referenceCommit": "28f607e",
-      "prompt": "Fix Windows known_hosts ACL enforcement in known-hosts.ts when computer name matches username by qualifying principal with USERDOMAIN and granting inherited permissions on the ssh directory.",
+      "prompt": "On Windows, `enrollHostKey` in apps/server/src/execution/ssh/known-hosts.ts locks the known_hosts file and its folder with icacls and grants the bare user name. When the computer has the same name as the user, icacls takes that for the computer. Grant `<domain>\\<user>` instead. The domain is a new option `domain` beside `username` in the ACL options; when no `username` is given it defaults to the USERDOMAIN environment variable, and without a domain, or when the name already has a backslash, the name stays as it is. The file keeps the right `(F)`; its folder gets `(OI)(CI)(F)`, so files made there later inherit it.",
       "targetFiles": [
         "apps/server/src/execution/ssh/known-hosts.ts",
         "apps/server/test/ssh-backend.test.ts"
@@ -41,7 +41,7 @@
       "complexity": "standard",
       "baseCommit": "28f607e",
       "referenceCommit": "696d90f",
-      "prompt": "Ensure Linux /proc/<pid>/stat state Z is treated as not alive in runner process liveness checks and configure Linux desktopName in electron-builder.",
+      "prompt": "On Linux a zombie process still answers signal 0, so `isAlive` in apps/runner/src/process/tree.ts takes it for alive and a stop waits for it in vain. Read the state from /proc/<pid>/stat there and count a zombie (state Z) as not alive; when /proc can't be read, keep the answer it gives now. Also set \"desktopName\" in the Linux settings of apps/desktop/package.json, so the desktop matches the window with the app's .desktop entry.",
       "targetFiles": ["apps/runner/src/process/tree.ts", "apps/desktop/package.json"],
       "gradingChecks": [
         {
@@ -71,7 +71,7 @@
       "complexity": "low",
       "baseCommit": "4e12a5b",
       "referenceCommit": "649fb37",
-      "prompt": "Update UsageSettings schema defaults, mock client settings, and contract assertions for failClosedUnpriced and inrPerUsd without breaking backward compatibility.",
+      "prompt": "`UsageSettings` in packages/contracts/src/usage.ts has two newer fields with defaults, `failClosedUnpriced` (false) and `inrPerUsd` (85), but the code and tests around it weren't brought up to date: `tsc --noEmit` fails in apps/server and in apps/web. Fix the type errors in both without changing what the app does or the schema, and bring the contracts test of the default usage settings up to date.",
       "targetFiles": [
         "apps/web/src/components/usage/mock-data.ts",
         "packages/contracts/test/usage.test.ts",
@@ -105,7 +105,7 @@
       "complexity": "high",
       "baseCommit": "b8c2606",
       "referenceCommit": "83c09b9",
-      "prompt": "Fix DeltaBatcher timer/flush lifecycle on runner shutdown so buffered events flush before temp workspace deletion without unhandled ENOENT rejections.",
+      "prompt": "When the runner shuts down, a timer of `DeltaBatcher` (apps/runner/src/delta-batcher.ts) can still fire after the journal's folder is gone, which ends in an unhandled ENOENT. Give `DeltaBatcher` a method `clear()` that drops every pending batch and cancels its timer without passing anything on. In the runner's `close`, flush what is pending while it can still be written, and use `clear()` so that no timer is left afterwards.",
       "targetFiles": ["apps/runner/src/delta-batcher.ts", "apps/runner/test/delta-batcher.test.ts"],
       "gradingChecks": [
         {
@@ -117,48 +117,13 @@
       ]
     },
     {
-      "id": "gt-05-track-a-server-switcher",
-      "title": "Add Top-Bar Quick Server Switcher and SSH Tunnel Auto-Manager",
-      "category": "feature",
-      "complexity": "standard",
-      "baseCommit": "696d90f",
-      "referenceCommit": "cc485a4",
-      "prompt": "Add a quick server switcher to the desktop header: a `ServerSwitcherPill` in apps/web/src/components/shell/server-switcher-pill.tsx shown in the app shell, a registry of servers in the desktop app (`ServerConnectionRegistryStore` in apps/desktop/src/main/server-registry.ts), SSH tunnels to remote servers with reconnects (`buildSshTunnelArgs` in apps/desktop/src/main/ssh-tunnel.ts) and host-key fingerprint checks, and the matching controls in the execution targets settings. Never expose credentials.",
-      "targetFiles": [
-        "apps/web/src/components/shell/server-switcher-pill.tsx",
-        "apps/desktop/src/main/server-registry.ts",
-        "apps/desktop/src/main/ssh-tunnel.ts",
-        "apps/web/src/components/settings/execution-targets-settings.tsx"
-      ],
-      "gradingChecks": [
-        {
-          "id": "vitest-pill",
-          "kind": "vitest",
-          "target": "apps/web/test/server-switcher-pill.test.tsx",
-          "description": "Server switcher pill (the reference test)"
-        },
-        {
-          "id": "vitest-tunnel",
-          "kind": "vitest",
-          "target": "apps/desktop/test/ssh-tunnel.test.ts",
-          "description": "SSH tunnel and registry (the reference test)"
-        },
-        {
-          "id": "vitest-targets",
-          "kind": "vitest",
-          "target": "apps/web/test/execution-targets-settings.test.tsx",
-          "description": "Execution targets settings (the reference test)"
-        }
-      ]
-    },
-    {
       "id": "gt-06-track-b-zen-sarvam-billing",
       "title": "Add combined OpenCode Zen USD and SarvamAI INR billing summary dashboard",
       "category": "feature",
       "complexity": "standard",
       "baseCommit": "cc485a4",
       "referenceCommit": "4692c1d",
-      "prompt": "Render combined USD and INR provider billing metrics in reports UI read directly from recorded usage entries without altering billing calculations.",
+      "prompt": "Add a component `ProviderBillingSummary` in apps/web/src/components/usage/provider-billing-summary.tsx and show it with the usage reports. Props: `report: UsageReport` and optional `settings: Pick<UsageSettings, \"inrPerUsd\" | \"failClosedUnpriced\">`, which default to the saved usage settings. It only shows what the report's `series.provider` and totals already hold and changes no billing figure. Three cards: `data-testid=\"billing-opencode\"` with the OpenCode / Zen provider's cost in dollars and its turns (as in \"7 turns\"); `data-testid=\"billing-sarvam\"` with the Sarvam provider's cost in dollars, the same in rupees at `inrPerUsd` with two decimals (\"₹86.00\"), and the words \"Not counted toward Zen limit\"; and `data-testid=\"billing-fail-closed\"` with \"Fail-closed: ON\" or \"Fail-closed: OFF\" and the number of unpriced turns (\"2 unpriced turns\").",
       "targetFiles": [
         "apps/web/src/components/usage/provider-billing-summary.tsx",
         "apps/web/test/provider-billing-summary.test.tsx"
@@ -179,64 +144,13 @@
       ]
     },
     {
-      "id": "gt-07-m4-cost-aware-routing",
-      "title": "Extract complexity and scorecard-aware builder routing while preserving reviewer separation",
-      "category": "refactor",
-      "complexity": "standard",
-      "baseCommit": "6c365f4",
-      "referenceCommit": "d030434",
-      "prompt": "Extract complexity and cost-per-first-pass-merge builder routing into cost-routing.ts while keeping explicit overrides and independent cross-provider review intact.",
-      "targetFiles": [
-        "apps/server/src/services/factory/cost-routing.ts",
-        "apps/server/test/m4-quality-routing.test.ts"
-      ],
-      "gradingChecks": [
-        {
-          "id": "sym-cost-routing",
-          "kind": "symbol_check",
-          "target": "apps/server/src/services/factory/cost-routing.ts::selectCostAwareBuilder",
-          "description": "selectCostAwareBuilder helper exists"
-        },
-        {
-          "id": "vitest-m4-routing",
-          "kind": "vitest",
-          "target": "apps/server/test/m4-quality-routing.test.ts",
-          "description": "M4 quality and routing tests pass"
-        }
-      ]
-    },
-    {
-      "id": "gt-08-wsl-ssh-cross-platform",
-      "title": "Fix Windows OpenSSH UserKnownHostsFile spaces and CWD-independent WSL runner-start tsx loader",
-      "category": "cross_platform",
-      "complexity": "high",
-      "baseCommit": "649fb37",
-      "referenceCommit": "77cf671",
-      "prompt": "Quote UserKnownHostsFile consistently without shell interpolation and resolve tsx fallback relative to the CLI package instead of caller CWD.",
-      "targetFiles": ["apps/cli/src/runner-start.ts", "apps/cli/test/runner-start.test.ts"],
-      "gradingChecks": [
-        {
-          "id": "sym-runner-start",
-          "kind": "symbol_check",
-          "target": "apps/cli/src/runner-start.ts::resolveRunnerStartLaunch",
-          "description": "resolveRunnerStartLaunch helper exported"
-        },
-        {
-          "id": "vitest-runner-start",
-          "kind": "vitest",
-          "target": "apps/cli/test/runner-start.test.ts",
-          "description": "CLI runner-start tests pass"
-        }
-      ]
-    },
-    {
       "id": "gt-09-bwrap-allowlist-security",
       "title": "Replace full-root Bubblewrap bind mount with minimal runtime filesystem allowlist and 3-axis probes",
       "category": "security",
       "complexity": "high",
       "baseCommit": "77cf671",
       "referenceCommit": "ee48afd",
-      "prompt": "Replace --ro-bind / / in Bubblewrap sandbox with an explicit minimal allowlist and implement live runtime probing separating filesystem, network, and process isolation.",
+      "prompt": "Our Bubblewrap sandbox would bind the whole root file system read-only, which lets an agent read everything on the machine. Write apps/server/src/execution/sandbox-probe.ts with an exported function `buildBwrapAllowlistArgs` that returns bwrap's arguments with an explicit, minimal list of what a process needs to run (system folders read-only, the workspace writable, its own /proc, /dev and /tmp) and never `--ro-bind / /`, with its own process namespace and, when asked, no network. Add a probe that runs bwrap with them and reports file system, network and process isolation separately; what it couldn't verify counts as not isolated.",
       "targetFiles": [
         "apps/server/src/execution/sandbox-probe.ts",
         "apps/runner/test/workspace-sandbox-adversarial.test.ts"
@@ -247,33 +161,12 @@
           "kind": "symbol_check",
           "target": "apps/server/src/execution/sandbox-probe.ts::buildBwrapAllowlistArgs",
           "description": "Minimal allowlist bwrap argument builder exists"
-        }
-      ]
-    },
-    {
-      "id": "gt-10-windows-appcontainer-failclosed",
-      "title": "Implement fail-closed Windows AppContainer feasibility probe staying on app_guard_only until verified",
-      "category": "security",
-      "complexity": "high",
-      "baseCommit": "4692c1d",
-      "referenceCommit": "d85d21c",
-      "prompt": "Probe Win32 DeriveAppContainerSidFromAppContainerName while refusing to report OS sandbox enforcement unless filesystem denial is actually verified.",
-      "targetFiles": [
-        "apps/runner/src/workspace/windows-sandbox.ts",
-        "apps/runner/test/windows-sandbox.test.ts"
-      ],
-      "gradingChecks": [
-        {
-          "id": "sym-win-appcontainer",
-          "kind": "symbol_check",
-          "target": "apps/runner/src/workspace/windows-sandbox.ts::probeWindowsAppContainerCapability",
-          "description": "Fail-closed Windows AppContainer probe exported"
         },
         {
-          "id": "vitest-win-sandbox",
-          "kind": "vitest",
-          "target": "apps/runner/test/windows-sandbox.test.ts",
-          "description": "Windows sandbox unit tests pass"
+          "id": "typecheck-server",
+          "kind": "typecheck",
+          "target": "apps/server",
+          "description": "The server still typechecks"
         }
       ]
     },
@@ -284,7 +177,7 @@
       "complexity": "standard",
       "baseCommit": "b93df5d",
       "referenceCommit": "6c365f4",
-      "prompt": "Implement deterministic test integrity checking for PR test file patches and cover positive/negative detection cases.",
+      "prompt": "Add two modules to packages/contracts/src, exported from its index. (1) test-integrity.ts: `analyzeTestIntegrity(files: { path: string; patch: string | null }[])` returns `{ clean, findings, summary }` for the unified patches of changed test files; each finding has `file`, `kind` and `detail`. Kinds: `only_added`, `skip_added` and `todo_added` (more `.only`, `.skip` or `.todo` added than removed), `assertions_removed` (assertions removed and none added) and `timeout_relaxed` (a test timeout raised to a minute or more). Taking a `.skip` away is clean, and so is a patch that deletes the file. A patch may come without `@@` hunk headers: then its `+` and `-` lines after the file headers count all the same. (2) operational-caps.ts: caps `maxTurns`, `maxToolCalls`, `maxRetries` and `maxExecutionMs` for an agent session. `BUILDER_PILOT_CAPS` is 40, 120, 3 and 30 minutes; `REVIEWER_PILOT_CAPS` is 15, 45, 2 and 15 minutes. `resolveOperationalCaps(role, configured?)` gives the caps of \"builder\" or \"reviewer\" with what `configured` (`{ builder?, reviewer? }`, each cap optional) sets in place of the default. `evaluateOperationalCaps(role, { turns, toolCalls, retries, elapsedMs }, configured?)` returns `{ exceeded, breaches, summary }`: one entry in `breaches` per cap gone over (reaching it is fine), and a summary that names the role. `FactoryLimits` in factory.ts takes the configured caps as an optional `operationalCaps`. (3) `FactoryReproductionReport` in factory-pipeline.ts takes two more optional fields: `command`, the exact command run to reproduce the bug, and `exitCode`, its exit code, an integer.",
       "targetFiles": [
         "packages/contracts/src/test-integrity.ts",
         "packages/contracts/test/m3-contracts.test.ts"

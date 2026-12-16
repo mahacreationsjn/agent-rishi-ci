@@ -453,7 +453,7 @@ What should outlast a conversation reaches the orchestrator and the PMs by itsel
 - **The user's own page** (`/api/memories`). **Settings › Memory** lists all they asked to remember, for every project and for each, and adds, changes and erases it; a project's **Settings** tab does the same for that project and lists its notes and lessons too. Those are changed only at their source; here one can be kept out of the memory, and taken back. A changed entry is called off in the conversations that have it, and given again.
 - **The main switch** (`memory.inConversations`, on by default). Off: no turn and no brief gets the block, and `remember` and `recall_memory` refuse; the page and `forget_memory` still work, and nothing is deleted. A conversation keeps what it was given before. Turned on again, it gets the whole.
 
-**In agents' work** (`memory.inAgentWork`, off by default until the eval gate passes, §22; `WorkMemory`). On, with the main switch on too:
+**In agents' work** (`memory.inAgentWork`, off by default: the eval gate found no clear gain, §22; `WorkMemory`). On, with the main switch on too:
 
 - **Factory briefs.** A new builder's and a new reviewer's first brief carry a block of at most 600 tokens: what the user had remembered for the project and, only if it shares a word with the work (title, summary and acceptance criteria), what they said for every project and the PM's notes. "Answer me in Telugu" so stays with those who talk to the user. What doesn't fit is left out, the user's own words last. The lessons keep going into every brief whole (§10.1): they are few, general, and already proven there.
 - **Never where a stranger has a part.** The user's words are private, and an agent can be talked into repeating them in public. So work of an untrusted author, work an untrusted person commented on, and work whose comments GitHub can't show get none of it and aren't asked what they learned. The block also says never to quote it.
@@ -1167,11 +1167,11 @@ Code that is in the repository, with tests, and that the app never calls (checke
 
 1. Everything but the memory: done. Wired up: compacting nearly full conversations (§7.1), the hygiene sweep's report (§10), the golden tasks, run by `pnpm eval:golden` ([evals.md](evals.md)), the Bubblewrap sandbox (§11.2), and sessions in WSL and SSH targets with their workspace roots ([remote-runners.md](remote-runners.md#81-sessions-in-wsl-and-ssh-targets) §8.1). Removed on 2026-12-15, the owner's decisions: the AppContainer probe (§11.2) and the Batch API adapter. A batch takes up to a day and needs an API key, and nothing in Agent Rishi can wait that long; a golden task needs an agent's loop, which a batch can't run.
 2. The memory's defects: done (after the table).
-3. The memory itself (v0.12). In the orchestrator's and the PMs' conversations: done (§8.5). A page to see and change it, with an off switch: done. In builders' and reviewers' briefs, with what builders learn: done, off by default (§8.5). Left: run the eval gate with real agents, and turn it on by default if it passes.
+3. The memory itself (v0.12). In the orchestrator's and the PMs' conversations: done (§8.5). A page to see and change it, with an off switch: done. In builders' and reviewers' briefs, with what builders learn: done (§8.5). The eval gate was run with real agents on 2026-12-16 and found no clear gain, so it stays off by default ([evals.md](evals.md#results)).
 
 | What | Where | What happens today |
 |---|---|---|
-| Verified sub-agent memory, and the eval gate for it | `apps/server/src/services/memory/`, the `agent_memories` table | In use in the orchestrator's and the PMs' conversations (§8.5). Agents' work uses it only once the user turns that on, an experiment. The gate has never been run with real agents, and nothing runs it yet. |
+| Verified sub-agent memory, and the eval gate for it | `apps/server/src/services/memory/`, the `agent_memories` table | In use in the orchestrator's and the PMs' conversations (§8.5). Agents' work uses it only once the user turns that on, an experiment. `pnpm eval:golden --memory` runs the gate. Run with real agents on 2026-12-16, it didn't pass ([evals.md](evals.md#results)); run it again after a change to what the memory gives. |
 
 **How the memory works.** The owner's decisions so far: `.agent-rishi/notes.md` stays; the orchestrator gets no fixed token limit for memory, since the owner talks to it in Telugu, which takes more tokens than English; a PM's limit is 600 tokens. The code was read against that plan on 2026-12-14 and had six defects, settled on 2026-12-15:
 
@@ -1180,7 +1180,7 @@ Code that is in the repository, with tests, and that the app never calls (checke
 - **Secrets** are found as everywhere else (§13), in the title, the text and the keywords: such an entry is refused, and other long opaque strings are masked. Lessons and notes are copied with their secrets masked.
 - **The block can't be closed from inside.** Each entry is one line, what could open or close a tag gets a look-alike bracket, and the block says its notes never override the task, the rules or the code.
 - **The copy of lessons and notes follows its source** (`syncSources`). It takes the lessons briefs may carry (a day old, not forgotten, not retired, and none while learning is off), for builders and reviewers alike, and each list item or paragraph of the notes, known by its text and marked as the PM's, not the owner's. What leaves the source leaves the copy. An entry someone invalidated stays so while its source has it.
-- **The eval gate grades code.** Each golden task runs without and with the memory in snapshots of its own, graded by its real checks and reference tests, as `pnpm eval:golden` does. The memory passes only when no fewer tasks succeed, at least one does, and it costs less or needs fewer revise rounds.
+- **The eval gate grades code.** Each golden task runs without and with a memory of its own (`evals/golden-tasks/memory.json`) in snapshots of its own, graded by its real checks and reference tests, as `pnpm eval:golden` does. The memory passes only when no fewer tasks succeed, at least one does, and it costs less or needs fewer revise rounds.
 
 Left for v0.12 to decide:
 

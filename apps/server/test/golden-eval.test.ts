@@ -9,7 +9,11 @@ import {
   evaluateGoldenSuite,
   type GoldenCandidateExecution,
 } from "../src/services/evals/golden-runner";
-import { referenceTests, snapshotWorkspaces } from "../src/services/evals/golden-workspace";
+import {
+  referenceTests,
+  snapshotWorkspaces,
+  unnamedImports,
+} from "../src/services/evals/golden-workspace";
 import { removeTree } from "./support/remove-tree";
 
 /** Golden tasks run against real snapshots of a repository's history (docs/evals.md). */
@@ -144,5 +148,21 @@ describe("golden task evals", () => {
       ["gt-weak", false],
     ]);
     expect(results[1]?.problem).toMatch(/already pass/);
+  });
+
+  it("finds prompts that don't name what their hidden tests import", async () => {
+    commit({
+      "b.ts": "export const b = 1;\n",
+      "b.test.ts": 'import { a } from "./a";\nimport { type Beta, b as two } from "./b";\n',
+    });
+    const hidden = {
+      referenceCommit: commits.at(-1) as string,
+      gradingChecks: [
+        { id: "t", kind: "vitest" as const, target: "b.test.ts", description: "the test" },
+      ],
+    };
+    const unnamed = unnamedImports(repo);
+    expect(await unnamed(task({ ...hidden, prompt: "Add it" }))).toEqual(["Beta", "b"]);
+    expect(await unnamed(task({ ...hidden, prompt: "Export Beta and b from b.ts" }))).toEqual([]);
   });
 });

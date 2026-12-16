@@ -8,9 +8,11 @@ import { parseArgs } from "node:util";
 import { EvalTaskRunResult, ReasoningEffort } from "@agent-rishi/contracts";
 import { z } from "zod";
 import { startServer } from "../../server";
+import { runMemoryEvalGate } from "../memory/memory-eval-gate";
 import { NoopUtilityService } from "../utility";
 import { type GoldenAgent, sessionExecutor } from "./golden-agent";
 import { runCommandCheck } from "./golden-checks";
+import { goldenMemoryBlocks, loadGoldenMemory } from "./golden-memory";
 import {
   checkGoldenDataset,
   DEFAULT_GOLDEN_DATASET_PATH,
@@ -18,7 +20,7 @@ import {
   filterGoldenTasks,
   loadGoldenDataset,
 } from "./golden-runner";
-import { referenceTests, snapshotWorkspaces } from "./golden-workspace";
+import { referenceTests, snapshotWorkspaces, unnamedImports } from "./golden-workspace";
 
 /**
  * `pnpm eval:golden` (docs/evals.md). Gives the golden tasks to an agent through a server of
@@ -33,6 +35,9 @@ pnpm eval:golden --check [options]
   --baseline <file>   an earlier report to compare with
   --out <file>        where to write the report
   --timeout <min>     longest a task may take (default 45)
+  --memory            do each task without and with the memory, and compare: the memory's eval gate
+  --repeat <n>        with --memory: how often each task is done both ways (default 1)
+  --max-cost <usd>    with --memory, required: start no more once this much is spent
   --no-install        don't install the project's dependencies in each snapshot`;
 
 const REPO_ROOT = resolve(dirname(DEFAULT_GOLDEN_DATASET_PATH), "../..");
@@ -46,6 +51,8 @@ export type GoldenArgs =
       install: boolean;
       variant: string;
       baseline: string | null;
+      /** Compare without and with the memory; null for a plain run. */
+      memory: { repeat: number; maxCostUsd: number } | null;
       out: string;
       timeoutMs: number;
     };
@@ -65,6 +72,9 @@ export function parseGoldenArgs(argv: string[]): GoldenArgs {
       out: { type: "string" },
       timeout: { type: "string" },
       "no-install": { type: "boolean" },
+      memory: { type: "boolean" },
+      repeat: { type: "string" },
+      "max-cost": { type: "string" },
     },
   });
   const taskIds = values.tasks ? values.tasks.split(",").map((s) => s.trim()) : null;
@@ -72,9 +82,21 @@ export function parseGoldenArgs(argv: string[]): GoldenArgs {
   if (values.check) return { mode: "check", taskIds, install };
   if (!values.provider) throw new Error(`--provider is required\n\n${USAGE}`);
   const effort = values.effort ? ReasoningEffort.parse(values.effort) : undefined;
+  const memory = values.memory
+    ? { repeat: Number(values.repeat ?? 1), maxCostUsd: Number(values["max-cost"] ?? 0) }
+    : null;
+  if (memory) {
+    if (!(memory.maxCostUsd > 0)) throw new Error("--memory needs --max-cost, in US dollars");
+    if (!Number.isInteger(memory.repeat) || memory.repeat < 1) {
+      throw new Error("--repeat needs a whole number of 1 or more");
+    }
+    if (values.baseline) throw new Error("--memory compares its own two runs: no --baseline");
+  } else if (values.repeat || values["max-cost"]) {
+    throw new Error("--repeat and --max-cost go with --memory");
+  }
   const variant =
     values.variant ??
-    [values.provider, values.model]
+    [values.provider, values.model, memory && "memory"]
       .filter(Boolean)
       .join("-")
       .replace(/[^\w.-]+/g, "-");
@@ -88,6 +110,7 @@ export function parseGoldenArgs(argv: string[]): GoldenArgs {
     install,
     variant,
     baseline: values.baseline ?? null,
+    memory,
     out: values.out ?? join(REPO_ROOT, "evals/golden-tasks/results", `${variant}-${day}.json`),
     timeoutMs: minutes * 60_000,
   };
@@ -102,7 +125,13 @@ async function main(argv: string[]): Promise<number> {
   const revealTests = referenceTests(REPO_ROOT);
 
   if (args.mode === "check") {
-    const results = await checkGoldenDataset({ tasks, prepare, runCommandCheck, revealTests });
+    const results = await checkGoldenDataset({
+      tasks,
+      prepare,
+      runCommandCheck,
+      revealTests,
+      unnamed: unnamedImports(REPO_ROOT),
+    });
     for (const r of results) {
       console.log(`${r.ok ? "ok  " : "BAD "} ${r.taskId}${r.problem ? `: ${r.problem}` : ""}`);
     }
@@ -137,6 +166,45 @@ async function main(argv: string[]): Promise<number> {
       return { status: res.status, body: (await res.json()) as unknown };
     };
     const execute = sessionExecutor(api, args.agent, { timeoutMs: args.timeoutMs });
+    const save = (report: object) => {
+      mkdirSync(dirname(args.out), { recursive: true });
+      const finishedAt = new Date().toISOString();
+      const all = { agent: args.agent, finishedAt, ...report };
+      writeFileSync(args.out, `${JSON.stringify(all, null, 2)}\n`);
+    };
+    if (args.memory) {
+      const gate = await runMemoryEvalGate({
+        tasks,
+        blockFor: goldenMemoryBlocks(loadGoldenMemory()),
+        prepare,
+        runCommandCheck,
+        revealTests,
+        ...args.memory,
+        execute: ({ task, root, memoryBlock }) => {
+          console.log(`… ${task.id} ${memoryBlock ? "with" : "without"} the memory`);
+          const prompt = [task.prompt, memoryBlock].filter(Boolean).join("\n\n");
+          return execute({ ...task, prompt }, root);
+        },
+        // Kept after each task: what was paid for isn't lost when a later one breaks off.
+        onPair: (soFar) => {
+          save(soFar);
+          for (const side of [soFar.memoryOff, soFar.memoryOn]) printRun(side.runs.at(-1));
+        },
+      });
+      save(gate);
+      if (gate.leftOut.length) console.log(`The memory has nothing for ${gate.leftOut.join(", ")}`);
+      const { baseline: off, candidate: on } = gate.comparison;
+      for (const [name, m] of Object.entries({ Without: off, With: on })) {
+        const each = m.costPerSuccessfulTaskUsd;
+        const cost = each === null ? "" : `, $${each.toFixed(4)} per task that passed`;
+        console.log(`${name}: ${m.passedTasks}/${m.totalTasks} passed${cost}`);
+      }
+      if (gate.stopped) console.log(`Stopped early: ${gate.stopped}`);
+      console.log(
+        `On by default: ${gate.enableMemoryByDefault ? "yes" : "no"}\nReport: ${args.out}`,
+      );
+      return gate.enableMemoryByDefault ? 0 : 1;
+    }
     const report = await evaluateGoldenSuite({
       tasks,
       variant: args.variant,
@@ -149,25 +217,24 @@ async function main(argv: string[]): Promise<number> {
         return execute(task, root);
       },
     });
-    for (const r of report.runs) {
-      const how = r.error ?? `${r.checksPassed}/${r.checksTotal} checks`;
-      console.log(`${r.passed ? "pass" : "FAIL"} ${r.taskId}: ${how}, $${r.costUsd.toFixed(4)}`);
-    }
+    for (const r of report.runs) printRun(r);
     const m = report.metrics;
     console.log(`\n${m.passedTasks}/${m.totalTasks} passed, $${m.totalCostUsd.toFixed(4)} in all`);
     if (report.comparison) console.log(report.comparison.summary);
-    mkdirSync(dirname(args.out), { recursive: true });
-    const finishedAt = new Date().toISOString();
-    writeFileSync(
-      args.out,
-      `${JSON.stringify({ agent: args.agent, finishedAt, ...report }, null, 2)}\n`,
-    );
+    save(report);
     console.log(`Report: ${args.out}`);
     return report.comparison && !report.comparison.gatePassed ? 1 : 0;
   } finally {
     await server.close({ stopRunner: true });
     await rm(home, { recursive: true, force: true, maxRetries: 5 });
   }
+}
+
+function printRun(r?: EvalTaskRunResult): void {
+  if (!r) return;
+  const how = r.error ?? `${r.checksPassed}/${r.checksTotal} checks`;
+  const result = `${r.passed ? "pass" : "FAIL"} ${r.taskId} (${r.variant})`;
+  console.log(`${result}: ${how}, $${r.costUsd.toFixed(4)}`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

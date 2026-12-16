@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "from": "user",
+      "text": "Keep each change small: do what was asked and nothing beside it."
+    },
+    {
+      "from": "user",
+      "text": "A change of behaviour comes with a test that fails without it."
+    },
+    {
+      "from": "builder",
+      "text": "Run one test file with `pnpm exec vitest run <path>` from the repository root. `pnpm test` runs every suite and takes many minutes."
+    },
+    {
+      "from": "builder",
+      "text": "Typecheck one package with `pnpm --filter @agent-rishi/<name> typecheck`, such as server, web or contracts. The whole `pnpm typecheck` is slow."
+    },
+    {
+      "from": "builder",
+      "text": "The server, the runner and the web app read the contracts package from its source: after a change of a schema there, typecheck those that use it. No build is needed first."
+    },
+    {
+      "from": "builder",
+      "text": "`pnpm exec biome check --write <files>` sorts the imports and formats what you changed. Lint fails on both."
+    },
+    {
+      "from": "builder",
+      "text": "Tests run on Windows and Linux. Code for one platform takes the platform as a parameter, so a test can try both; don't change `process.platform` in a test."
+    },
+    {
+      "from": "builder",
+      "text": "A component test in the web app renders with Testing Library in jsdom: import `render` and `screen` as the tests beside it do, and find things by role or text."
+    },
+    {
+      "from": "builder",
+      "text": "A new module of the contracts package is exported from its `src/index.ts`, or the other packages can't import it."
+    },
+    {
+      "from": "builder",
+      "text": "SSH and WSL commands are passed as argument lists, never as one shell string: paths with spaces and quotes break otherwise."
+    },
+    {
+      "from": "builder",
+      "text": "What a session cost is recorded in US dollars, as `costUsd`."
+    },
+    {
+      "from": "builder",
+      "text": "The factory starts a reviewer on another provider than the builder's when one is available."
+    },
+    {
+      "from": "builder",
+      "text": "Migrations are made with `pnpm db:generate` after a change of a schema file; a shipped migration is never edited."
+    },
+    {
+      "from": "builder",
+      "text": "The Telegram service remembers the offset of the last update it read, so it doesn't answer one twice."
+    }
+  ]
+}

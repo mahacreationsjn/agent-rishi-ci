@@ -271,29 +271,33 @@ describe("the eval gate", () => {
     return { passed: answer === "right", detail: answer };
   };
   const blocks: string[] = [];
-  const gate = (answer: (memoryEnabled: boolean) => string) =>
+  const gate = (
+    answer: (memoryEnabled: boolean) => string,
+    more: Partial<Parameters<typeof runMemoryEvalGate>[0]> = {},
+    costUsd: (memoryEnabled: boolean) => number = (memoryEnabled) => (memoryEnabled ? 0.01 : 0.02),
+  ) =>
     runMemoryEvalGate({
       tasks: [task],
-      projectId,
-      memory,
+      blockFor: () => "Ask the runner for its status first",
       prepare,
       runCommandCheck,
-      execute: async ({ root, memoryEnabled, memoryBlock }) => {
+      execute: async ({ root, memoryBlock }) => {
+        const on = memoryBlock !== "";
         blocks.push(memoryBlock);
-        await writeFile(join(root, "answer.txt"), answer(memoryEnabled));
+        await writeFile(join(root, "answer.txt"), answer(on));
         return {
-          reviseRounds: memoryEnabled ? 0 : 1,
+          reviseRounds: 0,
           tokens: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 },
-          costUsd: memoryEnabled ? 0.01 : 0.02,
+          costUsd: costUsd(on),
           durationMs: 1,
         };
       },
+      ...more,
     });
 
   it("gives the memory to its own run only", async () => {
-    verified("Runner reconnect: ask the runner for its status first");
     await gate(() => "right");
-    expect(blocks).toEqual(["", expect.stringContaining("ask the runner")]);
+    expect(blocks).toEqual(["", expect.stringContaining("Ask the runner")]);
   });
 
   it("fails when the code written with memory fails its checks, however cheap", async () => {
@@ -302,6 +306,53 @@ describe("the eval gate", () => {
     expect(worse.memoryOn.metrics.passRate).toBe(0);
     expect(worse.enableMemoryByDefault).toBe(false);
     expect((await gate(() => "right")).enableMemoryByDefault).toBe(true);
+  });
+
+  it("runs no task the memory has nothing for, and can't pass without any", async () => {
+    const none = await gate(() => "right", { blockFor: () => "" });
+    expect(blocks).toEqual([]);
+    expect(none.leftOut).toEqual([task.id]);
+    expect(none.enableMemoryByDefault).toBe(false);
+  });
+
+  it("does each task both ways as often as asked, each first by turns", async () => {
+    const seen: number[] = [];
+    const res = await gate(() => "right", {
+      repeat: 2,
+      onPair: (r) => seen.push(r.memoryOff.runs.length, r.memoryOn.runs.length),
+    });
+    expect(blocks.map((b) => b !== "")).toEqual([false, true, true, false]);
+    expect(seen).toEqual([1, 1, 2, 2]);
+    expect(res.memoryOn.metrics.totalTasks).toBe(2);
+  });
+
+  it("stops once it spent its limit, or can't tell what it spends, and doesn't pass", async () => {
+    const spent = await gate(() => "right", { repeat: 5, maxCostUsd: 0.05 });
+    expect(spent.memoryOff.runs).toHaveLength(2);
+    expect(spent.stopped).toMatch(/limit/);
+    expect(spent.enableMemoryByDefault).toBe(false);
+    const unpriced = await gate(
+      () => "right",
+      { repeat: 5, maxCostUsd: 1 },
+      () => 0,
+    );
+    expect(unpriced.memoryOff.runs).toHaveLength(1);
+    expect(unpriced.stopped).toMatch(/cost/);
+    // The last pair may reach the limit: nothing was left out.
+    const whole = await gate(() => "right", { maxCostUsd: 0.03 });
+    expect(whole.stopped).toBeNull();
+    expect(whole.enableMemoryByDefault).toBe(true);
+  });
+
+  it("doesn't pass when the last run's cost isn't known either: it isn't free", async () => {
+    const res = await gate(
+      () => "right",
+      { maxCostUsd: 1 },
+      (on) => (on ? 0 : 0.02),
+    );
+    expect(res.memoryOn.runs).toHaveLength(1);
+    expect(res.stopped).toMatch(/cost/);
+    expect(res.enableMemoryByDefault).toBe(false);
   });
 
   it("never turns memory on when neither side got anything done", async () => {
