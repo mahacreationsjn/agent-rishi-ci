@@ -90,13 +90,23 @@ Did the agent go the wrong way a few turns ago? Hover the line under that turn's
 - **The conversation ends with that turn.** The agent remembers everything up to and including it, and none of the turns after it.
 - **The code is as it was right after that turn**, uncommitted changes included, in a new worktree and branch.
 
-The original session is unchanged. The fork's empty transcript and **Details** say which turn it was forked from. You can fork from turns that ran in this version of Agent Rishi or later; for older turns, only the latest one offers it, and forking from it is the same as **Fork session**. If the agent's own record of the conversation changed since that turn (it was replaced or deleted), Agent Rishi says it can't fork from there and creates nothing, rather than copying the whole conversation.
+The original session is unchanged. The fork's empty transcript and **Details** say which turn it was forked from. You can fork from turns that ran in this version of Agent Rishi or later; for older turns, only the latest one offers it, and forking from it is the same as **Fork session**. If the agent's own record of the conversation changed since that turn (it was replaced or deleted), Agent Rishi says it can't fork from there and creates nothing, rather than copying the whole conversation. You don't have to wait for a running turn to finish: the turns before it can be forked meanwhile.
+
+### Roll back to an earlier turn
+
+To go back in the same session instead of starting another, hover the line under an earlier turn's last message and choose **Roll back to here**. Agent Rishi asks first, then:
+
+- **The agent forgets the turns after it.** Your next message continues from the end of that turn.
+- **The files go back too.** The session's worktree is as it was right after that turn. That undoes your own edits since then as well.
+- **Nothing is lost.** The code as it was is kept as a snapshot. The turns stay in the transcript, folded into one line (**2 turns rolled back**): open it to read them, or to choose **Fork from here** and get one of them back in a new session.
+
+Commits, the branch, anything already pushed and files git ignores are left alone. If the agent committed after that turn, the commits are still on the branch and the files going back shows as uncommitted changes. Rolling back is offered where **Fork from here** is, in sessions with a worktree of their own, while no turn or check is running. It isn't possible in a session the software factory is working in.
 
 ## Hand a session off
 
 Hit a usage limit, want a second opinion, or want another model's strengths? Hand the work to another provider (or to a fresh conversation on the same one) without losing the code. Open the session's **⋯** menu and choose **Hand off…**, or use **Hand off this session…** in the command palette (**Ctrl/Cmd+K**). In the session's model picker, the other providers' tiles do the same: hover one and it says **Continue in a new … session**.
 
-In the dialog, pick the provider, model and effort, and optionally say what the new session should do next ("Review the approach before changing anything"). Then choose **Continue in new … session**. Agent Rishi starts a new session in the same project:
+In the dialog, pick the provider, model and effort, and optionally say what the new session should do next ("Review the approach before changing anything"). Under **Continue from** you can pick an earlier turn: the brief then covers the work up to it, with the code as it was. **Preview and edit the brief** shows what the new session will be told, so you can correct it before it's sent. Then choose **Continue in new … session**. Agent Rishi starts a new session in the same project:
 
 - **Same code.** Like a fork: its own worktree on a new branch from the original's branch, with the original's files at the end of its last turn copied in, uncommitted changes included.
 - **A brief instead of the conversation.** The conversation can't move between providers, so the new session's first message is a brief Agent Rishi writes from the original's transcript. It holds the task, the requests you made along the way, where the work got to, the result the agent recorded, its open todos, why its last turn stopped if it failed, the files it edited and your note. "Where the work got to" is a short summary by the utility model; with no utility model (or **Handoff summaries** off in **Settings > Utility model**), it quotes the agent's last reply. The brief shows in the transcript as a message from Agent Rishi, and the agent starts on it straight away.
@@ -116,7 +126,8 @@ In the dialog, pick the reviewer's provider, model and effort (it starts on anot
 - **Read-only.** The reviewer can read files and run checks (tests, lint, type-check), but can't edit, commit, push or open a pull request. Only providers that enforce read-only can review.
 - **A review brief.** Its first message, from Agent Rishi, names the session, its branch and base branch, the linked issue and pull request, the task and your requests along the way, what the agent says it did (as claims to check), the files it edited and your focus. It tells the reviewer how to read the whole change and what to report.
 - **A verdict.** The reviewer ends with **Approve** or **Request changes**, then its findings, most severe first, each with the file and line, a case where it fails and whether it blocks the merge, and what it checked.
-- **Original unchanged.** Nothing about the reviewed session changes. To act on the findings, send them to it as a message.
+- **Findings you can pass on.** The verdict shows as a card at the end of the review. **Send findings to the author** sends them to the reviewed session, which checks each one, fixes what is right and says what it left. While it's working, they wait in its queue.
+- **Original unchanged.** Nothing about the reviewed session changes until you send it the findings.
 
 The review's header shows **Review of …** with a link back, and **Details** shows where it came from. Reviews aren't listed under **Compare with** in the Diff panel, since they have no code of their own. Review is available once the session has done some work, and while no turn is running and nothing waits on you. It's disabled in a project whose folder isn't a git repository, since the reviewer needs a worktree. A review session can't itself be reviewed. Archive the review when you're done, and its worktree is removed.
 

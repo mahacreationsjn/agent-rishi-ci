@@ -282,7 +282,7 @@ Strongly recommended as well:
 
 - **CI on pull requests.** By default a repository without CI fails the CI check (`requireCi`).
 - **Branch protection** on your default branch that requires those checks.
-- **An audit command** (for example `pnpm audit --prod`) for the security check.
+- **An audit command** (for example `pnpm audit --prod`) for the security check, and **Run the project's checks** when your project lists [checks](reference.md).
 - **Protected areas** for anything you never want changed without you.
 - **Auto-merge off** until you trust what the factory ships.
 
@@ -360,7 +360,7 @@ Every check must pass before a pull request is ready to merge. Results are recor
 | **Review** | The independent reviewer approves against the issue, the spec and the vision. Skipped for docs-only changes in the docs pipeline |
 | **Tests** | Test files changed (or the change is only docs or config), and the reviewer agrees the tests the change needs exist |
 | **Test results** | The PR description has a `## Test results` section, or test output was attached with `attach_evidence`. Skipped when no code changed |
-| **Security** | Your `auditCommand`, run in the builder's worktree, passes, and the reviewer raised no security concerns. A concern always blocks, so an approval can't list one; the reviewer's non-blocking **follow-ups** never fail this or any other check (see below) |
+| **Security** | Your `auditCommand`, run in the builder's worktree, passes, then the project's own checks do when **Run the project's checks** (`projectChecks`) is on, and the reviewer raised no security concerns. A concern always blocks, so an approval can't list one; the reviewer's non-blocking **follow-ups** never fail this or any other check (see below) |
 | **Screenshots** | If UI files changed, screenshots were attached with `attach_evidence` |
 
 **A moved file counts under both paths.** A renamed or copied file counts as changed at its old path as well as its new one, because moving it removes it from the old path. So moving code into `docs/` is a code change, not a docs-only one: it is reviewed, even in the docs pipeline, and needs tests and test results. Moving a UI file elsewhere needs screenshots, and moving code into a vendored or generated folder still counts towards the size.
@@ -400,7 +400,7 @@ Merging is mechanical, so the server loop does it on every check, not an agent a
 **Merge conflicts are the factory's own job.** When another merge leaves a PR conflicting with the default branch, its builder is asked to rebase onto it and resolve the conflicts. That isn't a revise round.
 - If cleanup archived the builder meanwhile, the request brings it and its worktree back, and the factory archives it again once its turn is over. When the builder's session is gone, a fresh **integrator** session takes the PR over. It works on the PR's own branch and is briefed with the issue, the PR description and the review history. If it opens a new PR instead, the item follows the new PR, whatever its stage, and the old one is closed with a link.
 - The agent is asked again while the conflicts remain, up to three times. CI is then awaited on the rebased head. If the reviewer had approved already, it re-checks only the conflict resolution (`git range-diff` of the old head against the new one); its approval stands if the resolution is right. When the reviewer's session is gone, a fresh reviewer does the same re-check, told what was approved.
-- The audit (`auditCommand`) only runs in the builder's worktree once it is there again and the builder is between turns. Until then the audit is pending, and it is still required before a merge.
+- The audit (`auditCommand`, and the project's checks with `projectChecks`) only runs in the builder's worktree once it is there again and the builder is between turns. Until then the audit is pending, and it is still required before a merge.
 
 **Rebuild instead of fail.** A PR that still conflicts after three requests to rebase is usually cheaper to redo than to rescue. The same item goes back to the queue with its reproduction or spec, and a fresh builder redoes the work from the latest default branch. Once the new PR is open, the old one is closed with a link to it; if GitHub refuses, the factory tries again on every check until it is closed, even after the new PR merged. An item gets one rebuild.
 
@@ -474,6 +474,7 @@ Settings are **enforced by the server**, never left to agent judgement. Open the
 | `requireCi` | Merge checks: Require CI | `true` |
 | `learnFromReviews` | Merge checks: Learn from reviews (reviewers record [lessons](#lessons-the-factory-learns-from-its-reviews), and new builders and reviewers get them) | `true` |
 | `auditCommand` | Merge checks: Audit command | none |
+| `projectChecks` | Merge checks: Run the project's checks (those in `.agent-rishi/project.json` `checks`, as they were when the builder started, in its worktree) | `false` |
 | `minBacklog` | The scout: Review when fewer than (issues waiting; `0` turns scheduled rounds off) | `2` |
 | `discoveryIntervalMin` | The scout: Every (hours) | `360` (minutes) |
 | `discoveryPerRound` | The scout: Review areas per round | `2` |
