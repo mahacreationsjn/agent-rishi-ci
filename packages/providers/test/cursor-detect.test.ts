@@ -180,7 +180,8 @@ describe("Cursor logins are never started in the background", () => {
     expect(methods).not.toContain("authenticate");
     // Signed in: the models still come from the CLI's own list.
     expect(adapter.models().map((m) => m.id)).toContain("gpt-5");
-  });
+    // Six CLI starts: more than the default 5 s on a busy Windows machine.
+  }, 30_000);
 
   it("reports a login that `agent status` calls signed in but the CLI can't use", async () => {
     process.env.FAKE_ACP_LIST_MODELS = "auth";
