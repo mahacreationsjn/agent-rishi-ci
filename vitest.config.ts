@@ -1,21 +1,11 @@
-import { readdirSync, readFileSync, realpathSync } from "node:fs";
-import { availableParallelism, cpus, tmpdir } from "node:os";
+import { readdirSync, readFileSync } from "node:fs";
+import { availableParallelism, cpus } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { configDefaults, defineConfig } from "vitest/config";
+import { useRunTempFolder } from "./scripts/test-temp.mjs";
 
-/**
- * Tests make temp folders under `os.tmpdir()` and compare paths the server and runner
- * canonicalise with `realpath`. On CI runners the temp dir is not canonical: macOS uses
- * `/var/folders/...` (a symlink to `/private/var/...`) and Windows uses an 8.3 short name
- * (`C:\Users\RUNNER~1\...`). Point every worker (and the processes they spawn) at the
- * canonical temp dir so expectations and results agree. `os.tmpdir()` reads these variables
- * on every call.
- */
-const canonicalTmp = realpathSync.native(tmpdir());
-for (const name of process.platform === "win32" ? ["TEMP", "TMP"] : ["TMPDIR"]) {
-  process.env[name] = canonicalTmp;
-}
+useRunTempFolder();
 
 /**
  * Variables Agent Rishi sets on the processes it starts (the runner's home, the desktop app's
