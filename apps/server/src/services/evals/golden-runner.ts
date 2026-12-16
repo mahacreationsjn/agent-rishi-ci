@@ -198,13 +198,15 @@ export async function evaluateGoldenSuite(input: {
 
 /**
  * Check the dataset itself, without a model: at its base commit some check of a task must
- * fail, and at its reference commit all of them must pass.
+ * fail, and at its reference commit all of them must pass; its prompt names what they need.
  */
 export async function checkGoldenDataset(input: {
   tasks: readonly GoldenTask[];
   prepare: GoldenWorkspacePreparer;
   runCommandCheck?: CommandCheckRunner;
   revealTests?: GoldenTestRevealer;
+  /** Names the hidden tests need that the agent has no way to know (`unnamedImports`). */
+  unnamed?: (task: GoldenTask) => Promise<string[]>;
 }): Promise<GoldenDatasetCheck[]> {
   const at = async (task: GoldenTask, commit: string) => {
     const ws = await input.prepare(task, commit);
@@ -220,11 +222,14 @@ export async function checkGoldenDataset(input: {
     const base = await at(task, task.baseCommit);
     const reference = await at(task, task.referenceCommit);
     const failing = reference.filter((c) => !c.passed).map((c) => c.checkId);
+    const unnamed = (await input.unnamed?.(task)) ?? [];
     const problem = base.every((c) => c.passed)
       ? "Its checks already pass at the base commit"
       : failing.length
         ? `At the reference commit these fail: ${failing.join(", ")}`
-        : null;
+        : unnamed.length
+          ? `Its prompt doesn't name what its hidden tests import: ${unnamed.join(", ")}`
+          : null;
     results.push({ taskId: task.id, ok: problem === null, problem, base, reference });
   }
   return results;

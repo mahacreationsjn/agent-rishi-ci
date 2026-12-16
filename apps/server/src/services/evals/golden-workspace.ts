@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import type { GoldenTask } from "@agent-rishi/contracts";
 import { gitTrustArgs } from "@agent-rishi/providers";
 import { runTool } from "../exec";
 import type { GoldenTestRevealer, GoldenWorkspacePreparer } from "./golden-runner";
@@ -71,6 +72,38 @@ export function referenceTests(repo: string): GoldenTestRevealer {
       await mkdir(dirname(file), { recursive: true });
       await writeFile(file, res.stdout);
     }
+  };
+}
+
+/**
+ * Names a task's hidden tests import that neither its base commit nor its prompt has: the agent
+ * can't know them, so nobody could pass.
+ */
+export function unnamedImports(repo: string): (task: GoldenTask) => Promise<string[]> {
+  const git = (...args: string[]) =>
+    runTool("git", ["-C", repo, ...gitTrustArgs(), ...args], {
+      timeoutMs: 60_000,
+      maxOutput: 16 * 1024 * 1024,
+    });
+  return async (task) => {
+    const missing = new Set<string>();
+    for (const check of task.gradingChecks) {
+      if (check.kind !== "vitest") continue;
+      const { stdout } = await git("show", `${task.referenceCommit}:${check.target}`);
+      for (const [, names = ""] of stdout.matchAll(/^import (?:type )?\{([^}]*)\} from/gm)) {
+        for (const part of names.split(",")) {
+          const name = part
+            .trim()
+            .replace(/^type /, "")
+            .split(" as ")[0]
+            ?.trim();
+          if (!name || task.prompt.includes(name)) continue;
+          const known = await git("grep", "-q", "-w", "-F", "-e", name, task.baseCommit);
+          if (known.code !== 0) missing.add(name);
+        }
+      }
+    }
+    return [...missing];
   };
 }
 

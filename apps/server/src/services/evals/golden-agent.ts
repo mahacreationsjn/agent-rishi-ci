@@ -2,16 +2,19 @@ import {
   CreateProjectResponse,
   type GoldenTaskTokens,
   type ReasoningEffort,
+  type RuntimeResponse,
   SessionDetail,
   StartSessionResponse,
 } from "@agent-rishi/contracts";
+import { z } from "zod";
 import { findPrice, priceTokens } from "../usage/prices";
 import type { GoldenCandidateExecution, GoldenTaskExecutor } from "./golden-runner";
 
 /**
  * A golden task done by an agent session of a running Agent Rishi server (docs/evals.md): the
  * snapshot becomes a project, the task's prompt the first message, at the Full level, in the
- * snapshot itself. A session that stops to ask something has failed: nobody is there to answer.
+ * snapshot itself. Nobody is there to answer what it asks: an approval is refused, and a question
+ * is given back for it to decide, as in an unattended project.
  */
 
 export type GoldenApi = (
@@ -26,13 +29,32 @@ export interface GoldenAgent {
   effort?: ReasoningEffort;
 }
 
+/** The part of a snapshot that says what a session waits for. */
+const OpenItems = z.object({
+  items: z.array(
+    z.object({
+      item: z.object({
+        kind: z.string(),
+        status: z.string(),
+        requestId: z.string().optional(),
+        questions: z.array(z.object({ id: z.string() })).optional(),
+      }),
+    }),
+  ),
+});
+
 const FINISHED = new Set(["idle", "completed", "failed", "stopped", "interrupted"]);
 const DEFAULT_TIMEOUT_MS = 45 * 60_000;
+/** How long a stopped session has to say what it spent: the machine may still be catching up. */
+const SETTLE_MS = 5 * 60_000;
+const NOT_APPROVED =
+  "Not approved: nobody is there to approve it. Don't try the same thing again; find a way that needs no approval.";
+const DECIDE = "Nobody is there to answer. Decide yourself and carry on.";
 
 export function sessionExecutor(
   api: GoldenApi,
   agent: GoldenAgent,
-  opts: { timeoutMs?: number; pollMs?: number } = {},
+  opts: { timeoutMs?: number; pollMs?: number; settleMs?: number } = {},
 ): GoldenTaskExecutor {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const call = async (method: string, path: string, body?: unknown) => {
@@ -42,6 +64,40 @@ export function sessionExecutor(
       throw new Error(`${method} ${path}: ${why ?? `HTTP ${res.status}`}`);
     }
     return res.body;
+  };
+
+  /**
+   * Read the session, trying again until `until`: on a machine short of memory a request can
+   * fail while the agent works on, and its run would be lost with what it cost.
+   */
+  const read = async (id: string, until: number): Promise<SessionDetail> => {
+    for (;;) {
+      try {
+        return SessionDetail.parse(await call("GET", `/sessions/${id}`));
+      } catch (error) {
+        if (!(error instanceof TypeError) || Date.now() > until) throw error;
+        await new Promise((r) => setTimeout(r, opts.pollMs ?? 1_000));
+      }
+    }
+  };
+
+  /** Answer what the session waits for, each request once. */
+  const answer = async (id: string, answered: Set<string>) => {
+    const { items } = OpenItems.parse(await call("GET", `/sessions/${id}/snapshot?turns=1`));
+    for (const { item } of items) {
+      if (!item.requestId || item.status !== "in_progress" || answered.has(item.requestId)) {
+        continue;
+      }
+      const response: RuntimeResponse =
+        item.kind === "user_question"
+          ? {
+              kind: "answer",
+              answers: Object.fromEntries((item.questions ?? []).map((q) => [q.id, [DECIDE]])),
+            }
+          : { kind: "approval", decision: "deny", message: NOT_APPROVED, decidedBy: "policy" };
+      await call("POST", `/sessions/${id}/respond`, { requestId: item.requestId, response });
+      answered.add(item.requestId);
+    }
   };
 
   return async (task, root): Promise<GoldenCandidateExecution> => {
@@ -64,19 +120,26 @@ export function sessionExecutor(
     if (start.status !== "started") throw new Error(`The session didn't start (${start.status})`);
     const id = start.sessionId;
 
-    let detail: SessionDetail;
+    let detail: SessionDetail | null;
     let error: string | null = null;
+    const answered = new Set<string>();
     for (;;) {
-      detail = SessionDetail.parse(await call("GET", `/sessions/${id}`));
-      const { status } = detail.session;
-      if (status === "failed") error = detail.session.startError?.message ?? "The session failed";
-      if (FINISHED.has(status)) break;
-      if (status === "waiting") error = "It stopped to ask something";
-      else if (Date.now() - started > timeoutMs) {
+      detail = await read(id, started + timeoutMs).catch((e: unknown) => {
+        if (e instanceof TypeError) return null;
+        throw e;
+      });
+      const status = detail?.session.status;
+      if (status === "failed") error = detail?.session.startError?.message ?? "The session failed";
+      if (detail && status && FINISHED.has(status)) break;
+      // One that fails is tried again with the next look.
+      if (status === "waiting") await answer(id, answered).catch(() => {});
+      if (Date.now() - started > timeoutMs) {
         error = `Not done after ${Math.round(timeoutMs / 60_000)} minutes`;
       }
       if (error) {
         await call("POST", `/sessions/${id}/stop`).catch(() => {});
+        // What it spent until then may only be known now.
+        detail = await read(id, Date.now() + (opts.settleMs ?? SETTLE_MS));
         break;
       }
       await new Promise((r) => setTimeout(r, opts.pollMs ?? 1_000));

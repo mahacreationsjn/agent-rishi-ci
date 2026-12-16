@@ -325,7 +325,7 @@ export const Settings = z.object({
     .object({
       /** The main switch. Off: no conversation and no agent is given any, nothing new is saved. */
       inConversations: z.boolean().default(true),
-      /** Also in agents' briefs, and builders add what they learned. Off until the eval gate passes (§22). */
+      /** Also in agents' briefs, and builders add what they learned. Off: the eval gate found no clear gain (§22). */
       inAgentWork: z.boolean().default(false),
     })
     .prefault({}),

@@ -54,6 +54,21 @@ export const GoldenTaskDataset = z.strictObject({
 });
 export type GoldenTaskDataset = z.infer<typeof GoldenTaskDataset>;
 
+/** What agents are given to remember in the memory's eval gate (docs/evals.md). */
+export const GoldenMemory = z.strictObject({
+  version: z.literal(1),
+  entries: z
+    .array(
+      z.strictObject({
+        /** Who it stands for: the user, or a builder whose suggestion the user approved. */
+        from: z.enum(["user", "builder"]),
+        text: z.string().min(1).max(300),
+      }),
+    )
+    .min(1),
+});
+export type GoldenMemory = z.infer<typeof GoldenMemory>;
+
 export const EvalTaskRunResult = z.strictObject({
   taskId: z.string().min(1),
   passed: z.boolean(),
