@@ -134,7 +134,8 @@ async function packedCli(port) {
     const unpacked = join(work, "tarball");
     mkdirSync(unpacked);
     check(
-      run("tar", ["xzf", join(work, tgz), "-C", unpacked]) === 0,
+      // Relative paths: Git's tar on Windows takes the colon in `C:\…` for a remote host.
+      run("tar", ["xzf", join("..", tgz)], { cwd: unpacked }) === 0,
       "could not unpack the tarball",
     );
     check(
