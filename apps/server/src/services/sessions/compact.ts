@@ -13,6 +13,7 @@ import { isTransientRunnerError, isTurnRunningError } from "./outbox-holds";
 import { clearDispatched, reconcileOperation, recordDispatched } from "./reconcile";
 import type { SessionRepo } from "./repo";
 import type { ToolKindsSync } from "./tool-kinds-sync";
+import { turnLine } from "./turn-line";
 
 /**
  * "Compact now" (`POST /api/sessions/:id/compact`): the provider summarizes the conversation to
@@ -76,7 +77,7 @@ export function lastCompaction(
   repo: Pick<SessionRepo, "rootTurnIds" | "turn">,
   session: Session,
 ): Turn | null {
-  const last = repo.rootTurnIds(session).at(-1);
+  const last = turnLine(repo, session).at(-1);
   const turn = last ? repo.turn(session.id, last) : null;
   return turn?.kind === "compact" ? turn : null;
 }

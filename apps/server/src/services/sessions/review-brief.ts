@@ -1,6 +1,7 @@
-import type { ItemOf, Session } from "@agent-rishi/contracts";
+import type { ItemOf, Session, StartedBy } from "@agent-rishi/contracts";
 import { UNTRUSTED_INPUT } from "../factory/prompts";
 import {
+  asked,
   BRIEF_MAX,
   clip,
   files,
@@ -36,8 +37,9 @@ export interface ReviewSource {
   lastReply: string | null;
   /** Every file edit of the session, oldest first. */
   edits: FileEditCall[];
-  /** What the user wants the reviewer to look at most closely. */
+  /** What the user (or the PM, `askedBy`) wants the reviewer to look at most closely. */
   focus?: string;
+  askedBy?: StartedBy["kind"];
 }
 
 /**
@@ -94,8 +96,9 @@ function claims(src: ReviewSource): string | null {
 }
 
 function focus(src: ReviewSource): string | null {
-  const text = src.focus?.trim();
-  return text ? `## What to focus on (from the user)\n\n${text}` : null;
+  if (!src.focus?.trim()) return null;
+  const { from, text } = asked(src.focus.trim(), src.askedBy);
+  return `## What to focus on (${from})\n\n${text}`;
 }
 
 function howToReview(src: ReviewSource): string {
@@ -120,6 +123,6 @@ function report(): string {
     "2. The findings, most severe first. For each: `path:line`, what is wrong, a concrete case where it fails, and whether it blocks (must be fixed before merging) or can wait.",
     "3. What you checked: the commands you ran and what they showed.",
     "",
-    "Then call `finish` with the verdict and a one-line summary.",
+    "Then call `finish` with a one-line summary and the same verdict and findings in `review`: they are shown on a card and can be sent to the author as they are.",
   ].join("\n");
 }

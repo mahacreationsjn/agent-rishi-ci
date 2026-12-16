@@ -1,6 +1,7 @@
-import { SessionResult } from "@agent-rishi/contracts";
+import { SessionResult, SessionReview } from "@agent-rishi/contracts";
 import { z } from "zod";
-import { defineTool } from "../define";
+import { verdictProblem } from "../../services/sessions/review-send";
+import { defineTool, ToolError } from "../define";
 
 /** `finish` (§8.3): the structured result of the session's work. */
 export const finish = defineTool({
@@ -12,6 +13,11 @@ export const finish = defineTool({
   alwaysLoad: true,
   input: SessionResult.omit({ at: true }).extend({
     summary: z.string().min(1).max(4_000).describe("What was done, in a few sentences"),
+    review: SessionReview.omit({ sentAt: true })
+      .optional()
+      .describe(
+        "Only in a review session: your verdict and findings, most severe first. `path` is relative to the repository; `problem` says what is wrong and a concrete case where it fails; `blocking` means it must be fixed before merging.",
+      ),
     learned: z
       .array(z.string())
       .optional()
@@ -20,8 +26,18 @@ export const finish = defineTool({
       ),
   }),
   handler: async ({ learned = [], ...input }, { services, sessionId }) => {
+    const reviews = services.sessionRepo.get(sessionId).forkedFrom?.kind === "review";
+    if (input.review) {
+      const problem = reviews
+        ? verdictProblem(input.review)
+        : "`review` is only for a review session: leave it out.";
+      if (problem) throw new ToolError(problem);
+    }
     const result = { ...input, at: new Date().toISOString() };
     const session = services.sessionRepo.update(sessionId, (s) => ({ ...s, result }));
+    if (reviews && !input.review) {
+      return "Result recorded, without a verdict: call finish again with your verdict and findings in `review`, so they can be shown and sent to the author.";
+    }
     if (learned.length === 0) return "Result recorded.";
     const item =
       session.projectId && services.factory.data.itemForSession(session.projectId, sessionId);

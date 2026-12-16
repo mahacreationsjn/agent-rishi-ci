@@ -46,6 +46,7 @@ import { ACTIVE_RUN_STATUSES, ACTIVE_SESSION_STATUSES } from "./conflicts";
 import type { ForkStart } from "./fork";
 import type { LaunchFork } from "./launcher";
 import { readSessionExecutionStats, readSessionFileEdits } from "./repo-stats";
+import { turnLine } from "./turn-line";
 import type { UnansweredStart } from "./unanswered-start";
 
 /** Session ids per query of `modelsOf`, so no query has too many parameters. */
@@ -643,8 +644,10 @@ export class SessionRepo {
     return row?.index ?? null;
   }
 
+  /** The session's latest own turn that a rollback didn't take out. */
   latestRootTurnId(session: Session): string | null {
     if (!session.rootThreadId) return null;
+    if (session.rollbacks?.length) return turnLine(this, session).at(-1) ?? null;
     const row = this.db
       .select({ id: turns.id })
       .from(turns)
@@ -669,10 +672,12 @@ export class SessionRepo {
 
   /**
    * Root-thread items of the given kinds, in thread order: all of them, or with `newest` only
-   * that many of the latest (still oldest first).
+   * that many of the latest (still oldest first). Those of rolled-back turns are left out, and
+   * with `upTo` (a finished turn) so is what came after it.
    */
-  rootItems(session: Session, kinds: Item["kind"][], newest?: number): Item[] {
+  rootItems(session: Session, kinds: Item["kind"][], newest?: number, upTo?: Turn): Item[] {
     if (!session.rootThreadId) return [];
+    const line = upTo || session.rollbacks?.length ? turnLine(this, session, upTo) : null;
     const query = this.db
       .select({ data: items.data })
       .from(items)
@@ -681,6 +686,7 @@ export class SessionRepo {
           eq(items.sessionId, session.id),
           eq(items.threadId, session.rootThreadId),
           inArray(items.kind, kinds),
+          line ? inArray(items.turnId, line) : undefined,
         ),
       )
       .orderBy(newest === undefined ? asc(items.position) : desc(items.position));
@@ -695,9 +701,9 @@ export class SessionRepo {
     return readSessionExecutionStats(this.db, sessionId, nowMs, since);
   }
 
-  /** Every `file_edit` tool call of the session, subagents' included, oldest first. */
-  fileEdits(sessionId: string): FileEditCall[] {
-    return readSessionFileEdits(this.db, sessionId);
+  /** `file_edit` tool calls of the session, subagents' included, oldest first (up to `upTo`). */
+  fileEdits(session: Pick<Session, "id" | "rollbacks">, upTo?: Turn): FileEditCall[] {
+    return readSessionFileEdits(this.db, session, upTo);
   }
 
   /** Follow-ups of the latest root-thread turn that produced some (§7.5). */

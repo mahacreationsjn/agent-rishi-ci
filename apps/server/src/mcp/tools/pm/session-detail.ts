@@ -49,6 +49,8 @@ export const getSession = defineTool({
       lastMessage:
         last && last.length > MESSAGE_LIMIT ? `…${last.slice(-MESSAGE_LIMIT)}` : (last ?? null),
       waitingOn,
+      // A review session's verdict and findings, whole: message_session passes them on.
+      ...(session.result?.review ? { review: session.result.review } : {}),
     };
   },
 });

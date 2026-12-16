@@ -576,6 +576,18 @@ describe("forking from an earlier turn", () => {
     expect(env.repo.get(sessionId).forkedFrom).toMatchObject({ checkpoint: 1, turnId: "turn-1" });
   });
 
+  it("forks an earlier turn while a later one runs or waits for an answer", async () => {
+    const { sessions } = services();
+    for (const status of ["running", "waiting"] as const) {
+      const src = history({ "turn-1": "fp-1" });
+      env.repo.update(src.id, (s) => ({ ...s, status }));
+      const { sessionId } = await sessions.fork(src.id, { turnId: "turn-1" });
+      await settle(sessions);
+      expect(env.repo.get(sessionId).forkedFrom).toMatchObject({ checkpoint: 1 });
+      expect(env.repo.get(src.id).status).toBe(status);
+    }
+  });
+
   it("refuses a turn it can't fork from, and creates nothing", async () => {
     const { sessions } = services();
     const refusal = async (sourceId: string, turnId: string) => {
@@ -602,10 +614,12 @@ describe("forking from an earlier turn", () => {
     expect(await refusal(noPoint.id, "nope")).toEqual({ status: 404, code: "turn_not_found" });
     expect(calls).toEqual([]);
 
-    // A busy source refuses before any turn is looked at.
+    // The latest turn is the latest moment, which a busy source is still changing.
     const busy = history({ "turn-1": "fp-1" });
-    env.repo.update(busy.id, (s) => ({ ...s, status: "running" }));
-    expect(await refusal(busy.id, "turn-1")).toEqual({ status: 409, code: "turn_running" });
+    for (const status of ["running", "waiting"] as const) {
+      env.repo.update(busy.id, (s) => ({ ...s, status }));
+      expect(await refusal(busy.id, "turn-2")).toEqual({ status: 409, code: "turn_running" });
+    }
     expect(calls).toEqual([]);
 
     // The runner no longer has that turn's checkpoint.

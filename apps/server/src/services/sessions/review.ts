@@ -11,11 +11,12 @@ import type { ProjectService } from "../projects/project-service";
 import { type RunnerPort, toServiceError } from "../runner-port";
 import { freezeChecks } from "./checks";
 import type { ForkStart } from "./fork";
-import { inheritedStarter } from "./origin";
+import { inheritedStarter, STARTED_BY_USER, type StartedFrom } from "./origin";
 import { readOnlyUnsupported } from "./permissions";
 import type { SessionRepo, StoredStartMeta } from "./repo";
 import { buildReviewBrief } from "./review-brief";
 import { requireGitRepo } from "./start-workspace";
+import { movesOf } from "./turn-line";
 
 const BUSY = new Set(["running", "waiting"]);
 const NOT_STARTED = new Set(["created", "queued", "starting"]);
@@ -100,10 +101,11 @@ export async function planReview(
   deps: ReviewDeps,
   sourceId: string,
   req: ReviewSessionRequest,
+  by?: StartedFrom,
 ): Promise<ReviewPlan> {
   const { repo, runner } = deps;
   const source = repo.get(sourceId);
-  const turns = repo.turnCount(source.id);
+  const turns = movesOf(repo, source);
   const blocker = reviewBlocker(source, turns);
   if (blocker) throw blocker;
   const project = reviewProject(deps.projects, source);
@@ -119,11 +121,11 @@ export async function planReview(
   const checkpoint = checkpoints.at(-1)?.index ?? null;
 
   const now = repo.get(source.id);
-  const late = reviewBlocker(now, repo.turnCount(source.id));
+  const late = reviewBlocker(now, movesOf(repo, now));
   if (late) throw late;
-  if (repo.turnCount(source.id) !== turns) {
+  if (movesOf(repo, now) !== turns) {
     throw conflict(
-      "The session ran a turn while the review was being set up. Start the review again.",
+      "The session ran a turn or was rolled back while the review was being set up. Start the review again.",
       "source_changed",
     );
   }
@@ -137,16 +139,17 @@ export async function planReview(
       .rootItems(now, ["user_message"])
       .flatMap((i) => (i.kind === "user_message" ? [i] : [])),
     lastReply: lastReply(repo, now),
-    edits: repo.fileEdits(now.id),
+    edits: repo.fileEdits(now),
     focus: req.focus,
+    askedBy: by?.startedBy.kind,
   });
-  return reviewPlan(now, project, target, checkpoint, brief, req);
+  return reviewPlan(now, project, target, checkpoint, brief, req, by);
 }
 
 /**
- * The review session: the source's project, purpose, scope and issue, started by the user on
- * `target` with read-only permissions and no plan mode, with the model and effort asked for
- * (else the source's on the same provider, else the provider's defaults). `forkedFrom` (kind
+ * The review session: the source's project, purpose, scope and issue, started by the user (or
+ * `by`, a PM) on `target` with read-only permissions and no plan mode, with the model and effort
+ * asked for (else the source's on the same provider, else the provider's defaults). `forkedFrom` (kind
  * `review`) links it to the source and records who started the source's work when it wasn't
  * the user (`inheritedStarter`), so the review is trusted no more than its source. Its worktree
  * is made like a handoff's: a new branch from the source's branch with `checkpoint` restored,
@@ -160,6 +163,7 @@ export function reviewPlan(
   checkpoint: number | null,
   brief: string,
   req: ReviewSessionRequest,
+  by: StartedFrom = STARTED_BY_USER,
 ): ReviewPlan {
   const same = target.id === source.provider;
   const inherits = same && !source.connectionId;
@@ -168,8 +172,7 @@ export function reviewPlan(
     id: randomUUID(),
     projectId: project.id,
     role: "agent",
-    parentSessionId: null,
-    startedBy: { kind: "user" },
+    ...by,
     purpose: source.purpose,
     workKey: `review:${source.id}`,
     scope: source.scope,

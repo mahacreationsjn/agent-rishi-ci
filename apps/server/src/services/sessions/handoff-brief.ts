@@ -3,6 +3,7 @@ import {
   type ItemOf,
   type MessageSender,
   type Session,
+  type StartedBy,
   splitSender,
   type Turn,
   type UserInput,
@@ -51,6 +52,8 @@ export interface HandoffSource {
   providerName: string;
   /** Whether the new worktree gets the source's uncommitted changes (it had a checkpoint). */
   restored: boolean;
+  /** Handed off from the end of this turn, not the latest: later work is no part of it. */
+  afterTurn?: number;
   /** The source's root-thread user messages, oldest first. */
   requests: ItemOf<"user_message">[];
   /** Its latest root-thread assistant message, if any. */
@@ -63,8 +66,19 @@ export interface HandoffSource {
   edits: FileEditCall[];
   /** The utility model's summary of the work (§7.4); null without one. */
   summary: string | null;
-  /** What the user wants done next. */
+  /** What the user (or the PM, `askedBy`) wants done next. */
   note?: string;
+  askedBy?: StartedBy["kind"];
+}
+
+/** Text of whoever asked for a handoff or a review: the user's as written, a PM's quoted. */
+export function asked(
+  text: string,
+  by: StartedBy["kind"] | undefined,
+): { from: string; text: string } {
+  return by === "pm"
+    ? { from: "from the project manager", text: quote(text) }
+    : { from: "from the user", text };
 }
 
 /**
@@ -103,6 +117,9 @@ function intro(src: HandoffSource): string {
     `You are taking over a coding task from another Agent Rishi session, "${oneLine(title)}" (${providerName}${model}). You don't have its conversation: this brief is what it did.`,
     s.branch
       ? `Its code is already in this worktree: your branch starts from its branch \`${s.branch}\`${changes}. Work here only, not in its folder${folder}.`
+      : "",
+    src.afterTurn
+      ? `You continue from the end of its turn ${src.afterTurn}. It went on after that: your files are as they were then, but its branch may already hold later commits (\`git log\`), so compare them with the files before you build on either.`
       : "",
     s.issue
       ? `Issue: #${s.issue.number}${s.issue.title ? ` ${oneLine(s.issue.title)}` : ""} (${s.issue.url})`
@@ -184,8 +201,9 @@ export function files(src: Pick<HandoffSource, "session" | "edits">): string | n
 
 function closing(src: HandoffSource): string {
   const base = src.session.baseBranch ?? "the base branch";
-  const next = src.note?.trim()
-    ? `## What to do next (from the user)\n\n${src.note.trim()}`
+  const note = src.note?.trim() ? asked(src.note.trim(), src.askedBy) : null;
+  const next = note
+    ? `## What to do next (${note.from})\n\n${note.text}`
     : "## What to do next\n\nContinue the work where it left off.";
   return `${next}\n\nCheck the code's current state (\`git status\`, \`git diff ${base}\`) before relying on this brief.`;
 }

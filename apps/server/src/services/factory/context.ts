@@ -1,5 +1,6 @@
 import type {
   BillingMode,
+  CheckResult,
   FactoryItem,
   FactoryLimits,
   FactoryLoop,
@@ -8,6 +9,8 @@ import type {
   InboxItem,
   ParsedVision,
   Project,
+  ProjectCheck,
+  Session,
 } from "@agent-rishi/contracts";
 import type { SettingsStore } from "../../settings-store";
 import type { Exec } from "../exec";
@@ -53,6 +56,8 @@ export interface FactoryContext {
   /** What briefs carry of the memory, and what builders learn (§8.5). */
   memory?: Pick<ChatMemory, "work">;
   exec: Exec;
+  /** Run one of a session's project checks in its worktree (§9); throws when it can't run. */
+  runCheck: (session: Session, check: ProjectCheck) => Promise<CheckResult>;
   /** One call to the utility model (the "Identify type" step); null when none answered. */
   complete: (job: string, system: string, prompt: string) => Promise<string | null>;
   /**

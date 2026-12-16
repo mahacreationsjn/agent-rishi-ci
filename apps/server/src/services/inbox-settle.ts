@@ -13,6 +13,7 @@ import { errorMessage } from "./errors";
 import { isFactorySession } from "./factory/starter";
 import type { InboxService } from "./inbox-service";
 import type { SessionRepo } from "./sessions/repo";
+import { turnLine } from "./sessions/turn-line";
 
 /**
  * Failed runs settle on their own (§11.1): a `run_failed` item stays waiting on the user only
@@ -196,7 +197,7 @@ export class RunFailedSettler {
 
   /** Whether the session's last root turn completed after `since`. */
   private finishedTurnSince(session: Session, since: string): boolean {
-    const last = this.deps.repo.rootTurnIds(session).at(-1);
+    const last = turnLine(this.deps.repo, session).at(-1);
     const turn = last ? this.deps.repo.turn(session.id, last) : null;
     return turn?.status === "completed" && turn.completedAt !== null && turn.completedAt > since;
   }

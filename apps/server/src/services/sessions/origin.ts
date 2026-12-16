@@ -17,3 +17,8 @@ export function inheritedStarter(
   const starter = workStarter(source);
   return starter.kind === "user" ? {} : { startedBy: starter };
 }
+
+/** Who starts a handoff or a review, and the PM session it belongs to when a PM asked for it. */
+export type StartedFrom = Pick<Session, "startedBy" | "parentSessionId">;
+
+export const STARTED_BY_USER: StartedFrom = { startedBy: { kind: "user" }, parentSessionId: null };

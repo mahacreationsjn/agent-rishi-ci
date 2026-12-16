@@ -14,6 +14,7 @@ import {
 } from "../common";
 import { Item } from "../items";
 import { McpServerState } from "../mcp-status";
+import { SessionRollback } from "../session-rollback";
 import { TeamSession } from "../team-session";
 import { StartedBy, workFields } from "../work";
 import { SessionResult } from "../workbench";
@@ -169,6 +170,8 @@ export const Session = z.object({
   worktreeRemovedAt: Timestamp.nullable().optional(),
   /** Set when the session was forked from another one (its conversation and code). */
   forkedFrom: ForkOrigin.nullable().optional(),
+  /** Times its conversation was taken back to an earlier turn (§9), oldest first. */
+  rollbacks: z.array(SessionRollback).nullable().optional(),
   /**
    * Why the provider last refused to open the session, as the runner reported it (code
    * `open_failed`), with its `kind` when the provider classified it: `setup` for a CLI too old to

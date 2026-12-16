@@ -4,6 +4,8 @@ import {
   EditQueuedMessageRequest,
   ForkSessionRequest,
   type ForkSessionResponse,
+  HandoffPreviewRequest,
+  type HandoffPreviewResponse,
   HandoffSessionRequest,
   type HandoffSessionResponse,
   ListSessionsQuery,
@@ -11,7 +13,10 @@ import {
   RespondRequest,
   ReviewSessionRequest,
   type ReviewSessionResponse,
+  RollbackSessionRequest,
+  type RollbackSessionResponse,
   SendMessageRequest,
+  type SendReviewResponse,
   type SessionTranscriptExport,
   StartSessionRequest,
   SteerRequest,
@@ -21,15 +26,15 @@ import {
 } from "@agent-rishi/contracts";
 import { Hono } from "hono";
 import type { AppServices } from "../services/container";
-import { badRequest, notFound } from "../services/errors";
+import { badRequest, conflict, notFound } from "../services/errors";
 import { clientItemRecord } from "../services/sessions/client-items";
 import { exportSessionTranscript } from "../services/sessions/transcript-export";
 import { jsonBody, queryOf } from "./validate";
 
 /**
  * `/api/sessions`: start (with conflict handling), message, steer, interrupt, compact, respond, stop,
- * fork, handoff, review, export as Markdown, archive (removes the worktree, §9), unarchive and the
- * queued-message tray. `installToken` is hidden from exports wherever it appears.
+ * fork, rollback, handoff, review, export as Markdown, archive (removes the worktree, §9),
+ * unarchive and the queued-message tray. `installToken` is hidden from exports wherever it appears.
  */
 export function sessionRoutes(s: AppServices, installToken: string) {
   return (
@@ -81,6 +86,26 @@ export function sessionRoutes(s: AppServices, installToken: string) {
         );
         return c.json(body);
       })
+      // Back to the end of an earlier turn: the conversation and the files (§9); 409 when it can't.
+      .post("/:id/rollback", jsonBody(RollbackSessionRequest), async (c) => {
+        const { id, projectId } = s.sessionRepo.get(c.req.param("id"));
+        if (projectId && s.factory.data.itemForSession(projectId, id)) {
+          throw conflict("The factory is working in this session", "factory_owned");
+        }
+        const body: RollbackSessionResponse = await s.sessions.followups.rollback(
+          id,
+          c.req.valid("json").turnId,
+        );
+        return c.json(body);
+      })
+      // The brief a handoff would send, to edit before it is sent as `brief`; creates nothing.
+      .post("/:id/handoff/preview", jsonBody(HandoffPreviewRequest), async (c) => {
+        const body: HandoffPreviewResponse = await s.sessions.followups.previewHandoff(
+          c.req.param("id"),
+          c.req.valid("json"),
+        );
+        return c.json(body);
+      })
       // A new session, on any provider, with this one's code and a brief of its work (§9).
       .post("/:id/handoff", jsonBody(HandoffSessionRequest), async (c) => {
         const body: HandoffSessionResponse = await s.sessions.handoff(
@@ -95,6 +120,11 @@ export function sessionRoutes(s: AppServices, installToken: string) {
           c.req.param("id"),
           c.req.valid("json"),
         );
+        return c.json(body);
+      })
+      // A review's findings as a message to the session it reviewed, once per verdict (§9).
+      .post("/:id/review/send", async (c) => {
+        const body: SendReviewResponse = await s.sessions.followups.sendReview(c.req.param("id"));
         return c.json(body);
       })
       // The transcript as Markdown, secrets redacted, to copy or download and share (§13).

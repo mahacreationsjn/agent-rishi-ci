@@ -154,8 +154,6 @@ describe("review brief", () => {
     expect(brief).toMatch(/^You are an independent reviewer\./);
     expect(brief).toContain(`## What to focus on (from the user)\n\n${"f".repeat(4_000)}`);
     expect(brief).toContain("## How to review");
-    expect(
-      brief.trimEnd().endsWith("Then call `finish` with the verdict and a one-line summary."),
-    ).toBe(true);
+    expect(brief.trimEnd().endsWith("can be sent to the author as they are.")).toBe(true);
   });
 });

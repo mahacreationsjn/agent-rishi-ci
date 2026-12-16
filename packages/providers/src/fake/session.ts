@@ -56,6 +56,7 @@ export class FakeSession implements ProviderSession {
     this.toolKinds = opts.toolKinds ?? [];
     this.planMode = opts.planMode;
     this.token = opts.resumeToken ?? `fake-${opts.sessionId}`;
+    if (opts.resumeToken) this.counter = Date.now(); // its first ids already name earlier turns
     this.rootThreadId = `${opts.sessionId}:thread-root`;
     this.events.push({ type: "thread.started", thread: { id: this.rootThreadId } });
     this.events.push({
@@ -608,7 +609,6 @@ export class FakeSession implements ProviderSession {
   }
 
   private nextId(kind: string): string {
-    this.counter += 1;
-    return `${kind}-${this.counter}`;
+    return `${kind}-${++this.counter}`;
   }
 }

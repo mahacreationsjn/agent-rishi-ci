@@ -18,6 +18,7 @@ import type {
   QueueSender,
   SessionChecks,
   SessionResult,
+  SessionRollback,
   StartedBy,
   TeamSession,
   TurnKind,
@@ -143,6 +144,8 @@ export const sessions = sqliteTable(
     worktreeRemovedAt: text("worktree_removed_at"),
     /** The session this one was forked from, and the checkpoint its worktree started at. */
     forkedFrom: json<ForkOrigin>("forked_from"),
+    /** Times its conversation was taken back to an earlier turn (`Session.rollbacks`). */
+    rollbacks: json<SessionRollback[]>("rollbacks"),
     /** Accumulated usage (server-side projection; not part of the `Session` entity). */
     usage: json<Usage>("usage"),
     /** How the session was started (workspace fallback, forced conflict reason, queue). */

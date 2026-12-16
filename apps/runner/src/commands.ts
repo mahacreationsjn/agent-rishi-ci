@@ -78,12 +78,16 @@ type AnyResult = RunnerCommandResult<RunnerCommand["name"]>;
  * Stop a session the way `session.stop` does: its checks, the provider session, its browser
  * context (cookies, tabs) and processes it left in its own worktree.
  */
-export async function stopSession(core: RunnerCore, sessionId: string): Promise<void> {
+export async function stopSession(
+  core: RunnerCore,
+  sessionId: string,
+  resumable = false,
+): Promise<void> {
   const { host } = core;
   core.checks.cancel(sessionId);
   const ctx = { home: core.home, supervisor: core.supervisor, cwds: () => host.cwds() };
   await stopWithLeftovers({ ...ctx, log: core.log }, sessionId, async () => {
-    await host.stop(sessionId);
+    await host.stop(sessionId, resumable ? "runner_exit" : "stopped");
     await core.browser.closeSession(sessionId);
   });
 }
@@ -276,7 +280,7 @@ async function runCommand(core: RunnerCore, command: RunnerCommand): Promise<Any
       await host.setToolKinds(command.rules);
       return {};
     case "session.stop":
-      await stopSession(core, command.sessionId);
+      await stopSession(core, command.sessionId, command.resumable);
       return {};
 
     case "pty.open":

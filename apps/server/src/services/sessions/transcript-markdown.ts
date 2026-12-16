@@ -4,6 +4,7 @@ import {
   type ItemRecord,
   type Role,
   redactAndCount,
+  rolledBackTurns,
   type Session,
   type SessionStatus,
   type SessionUsage,
@@ -203,8 +204,14 @@ function turnCost(t: TurnUsage): string {
   return `${cost} · ${tokenCount(total)} tokens`;
 }
 
-function turnHeading(n: number, turn: Turn | undefined, usage: TurnUsage | undefined): string {
+function turnHeading(
+  n: number,
+  turn: Turn | undefined,
+  usage: TurnUsage | undefined,
+  rolledBack: boolean,
+): string {
   const parts = [`## Turn ${n}`];
+  if (rolledBack) parts.push("rolled back");
   if (turn) parts.push(utcTime(turn.startedAt));
   if (usage) parts.push(turnCost(usage));
   if (turn?.status === "running") parts.push("still running");
@@ -237,6 +244,7 @@ function body(src: TranscriptSource, redact: (text: string) => string): string[]
   ];
   const roots = [...new Set(order)].filter((id) => !children.has(id));
   const blocks: string[] = [];
+  const gone = rolledBackTurns(src.session);
   let n = 0;
   for (const threadId of roots) {
     walk.seen.add(threadId);
@@ -247,7 +255,7 @@ function body(src: TranscriptSource, redact: (text: string) => string): string[]
     for (const turnId of turnIds) {
       const turn = turns.find((t) => t.id === turnId);
       const usage = src.usage?.turns.find((t) => t.turnId === turnId);
-      blocks.push(turnHeading(++n, turn, usage));
+      blocks.push(turnHeading(++n, turn, usage, gone.has(turnId)));
       blocks.push(
         ...renderItems(
           records.filter((r) => r.turnId === turnId),

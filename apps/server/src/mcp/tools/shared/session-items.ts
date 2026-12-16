@@ -1,5 +1,5 @@
-import type { ItemOf, Session } from "@agent-rishi/contracts";
-import { and, desc, eq } from "drizzle-orm";
+import { type ItemOf, rolledBackTurns, type Session } from "@agent-rishi/contracts";
+import { and, desc, eq, notInArray } from "drizzle-orm";
 import type { Db } from "../../../db/client";
 import { items } from "../../../db/schema";
 
@@ -20,7 +20,7 @@ export function questionItem(
   return undefined;
 }
 
-/** The latest non-empty assistant message on a session's root thread. */
+/** The latest non-empty assistant message on a session's root thread, rolled-back turns left out. */
 export function lastAssistantMessage(db: Db, session: Session): string | null {
   if (!session.rootThreadId) return null;
   const rows = db
@@ -31,6 +31,7 @@ export function lastAssistantMessage(db: Db, session: Session): string | null {
         eq(items.sessionId, session.id),
         eq(items.threadId, session.rootThreadId),
         eq(items.kind, "assistant_message"),
+        notInArray(items.turnId, [...rolledBackTurns(session)]),
       ),
     )
     .orderBy(desc(items.position))

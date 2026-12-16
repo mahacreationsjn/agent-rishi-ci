@@ -465,13 +465,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     db: opts.db,
     store: opts.store,
     repo: sessionRepo,
-    project: (id) => {
-      try {
-        return projects.get(id);
-      } catch {
-        return undefined;
-      }
-    },
+    project: (id) => projects.list({ includeArchived: true }).find((p) => p.id === id),
     sandbox: (project, runner) => agentSandbox(projects, project, runner),
     runnerOf: (id) => runners.forSession(id),
     send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "agent-rishi"),
@@ -719,6 +713,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     settings: opts.settings,
     memory: orchestration.memory,
     exec,
+    runCheck: checksLoop.runCheck,
     github: factoryGithub,
     complete: (job, system, prompt) => utility.complete(job, system, prompt),
     archiveSession: (id) => worktreeCleanup.archive(id),

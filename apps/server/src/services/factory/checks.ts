@@ -47,7 +47,7 @@ export interface CheckInputs {
   evidence: boolean | null;
   /** Test output attached with `attach_evidence`; null when not looked up. */
   testOutput: boolean | null;
-  /** Result of the configured audit command; null while not run (or not configured). */
+  /** Result of the audit command and project checks (`audit.ts`); null while not run. */
   audit: { ok: boolean; detail: string } | null;
   auditConfigured: boolean;
   /**

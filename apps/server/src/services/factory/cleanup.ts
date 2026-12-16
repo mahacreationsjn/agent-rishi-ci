@@ -1,6 +1,7 @@
 import type { FactoryItem, FactoryItemStage, FactoryLoop, Session } from "@agent-rishi/contracts";
 import { errorMessage } from "../errors";
 import type { SessionRepo } from "../sessions/repo";
+import { turnLine } from "../sessions/turn-line";
 import type { FactoryContext } from "./context";
 import { itemSessionIds, sessionsByWorkKey } from "./item-cost";
 import { isBusy, isFactorySession, LENS_WORK_KEY_PREFIX, SCOUT_WORK_KEY } from "./sessions";
@@ -32,7 +33,7 @@ function archivable(s: Session | undefined): s is Session {
 function endedInFailure(ctx: FactoryContext, s: Session): boolean {
   if (s.status === "failed") return true;
   if (s.status !== "stopped") return false;
-  const last = ctx.repo.rootTurnIds(s).at(-1);
+  const last = turnLine(ctx.repo, s).at(-1);
   return last !== undefined && ctx.repo.turn(s.id, last)?.status === "failed";
 }
 

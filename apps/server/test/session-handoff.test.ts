@@ -13,7 +13,7 @@ import type { McpTokenStore } from "../src/mcp/tokens";
 import { RunnerCommandError } from "../src/runner/client";
 import type { ProjectService } from "../src/services/projects/project-service";
 import type { RunnerPort } from "../src/services/runner-port";
-import { handoffTitle } from "../src/services/sessions/handoff";
+import { handoffTitle } from "../src/services/sessions/handoff-work";
 import { SessionLauncher } from "../src/services/sessions/launcher";
 import { Outbox } from "../src/services/sessions/outbox";
 import { SessionService, type SessionServiceDeps } from "../src/services/sessions/session-service";
