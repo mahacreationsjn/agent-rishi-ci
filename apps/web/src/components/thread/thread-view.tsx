@@ -1,4 +1,4 @@
-import type { FollowupSuggestion } from "@agent-rishi/contracts";
+import { type FollowupSuggestion, rolledBackTurns } from "@agent-rishi/contracts";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Sparkles } from "lucide-react";
 import { useMemo } from "react";
@@ -23,6 +23,7 @@ import { useNewSessionStore } from "@/stores/new-session";
 import { FirstMessage } from "./first-message";
 import { McpNotice } from "./mcp-notice";
 import { QueuedMessages } from "./queued-messages";
+import { ReviewVerdict } from "./review-verdict";
 import { RouteNotice } from "./route-notice";
 import { ThreadHeader } from "./thread-header";
 import { Transcript } from "./transcript";
@@ -105,8 +106,11 @@ export function ThreadView({
     session?.status === "idle" &&
     Boolean(transcript && threadId && subagentsWorking(transcript, threadId));
   const followups = useMemo(
-    () => (transcript && threadId ? latestFollowups(transcript, threadId) : null),
-    [transcript, threadId],
+    () =>
+      transcript && threadId
+        ? latestFollowups(transcript, threadId, rolledBackTurns(session))
+        : null,
+    [transcript, threadId, session],
   );
   const hasItems = Boolean(
     transcript && threadId && (transcript.threads[threadId]?.itemIds.length ?? 0) > 0,
@@ -180,6 +184,7 @@ export function ThreadView({
           sessionId={sessionId}
           focusItemId={focusItemId}
           earlier={earlier}
+          footer={session.result?.review && <ReviewVerdict session={session} />}
         />
       ) : firstMessage ? (
         <FirstMessage input={firstMessage} status={session.status} startMeta={startMeta} />

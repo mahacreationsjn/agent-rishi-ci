@@ -92,6 +92,7 @@ import type {
   VideoApi,
   VoiceApi,
 } from "./feature-apis";
+import type { SessionFollowupsApi } from "./followups-api";
 import type { MemoryApi } from "./memory-api";
 import type { AuthApi, NetworkApi } from "./network-api";
 import type { PlanningApi } from "./planning-api";
@@ -135,7 +136,7 @@ export interface InboxResolution {
  * WebSocket against the real server) and `createMockClient` (rich fixtures, scripted live
  * events). Screens only ever talk to this interface.
  */
-export interface AgentRishiClient {
+export interface AgentRishiClient extends SessionFollowupsApi {
   readonly kind: "http" | "mock";
 
   // Realtime (§6): snapshot, then subscribe from its seq.

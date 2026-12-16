@@ -43,14 +43,35 @@ export const forkSupported = (session: Session, provider: ProviderInfo | undefin
  * Why a session that supports forking can't be forked right now, or null when it can (the
  * server checks the same, §9). `project` is the session's project, when known.
  */
-export function forkBlocked(session: Session, project?: ProjectFacts): string | null {
+export function forkBlocked(
+  session: Session,
+  project?: ProjectFacts,
+  /** From an earlier turn, which no longer changes: a later one may run meanwhile. */
+  earlier = false,
+): string | null {
+  const reason = notARepoReason(project);
+  if (reason) return reason;
+  if (session.status === "waiting" && !earlier) return "Answer what it's waiting on first";
+  if (canStop(session) && !earlier) return "Wait for the running turn to finish";
+  if (NOT_STARTED.has(session.status)) return "The session hasn't started yet";
+  if (!session.resumeToken) return "No conversation to fork yet";
+  if (!session.branch) return "Only sessions on a git branch can be forked";
+  return null;
+}
+
+/** Whether a session's conversation and files can go back to an earlier turn at all (§9). */
+export const rollbackSupported = (session: Session, provider: ProviderInfo | undefined) =>
+  forkSupported(session, provider) && session.worktreePath !== null && !session.archivedAt;
+
+/** Why a session can't be rolled back right now, or null when it can (the server checks too). */
+export function rollbackBlocked(session: Session, project?: ProjectFacts): string | null {
   const reason = notARepoReason(project);
   if (reason) return reason;
   if (session.status === "waiting") return "Answer what it's waiting on first";
   if (canStop(session)) return "Wait for the running turn to finish";
   if (NOT_STARTED.has(session.status)) return "The session hasn't started yet";
-  if (!session.resumeToken) return "No conversation to fork yet";
-  if (!session.branch) return "Only sessions on a git branch can be forked";
+  if (!session.resumeToken) return "No conversation to roll back yet";
+  if (session.worktreeRemovedAt) return "Its worktree was cleaned up: send a message to restore it";
   return null;
 }
 
@@ -65,11 +86,13 @@ export function handoffBlocked(
   session: Session,
   turns: number | undefined,
   project?: ProjectFacts,
+  /** From an earlier turn, which no longer changes: a later one may run meanwhile. */
+  earlier = false,
 ): string | null {
   const reason = notARepoReason(project);
   if (reason) return reason;
-  if (session.status === "waiting") return "Answer what it's waiting on first";
-  if (canStop(session)) return "Wait for the running turn to finish";
+  if (session.status === "waiting" && !earlier) return "Answer what it's waiting on first";
+  if (canStop(session) && !earlier) return "Wait for the running turn to finish";
   if (NOT_STARTED.has(session.status)) return "The session hasn't started yet";
   if (!session.branch) return "Only sessions on a git branch can be handed off";
   if (turns === 0) return "Nothing to hand off yet";
@@ -88,8 +111,8 @@ export function useTurnCount(sessionId: string): number | undefined {
 }
 
 /** `handoffBlocked` for a session, with its turn count from the loaded transcript. */
-export function useHandoffBlocked(session: Session): string | null {
-  return handoffBlocked(session, useTurnCount(session.id), useProject(session.projectId));
+export function useHandoffBlocked(session: Session, earlier = false): string | null {
+  return handoffBlocked(session, useTurnCount(session.id), useProject(session.projectId), earlier);
 }
 
 /**

@@ -21,9 +21,12 @@ export function forkOriginText(origin: ForkOrigin): {
           : n
             ? `Code: its files after turn ${n}`
             : "Code: its files at the end of that turn",
-      conversation: n
-        ? `Conversation: up to the end of turn ${n}`
-        : "Conversation: up to the end of the turn it was forked from",
+      // A handoff's conversation is a new one, possibly on another provider (§9).
+      conversation: isHandoff(origin)
+        ? `Conversation: a new one, opened with a brief of its work up to ${n ? `turn ${n}` : "that turn"}`
+        : n
+          ? `Conversation: up to the end of turn ${n}`
+          : "Conversation: up to the end of the turn it was forked from",
     };
   }
   return {
@@ -33,7 +36,7 @@ export function forkOriginText(origin: ForkOrigin): {
         ? "Code: its branch"
         : origin.checkpoint === 0
           ? "Code: its files when it started"
-          : `Code: its files after turn ${origin.checkpoint}`,
+          : "Code: its latest files then",
     // A handoff or a review starts a new conversation, possibly on another provider (§9).
     conversation:
       origin.kind === "handoff"

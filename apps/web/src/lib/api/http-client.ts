@@ -55,6 +55,7 @@ import {
 import { httpAutomationsApi } from "./automations-api";
 import type { AgentRishiClient, SendMode } from "./client";
 import { httpFactoryApi } from "./factory-api";
+import { httpFollowups } from "./followups-api";
 import { createFetcher } from "./http";
 import {
   httpAgentConfigApi,
@@ -169,6 +170,7 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
       post(`/sessions/${enc(id)}/handoff`, req, (v) => HandoffSessionResponse.parse(v)),
     reviewSession: (id, req) =>
       post(`/sessions/${enc(id)}/review`, req, (v) => ReviewSessionResponse.parse(v)),
+    ...httpFollowups(http),
     exportSession: (id) =>
       get(`/sessions/${enc(id)}/export`, (v) => SessionTranscriptExport.parse(v)),
     queue: httpQueueApi(http),

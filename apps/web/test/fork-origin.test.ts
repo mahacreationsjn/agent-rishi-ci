@@ -89,7 +89,7 @@ describe("forkOriginText", () => {
   it("describes a whole-session fork as before", () => {
     expect(forkOriginText({ sessionId: "s1", checkpoint: 3 })).toEqual({
       upTo: "so far",
-      code: "Code: its files after turn 3",
+      code: "Code: its latest files then",
       conversation: null,
     });
     expect(forkOriginText({ sessionId: "s1", checkpoint: null }).code).toBe("Code: its branch");
@@ -104,8 +104,12 @@ describe("forkOriginText", () => {
     expect(isHandoff({ sessionId: "s1", checkpoint: 2 })).toBe(false);
     expect(forkOriginText(origin)).toEqual({
       upTo: "so far",
-      code: "Code: its files after turn 2",
+      code: "Code: its latest files then",
       conversation: "Conversation: a new one, opened with a brief of its work",
+    });
+    expect(forkOriginText({ ...origin, turnId: "b", turnNumber: 1 })).toMatchObject({
+      code: "Code: its files after turn 1",
+      conversation: "Conversation: a new one, opened with a brief of its work up to turn 1",
     });
   });
 
