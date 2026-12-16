@@ -38,7 +38,11 @@
       "app-builder-lib>tar": ">=8.0.2",
       "app-builder-lib>minimatch": ">=11.0.8",
       "@electron/universal>minimatch": ">=11.0.8",
-      "@electron/asar>glob": ">=14.0.6"
+      "@electron/asar>glob": ">=14.0.6",
+      "node-gyp>tar": ">=8.0.2",
+      "@ts-morph/common>minimatch": ">=11.0.8",
+      "cross-spawn@7": "^7.1.2",
+      "semver@7": "^7.8.6"
     }
   }
 }
