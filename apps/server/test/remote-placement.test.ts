@@ -23,7 +23,8 @@ import { removeTree } from "./support/remove-tree";
 /**
  * Sessions in WSL and SSH targets (`docs/remote-runners.md` §8): one runner per project on the
  * target, shared by its sessions. The target is scripted: its runner runs in this process, in
- * the folder the server chose for it, and its link starts it when it isn't running.
+ * the folder the server chose for it, and its link starts it when it isn't running. A target is a
+ * Linux machine and this one plays it, so the sessions aren't run on Windows: its paths are refused.
  */
 
 const TOKEN = "e".repeat(64);
@@ -217,7 +218,7 @@ afterEach(async () => {
   await removeTree(base);
 });
 
-describe("sessions in a WSL or SSH target", () => {
+describe.skipIf(process.platform === "win32")("sessions in a WSL or SSH target", () => {
   it("run on one runner per project, in clones under the workspace root", async () => {
     const first = await start("one");
     const second = await start("two");

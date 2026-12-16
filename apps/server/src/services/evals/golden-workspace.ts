@@ -120,7 +120,8 @@ function extract(repo: string, commit: string, dir: string): Promise<void> {
   const git = spawn("git", ["-C", repo, ...gitTrustArgs(), "archive", "--format=tar", commit], {
     stdio: ["ignore", "pipe", "pipe"],
   });
-  const tar = spawn("tar", ["-x", "-f", "-", "-C", dir], { stdio: ["pipe", "ignore", "pipe"] });
+  // In `dir`, not `-C dir`: on Windows GNU tar (Git's) can't open a path with backslashes.
+  const tar = spawn("tar", ["-x", "-f", "-"], { cwd: dir, stdio: ["pipe", "ignore", "pipe"] });
   git.stdout.pipe(tar.stdin);
   let stderr = "";
   for (const p of [git, tar]) p.stderr.on("data", (d: Buffer) => (stderr += d.toString()));
