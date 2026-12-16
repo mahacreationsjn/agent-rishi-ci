@@ -140,7 +140,7 @@ export function SetupPage() {
   };
 
   return (
-    <div className="relative flex min-h-dvh flex-col items-center overflow-y-auto bg-background px-6 py-12">
+    <main className="relative flex min-h-dvh flex-col items-center overflow-y-auto bg-background px-6 py-12">
       <div
         aria-hidden
         className="pointer-events-none absolute inset-x-0 top-0 h-96 bg-[radial-gradient(50%_100%_at_50%_0%,var(--glow),transparent)]"
@@ -219,6 +219,6 @@ export function SetupPage() {
           )}
         </div>
       </div>
-    </div>
+    </main>
   );
 }

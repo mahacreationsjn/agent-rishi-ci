@@ -156,7 +156,7 @@ function Node({
 
 function Arrow({ dashed }: { dashed?: boolean }) {
   return (
-    <span className="flex items-center text-muted-foreground/70" aria-hidden>
+    <span className="flex items-center text-subtle-foreground" aria-hidden>
       <span
         className={cn(
           "h-px w-3",
@@ -197,7 +197,7 @@ function Lane({ type, children }: { type: WorkType; children: ReactNode }) {
   const label = TYPE_LABEL[type];
   return (
     <div
-      className="relative flex items-center gap-1 rounded-lg border border-border bg-[repeating-linear-gradient(135deg,transparent,transparent_6px,var(--color-muted)_6px,var(--color-muted)_7px)] px-2 pt-5 pb-2"
+      className="relative flex items-center gap-1 rounded-lg border border-border bg-[repeating-linear-gradient(135deg,transparent,transparent_6px,var(--color-muted)_6px,var(--color-muted)_7px)] px-2 pt-7 pb-2"
       data-testid="pipeline-lane"
       data-lane={type}
     >
@@ -272,7 +272,7 @@ export function PipelineDiagram({ f }: { f: FactoryStatus }) {
 
   return (
     <div className="overflow-x-auto scroll-thin" data-testid="pipeline-diagram">
-      <div className="flex min-w-[880px] items-stretch gap-1 py-2">
+      <div className="flex min-w-[1060px] items-stretch gap-1 py-2">
         {dark && f.scout && (
           <div className="flex items-center gap-1">
             <ScoutNode projectId={projectId} scout={f.scout} scheduled={f.tuning.minBacklog > 0} />

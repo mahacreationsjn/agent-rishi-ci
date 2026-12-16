@@ -1,15 +1,23 @@
 import type { GitHubIssueRef, GitHubPrRef } from "@agent-rishi/contracts";
 import { CircleDot, GitMerge, GitPullRequest, GitPullRequestDraft } from "lucide-react";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { providerHue, providerLogo } from "./provider-logos";
+
+/** A letter on a tint of its own hue (`letterTileHue`), in a lightness that suits each theme. */
+export const letterTile =
+  "bg-[oklch(0.7_0.11_var(--tile-hue)/0.2)] text-[oklch(0.45_0.1_var(--tile-hue))] dark:text-[oklch(0.8_0.11_var(--tile-hue))]";
+
+export function letterTileHue(hue: number): CSSProperties {
+  return { "--tile-hue": hue } as CSSProperties;
+}
 
 /** Small uppercase section label used in sidebars and panels. */
 export function SectionLabel({ children, className }: { children: ReactNode; className?: string }) {
   return (
     <div
       className={cn(
-        "text-2xs font-medium tracking-[0.08em] text-muted-foreground/80 uppercase",
+        "text-2xs font-medium tracking-[0.08em] text-subtle-foreground uppercase",
         className,
       )}
     >
@@ -72,12 +80,10 @@ export function ProviderMark({ provider, className }: { provider: string; classN
     <span
       className={cn(
         "inline-flex size-4 shrink-0 items-center justify-center rounded-[5px] text-3xs font-semibold uppercase",
+        letterTile,
         className,
       )}
-      style={{
-        background: `oklch(0.72 0.12 ${hue} / 0.18)`,
-        color: `oklch(0.72 0.14 ${hue})`,
-      }}
+      style={letterTileHue(hue)}
       aria-hidden
     >
       {provider.charAt(0)}

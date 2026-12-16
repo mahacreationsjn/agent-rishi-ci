@@ -148,23 +148,20 @@ function ToolRowView({ sessionId, entry, defaultOpen = false }: ToolRowProps) {
             title={target}
             className={cn(
               "col-start-3 ml-2 truncate font-mono text-[12px]",
-              failed ? "text-status-failed/90" : "text-foreground/80",
+              failed ? "text-status-failed" : "text-foreground/80",
             )}
           >
             {target}
           </span>
         )}
         {meta && (
-          <span
-            title={meta}
-            className="col-start-4 ml-2 truncate text-2xs text-muted-foreground/70"
-          >
+          <span title={meta} className="col-start-4 ml-2 truncate text-2xs text-subtle-foreground">
             {meta}
           </span>
         )}
         <span className="col-start-6 flex items-center gap-1.5 pl-2">
           {ms !== undefined && !running && (
-            <span className="text-3xs text-muted-foreground/60 tabular-nums">{duration(ms)}</span>
+            <span className="text-3xs text-subtle-foreground tabular-nums">{duration(ms)}</span>
           )}
           <ChevronRight
             className={cn(

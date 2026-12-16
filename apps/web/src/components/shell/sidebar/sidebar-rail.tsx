@@ -76,7 +76,7 @@ export function SidebarRail({ onExpand }: { onExpand?: () => void } = {}) {
           <Link to="/inbox" aria-label="Inbox">
             <Inbox className="size-4" />
             {inboxCount > 0 && (
-              <span className="absolute top-1 right-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-status-waiting px-1 text-[9px] font-bold text-black/80">
+              <span className="absolute top-1 right-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-status-waiting px-1 text-[9px] font-bold text-background">
                 {inboxCount}
               </span>
             )}

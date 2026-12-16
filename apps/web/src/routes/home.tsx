@@ -35,7 +35,7 @@ export function SuggestionGrid({
           }}
           className="flex items-center gap-3 rounded-xl border border-border bg-card/60 px-3.5 py-3 text-left text-[13px] text-muted-foreground transition-colors hover:border-primary/30 hover:bg-card hover:text-foreground"
         >
-          <s.icon className="size-4 shrink-0 text-primary/80" />
+          <s.icon className="size-4 shrink-0 text-primary" />
           {s.text}
         </button>
       ))}

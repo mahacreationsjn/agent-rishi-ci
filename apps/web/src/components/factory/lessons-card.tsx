@@ -31,7 +31,7 @@ export function LessonsCard({
       <summary className="flex cursor-pointer items-center gap-2 px-3 py-1.5 font-medium text-muted-foreground">
         <Lightbulb className="size-3.5" aria-hidden />
         Lessons
-        <span className="font-normal text-muted-foreground/80">
+        <span className="font-normal text-subtle-foreground">
           ·{" "}
           {learning
             ? "what reviews taught the factory; new builders and reviewers get them in their briefs"
@@ -40,7 +40,7 @@ export function LessonsCard({
         <span className="ml-auto tabular-nums">{lessons.length}</span>
       </summary>
       {lessons.length === 0 ? (
-        <p className="border-t border-border px-2 py-3 text-center text-3xs text-muted-foreground/70">
+        <p className="border-t border-border px-2 py-3 text-center text-3xs text-subtle-foreground">
           None yet: reviewers add lessons as they review.
         </p>
       ) : (
@@ -66,7 +66,7 @@ function LessonRow({ projectId, lesson }: { projectId: string; lesson: FactoryLe
     >
       <span className="min-w-0 flex-1">
         <span className="block text-[12.5px] leading-snug text-foreground/90">{lesson.text}</span>
-        <span className="block text-3xs text-muted-foreground/80">
+        <span className="block text-3xs text-subtle-foreground">
           {lesson.prNumber !== null ? (
             <Link
               to="/projects/$projectId/factory/$itemId"

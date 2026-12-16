@@ -70,7 +70,7 @@ export function SharedArtifactCard({
       data-testid="shared-artifact"
       className="flex max-w-md items-center gap-3 rounded-xl border border-border bg-card px-3.5 py-2.5 transition-colors hover:bg-accent/40"
     >
-      <FileText className="size-5 shrink-0 text-primary/80" />
+      <FileText className="size-5 shrink-0 text-primary" />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[13px] font-medium">{artifact.name}</span>
         <span className="block truncate text-2xs text-muted-foreground">

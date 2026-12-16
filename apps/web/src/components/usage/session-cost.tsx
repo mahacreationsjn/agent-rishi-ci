@@ -88,7 +88,7 @@ export function SessionCostChip({
         >
           <Coins className="size-3" />
           <span className="text-foreground/90">{costLabel(data)}</span>
-          <span className="text-muted-foreground/60">·</span>
+          <span className="text-subtle-foreground">·</span>
           {tokens(totalTokens(t))} tok
         </span>
       </TooltipTrigger>

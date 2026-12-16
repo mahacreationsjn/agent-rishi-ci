@@ -89,9 +89,7 @@ export function ImageSettings() {
               <div className="mt-1 text-2xs text-muted-foreground">
                 {e.reason ?? (e.available ? "Ready" : "Unavailable")}
               </div>
-              <div className="mt-1 font-mono text-3xs text-muted-foreground/80">
-                {e.defaultModel}
-              </div>
+              <div className="mt-1 font-mono text-3xs text-subtle-foreground">{e.defaultModel}</div>
             </div>
           ))}
           {engines.isLoading && (

@@ -60,14 +60,16 @@ export function TelegramApprovalSettings() {
       title="Telegram approvals"
       description="Receive budget stop decisions and Planning Team approvals in a paired private chat."
     >
-      <SecretField
-        secret="telegram.botToken"
-        label="Telegram bot token"
-        onChange={() => {
-          setLink(null);
-          refresh();
-        }}
-      />
+      <SettingRow label="Telegram bot token">
+        <SecretField
+          secret="telegram.botToken"
+          label="Telegram bot token"
+          onChange={() => {
+            setLink(null);
+            refresh();
+          }}
+        />
+      </SettingRow>
       <SettingRow label="Private chat" help={state ? STATUS[state] : undefined}>
         <div className="flex flex-wrap gap-2">
           {(state === "disconnected" || state === "pairing") && (

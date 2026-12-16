@@ -3,14 +3,17 @@ import {
   type ExecutionTargetKind,
   type ExecutionTargetState,
   isActiveSession,
-  type NetworkIsolationCapability,
-  type ProcessIsolationCapability,
   type Project,
   type RuntimeSandboxCapability,
-  type WorkspaceIsolationLevel,
 } from "@agent-rishi/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
+import {
+  FILESYSTEM_LABELS,
+  NETWORK_LABELS,
+  NOT_CHECKED,
+  PROCESS_LABELS,
+} from "@/components/project/isolation-labels";
 import { Segmented, SettingRow, SettingsSection } from "@/components/settings/settings-ui";
 import { Button } from "@/components/ui/button";
 import { useClient } from "@/lib/api";
@@ -29,11 +32,11 @@ const KIND_LABELS: Record<ExecutionTargetKind, string> = {
 const TARGET_STATE_META: Record<ExecutionTargetState, { label: string; badgeClass: string }> = {
   ready: {
     label: "Ready",
-    badgeClass: "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+    badgeClass: "border-status-done/30 bg-status-done/10 text-status-done",
   },
   degraded: {
     label: "Degraded",
-    badgeClass: "border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400",
+    badgeClass: "border-status-waiting/30 bg-status-waiting/10 text-status-waiting",
   },
   unreachable: {
     label: "Unreachable",
@@ -49,34 +52,12 @@ const TARGET_STATE_META: Record<ExecutionTargetState, { label: string; badgeClas
   },
 };
 
-const FILESYSTEM_LABELS: Record<WorkspaceIsolationLevel, string> = {
-  container_isolation: "Container isolation",
-  os_sandbox: "OS sandbox",
-  user_acl: "User ACL",
-  app_guard_only: "App guard only (not OS isolation)",
-  unsupported: "Unsupported",
-};
-
-const NETWORK_LABELS: Record<NetworkIsolationCapability["mode"], string> = {
-  isolated: "Isolated",
-  restricted: "Restricted",
-  unrestricted: "Unrestricted",
-  unsupported: "Unsupported",
-};
-
-const PROCESS_LABELS: Record<ProcessIsolationCapability["level"], string> = {
-  pid_namespace: "PID namespace",
-  container_pid: "Container PID",
-  shared_host: "Shared host",
-  unsupported: "Unsupported",
-};
-
 function capabilityBadgeTone(status?: "supported" | "degraded" | "unsupported" | null): string {
   if (status === "supported") {
-    return "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400";
+    return "border-status-done/30 bg-status-done/10 text-status-done";
   }
   if (status === "degraded") {
-    return "border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400";
+    return "border-status-waiting/30 bg-status-waiting/10 text-status-waiting";
   }
   if (status === "unsupported") {
     return "border-destructive/30 bg-destructive/10 text-destructive";
@@ -114,11 +95,9 @@ function CapabilityIndicators({ capability }: { capability: RuntimeSandboxCapabi
       : capability.status
     : null;
 
-  const fsValue = capability ? FILESYSTEM_LABELS[capability.isolationLevel] : "Not probed yet";
-  const netValue = capability?.network ? NETWORK_LABELS[capability.network.mode] : "Not probed yet";
-  const procValue = capability?.process
-    ? PROCESS_LABELS[capability.process.level]
-    : "Not probed yet";
+  const fsValue = capability ? FILESYSTEM_LABELS[capability.isolationLevel] : NOT_CHECKED;
+  const netValue = capability?.network ? NETWORK_LABELS[capability.network.mode] : NOT_CHECKED;
+  const procValue = capability?.process ? PROCESS_LABELS[capability.process.level] : NOT_CHECKED;
 
   return (
     <div className="space-y-2" data-testid="capability-indicators">
@@ -262,7 +241,7 @@ function TargetWarnings({
             "rounded-lg border px-3 py-2 text-[12px]",
             w.tone === "destructive"
               ? "border-destructive/40 bg-destructive/10 text-destructive"
-              : "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+              : "border-status-waiting/40 bg-status-waiting/10 text-status-waiting",
           )}
         >
           <div className="font-medium">{w.title}</div>
@@ -496,7 +475,7 @@ export function ProjectExecution({ project }: { project: Project }) {
           {activeSessions.length > 0 && (
             <div
               data-testid="active-sessions-warning"
-              className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[12px] text-amber-700 dark:text-amber-300"
+              className="rounded-lg border border-status-waiting/40 bg-status-waiting/10 px-3 py-2 text-[12px] text-status-waiting"
             >
               {activeSessions.length} active session{activeSessions.length === 1 ? "" : "s"}{" "}
               currently running. Changing the execution target applies only to new sessions; running

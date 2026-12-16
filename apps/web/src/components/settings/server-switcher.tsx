@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 const STATUS_META: Record<ServerConnectionStatus, { label: string; className: string }> = {
   connected: {
     label: "Connected",
-    className: "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+    className: "border-status-done/30 bg-status-done/10 text-status-done",
   },
   unknown: {
     label: "Not checked",
@@ -432,7 +432,7 @@ export function ServerSwitcher({
                   disabled={removeMutation.isPending}
                   onClick={() => removeMutation.mutate(conn.id)}
                 >
-                  <Trash2 className="h-3.5 w-3.5 text-destructive" />
+                  <Trash2 aria-label={`Delete ${conn.name}`} className="text-destructive" />
                 </Button>
               )}
             </div>

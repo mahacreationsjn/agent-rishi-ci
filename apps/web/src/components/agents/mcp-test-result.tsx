@@ -77,7 +77,7 @@ export function McpTestResultView({
   } else if (state.status === "error") {
     icon = <XCircle className="size-4 text-status-failed" />;
     headline = <span>The test didn't run</span>;
-    body = <p className="text-2xs text-status-failed/90">{state.message}</p>;
+    body = <p className="text-2xs text-status-failed">{state.message}</p>;
   } else if (state.result.ok) {
     const r = state.result;
     const tools = showAll ? r.tools : r.tools.slice(0, COLLAPSED_TOOLS);
@@ -144,7 +144,7 @@ export function McpTestResultView({
     );
     body = (
       <>
-        <p className="break-words text-2xs text-status-failed/90">{r.error}</p>
+        <p className="break-words text-2xs text-status-failed">{r.error}</p>
         {r.stderrTail && (
           <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted px-2 py-1.5 font-mono text-3xs text-muted-foreground">
             {r.stderrTail}

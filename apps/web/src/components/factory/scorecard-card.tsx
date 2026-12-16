@@ -93,7 +93,7 @@ export function ScorecardCard({ projectId }: { projectId: string }) {
       <summary className="flex cursor-pointer items-center gap-2 px-3 py-1.5 font-medium text-muted-foreground">
         <BarChart3 className="size-3.5" aria-hidden />
         Scorecard
-        <span className="min-w-0 truncate font-normal text-muted-foreground/80">
+        <span className="min-w-0 truncate font-normal text-subtle-foreground">
           · first-pass merges, revise rounds, reverts and cost by builder and reviewer
         </span>
       </summary>
@@ -115,13 +115,13 @@ export function ScorecardCard({ projectId }: { projectId: string }) {
           ) : !data || data.days !== days ? (
             <Skeleton className="h-24 w-full rounded-md" />
           ) : rows.length === 0 ? (
-            <p className="py-4 text-center text-3xs text-muted-foreground/70">
+            <p className="py-4 text-center text-3xs text-subtle-foreground">
               No finished factory work in the last {days} days.
             </p>
           ) : (
             <ScorecardTable rows={rows} view={view} names={names} />
           )}
-          <p className="px-1 text-3xs text-muted-foreground/80">
+          <p className="px-1 text-3xs text-subtle-foreground">
             Each item counts for the builder and reviewer of its last attempt. Infrastructure
             failures, rejected and escalated work and the factory's own reverts don't count.
           </p>
@@ -158,7 +158,7 @@ function ScorecardTable(props: {
             <TableCell className="max-w-80 py-1.5">
               <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
                 {view !== "reviewers" && <Agent agent={r.builder} names={names} />}
-                {view === "pairs" && <span className="text-muted-foreground/60">→</span>}
+                {view === "pairs" && <span className="text-subtle-foreground">→</span>}
                 {view !== "builders" && <Agent agent={r.reviewer} names={names} />}
               </span>
             </TableCell>

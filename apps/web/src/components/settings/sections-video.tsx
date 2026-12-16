@@ -169,11 +169,15 @@ export function VideoSettings() {
           );
         })}
         {engines.some((engine) => engine.id === "gemini") && (
-          <SecretField
-            secret="gemini.apiKey"
-            label="Gemini API key"
-            onChange={() => void queryClient.invalidateQueries({ queryKey: ["video-connections"] })}
-          />
+          <SettingRow label="Gemini API key">
+            <SecretField
+              secret="gemini.apiKey"
+              label="Gemini API key"
+              onChange={() =>
+                void queryClient.invalidateQueries({ queryKey: ["video-connections"] })
+              }
+            />
+          </SettingRow>
         )}
       </SettingsSection>
       <SettingsSection title="Recent video jobs">

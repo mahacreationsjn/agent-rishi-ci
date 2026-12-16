@@ -57,7 +57,7 @@ export function HeldFollowUps({
         <button
           type="button"
           className={cn(
-            "text-[10px] text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-primary",
+            "-my-1 py-1 text-[10px] text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-primary",
             className,
           )}
           data-testid="held-follow-ups"

@@ -100,10 +100,27 @@ describe("ProviderBillingSummary", () => {
     const sarvam = screen.getByTestId("billing-sarvam");
     expect(sarvam.textContent).toContain("$1.00");
     expect(sarvam.textContent).toContain("₹86.00");
-    expect(sarvam.textContent).toContain("Not counted toward Zen limit");
+    expect(sarvam.textContent).toContain("Billed by Sarvam, apart from OpenCode");
 
     const guard = screen.getByTestId("billing-fail-closed");
-    expect(guard.textContent).toContain("Fail-closed: ON");
-    expect(guard.textContent).toContain("2 unpriced turns");
+    expect(guard.textContent).toContain("Blocked");
+    expect(guard.textContent).toContain("2 turns without a price");
+  });
+
+  it("shows only what was used, and says when models without a price may run", () => {
+    const report = makeReport();
+    report.series.provider = [];
+    report.totals.unpricedTurns = 1;
+    renderWithClient(
+      <ProviderBillingSummary
+        report={report}
+        settings={{ inrPerUsd: 86, failClosedUnpriced: false }}
+      />,
+    );
+    expect(screen.queryByTestId("billing-opencode")).toBeNull();
+    expect(screen.queryByTestId("billing-sarvam")).toBeNull();
+    const guard = screen.getByTestId("billing-fail-closed");
+    expect(guard.textContent).toContain("Allowed");
+    expect(guard.textContent).toContain("1 turn without a price");
   });
 });

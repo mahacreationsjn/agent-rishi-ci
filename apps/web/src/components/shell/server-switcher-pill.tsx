@@ -27,7 +27,7 @@ const KIND_LABELS: Record<ServerConnectionKind, string> = {
 };
 
 function statusDotClass(status: ServerConnectionStatus): string {
-  if (status === "connected") return "bg-emerald-500";
+  if (status === "connected") return "bg-status-done";
   if (status === "unreachable" || status === "auth_failed") return "bg-destructive";
   return "bg-muted-foreground/60";
 }

@@ -145,7 +145,7 @@ export function ConfigFilesView({
             <p className="p-3 text-xs text-muted-foreground">{emptyText}</p>
           )}
           {files.data?.autoMemoryDir && kinds.includes("auto_memory") && (
-            <p className="mt-2 flex items-start gap-1.5 px-2 text-3xs break-all text-muted-foreground/80">
+            <p className="mt-2 flex items-start gap-1.5 px-2 text-3xs break-all text-subtle-foreground">
               <FolderOpen className="mt-px size-3 shrink-0" /> Auto memory:{" "}
               {files.data.autoMemoryDir}
             </p>
@@ -213,7 +213,7 @@ function FileRow({
         {f.exists ? (
           <FileText className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
         ) : (
-          <FilePlus2 className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/60" />
+          <FilePlus2 className="mt-0.5 size-3.5 shrink-0 text-subtle-foreground" />
         )}
         <span className="min-w-0 flex-1">
           <span className={cn("block truncate text-[13px]", !f.exists && "text-muted-foreground")}>

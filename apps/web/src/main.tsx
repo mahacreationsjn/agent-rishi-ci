@@ -11,7 +11,7 @@ import { notifyCopyFailed } from "@/lib/copy";
 import { platform } from "@/lib/platform";
 import { startRealtime } from "@/lib/realtime";
 import { router } from "@/router";
-import { applyTheme, useThemeStore } from "@/stores/theme";
+import { startTheme } from "@/stores/theme";
 import "./index.css";
 
 const queryClient = new QueryClient({
@@ -28,8 +28,7 @@ const queryClient = new QueryClient({
 });
 const client = createClient();
 
-applyTheme(useThemeStore.getState().preference);
-useThemeStore.subscribe((s) => applyTheme(s.preference));
+startTheme();
 startRealtime(client, queryClient);
 // Phones on the LAN use plain http, where browsers hide the Clipboard API; code block copy
 // buttons in rendered markdown call it directly.

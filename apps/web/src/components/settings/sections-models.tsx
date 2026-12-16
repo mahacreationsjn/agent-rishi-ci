@@ -170,12 +170,12 @@ function ProfileChooser({ data }: { data: ModelProfilesResponse | undefined }) {
         </select>
       </SettingRow>
       {current?.description && (
-        <div className="px-4 pb-3 text-xs text-muted-foreground">{current.description}</div>
+        <div className="px-4 py-3 text-xs text-muted-foreground">{current.description}</div>
       )}
       {current?.error && (
         <div
           role="alert"
-          className="px-4 pb-3 text-xs text-destructive"
+          className="px-4 py-3 text-xs text-destructive"
           data-testid="profile-error"
         >
           {current.error}. Until it is fixed, this profile allows no model. Choose the built-in

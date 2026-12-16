@@ -39,7 +39,7 @@ export function InfoHint({
             "cursor-help rounded-sm transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none",
             term
               ? "underline decoration-muted-foreground/50 decoration-dotted underline-offset-[3px] hover:decoration-foreground"
-              : "relative inline-flex size-3.5 shrink-0 items-center justify-center rounded-full align-middle text-muted-foreground/70 after:absolute after:-inset-1.5 hover:text-foreground focus-visible:text-foreground pointer-coarse:after:-inset-3 [&_svg]:size-3",
+              : "relative inline-flex size-3.5 shrink-0 items-center justify-center rounded-full align-middle text-subtle-foreground after:absolute after:-inset-1.5 hover:text-foreground focus-visible:text-foreground pointer-coarse:after:-inset-3 [&_svg]:size-3",
             className,
           )}
         >

@@ -211,7 +211,7 @@ export function SetupChecklist() {
                       "text-2xs",
                       needsAttention ? "break-words" : "truncate",
                       state === "missing" || state === "error"
-                        ? "text-status-failed/90"
+                        ? "text-status-failed"
                         : "text-muted-foreground",
                     )}
                     title={c?.message}

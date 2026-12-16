@@ -7,7 +7,7 @@ const toneClass: Record<CheckTone, string> = {
   waiting: "text-status-waiting",
   done: "text-status-done",
   failed: "text-status-failed",
-  muted: "text-muted-foreground/70",
+  muted: "text-subtle-foreground",
 };
 
 export function checkToneClass(state: CheckState): string {
@@ -166,7 +166,7 @@ export function CheckGlyph({
       data-finished={finished || undefined}
       className={cn(
         "size-3.5 shrink-0",
-        state ? checkToneClass(state) : "text-muted-foreground/60",
+        state ? checkToneClass(state) : "text-subtle-foreground",
         state === "running" && "motion-safe:animate-spin",
         finished && state === "failed" && "motion-safe:animate-check-shake",
         finished && state !== "failed" && "motion-safe:animate-check-pop",

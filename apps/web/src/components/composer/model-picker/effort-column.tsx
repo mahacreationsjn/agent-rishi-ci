@@ -60,7 +60,7 @@ export function EffortColumn({
     >
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3 text-xs">
         <span className="font-medium text-muted-foreground">Effort</span>
-        <span className="ml-auto min-w-0 truncate text-2xs text-muted-foreground/80">
+        <span className="ml-auto min-w-0 truncate text-2xs text-subtle-foreground">
           {modelLabel}
         </span>
       </div>
@@ -94,7 +94,7 @@ export function EffortColumn({
                 <EffortGlyph level={i + 1} of={levels.length} />
                 <span className="min-w-0 flex-1 truncate">{EFFORT_NAME[level]}</span>
                 {level === defaultEffort && !selected && (
-                  <span className="text-2xs text-muted-foreground/80">Default</span>
+                  <span className="text-2xs text-subtle-foreground">Default</span>
                 )}
                 {selected && <Check className="size-3.5" aria-hidden />}
               </button>

@@ -25,7 +25,7 @@ function Column({ title, count, children }: { title: string; count: number; chil
       </div>
       <div className="space-y-0.5 p-1.5">
         {count === 0 ? (
-          <p className="px-2 py-3 text-center text-3xs text-muted-foreground/70">Nothing yet</p>
+          <p className="px-2 py-3 text-center text-3xs text-subtle-foreground">Nothing yet</p>
         ) : (
           children
         )}
@@ -98,7 +98,7 @@ export function IgnoredColumn({
             <span className="truncate text-muted-foreground" title={w.title}>
               {w.title}
             </span>
-            <span className="ml-auto shrink-0 text-3xs text-muted-foreground/80">
+            <span className="ml-auto shrink-0 text-3xs text-subtle-foreground">
               @{w.author ?? "unknown"}
             </span>
           </Link>
@@ -122,7 +122,7 @@ const checkStyle = {
   pass: { icon: Check, cls: "border-status-done/30 bg-status-done/10 text-status-done" },
   fail: { icon: X, cls: "border-status-failed/30 bg-status-failed/10 text-status-failed" },
   pending: { icon: Clock, cls: "border-border text-muted-foreground" },
-  skipped: { icon: Minus, cls: "border-border text-muted-foreground/60" },
+  skipped: { icon: Minus, cls: "border-border text-subtle-foreground" },
 };
 
 /** One merge-check result as a small pill (detail in the tooltip). */
@@ -171,7 +171,7 @@ export function ChecksColumn({
             ))}
           </div>
           {pr.reviewerProvider && (
-            <p className="mt-1 text-3xs text-muted-foreground/80">
+            <p className="mt-1 text-3xs text-subtle-foreground">
               Reviewer: {pr.reviewerProvider}
               {pr.verdict && ` · ${pr.verdict.replace("_", " ")}`}
               {pr.reviewerNote && ` · ${pr.reviewerNote}`}

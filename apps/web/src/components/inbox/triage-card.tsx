@@ -84,7 +84,7 @@ export function TriageCard({ item }: { item: InboxItem }) {
       <div className="space-y-3 px-4 py-3">
         <div className="flex items-start gap-2">
           <CircleDot className="mt-0.5 size-4 shrink-0 text-status-done" />
-          <h3 className="min-w-0 flex-1 text-[14px] font-medium">{questionOf(item)}</h3>
+          <h2 className="min-w-0 flex-1 text-[14px] font-medium">{questionOf(item)}</h2>
           {item.issue && (
             <Button
               size="xs"

@@ -201,7 +201,7 @@ export function ConflictCard({
             {startBlocked ? (
               <span className="ml-auto self-center text-3xs text-chart-5">{startBlocked}</span>
             ) : (
-              <span className="ml-auto flex items-center gap-1 self-center text-3xs text-muted-foreground/70">
+              <span className="ml-auto flex items-center gap-1 self-center text-3xs text-subtle-foreground">
                 <ListPlus className="size-3" /> Wait queues it to start when the current run
                 finishes
               </span>

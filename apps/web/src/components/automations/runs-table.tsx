@@ -72,7 +72,7 @@ function RunRow({
           )}
         </span>
         {!showAutomation && (
-          <span className="block text-3xs text-muted-foreground/80">
+          <span className="block text-3xs text-subtle-foreground">
             {TRIGGERED_BY[run.triggeredBy]} · {ago(run.startedAt)}
             {took && ` · ${took}`}
           </span>

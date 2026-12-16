@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
@@ -15,15 +16,36 @@ export function resolveTheme(preference: ThemePreference): "dark" | "light" {
   return window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
 }
 
-/** Apply the theme class to `<html>`. */
-export function applyTheme(preference: ThemePreference): void {
-  document.documentElement.classList.toggle("dark", resolveTheme(preference) === "dark");
+/** The browser's own bar around the page, as `public/theme.js` colours it. */
+const BAR = { dark: "#0d0e12", light: "#f9fafb" };
+
+/** Apply the theme class to `<html>`, and its colour to the browser's bar. */
+function applyTheme(preference: ThemePreference): void {
+  const theme = resolveTheme(preference);
+  document.documentElement.classList.toggle("dark", theme === "dark");
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", BAR[theme]);
+}
+
+function onSystemThemeChange(listener: () => void): () => void {
+  const system = window.matchMedia("(prefers-color-scheme: light)");
+  system.addEventListener("change", listener);
+  return () => system.removeEventListener("change", listener);
+}
+
+/** Keep the page in the chosen theme, following the system's while it is set to System. */
+export function startTheme(): () => void {
+  const apply = () => applyTheme(useThemeStore.getState().preference);
+  apply();
+  const stops = [useThemeStore.subscribe(apply), onSystemThemeChange(apply)];
+  return () => {
+    for (const stop of stops) stop();
+  };
 }
 
 /** The theme actually applied right now (`system` resolved). */
 export function useResolvedTheme(): "dark" | "light" {
   const preference = useThemeStore((s) => s.preference);
-  return resolveTheme(preference);
+  return useSyncExternalStore(onSystemThemeChange, () => resolveTheme(preference));
 }
 
 /** Theme preference, persisted per browser (dark-first). */

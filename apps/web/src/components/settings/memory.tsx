@@ -57,7 +57,7 @@ export function MemorySettings() {
         </SettingRow>
         <SettingRow
           label="Also in agents' work"
-          help="Experimental: whether it makes agents better isn't measured yet. The factory's builders and reviewers, and long-term handoffs, get what is about their work, never in work where someone the project doesn't trust has a part. Builders suggest what they learned."
+          help="Experimental: a first measurement found no clear gain, so it is off unless you turn it on. The factory's builders and reviewers, and long-term handoffs, get what is about their work, never in work where someone the project doesn't trust has a part. Builders suggest what they learned."
         >
           <Switch
             aria-label="Also in agents' work"

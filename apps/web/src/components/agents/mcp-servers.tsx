@@ -147,7 +147,7 @@ function McpServerRow({
           <div className="truncate font-mono text-3xs text-muted-foreground">
             {specSummary(s.spec)}
           </div>
-          <div className="truncate text-3xs text-muted-foreground/70">from {s.file}</div>
+          <div className="truncate text-3xs text-subtle-foreground">from {s.file}</div>
         </div>
         <span className="flex items-center gap-1.5 text-2xs text-muted-foreground">
           <ProviderMark provider={s.provider} className="size-5" />

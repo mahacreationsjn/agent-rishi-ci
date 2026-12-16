@@ -98,7 +98,7 @@ export function WhisperTest({
           </div>
         </div>
       )}
-      {error && <div className="text-2xs text-status-failed/90">{error}</div>}
+      {error && <div className="text-2xs text-status-failed">{error}</div>}
     </div>
   );
 }

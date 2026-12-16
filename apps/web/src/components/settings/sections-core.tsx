@@ -49,6 +49,7 @@ export function GeneralSettings() {
       >
         <SettingRow label="Show follow-up chips">
           <Switch
+            aria-label="Show follow-up chips"
             checked={settings.followups.enabled}
             onCheckedChange={(v) => update({ followups: { enabled: v } })}
           />
@@ -58,6 +59,7 @@ export function GeneralSettings() {
           help="Off: a click fills the composer so you can edit first."
         >
           <Switch
+            aria-label="Send on click"
             checked={settings.followups.sendOnClick}
             onCheckedChange={(v) => update({ followups: { sendOnClick: v } })}
           />
@@ -72,6 +74,7 @@ export function GeneralSettings() {
           help="In sessions you start, tells the agent when its pull request's checks fail, a reviewer requests changes or it has merge conflicts. Once per commit, up to three times per pull request. The project manager follows up on work it started."
         >
           <Switch
+            aria-label="Pass on pull request feedback"
             checked={settings.sessions.prFeedback}
             onCheckedChange={(v) => update({ sessions: { prFeedback: v } })}
           />
@@ -81,6 +84,7 @@ export function GeneralSettings() {
           help="When a turn fails because the API was overloaded or the connection dropped, continue after 20 s, 90 s and 5 min; after a usage limit, continue once it resets. Applies to every agent session."
         >
           <Switch
+            aria-label="Retry after passing failures"
             checked={settings.sessions.autoRetry}
             onCheckedChange={(v) => update({ sessions: { autoRetry: v } })}
           />
@@ -90,6 +94,7 @@ export function GeneralSettings() {
           help="When a conversation fills 72% of the model's context, compact it before its next message is sent. Applies to every session, the orchestrator's and project managers' too, where the provider can compact on demand. Off: only the provider's own automatic compaction."
         >
           <Switch
+            aria-label="Compact long conversations"
             checked={settings.sessions.compactWhenFull}
             onCheckedChange={(v) => update({ sessions: { compactWhenFull: v } })}
           />
@@ -104,6 +109,7 @@ export function GeneralSettings() {
           help="Master switch. Each automation is still off until you enable it."
         >
           <Switch
+            aria-label="Automations"
             checked={settings.automations.enabled}
             onCheckedChange={(v) => update({ automations: { enabled: v } })}
           />
@@ -129,6 +135,7 @@ export function GeneralSettings() {
           help="Skips sessions with an open pull request and worktrees with uncommitted changes."
         >
           <Switch
+            aria-label="Clean up inactive worktrees"
             checked={settings.worktrees.cleanup}
             onCheckedChange={(v) => update({ worktrees: { cleanup: v } })}
           />
@@ -242,6 +249,7 @@ export function ProviderSettings() {
           help="When the orchestrator's or a project manager's provider reaches its usage limit, Agent Rishi moves them to another ready provider, sends your message again and says so in their chat and the inbox. They move back once the limit has reset. Off: the turn fails and waits for you."
         >
           <Switch
+            aria-label="Switch provider automatically when a limit is hit"
             checked={settings.providers.autoSwitchOnLimit}
             onCheckedChange={(v) => update({ providers: { autoSwitchOnLimit: v } })}
           />
@@ -358,6 +366,7 @@ export function UtilitySettings() {
       {jobs.map(([key, label, help]) => (
         <SettingRow key={key} label={label} help={help}>
           <Switch
+            aria-label={label}
             checked={settings.utilityModel.jobs[key]}
             onCheckedChange={(v) => update({ utilityModel: { jobs: { [key]: v } } })}
           />

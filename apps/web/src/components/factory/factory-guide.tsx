@@ -101,7 +101,7 @@ function Contents({ sections, className }: { sections: GuideSection[]; className
             }}
             className="flex gap-2 rounded-md px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
           >
-            <span className="w-4 shrink-0 text-right tabular-nums text-muted-foreground/60">
+            <span className="w-4 shrink-0 text-right tabular-nums text-subtle-foreground">
               {i + 1}
             </span>
             <span className="min-w-0">{s.title}</span>
@@ -254,7 +254,7 @@ export function FactoryGuideLink({
       type="button"
       onClick={() => show(section)}
       className={cn(
-        "text-primary/90 underline decoration-primary/30 underline-offset-2 hover:text-primary hover:decoration-primary",
+        "text-primary underline decoration-primary/30 underline-offset-2 hover:text-primary hover:decoration-primary",
         className,
       )}
       data-testid="factory-guide-link"

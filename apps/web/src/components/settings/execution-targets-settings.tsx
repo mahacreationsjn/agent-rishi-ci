@@ -3,7 +3,6 @@ import type {
   ExecutionTarget,
   ExecutionTargetKind,
   ExecutionTargetState,
-  RuntimeSandboxCapability,
   UpdateExecutionTargetRequest,
   VaultItem,
 } from "@agent-rishi/contracts";
@@ -11,6 +10,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { CapabilitySummary } from "@/components/settings/capability-summary";
 import { Segmented, SettingsSection } from "@/components/settings/settings-ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -28,11 +28,11 @@ const KIND_LABELS: Record<ExecutionTargetKind, string> = {
 const STATE_META: Record<ExecutionTargetState, { label: string; className: string }> = {
   ready: {
     label: "Ready",
-    className: "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+    className: "border-status-done/30 bg-status-done/10 text-status-done",
   },
   degraded: {
     label: "Degraded",
-    className: "border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400",
+    className: "border-status-waiting/30 bg-status-waiting/10 text-status-waiting",
   },
   unreachable: {
     label: "Unreachable",
@@ -47,25 +47,6 @@ const STATE_META: Record<ExecutionTargetState, { label: string; className: strin
     className: "border-destructive/30 bg-destructive/10 text-destructive",
   },
 };
-
-function CapabilitySummary({ cap }: { cap: RuntimeSandboxCapability | null }) {
-  const fs = cap ? cap.isolationLevel : "Not probed";
-  const net = cap?.network ? cap.network.mode : "Not probed";
-  const proc = cap?.process ? cap.process.level : "Not probed";
-  return (
-    <div className="mt-2 flex flex-wrap gap-1.5 text-[11px]" data-testid="target-capability-badges">
-      <span className="rounded border border-border bg-muted/40 px-2 py-0.5">
-        Filesystem: <span className="font-mono">{fs}</span>
-      </span>
-      <span className="rounded border border-border bg-muted/40 px-2 py-0.5">
-        Network: <span className="font-mono">{net}</span>
-      </span>
-      <span className="rounded border border-border bg-muted/40 px-2 py-0.5">
-        Process: <span className="font-mono">{proc}</span>
-      </span>
-    </div>
-  );
-}
 
 interface TargetFormState {
   kind: "wsl" | "ssh";
@@ -505,7 +486,7 @@ export function ExecutionTargetsSettings() {
                 {pendingFingerprint && (
                   <div
                     data-testid="pending-ssh-fingerprint"
-                    className="mt-1 flex items-center justify-between gap-2 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px]"
+                    className="mt-1 flex items-center justify-between gap-2 rounded border border-status-waiting/40 bg-status-waiting/10 px-2 py-1 text-[11px]"
                   >
                     <span className="truncate font-mono">
                       {pendingFingerprint.fingerprint}
@@ -670,6 +651,7 @@ export function ExecutionTargetsSettings() {
                     variant="outline"
                     size="sm"
                     data-testid={`delete-target-${target.id}`}
+                    aria-label={`Delete ${target.name}`}
                     disabled={deleteMutation.isPending}
                     onClick={() => deleteMutation.mutate(target.id)}
                   >

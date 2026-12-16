@@ -88,7 +88,7 @@ describe("ServerSwitcherPill", () => {
 
     const pill = await screen.findByTestId("active-server-pill");
     expect(pill.textContent).toContain("Local Server");
-    expect(screen.getByTestId("active-server-status-dot").className).toContain("bg-emerald-500");
+    expect(screen.getByTestId("active-server-status-dot").className).toContain("bg-status-done");
 
     // Simulate SSH tunnel disconnect pushed from main process
     act(() => {

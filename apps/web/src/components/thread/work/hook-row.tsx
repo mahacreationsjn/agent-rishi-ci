@@ -113,19 +113,19 @@ export function HookRow({ run, warn = false }: { run: HookRun; warn?: boolean })
         <span
           className={cn(
             "shrink-0 text-2xs",
-            warn ? "font-medium text-status-waiting" : "text-muted-foreground/70",
+            warn ? "font-medium text-status-waiting" : "text-subtle-foreground",
           )}
         >
           {meta}
         </span>
         {reason && (
-          <span className="min-w-0 flex-1 truncate text-2xs text-status-waiting/90" title={reason}>
+          <span className="min-w-0 flex-1 truncate text-2xs text-status-waiting" title={reason}>
             {reason}
           </span>
         )}
         <span className="ml-auto flex shrink-0 items-center gap-1.5 pl-2">
           {run.durationMs !== undefined && !running && (
-            <span className="text-3xs text-muted-foreground/60 tabular-nums">
+            <span className="text-3xs text-subtle-foreground tabular-nums">
               {duration(run.durationMs)}
             </span>
           )}
@@ -159,10 +159,10 @@ export function HookBatchRow({ runs }: { runs: HookRun[] }) {
           <Webhook className="size-3.5" />
         </span>
         <span className="shrink-0 text-muted-foreground">{hooksRan(runs.length)}</span>
-        <span className="min-w-0 truncate text-2xs text-muted-foreground/70">{events}</span>
+        <span className="min-w-0 truncate text-2xs text-subtle-foreground">{events}</span>
         <span className="ml-auto flex shrink-0 items-center gap-1.5 pl-2">
           {ms > 0 && (
-            <span className="text-3xs text-muted-foreground/60 tabular-nums">{duration(ms)}</span>
+            <span className="text-3xs text-subtle-foreground tabular-nums">{duration(ms)}</span>
           )}
           <ChevronRight
             className={cn(

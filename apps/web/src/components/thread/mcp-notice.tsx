@@ -89,7 +89,7 @@ export function McpNotice({ session }: { session: Session }) {
       <button
         type="button"
         onClick={() => dismissMcpProblems(session, problems)}
-        className="-m-1 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+        className="-m-1.5 rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
         aria-label="Dismiss"
         title={
           ownTools && count === 1

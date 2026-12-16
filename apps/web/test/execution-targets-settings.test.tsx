@@ -174,12 +174,13 @@ describe("ExecutionTargetsSettings", () => {
 
     expect(localRow.textContent).toContain("Local Host");
     expect(localRow.textContent).toContain("Built-in");
-    expect(localRow.textContent).toContain("os_sandbox");
+    expect(localRow.textContent).toContain("OS sandbox");
+    expect(localRow.textContent).not.toContain("os_sandbox");
     expect(screen.queryByTestId("delete-target-local")).toBeNull();
 
     expect(wslRow.textContent).toContain("WSL2 Ubuntu");
-    expect(wslRow.textContent).toContain("Not probed");
-    expect(screen.getByTestId("delete-target-wsl-ubuntu")).toBeTruthy();
+    expect(wslRow.textContent).toContain("Not checked yet");
+    expect(screen.getByRole("button", { name: "Delete WSL2 Ubuntu" })).toBeTruthy();
   });
 
   it("creates a new WSL execution target", async () => {
@@ -267,7 +268,7 @@ describe("ExecutionTargetsSettings", () => {
     await waitFor(() => {
       expect(client.testExecutionTarget).toHaveBeenCalledWith("wsl-ubuntu");
       expect(screen.getByTestId("execution-target-row-wsl-ubuntu").textContent).toContain(
-        "os_sandbox",
+        "OS sandbox",
       );
     });
   });

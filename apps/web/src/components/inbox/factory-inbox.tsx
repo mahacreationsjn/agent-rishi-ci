@@ -50,7 +50,7 @@ function DigestCard({ item }: { item: InboxItem }) {
         tone="border-border text-muted-foreground"
       />
       <div className="space-y-3 px-4 py-3">
-        <h3 className="text-[14px] font-medium">{item.title.replace(/^Factory digest: /, "")}</h3>
+        <h2 className="text-[14px] font-medium">{item.title.replace(/^Factory digest: /, "")}</h2>
         {item.body && (
           <div className="max-h-80 overflow-y-auto rounded-lg border border-border bg-surface px-3 py-2 text-[13px] scroll-thin">
             <Markdown>{item.body}</Markdown>
@@ -95,9 +95,9 @@ function EscalationCard({ item }: { item: InboxItem }) {
         tone="border-status-waiting/20 bg-status-waiting/[0.06] text-status-waiting"
       />
       <div className="space-y-3 px-4 py-3">
-        <h3 className="text-[14px] font-medium">
+        <h2 className="text-[14px] font-medium">
           {item.title.replace(/^Factory PR needs you: /, "")}
-        </h3>
+        </h2>
         {item.body && (
           <p className="text-[13px] leading-relaxed text-muted-foreground">{item.body}</p>
         )}
@@ -135,7 +135,7 @@ function SpecCard({ item }: { item: InboxItem }) {
         tone="border-status-waiting/20 bg-status-waiting/[0.06] text-status-waiting"
       />
       <div className="space-y-3 px-4 py-3">
-        <h3 className="text-[14px] font-medium">{item.title.replace(/^Approve the spec: /, "")}</h3>
+        <h2 className="text-[14px] font-medium">{item.title.replace(/^Approve the spec: /, "")}</h2>
         {item.body && (
           <div className="max-h-80 overflow-y-auto rounded-lg border border-border bg-surface px-3 py-2 text-[13px] scroll-thin">
             <Markdown>{item.body}</Markdown>
@@ -176,7 +176,7 @@ export function FactoryInboxCard({ item }: { item: InboxItem }) {
   if (kind === "failure")
     return (
       <div className="space-y-2 rounded-xl border border-border bg-card px-4 py-3">
-        <h3 className="text-[14px] font-medium">{item.title}</h3>
+        <h2 className="text-[14px] font-medium">{item.title}</h2>
         {item.body && <p className="text-[13px] text-muted-foreground">{item.body}</p>}
         {item.status === "open" && item.projectId && (
           <div className="flex gap-1.5">

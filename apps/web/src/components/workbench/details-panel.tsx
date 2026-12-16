@@ -223,7 +223,7 @@ export function DetailsPanel({ session }: { session: Session }) {
           aria-label="Read this session aloud"
         />
       </div>
-      <p className="flex items-center gap-1.5 text-3xs text-muted-foreground/70">
+      <p className="flex items-center gap-1.5 text-3xs text-subtle-foreground">
         <Brain className="size-3" /> Session {session.id} · resumable
         {session.resumeToken ? "" : " after first turn"}
       </p>

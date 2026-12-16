@@ -319,7 +319,7 @@ describe("ProjectExecution", () => {
     });
   });
 
-  it("shows SSH unreachable warning, unprobed capabilities, and never exposes vaultSecretId", async () => {
+  it("shows SSH unreachable warning, unchecked capabilities, and never exposes vaultSecretId", async () => {
     const project = makeProject({ execution: { backend: "ssh", targetId: "ssh-staging" } });
     const targets = makeTargets();
     const client = setupClient(targets, project);
@@ -328,9 +328,9 @@ describe("ProjectExecution", () => {
 
     const disconnected = await screen.findByTestId("warning-disconnected");
     expect(disconnected.textContent).toContain("SSH connection timed out");
-    expect(screen.getByTestId("capability-filesystem").textContent).toContain("Not probed yet");
-    expect(screen.getByTestId("capability-network").textContent).toContain("Not probed yet");
-    expect(screen.getByTestId("capability-process").textContent).toContain("Not probed yet");
+    expect(screen.getByTestId("capability-filesystem").textContent).toContain("Not checked yet");
+    expect(screen.getByTestId("capability-network").textContent).toContain("Not checked yet");
+    expect(screen.getByTestId("capability-process").textContent).toContain("Not checked yet");
     const configFields = screen.getByTestId("target-config-fields");
     expect(configFields.textContent).toContain("rishi@runner.internal:22");
     expect(configFields.textContent).toContain("SHA256:verifiedfp");
