@@ -1,4 +1,4 @@
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { select } from "../src/acp/approvals";
@@ -27,7 +27,7 @@ describe("AcpPolicy", () => {
       kind: "ask",
       action: "git_destructive",
     });
-    expect(policy.decide(edit(join(tmpdir(), "..", "elsewhere.txt")))).toMatchObject({
+    expect(policy.decide(edit(join(homedir(), "elsewhere.txt")))).toMatchObject({
       kind: "ask",
       action: "outside_worktree",
     });
@@ -50,7 +50,7 @@ describe("AcpPolicy", () => {
       kind: "execute",
       rawInput: { command, cwd: dir },
     });
-    const elsewhere = join(tmpdir(), "..", "elsewhere");
+    const elsewhere = join(homedir(), "elsewhere");
     for (const level of ["auto", "full"] as const) {
       expect(new AcpPolicy(level, ctx).decide(inDir("git clean -fdx", elsewhere))).toMatchObject({
         kind: "ask",
@@ -115,7 +115,7 @@ describe("AcpPolicy", () => {
       toolCallId: "o",
       kind: "edit",
       title: "agent-rishi.cmd",
-      locations: [{ path: join(tmpdir(), "..", "elsewhere", ".ssh", "config") }],
+      locations: [{ path: join(homedir(), "elsewhere", ".ssh", "config") }],
     };
     for (const level of ["read_only", "supervised", "auto"] as const) {
       const policy = new AcpPolicy(level, ctx, false, ["agent-rishi"], ["agent-rishi"]);

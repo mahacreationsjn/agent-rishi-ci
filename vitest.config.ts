@@ -1,21 +1,11 @@
-import { readdirSync, readFileSync, realpathSync } from "node:fs";
-import { availableParallelism, cpus, tmpdir } from "node:os";
+import { readdirSync, readFileSync } from "node:fs";
+import { availableParallelism, cpus } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { configDefaults, defineConfig } from "vitest/config";
+import { useRunTempFolder } from "./scripts/test-temp.mjs";
 
-/**
- * Tests make temp folders under `os.tmpdir()` and compare paths the server and runner
- * canonicalise with `realpath`. On CI runners the temp dir is not canonical: macOS uses
- * `/var/folders/...` (a symlink to `/private/var/...`) and Windows uses an 8.3 short name
- * (`C:\Users\RUNNER~1\...`). Point every worker (and the processes they spawn) at the
- * canonical temp dir so expectations and results agree. `os.tmpdir()` reads these variables
- * on every call.
- */
-const canonicalTmp = realpathSync.native(tmpdir());
-for (const name of process.platform === "win32" ? ["TEMP", "TMP"] : ["TMPDIR"]) {
-  process.env[name] = canonicalTmp;
-}
+useRunTempFolder();
 
 /**
  * Variables Agent Rishi sets on the processes it starts (the runner's home, the desktop app's
@@ -100,7 +90,7 @@ const RUNNER_WORKTREE_TESTS = [
 const PROCESS_HEAVY = { testTimeout: 120_000, hookTimeout: 120_000 };
 
 /**
- * The other runner, server and release-script suites still start git and child processes
+ * The other runner, server, desktop and release-script suites still start git and child processes
  * (clones, fake CLIs), which take seconds on a busy machine: more room than Vitest's 5 s default.
  */
 const SPAWNS_PROCESSES = { testTimeout: 40_000, hookTimeout: 60_000 };
@@ -148,6 +138,7 @@ const FAST = [
       root: "apps/desktop",
       include: ["test/**/*.test.ts"],
       exclude: [...configDefaults.exclude, ...DESKTOP_PROCESS_TESTS],
+      ...SPAWNS_PROCESSES,
     },
   },
   {
