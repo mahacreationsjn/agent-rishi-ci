@@ -149,7 +149,7 @@ export function AutonomyDialog({
                   : m.summary}
               </span>
               {project.isGitRepo && (
-                <span className="mt-1 text-3xs text-muted-foreground/80">
+                <span className="mt-1 text-3xs text-subtle-foreground">
                   Finds work: {m.finds} · Merges: {m.merges}
                 </span>
               )}

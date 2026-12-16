@@ -960,7 +960,7 @@ Detailed, trustworthy reports on spend and usage across every provider, project 
   - **follow-up chips** after a turn completes (§7.5)
 - **New session.** Opens a draft in the centre that looks and works like a session, with the same composer (pickers, attachments, `@` and `/` from the project folder and the chosen provider, send keys) and the optional work key behind the header's ⋯. Nothing is created until the first send, which starts the session (`POST /api/sessions`, with the duplicate-work check of §8.4 shown inline); the draft then becomes that session in place. An unsent draft (text, options, work key) is kept in the browser per project.
 - **Right panel** (tabs): diff, files, browser, terminal, issue/PR, session details. A bottom terminal drawer is optional.
-- **Global:** command palette, keyboard shortcuts, settings, light and dark themes.
+- **Global:** command palette, keyboard shortcuts, settings, light and dark themes. Dark is the default; System follows the operating system while the page is open. Text and status colours have 4.5:1 contrast in both themes (`apps/web/src/index.css`, checked by `theme-colours.test.ts`).
 - **Transcript search.**
   - **In the palette.** From three characters on, the command palette adds a **Transcripts** group under the session matches, with the five newest. Each hit shows the session, project, role, archived state, a highlighted snippet and the time.
   - **The results page.** **Search all transcripts** opens `/search?q=`, which lists every match, newest first, 50 at a time with **Load more**. It filters by project and role and can leave out archived sessions (`&project=`, `&role=`, `&archived=false`).

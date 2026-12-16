@@ -32,11 +32,11 @@ export function CommandOutput({
   return (
     <div className="overflow-hidden rounded-lg border border-border bg-surface">
       <div className="flex items-center gap-2 border-b border-border px-3 py-1.5 font-mono text-2xs">
-        <span className="text-primary/80 select-none">$</span>
+        <span className="text-primary select-none">$</span>
         <span className="min-w-0 flex-1 truncate text-foreground/90" title={command}>
           {command}
         </span>
-        {cwd && <span className="hidden truncate text-muted-foreground/70 sm:inline">{cwd}</span>}
+        {cwd && <span className="hidden truncate text-subtle-foreground sm:inline">{cwd}</span>}
         {!running && exitCode !== undefined && exitCode !== null && (
           <span
             className={cn(
@@ -66,7 +66,7 @@ export function CommandOutput({
           )}
         </pre>
       ) : (
-        <div className="px-3 py-2 font-mono text-[11.5px] text-muted-foreground/60">
+        <div className="px-3 py-2 font-mono text-[11.5px] text-subtle-foreground">
           {running ? "Waiting for output…" : "No output"}
         </div>
       )}

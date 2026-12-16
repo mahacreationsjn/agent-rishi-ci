@@ -65,7 +65,7 @@ function HitRow({ hit, onSelect }: { hit: TranscriptSearchHit; onSelect: () => v
         </span>
       </div>
       <div className="flex min-w-0 gap-1.5 pl-6.5 text-xs text-muted-foreground">
-        <span className="shrink-0 text-muted-foreground/70">{hitKindLabel(hit)}</span>
+        <span className="shrink-0 text-subtle-foreground">{hitKindLabel(hit)}</span>
         <SnippetText parts={hit.snippet} className="truncate" />
       </div>
     </CommandItem>

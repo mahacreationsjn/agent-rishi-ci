@@ -44,7 +44,7 @@ function NowCard({ work, title }: { work: WorkSummary; title?: string | null }) 
       <p className="line-clamp-2 min-h-8 text-2xs leading-4 text-muted-foreground">
         {work.progress?.text ?? idleText(work)}
       </p>
-      <div className="flex items-center gap-1.5 text-3xs text-muted-foreground/80">
+      <div className="flex items-center gap-1.5 text-3xs text-subtle-foreground">
         <Icon className="size-3" aria-label={`Started by ${starterLabel[work.startedBy.kind]}`} />
         <code className="truncate font-mono" title="Work key">
           {work.workKey}

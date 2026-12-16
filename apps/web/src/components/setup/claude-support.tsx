@@ -87,7 +87,7 @@ export function ClaudeSupportRow() {
         <div
           className={cn(
             "text-2xs break-words",
-            state === "failed" ? "text-status-failed/90" : "text-muted-foreground",
+            state === "failed" ? "text-status-failed" : "text-muted-foreground",
           )}
           title={message(data)}
           data-testid="claude-sdk-message"

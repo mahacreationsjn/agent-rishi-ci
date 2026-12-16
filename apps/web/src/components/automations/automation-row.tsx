@@ -69,7 +69,7 @@ export function AutomationRow({
         {!compact && a.description && (
           <p className="truncate text-2xs text-muted-foreground">{a.description}</p>
         )}
-        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-3xs text-muted-foreground/90">
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-3xs text-muted-foreground">
           <span>{describeTrigger(a.trigger)}</span>
           {state?.nextRunAt && (
             <span className="text-foreground/70">

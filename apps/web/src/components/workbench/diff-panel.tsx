@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiRequestError, useClient } from "@/lib/api";
+import { diffTheme } from "@/lib/code-themes";
 import {
   type CommentAnchor,
   captureRange,
@@ -435,8 +436,7 @@ function FilePatch({
         <PatchDiff
           patch={file.patch}
           options={{
-            theme: { dark: "pierre-dark", light: "pierre-light" },
-            themeType: options.theme,
+            ...diffTheme(options.theme),
             diffStyle: options.split ? "split" : "unified",
             overflow: options.wrap ? "wrap" : "scroll",
             stickyHeader: true,

@@ -117,9 +117,7 @@ export function NoticeCard({ item }: { item: ItemOf<"notice"> }) {
     >
       <Icon className="size-3.5 shrink-0" />
       <span className="min-w-0 truncate">{item.message}</span>
-      {item.code && (
-        <span className="ml-auto shrink-0 font-mono text-3xs opacity-60">{item.code}</span>
-      )}
+      {item.code && <span className="ml-auto shrink-0 font-mono text-3xs">{item.code}</span>}
     </div>
   );
 }

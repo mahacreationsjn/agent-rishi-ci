@@ -57,7 +57,7 @@ export function SpotChecksCard({
       <summary className="flex cursor-pointer items-center gap-2 px-3 py-1.5 font-medium text-muted-foreground">
         <Eye className="size-3.5" aria-hidden />
         Spot-checks
-        <span className="min-w-0 truncate font-normal text-muted-foreground/80">
+        <span className="min-w-0 truncate font-normal text-subtle-foreground">
           · {spotCheckShareText(spotChecks.percent)}
         </span>
         <span
@@ -76,7 +76,7 @@ export function SpotChecksCard({
           found; nothing in the factory waits on it.
         </p>
         {pending.length === 0 ? (
-          <p className="py-2 text-center text-3xs text-muted-foreground/70">
+          <p className="py-2 text-center text-3xs text-subtle-foreground">
             Nothing to spot-check right now.
           </p>
         ) : (

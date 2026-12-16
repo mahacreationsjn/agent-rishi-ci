@@ -11,7 +11,11 @@ export function Logo({ className }: { className?: string }) {
       alt=""
       aria-hidden="true"
       draggable={false}
-      className={cn("shrink-0 object-contain", className)}
+      className={cn(
+        // The head is white: on light it needs an outline to be seen.
+        "shrink-0 object-contain drop-shadow-[0_0_1px_oklch(0.21_0.012_262/0.8)] dark:drop-shadow-none",
+        className,
+      )}
     />
   );
 }

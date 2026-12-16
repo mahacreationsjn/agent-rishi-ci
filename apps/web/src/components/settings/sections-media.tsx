@@ -46,6 +46,7 @@ export function NotificationSettings() {
         help="In-app toasts for new inbox items in the categories below. Several at once become one toast."
       >
         <Switch
+          aria-label="Toasts"
           checked={settings.notifications.toasts}
           onCheckedChange={(toasts) => update({ notifications: { toasts } })}
         />
@@ -123,6 +124,7 @@ export function NotificationSettings() {
             </Button>
           )}
           <Switch
+            aria-label="Sound when an agent needs you"
             checked={settings.notifications.browser}
             disabled={permission === "unsupported"}
             onCheckedChange={(browser) => update({ notifications: { browser } })}

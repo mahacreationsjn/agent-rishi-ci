@@ -27,7 +27,7 @@ export function PullRequestsCard({
         <GitPullRequest className="size-3.5" />
         Pull requests
         <span
-          className="font-normal text-muted-foreground/80"
+          className="font-normal text-subtle-foreground"
           title="With auto-merge on, the factory merges every pull request that passed its checks, oldest approved first. One that is behind the default branch merges on its own CI unless it has to be re-tested first."
         >
           · merge queue {queued > 0 ? `${queued} waiting` : "empty"}
@@ -35,7 +35,7 @@ export function PullRequestsCard({
         <span className="ml-auto tabular-nums">{pullRequests.length}</span>
       </div>
       {pullRequests.length === 0 ? (
-        <p className="px-2 py-3 text-center text-3xs text-muted-foreground/70">
+        <p className="px-2 py-3 text-center text-3xs text-subtle-foreground">
           No open factory pull requests
         </p>
       ) : (
@@ -63,7 +63,7 @@ function PrRow({ projectId, entry }: { projectId: string; entry: FactoryPrEntry 
             "mt-px inline-flex h-5 w-6 shrink-0 items-center justify-center rounded-md text-3xs tabular-nums",
             entry.queuePosition !== null
               ? "bg-status-waiting/15 font-medium text-status-waiting"
-              : "text-muted-foreground/60",
+              : "text-subtle-foreground",
           )}
           title={
             entry.queuePosition !== null
@@ -84,7 +84,7 @@ function PrRow({ projectId, entry }: { projectId: string; entry: FactoryPrEntry 
             </span>
           </span>
           {entry.note && (
-            <span className="block truncate text-3xs text-muted-foreground/80" title={entry.note}>
+            <span className="block truncate text-3xs text-subtle-foreground" title={entry.note}>
               {entry.note}
             </span>
           )}

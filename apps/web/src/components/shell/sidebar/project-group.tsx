@@ -3,6 +3,7 @@ import type { DraggableAttributes, DraggableSyntheticListeners } from "@dnd-kit/
 import { Link } from "@tanstack/react-router";
 import { Archive, Bot, ChevronRight, GripVertical, House, Plus } from "lucide-react";
 import { type CSSProperties, useState } from "react";
+import { letterTile, letterTileHue } from "@/components/common/bits";
 import { StatusDot } from "@/components/common/status-dot";
 import { statusTone } from "@/lib/format";
 import { useSnapshotData } from "@/lib/queries";
@@ -33,9 +34,10 @@ export function ProjectTile({ project, className }: { project: Project; classNam
     <span
       className={cn(
         "inline-flex size-4 shrink-0 items-center justify-center rounded-[5px] text-3xs font-bold uppercase",
+        letterTile,
         className,
       )}
-      style={{ background: `oklch(0.7 0.11 ${hue} / 0.2)`, color: `oklch(0.75 0.13 ${hue})` }}
+      style={letterTileHue(hue)}
       aria-hidden
     >
       {project.name.charAt(0)}
@@ -108,14 +110,14 @@ export function ProjectGroup({
             ref={drag.setActivatorNodeRef}
             {...drag.attributes}
             aria-label={`Reorder ${project.name}`}
-            className="absolute top-1/2 -left-3 flex h-5 w-3 -translate-y-1/2 cursor-grab items-center justify-center rounded-sm text-muted-foreground/70 opacity-0 outline-none transition-opacity group-hover/head:opacity-100 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-sidebar-ring active:cursor-grabbing"
+            className="absolute top-1/2 -left-3 flex h-5 w-3 -translate-y-1/2 cursor-grab items-center justify-center rounded-sm text-subtle-foreground opacity-0 outline-none transition-opacity group-hover/head:opacity-100 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-sidebar-ring active:cursor-grabbing"
           >
             <GripVertical className="size-3" />
           </button>
           <button
             type="button"
             onClick={() => toggle(project.id)}
-            className="flex min-w-0 flex-1 items-center gap-2 text-left outline-none"
+            className="flex min-w-0 flex-1 items-center gap-2 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring"
             aria-expanded={open}
           >
             <ChevronRight
@@ -174,7 +176,7 @@ export function ProjectGroup({
             link={{ to: "/projects/$projectId/pm", params: { projectId: project.id } }}
             className={childRow}
           >
-            <Bot className="size-3.5 shrink-0 text-primary/80" />
+            <Bot className="size-3.5 shrink-0 text-primary" />
             <span className="flex-1 truncate">Project manager</span>
             <span className="rounded-full bg-primary/10 px-1.5 text-3xs font-medium text-primary">
               PM
@@ -199,7 +201,7 @@ export function ProjectGroup({
               to="/projects/$projectId"
               params={{ projectId: project.id }}
               search={{ archived: true }}
-              className={cn(rowBase, childRow, "h-7 text-xs text-muted-foreground/70")}
+              className={cn(rowBase, childRow, "h-7 text-xs text-subtle-foreground")}
             >
               <Archive className="size-3.5 shrink-0" />
               <span className="truncate">{archived} archived</span>

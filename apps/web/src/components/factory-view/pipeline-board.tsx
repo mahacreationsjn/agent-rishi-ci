@@ -57,7 +57,7 @@ function Cards({
 }) {
   if (cards.length === 0)
     return empty ? (
-      <p className="px-1 py-2 text-2xs text-muted-foreground/70">
+      <p className="px-1 py-2 text-2xs text-subtle-foreground">
         {empty.text} ·{" "}
         <FactoryGuideLink section={empty.guide} className="text-muted-foreground">
           how it works
@@ -114,7 +114,7 @@ function Stage({
         {/* The flow, left to right: an arrow in the gap to the next stage. */}
         {!last && (
           <ChevronRight
-            className="absolute top-2.5 -right-[11px] z-10 size-3.5 rounded-full bg-background text-muted-foreground/70"
+            className="absolute top-2.5 -right-[11px] z-10 size-3.5 rounded-full bg-background text-subtle-foreground"
             aria-hidden
           />
         )}

@@ -1,5 +1,8 @@
 import type { UsageReport, UsageSettings } from "@agent-rishi/contracts";
 import { ShieldAlert, ShieldCheck } from "lucide-react";
+import type { ReactNode } from "react";
+import { plural } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { useUsageSettings } from "./api";
 import { money, tokens } from "./format";
 
@@ -21,9 +24,8 @@ function sumProviderSeries(
 }
 
 /**
- * Combined OpenCode Zen + SarvamAI Billing Summary (Track B / F10b2-F10b4):
- * Reads actual usage records without altering billing calculations, keeping OpenCode Zen
- * USD spend and separate SarvamAI BYOK (USD + INR) clearly distinguished.
+ * What providers that bill separately cost in the range: OpenCode in USD, Sarvam also in rupees.
+ * A provider shows only once it was used. Beside them, whether models without a price may run.
  */
 export function ProviderBillingSummary({
   report,
@@ -34,9 +36,6 @@ export function ProviderBillingSummary({
 }) {
   const settingsQuery = useUsageSettings();
   const effectiveSettings = settings ?? settingsQuery.data?.settings;
-  const inrRate = effectiveSettings?.inrPerUsd ?? 85;
-  const failClosed = effectiveSettings?.failClosedUnpriced ?? true;
-
   const opencode = sumProviderSeries(
     report,
     (key, label) => key.includes("opencode") || label.includes("opencode") || label.includes("zen"),
@@ -45,56 +44,68 @@ export function ProviderBillingSummary({
     report,
     (key, label) => key.includes("sarvam") || label.includes("sarvam"),
   );
-  const sarvamInr = sarvam.costUsd * inrRate;
+  if (!effectiveSettings) return null;
+  const { inrPerUsd, failClosedUnpriced: blocked } = effectiveSettings;
+  const Guard = blocked ? ShieldCheck : ShieldAlert;
 
   return (
-    <div data-testid="provider-billing-summary" className="grid grid-cols-1 gap-3 md:grid-cols-3">
-      <div
-        data-testid="billing-opencode"
-        className="rounded-xl border border-border bg-card px-4 py-3"
+    <div
+      data-testid="provider-billing-summary"
+      className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-3"
+    >
+      {opencode.turns > 0 && (
+        <Card testId="billing-opencode" label="OpenCode" value={money(opencode.costUsd)}>
+          {plural(opencode.turns, "turn")} · {tokens(opencode.tokenCount)} tokens
+        </Card>
+      )}
+      {sarvam.turns > 0 && (
+        <Card
+          testId="billing-sarvam"
+          label="Sarvam"
+          value={
+            <>
+              {money(sarvam.costUsd)}{" "}
+              <span className="text-xs font-medium text-muted-foreground">
+                (₹{(sarvam.costUsd * inrPerUsd).toFixed(2)} at ₹{inrPerUsd} to the dollar)
+              </span>
+            </>
+          }
+        >
+          {plural(sarvam.turns, "turn")} · Billed by Sarvam, apart from OpenCode
+        </Card>
+      )}
+      <Card
+        testId="billing-fail-closed"
+        label={
+          <>
+            <Guard className={cn("size-3.5", blocked && "text-status-done")} /> Models without a
+            price
+          </>
+        }
+        value={blocked ? "Blocked" : "Allowed"}
       >
-        <div className="text-2xs text-muted-foreground">OpenCode / Zen Gateway (USD)</div>
-        <div className="mt-1 text-lg font-semibold tabular-nums">{money(opencode.costUsd)}</div>
-        <div className="mt-0.5 text-2xs text-muted-foreground tabular-nums">
-          {opencode.turns} turns · {tokens(opencode.tokenCount)} tokens
-        </div>
-      </div>
+        {plural(report.totals.unpricedTurns, "turn")} without a price in this range
+      </Card>
+    </div>
+  );
+}
 
-      <div
-        data-testid="billing-sarvam"
-        className="rounded-xl border border-border bg-card px-4 py-3"
-      >
-        <div className="text-2xs text-muted-foreground">SarvamAI BYOK (Separate Billing)</div>
-        <div className="mt-1 flex items-baseline gap-2">
-          <span className="text-lg font-semibold tabular-nums">{money(sarvam.costUsd)}</span>
-          <span className="text-xs font-medium text-muted-foreground tabular-nums">
-            (₹{sarvamInr.toFixed(2)} @ ₹{inrRate}/USD)
-          </span>
-        </div>
-        <div className="mt-0.5 text-2xs text-muted-foreground tabular-nums">
-          {sarvam.turns} turns · Not counted toward Zen limit
-        </div>
-      </div>
-
-      <div
-        data-testid="billing-fail-closed"
-        className="rounded-xl border border-border bg-card px-4 py-3"
-      >
-        <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">
-          {failClosed ? (
-            <ShieldCheck className="size-3.5 text-emerald-500" />
-          ) : (
-            <ShieldAlert className="size-3.5 text-amber-500" />
-          )}
-          <span>Unpriced Model Guard</span>
-        </div>
-        <div className="mt-1 text-lg font-semibold">
-          {failClosed ? "Fail-closed: ON" : "Fail-closed: OFF"}
-        </div>
-        <div className="mt-0.5 text-2xs text-muted-foreground tabular-nums">
-          {report.totals.unpricedTurns} unpriced turns in range
-        </div>
-      </div>
+function Card({
+  testId,
+  label,
+  value,
+  children,
+}: {
+  testId: string;
+  label: ReactNode;
+  value: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div data-testid={testId} className="rounded-xl border border-border bg-card px-4 py-3">
+      <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">{label}</div>
+      <div className="mt-1 text-lg font-semibold tabular-nums">{value}</div>
+      <div className="mt-0.5 text-2xs text-muted-foreground tabular-nums">{children}</div>
     </div>
   );
 }

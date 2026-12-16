@@ -7,11 +7,16 @@ import {
   Streamdown,
   type StreamdownProps,
 } from "streamdown";
+import { CODE_THEMES } from "@/lib/code-themes";
 import { cn } from "@/lib/utils";
 import { LinkConfirmDialog } from "./link-confirm-dialog";
 import { MarkdownImage, MarkdownSource } from "./markdown-image";
 
-const code = createCodePlugin({ themes: ["github-light-default", "github-dark-default"] });
+const themes: [typeof CODE_THEMES.light, typeof CODE_THEMES.dark] = [
+  CODE_THEMES.light,
+  CODE_THEMES.dark,
+];
+const code = createCodePlugin({ themes });
 const plugins = { code };
 
 /** Remote images wait for a click; `<source>` can't route around that (#317). */
@@ -70,7 +75,7 @@ export const Markdown = memo(function Markdown({
       {...options}
       className={cn("markdown", className)}
       plugins={plugins}
-      shikiTheme={["github-light-default", "github-dark-default"]}
+      shikiTheme={themes}
       isAnimating={streaming}
       mode={streaming ? "streaming" : "static"}
       components={components}

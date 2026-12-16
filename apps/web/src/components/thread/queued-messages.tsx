@@ -126,7 +126,7 @@ function QueuedRow({
         {queuePosition(index)}
       </span>
       <div className="min-w-0 flex-1 space-y-1">
-        {from && <div className="text-3xs font-medium text-primary/80">{from}</div>}
+        {from && <div className="text-3xs font-medium text-primary">{from}</div>}
         {holdText && (
           <div className="text-2xs font-medium text-status-waiting" data-testid="queued-hold">
             {isCompact && message.heldBy?.length

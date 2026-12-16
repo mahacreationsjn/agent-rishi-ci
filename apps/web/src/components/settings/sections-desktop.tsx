@@ -31,6 +31,7 @@ export function DesktopSettings() {
           }
         >
           <Switch
+            aria-label="Open at login"
             data-testid="launch-at-login"
             checked={desktop.launchAtLogin}
             disabled={!loginSupported}
@@ -42,6 +43,7 @@ export function DesktopSettings() {
           help="Closing the window leaves Agent Rishi in the tray (menu bar on macOS). Quit from its menu."
         >
           <Switch
+            aria-label="Keep running in the tray"
             checked={desktop.closeToTray}
             onCheckedChange={(closeToTray) => update({ desktop: { closeToTray } })}
           />
@@ -51,6 +53,7 @@ export function DesktopSettings() {
           help="Prevent sleep while an agent is running. The display can still turn off."
         >
           <Switch
+            aria-label="Keep the computer awake"
             checked={desktop.keepAwake}
             onCheckedChange={(keepAwake) => update({ desktop: { keepAwake } })}
           />
@@ -61,6 +64,7 @@ export function DesktopSettings() {
             help="Show session browsers as real browser views in the panel: native scrolling, text selection and DevTools. Off uses the streamed view. Applies to browsers opened from now on."
           >
             <Switch
+              aria-label="Native browser"
               data-testid="native-browser"
               checked={desktop.nativeBrowser}
               onCheckedChange={(nativeBrowser) => update({ desktop: { nativeBrowser } })}

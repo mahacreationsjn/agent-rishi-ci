@@ -64,7 +64,7 @@ export function DictationStrip({ dictation }: { dictation: Dictation }) {
         <Loader2 aria-hidden className="mt-[3px] size-3.5 shrink-0 animate-spin" />
       )}
       {draft && (
-        <span data-testid="dictation-draft" className="min-w-0 italic text-muted-foreground/75">
+        <span data-testid="dictation-draft" className="min-w-0 italic text-subtle-foreground">
           {draft}
         </span>
       )}
@@ -72,7 +72,7 @@ export function DictationStrip({ dictation }: { dictation: Dictation }) {
         <span role="status">
           {status}
           {status === "Listening…" && !heard && engine.live === "segments" && (
-            <span className="text-muted-foreground/60"> Text appears after each pause.</span>
+            <span className="text-subtle-foreground"> Text appears after each pause.</span>
           )}
         </span>
       )}

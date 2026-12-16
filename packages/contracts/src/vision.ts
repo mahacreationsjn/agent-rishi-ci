@@ -1,7 +1,8 @@
 import type { ParsedVision, ProtectedAreas } from "./factory-api";
 
 /**
- * Parsing of a project vision file (§10.1): `##` sections whose bullets are the entries.
+ * Parsing of a project vision file (§10.1): `##` sections whose bullets are the entries;
+ * a paragraph counts as one entry too, except under Protected areas, where only a bullet protects.
  * Protected areas become path globs (anything in backticks, or that looks like a path) and
  * topics (plain words). Shared so the server's merge checks and the UI's live preview agree.
  */
@@ -51,17 +52,38 @@ export function parseVision(markdown: string): ParsedVision {
   };
   const protectedLines: string[] = [];
   let section: SectionKey | null = null;
+  // What the line before was: a paragraph goes on, a line under a bullet belongs to the bullet.
+  let before: "paragraph" | "bullet" | "comment" | null = null;
   for (const raw of markdown.split(/\r?\n/)) {
     const heading = /^#{2,3}\s+(.+?)\s*#*\s*$/.exec(raw);
     if (heading?.[1]) {
       section = SECTIONS.find(([re]) => re.test(heading[1] ?? ""))?.[1] ?? null;
+      before = null;
       continue;
     }
     if (!section) continue;
     const bullet = cleanBullet(raw);
-    if (!bullet) continue;
-    if (section === "protected") protectedLines.push(bullet);
-    else out[section].push(bullet);
+    if (bullet) {
+      before = "bullet";
+      if (section === "protected") protectedLines.push(bullet);
+      else out[section].push(bullet);
+      continue;
+    }
+    const text = raw.trim();
+    if (before === "comment" || text.startsWith("<!--")) {
+      before = text.includes("-->") ? null : "comment";
+    } else if (!text) {
+      before = null;
+    } else if (
+      section !== "protected" &&
+      before !== "bullet" &&
+      !/^\s*(?:[-*+]|\d+[.)])(?:\s|$)/.test(raw)
+    ) {
+      const entries = out[section];
+      const last = before === "paragraph" ? entries.pop() : undefined;
+      entries.push(last ? `${last} ${text}` : text);
+      before = "paragraph";
+    }
   }
   out.protectedAreas = parseProtectedAreas(protectedLines);
   return out;

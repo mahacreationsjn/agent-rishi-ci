@@ -145,7 +145,7 @@ export function WhisperModelStatus({
           className={cn(
             "truncate text-2xs",
             model.state === "failed" || !status.supported
-              ? "text-status-failed/90"
+              ? "text-status-failed"
               : model.state === "installed"
                 ? "text-status-done"
                 : "text-muted-foreground",

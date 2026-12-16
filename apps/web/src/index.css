@@ -33,6 +33,7 @@
   --color-accent-foreground: var(--accent-foreground);
   --color-accent: var(--accent);
   --color-muted-foreground: var(--muted-foreground);
+  --color-subtle-foreground: var(--subtle-foreground);
   --color-muted: var(--muted);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-secondary: var(--secondary);
@@ -73,9 +74,11 @@
  * Agent Rishi design tokens. Dark is the primary theme; light mirrors it.
  * Neutrals are a cool slate; the accent is the sky blue of the logo's antenna (#40c0f0).
  * chart-2 is a second blue that differs from chart-1 (the accent) in lightness, so the two stay
- * apart wherever they sit side by side: deeper in light, the light theme's accent in dark.
+ * apart wherever they sit side by side: deeper than the accent in both themes.
  * Pink marks what waits on the user (status-waiting, the favicon dot, the desktop badge), apart
  * from the blues, done's green, failed's red and merged's purple. No amber or orange.
+ * Text goes foreground, muted-foreground, subtle-foreground; every step and every colour is
+ * readable (4.5:1) on every surface, which fading one with /70 isn't (test/theme-colours.test.ts).
  */
 :root {
   --radius: 0.625rem;
@@ -86,48 +89,49 @@
   --card-foreground: oklch(0.21 0.012 262);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.21 0.012 262);
-  --primary: oklch(0.6 0.13 235);
+  --primary: oklch(0.465 0.13 235);
   --primary-foreground: oklch(0.99 0.008 228);
   --secondary: oklch(0.955 0.004 260);
   --secondary-foreground: oklch(0.27 0.012 262);
   --muted: oklch(0.955 0.004 260);
-  --muted-foreground: oklch(0.52 0.014 262);
+  --muted-foreground: oklch(0.47 0.014 262);
+  --subtle-foreground: oklch(0.51 0.014 262);
   --accent: oklch(0.945 0.006 260);
   --accent-foreground: oklch(0.21 0.012 262);
-  --destructive: oklch(0.58 0.22 27);
+  --destructive: oklch(0.505 0.22 27);
   --border: oklch(0.905 0.006 260);
   --input: oklch(0.89 0.006 260);
-  --ring: oklch(0.6 0.13 235 / 55%);
+  --ring: oklch(0.465 0.13 235 / 55%);
 
-  --chart-1: oklch(0.6 0.13 235);
-  --chart-2: oklch(0.5 0.13 245);
-  --chart-3: oklch(0.62 0.14 155);
-  --chart-4: oklch(0.6 0.17 300);
-  --chart-5: oklch(0.6 0.19 25);
+  --chart-1: oklch(0.465 0.13 235);
+  --chart-2: oklch(0.37 0.13 258);
+  --chart-3: oklch(0.475 0.14 155);
+  --chart-4: oklch(0.515 0.17 300);
+  --chart-5: oklch(0.51 0.19 25);
 
   --sidebar: oklch(0.97 0.003 260);
   --sidebar-foreground: oklch(0.27 0.012 262);
-  --sidebar-primary: oklch(0.6 0.13 235);
+  --sidebar-primary: oklch(0.465 0.13 235);
   --sidebar-primary-foreground: oklch(0.99 0.008 228);
   --sidebar-accent: oklch(0.93 0.006 260);
   --sidebar-accent-foreground: oklch(0.21 0.012 262);
   --sidebar-border: oklch(0.91 0.006 260);
-  --sidebar-ring: oklch(0.6 0.13 235 / 55%);
+  --sidebar-ring: oklch(0.465 0.13 235 / 55%);
 
   /* Session status colours (sidebar dots, badges). */
-  --status-running: oklch(0.6 0.15 235);
-  --status-waiting: oklch(0.6 0.2 350);
-  --status-done: oklch(0.62 0.15 155);
-  --status-failed: oklch(0.6 0.21 25);
-  --status-idle: oklch(0.7 0.01 260);
+  --status-running: oklch(0.46 0.15 235);
+  --status-waiting: oklch(0.51 0.2 350);
+  --status-done: oklch(0.47 0.15 155);
+  --status-failed: oklch(0.495 0.21 25);
+  --status-idle: oklch(0.63 0.01 260);
 
   /* Surfaces used by the shell. */
   --panel: oklch(0.99 0.002 260);
   --glow: oklch(0.76 0.128 228 / 18%);
   --message: oklch(0.955 0.005 260);
   --surface: oklch(0.975 0.003 260);
-  --diff-add: oklch(0.6 0.15 150);
-  --diff-del: oklch(0.6 0.2 25);
+  --diff-add: oklch(0.475 0.15 150);
+  --diff-del: oklch(0.515 0.2 25);
 }
 
 .dark {
@@ -142,16 +146,17 @@
   --secondary: oklch(0.235 0.01 264);
   --secondary-foreground: oklch(0.9 0.006 264);
   --muted: oklch(0.225 0.009 264);
-  --muted-foreground: oklch(0.66 0.014 264);
+  --muted-foreground: oklch(0.7 0.014 264);
+  --subtle-foreground: oklch(0.64 0.014 264);
   --accent: oklch(0.255 0.011 264);
   --accent-foreground: oklch(0.96 0.006 264);
-  --destructive: oklch(0.68 0.19 24);
+  --destructive: oklch(0.69 0.185 24);
   --border: oklch(1 0 0 / 7.5%);
   --input: oklch(1 0 0 / 11%);
   --ring: oklch(0.76 0.128 228 / 50%);
 
   --chart-1: oklch(0.76 0.128 228);
-  --chart-2: oklch(0.6 0.13 235);
+  --chart-2: oklch(0.64 0.13 240);
   --chart-3: oklch(0.72 0.14 155);
   --chart-4: oklch(0.7 0.15 300);
   --chart-5: oklch(0.7 0.17 25);
@@ -180,6 +185,10 @@
 }
 
 @layer base {
+  /* In the base layer, so a narrower max-w-* on a select wins. */
+  select {
+    max-width: 100%;
+  }
   * {
     @apply border-border outline-ring/50;
   }
@@ -222,6 +231,11 @@
 .markdown h3 {
   @apply text-[14.5px];
 }
+/* Bullets and numbers stand outside the text, so wrapped lines align with the first. */
+.markdown [data-streamdown="unordered-list"],
+.markdown [data-streamdown="ordered-list"] {
+  @apply list-outside pl-5;
+}
 .markdown [data-streamdown="inline-code"] {
   @apply rounded-[5px] border border-border bg-muted px-[0.35em] py-[0.05em] font-mono text-[0.86em] text-foreground;
 }
@@ -262,6 +276,19 @@
 }
 .factory-guide [data-streamdown="table-wrapper"] {
   @apply max-sm:p-0;
+}
+
+/*
+ * Native selects: one chevron at the same distance everywhere, instead of each platform's own
+ * at the very edge. Its grey reads on both themes (an image can't use the theme's colours).
+ */
+select:not([multiple], [size]) {
+  appearance: none;
+  padding-right: 1.75rem;
+  text-overflow: ellipsis;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23808590' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-position: right 0.5rem center;
+  background-repeat: no-repeat;
 }
 
 @utility scroll-thin {

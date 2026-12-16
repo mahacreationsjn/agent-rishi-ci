@@ -46,7 +46,7 @@ const theme = EditorView.theme({
   ".cm-gutters": {
     backgroundColor: "transparent",
     border: "none",
-    color: "color-mix(in oklch, var(--muted-foreground) 55%, transparent)",
+    color: "var(--subtle-foreground)",
   },
   ".cm-lineNumbers .cm-gutterElement": { padding: "0 6px 0 14px", fontSize: "11px" },
   ".cm-activeLine": { backgroundColor: "color-mix(in oklch, var(--foreground) 3.5%, transparent)" },

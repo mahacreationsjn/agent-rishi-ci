@@ -55,7 +55,7 @@ function MirroredRequest({ item }: { item: InboxItem }) {
     return <QuestionCard item={mirrored} sessionId={item.sessionId} />;
   return (
     <div className="rounded-xl border border-border bg-card px-4 py-3">
-      <h3 className="text-[14px] font-medium">{item.title}</h3>
+      <h2 className="text-[14px] font-medium">{item.title}</h2>
       {item.body && <p className="mt-1 text-[13px] text-muted-foreground">{item.body}</p>}
     </div>
   );
@@ -85,7 +85,7 @@ const ATTENTION = {
 function BudgetReport({ scope, spent, limit }: { scope: string; spent: number; limit: number }) {
   return (
     <>
-      <h3 className="text-[14px] font-medium">Budget reached</h3>
+      <h2 className="text-[14px] font-medium">Budget reached</h2>
       <p className="mt-1 text-[13px] text-muted-foreground">{scope}</p>
       <dl className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs">
         <div className="flex gap-1.5">
@@ -172,7 +172,7 @@ export function InboxEntry({ item, focused = false }: { item: InboxItem; focused
           {scope && report.cost ? (
             <BudgetReport scope={scope} spent={report.cost.spentUsd} limit={report.cost.limitUsd} />
           ) : (
-            <h3 className="text-[14px] font-medium">{item.title}</h3>
+            <h2 className="text-[14px] font-medium">{item.title}</h2>
           )}
           {item.body &&
             // Changed setup commands come as a code block to read before allowing them; other

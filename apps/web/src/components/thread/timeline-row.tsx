@@ -54,7 +54,7 @@ function TurnFooter({
   if (row.filesChanged > 0) parts.push(`${plural(row.filesChanged, "file")} changed`);
   if (cost) parts.push(cost);
   return (
-    <div className="group relative flex items-center gap-3 py-1 text-3xs text-muted-foreground/70">
+    <div className="group relative flex items-center gap-3 py-1 text-3xs text-subtle-foreground">
       <div className="h-px flex-1 bg-border/70" />
       {turn.status === "failed" ? (
         <span className="flex items-center gap-1 text-status-failed">

@@ -31,7 +31,9 @@ export function SettingsSection({
   return (
     <section className="mb-10">
       <h2 className="text-[15px] font-semibold tracking-tight">{title}</h2>
-      {description && <p className="mt-1 text-[13px] text-muted-foreground">{description}</p>}
+      {description && (
+        <p className="mt-1 max-w-[68ch] text-[13px] text-muted-foreground">{description}</p>
+      )}
       <div className="mt-4 divide-y divide-border rounded-xl border border-border bg-card">
         {children}
       </div>
@@ -39,7 +41,7 @@ export function SettingsSection({
   );
 }
 
-/** Label + help on the left, control on the right. */
+/** Label + help on the left, control on the right; a control too wide for that goes below. */
 export function SettingRow({
   label,
   help,
@@ -55,16 +57,18 @@ export function SettingRow({
     <div
       className={cn(
         "gap-4 px-4 py-3.5",
-        stacked ? "space-y-3" : "flex items-center justify-between",
+        stacked ? "space-y-3" : "flex flex-wrap items-center justify-between gap-y-2",
       )}
     >
-      <div className="min-w-0">
+      <div className={cn("min-w-0", !stacked && "flex-1 basis-40")}>
         <div className="text-[13.5px] font-medium">{label}</div>
         {help && (
-          <div className="mt-0.5 text-2xs leading-relaxed text-muted-foreground">{help}</div>
+          <div className="mt-0.5 max-w-[68ch] text-2xs leading-relaxed text-muted-foreground">
+            {help}
+          </div>
         )}
       </div>
-      <div className={cn(!stacked && "shrink-0")}>{children}</div>
+      <div className={cn(!stacked && "max-w-full")}>{children}</div>
     </div>
   );
 }

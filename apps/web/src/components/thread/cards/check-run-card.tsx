@@ -19,7 +19,7 @@ import { duration } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 const look: Record<CheckStatus, { icon: typeof CircleCheck; tone: string; label: string }> = {
-  pending: { icon: CircleDashed, tone: "text-muted-foreground/60", label: "Waiting" },
+  pending: { icon: CircleDashed, tone: "text-subtle-foreground", label: "Waiting" },
   running: { icon: Loader2, tone: "text-status-running animate-spin", label: "Running" },
   passed: { icon: CircleCheck, tone: "text-status-done", label: "Passed" },
   failed: { icon: CircleX, tone: "text-status-failed", label: "Failed" },

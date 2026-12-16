@@ -48,5 +48,8 @@ describe("ProviderMark", () => {
     expect(logo).toBeNull();
     expect(mark.textContent).toBe(letter);
     expect(mark.getAttribute("aria-hidden")).toBe("true");
+    // The letter has a colour for each theme: one that suits dark is unreadable on light.
+    expect(mark.className).toContain("dark:text-[oklch(0.8");
+    expect(mark.style.color).toBe("");
   });
 });

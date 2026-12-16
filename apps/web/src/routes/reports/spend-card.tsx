@@ -28,7 +28,7 @@ function Segmented<T extends string>({
     <div
       role="tablist"
       aria-label={label}
-      className="flex items-center gap-0.5 rounded-lg border border-border bg-background/40 p-0.5 text-xs"
+      className="flex max-w-full items-center gap-0.5 overflow-x-auto scroll-thin rounded-lg border border-border bg-background/40 p-0.5 text-xs"
     >
       {options.map((o) => (
         <button

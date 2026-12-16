@@ -129,7 +129,7 @@ export function ProfileFiles({ data }: { data: ModelProfilesResponse | undefined
       ))}
       {editing && <ProfileEditor key={editing} name={editing} onSaved={refresh} />}
       <SettingRow label="New profile" help={name ? `Saved as ${name}.yaml` : undefined}>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Input
             aria-label="New profile name"
             placeholder="Team"

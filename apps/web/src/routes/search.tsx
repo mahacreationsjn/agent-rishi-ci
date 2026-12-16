@@ -71,7 +71,7 @@ function HitRow({ hit }: { hit: TranscriptSearchHit }) {
         </span>
       </div>
       <div className="mt-1 flex min-w-0 gap-2 text-xs leading-relaxed">
-        <span className="w-16 shrink-0 text-muted-foreground/70">{hitKindLabel(hit)}</span>
+        <span className="w-16 shrink-0 text-subtle-foreground">{hitKindLabel(hit)}</span>
         <SnippetText parts={hit.snippet} className="line-clamp-2 text-muted-foreground" />
       </div>
     </Link>

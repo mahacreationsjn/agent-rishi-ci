@@ -147,9 +147,7 @@ export function InboxPage({ focusItemId }: { focusItemId?: string }) {
                 )}
               >
                 {f.label}
-                {countKnown(f.id) && (
-                  <span className="text-3xs tabular-nums opacity-70">{counts[f.id]}</span>
-                )}
+                {countKnown(f.id) && <span className="text-3xs tabular-nums">{counts[f.id]}</span>}
               </button>
             ))}
           </div>

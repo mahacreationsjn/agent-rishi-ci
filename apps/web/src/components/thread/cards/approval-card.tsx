@@ -98,7 +98,7 @@ function ActionApprovalCard({
             {ACTION_KIND_LABELS[item.actionKind]}
           </span>
         ) : (
-          <span className="ml-auto rounded-full border border-status-waiting/25 px-2 py-px text-3xs text-status-waiting/90">
+          <span className="ml-auto rounded-full border border-status-waiting/25 px-2 py-px text-3xs text-status-waiting">
             {actionLabel[item.action]}
           </span>
         )}
@@ -116,7 +116,7 @@ function ActionApprovalCard({
         )}
         {item.command && (
           <pre className="overflow-x-auto rounded-lg border border-border bg-surface px-3 py-2 font-mono text-[12px] text-foreground/90 scroll-thin">
-            <span className="text-primary/80 select-none">$ </span>
+            <span className="text-primary select-none">$ </span>
             {item.command}
           </pre>
         )}
@@ -167,7 +167,7 @@ function ActionApprovalCard({
             </Button>
           )}
           {!compact && item.cwd && (
-            <span className="ml-auto truncate font-mono text-3xs text-muted-foreground/70">
+            <span className="ml-auto truncate font-mono text-3xs text-subtle-foreground">
               {item.cwd}
             </span>
           )}

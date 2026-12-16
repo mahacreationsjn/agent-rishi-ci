@@ -86,9 +86,7 @@ export function SessionRow({ session }: { session: Session }) {
             title={session.progress?.text ?? session.purpose}
           >
             <StatusDot status={session.status} />
-            <span
-              className={cn("min-w-0 flex-1 truncate", settled && "text-sidebar-foreground/55")}
-            >
+            <span className={cn("min-w-0 flex-1 truncate", settled && "text-subtle-foreground")}>
               {title}
             </span>
             {session.pr ? (
@@ -99,7 +97,7 @@ export function SessionRow({ session }: { session: Session }) {
             <span
               className={cn(
                 "w-6 shrink-0 text-right text-3xs tabular-nums transition-opacity group-focus-within/session:opacity-0 group-hover/session:opacity-0 group-has-[[data-state=open]]/session:opacity-0 touch:opacity-0",
-                tone === "waiting" ? "font-medium text-status-waiting" : "text-muted-foreground/70",
+                tone === "waiting" ? "font-medium text-status-waiting" : "text-subtle-foreground",
               )}
             >
               {tone === "waiting" ? "you" : ageShort(session.updatedAt)}

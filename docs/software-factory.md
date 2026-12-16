@@ -288,7 +288,7 @@ Strongly recommended as well:
 
 ## The vision file
 
-Agents get the vision in their prompts, the analyzer checks feature requests against it, and the scout finds work with it. It's plain Markdown: `##` headings are sections, bullets under them are the entries. Unknown sections are ignored.
+Agents get the vision in their prompts, the analyzer checks feature requests against it, and the scout finds work with it. It's plain Markdown: `##` headings are sections, bullets under them are the entries. A paragraph counts as an entry too, except under **Protected areas**: only a bullet protects something. Unknown sections are ignored.
 
 ```markdown
 # Vision

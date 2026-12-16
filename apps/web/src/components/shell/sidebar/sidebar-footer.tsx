@@ -7,7 +7,7 @@ import { isMockMode } from "@/lib/api";
 import { runnerStatusText } from "@/lib/runner-status";
 import { cn } from "@/lib/utils";
 import { useConnectionStore } from "@/stores/connection";
-import { resolveTheme, useThemeStore } from "@/stores/theme";
+import { useResolvedTheme, useThemeStore } from "@/stores/theme";
 import { useUiStore } from "@/stores/ui";
 
 function IconButton({
@@ -41,10 +41,9 @@ function IconButton({
 export function SidebarFooter({ compact = false }: { compact?: boolean }) {
   const runner = useConnectionStore((s) => s.runner);
   const socket = useConnectionStore((s) => s.socket);
-  const preference = useThemeStore((s) => s.preference);
   const toggleTheme = useThemeStore((s) => s.toggle);
   const openShortcuts = useUiStore((s) => s.setShortcutsOpen);
-  const dark = resolveTheme(preference) === "dark";
+  const dark = useResolvedTheme() === "dark";
 
   const { tone, label, detail } = runnerStatusText(socket, runner);
 
@@ -63,7 +62,7 @@ export function SidebarFooter({ compact = false }: { compact?: boolean }) {
           <StatusDot tone={tone} />
           <span className="truncate">{label}</span>
           {isMockMode && (
-            <span className="rounded border border-border px-1 text-3xs tracking-wide text-muted-foreground/80 uppercase">
+            <span className="rounded border border-border px-1 text-3xs tracking-wide text-subtle-foreground uppercase">
               mock
             </span>
           )}

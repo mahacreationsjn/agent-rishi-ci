@@ -185,9 +185,9 @@ export function FactoryPanel({ project }: { project: Project }) {
           </div>
         )}
         <div>
-          <div className="mb-1 flex items-center gap-2">
+          <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className="text-2xs font-medium text-muted-foreground">Pipelines</span>
-            <span className="text-3xs text-muted-foreground/80">
+            <span className="text-3xs text-subtle-foreground">
               Click an issue to open the agent working on it
             </span>
             <span className="ml-auto flex min-w-0 items-center gap-1.5">
@@ -278,7 +278,7 @@ export function FactoryPanel({ project }: { project: Project }) {
             </pre>
           </details>
         )}
-        <p className="text-3xs text-muted-foreground/80">
+        <p className="text-3xs text-subtle-foreground">
           {compact(f.spendToday.tokens)} tokens today · trusted:{" "}
           {[f.githubLogin, ...f.limits.trustedAuthors]
             .filter(Boolean)

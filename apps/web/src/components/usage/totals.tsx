@@ -20,8 +20,8 @@ function Tile({
   return (
     <div className="min-w-0 rounded-xl border border-border bg-card px-4 py-3">
       <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">{label}</div>
-      <div className="mt-1 flex items-baseline gap-2">
-        <span data-testid={testId} className="truncate text-2xl font-semibold tabular-nums">
+      <div className="mt-1 flex flex-wrap items-baseline gap-x-2">
+        <span data-testid={testId} className="text-xl font-semibold tabular-nums sm:text-2xl">
           {value}
         </span>
         {delta && (
@@ -34,7 +34,7 @@ function Tile({
           </span>
         )}
       </div>
-      <div className="mt-0.5 truncate text-2xs text-muted-foreground tabular-nums">{sub}</div>
+      <div className="mt-0.5 text-2xs text-muted-foreground tabular-nums">{sub}</div>
     </div>
   );
 }

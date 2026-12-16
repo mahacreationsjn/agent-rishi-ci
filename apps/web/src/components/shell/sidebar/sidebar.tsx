@@ -39,7 +39,7 @@ function WaitingOnYou({
   return (
     <div className="mx-3 mt-2 rounded-lg border border-status-waiting/15 bg-status-waiting/[0.04] p-1">
       <div className="flex items-center gap-2 px-2 pt-1 pb-0.5">
-        <span className="text-3xs font-semibold tracking-[0.08em] text-status-waiting/90 uppercase">
+        <span className="text-3xs font-semibold tracking-[0.08em] text-status-waiting uppercase">
           Waiting on you
         </span>
         <span className="ml-auto text-3xs font-semibold text-status-waiting tabular-nums">
@@ -150,7 +150,7 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
               className={cn(
                 "flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1.5 text-3xs font-semibold tabular-nums",
                 urgent
-                  ? "bg-status-waiting text-black/80"
+                  ? "bg-status-waiting text-background"
                   : "bg-sidebar-accent text-sidebar-foreground",
               )}
             >
@@ -179,7 +179,7 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
           {pinned.length > 0 && (
             <section aria-label="Pinned projects" className="flex flex-col gap-1">
               <div className="flex h-7 items-center gap-1.5 pt-1 pl-2">
-                <Pin className="size-3 text-muted-foreground/70" />
+                <Pin className="size-3 text-subtle-foreground" />
                 <SectionLabel>Pinned</SectionLabel>
               </div>
               <SortableProjectGroup
@@ -225,7 +225,7 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
           {data && (
             <Link
               to="/setup"
-              className="mt-2 px-2 text-3xs text-muted-foreground/60 hover:text-muted-foreground"
+              className="mt-2 px-2 text-3xs text-subtle-foreground hover:text-muted-foreground"
             >
               Run first-time setup again
             </Link>

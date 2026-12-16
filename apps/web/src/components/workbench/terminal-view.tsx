@@ -12,8 +12,8 @@ const themes = {
   dark: {
     background: "#14161b",
     foreground: "#d9dce3",
-    cursor: "#f2b34b",
-    selectionBackground: "#f2b34b40",
+    cursor: "#40c0f0",
+    selectionBackground: "#40c0f040",
     black: "#1c1f26",
     green: "#7fd19b",
     cyan: "#7cc7e8",
@@ -26,8 +26,8 @@ const themes = {
   light: {
     background: "#fbfbfc",
     foreground: "#2a2e37",
-    cursor: "#b4670e",
-    selectionBackground: "#b4670e30",
+    cursor: "#0a6a96",
+    selectionBackground: "#0a6a9630",
     black: "#2a2e37",
     green: "#1f8a4c",
     cyan: "#1b7a9e",
@@ -38,6 +38,12 @@ const themes = {
     white: "#6b7280",
   },
 };
+
+/**
+ * Programs pick colours for a dark terminal (bright yellow, bright white): on light, xterm darkens
+ * what would be unreadable.
+ */
+const minimumContrast = { dark: 1, light: 4.5 };
 
 /** Terminals opened per slot (`<session>:<slot>`), re-attached when the view remounts. */
 const attached = new Map<string, string>();
@@ -82,6 +88,7 @@ export function TerminalView({
       cursorBlink: true,
       scrollback: 5000,
       theme: themes[theme],
+      minimumContrastRatio: minimumContrast[theme],
       allowProposedApi: false,
     });
     const fit = new FitAddon();

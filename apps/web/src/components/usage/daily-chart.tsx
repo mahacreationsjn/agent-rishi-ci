@@ -51,7 +51,7 @@ export function DailyChart({
   return (
     <ChartContainer
       config={config}
-      className="aspect-auto h-72 w-full [&_*:focus]:outline-none"
+      className="aspect-auto h-72 w-full [&_*:focus]:outline-none [&_.recharts-surface:focus-visible]:rounded-md [&_.recharts-surface:focus-visible]:ring-2 [&_.recharts-surface:focus-visible]:ring-ring/50"
       data-testid="daily-chart"
     >
       <BarChart data={rows} margin={{ top: 8, right: 4, left: 4, bottom: 0 }} barCategoryGap="18%">

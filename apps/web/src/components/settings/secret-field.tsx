@@ -59,7 +59,7 @@ export function SecretField({
     },
   });
   return (
-    <div className="flex w-80 items-center gap-2">
+    <div className="flex w-80 max-w-full items-center gap-2">
       <Input
         type="password"
         autoComplete="off"
