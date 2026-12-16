@@ -1,4 +1,4 @@
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { isSecretPath, osTempRoots, tempRootsFrom } from "../src/policy/paths";
@@ -582,9 +582,7 @@ describe("temp roots", () => {
     const roots = osTempRoots();
     expect(roots.length).toBeGreaterThan(0);
     const probe = join(tmpdir(), "agent-rishi-probe", "x.txt");
-    expect(classifyWrite(probe, { cwd: join(tmpdir(), "..", "not-temp-worktree") }).risky).toBe(
-      false,
-    );
+    expect(classifyWrite(probe, { cwd: join(homedir(), "not-temp-worktree") }).risky).toBe(false);
     expect(osTempRoots(process.platform === "win32" ? "linux" : "win32")).toEqual([]);
   });
 });

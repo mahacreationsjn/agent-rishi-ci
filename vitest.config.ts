@@ -90,7 +90,7 @@ const RUNNER_WORKTREE_TESTS = [
 const PROCESS_HEAVY = { testTimeout: 120_000, hookTimeout: 120_000 };
 
 /**
- * The other runner, server and release-script suites still start git and child processes
+ * The other runner, server, desktop and release-script suites still start git and child processes
  * (clones, fake CLIs), which take seconds on a busy machine: more room than Vitest's 5 s default.
  */
 const SPAWNS_PROCESSES = { testTimeout: 40_000, hookTimeout: 60_000 };
@@ -138,6 +138,7 @@ const FAST = [
       root: "apps/desktop",
       include: ["test/**/*.test.ts"],
       exclude: [...configDefaults.exclude, ...DESKTOP_PROCESS_TESTS],
+      ...SPAWNS_PROCESSES,
     },
   },
   {
