@@ -45,6 +45,7 @@ export * from "./factory-scorecard";
 export * from "./factory-spot-checks";
 export * from "./form-answers";
 export * from "./github";
+export * from "./github-triage";
 export * from "./handoff";
 export * from "./handoff-preview";
 export * from "./hook-output";

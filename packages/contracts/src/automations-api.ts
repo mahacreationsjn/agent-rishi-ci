@@ -14,7 +14,7 @@ import {
   TriagePolicy,
 } from "./entities/automation";
 import { InboxItem } from "./entities/inbox";
-import { TriageDecision } from "./github";
+import { TriageDecision } from "./github-triage";
 import { BudgetHold } from "./usage";
 import { ConflictDecision, OverlapPolicy, ScheduledRun, WorkSummary } from "./work";
 

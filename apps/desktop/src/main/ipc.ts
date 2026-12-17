@@ -23,11 +23,14 @@ import { z } from "zod";
 import { CHANNELS } from "../shared/channels";
 import { createNotifier } from "./notifications";
 import { externalUrl, isServerUrl } from "./security";
+import { redactedServers } from "./server-bridge";
 
 export interface BridgeHost {
   info: () => DesktopInfo;
   /** The server origin the window may call from, null before it loaded. */
   origin: () => string | null;
+  /** The origin of this computer's own server, null before there is one. */
+  localOrigin: () => string | null;
   window: () => BrowserWindow | null;
   /** Bring the window up (a notification was clicked). */
   showWindow: () => void;
@@ -62,7 +65,10 @@ const PickFolder = z
 
 /**
  * The main-process side of `window.agentRishiDesktop` (§17). Calls are accepted only from the
- * Agent Rishi window showing the server's UI, and every payload is validated.
+ * Agent Rishi window showing the server's UI, and every payload is validated. The window may show
+ * a remote server's UI, which that server controls: it can list the saved servers and switch
+ * between them, but only this computer's own server may change or test them, since that decides
+ * where their credentials are sent.
  */
 export function registerBridge(host: BridgeHost): void {
   const trusted = (event: IpcMainEvent | IpcMainInvokeEvent): boolean => {
@@ -71,6 +77,19 @@ export function registerBridge(host: BridgeHost): void {
     const ok = origin !== null && isServerUrl(url, origin);
     if (!ok) host.log(`bridge: ignored a call from ${url || "an unknown frame"}`);
     return ok;
+  };
+
+  const local = (event: IpcMainInvokeEvent): boolean => {
+    const origin = host.localOrigin();
+    return trusted(event) && origin !== null && isServerUrl(event.senderFrame?.url ?? "", origin);
+  };
+  /** The saved servers, for a call that changes or tests them. */
+  const managed = (event: IpcMainInvokeEvent) => {
+    if (!trusted(event) || !host.servers) throw new Error("Unauthorized");
+    if (!local(event)) {
+      throw new Error("Switch to this computer's own server to manage the saved servers.");
+    }
+    return host.servers;
   };
 
   ipcMain.handle(CHANNELS.info, (event) => (trusted(event) ? host.info() : null));
@@ -148,36 +167,20 @@ export function registerBridge(host: BridgeHost): void {
 
   ipcMain.handle(CHANNELS.serversList, (event) => {
     if (!trusted(event) || !host.servers) return null;
-    return host.servers.list();
+    const registry = host.servers.list();
+    return local(event) ? registry : redactedServers(registry);
   });
   ipcMain.handle(CHANNELS.serversAdd, (event, raw) => {
-    if (!trusted(event) || !host.servers) {
-      throw new Error("Unauthorized");
-    }
-    const parsed = CreateServerConnectionRequest.parse(raw);
-    return host.servers.add(parsed);
+    const servers = managed(event);
+    return servers.add(CreateServerConnectionRequest.parse(raw));
   });
   ipcMain.handle(CHANNELS.serversUpdate, (event, raw) => {
-    if (!trusted(event) || !host.servers) {
-      throw new Error("Unauthorized");
-    }
+    const servers = managed(event);
     const payload = z.object({ id: Id, patch: UpdateServerConnectionRequest }).parse(raw);
-    return host.servers.update(payload.id, payload.patch);
+    return servers.update(payload.id, payload.patch);
   });
-  ipcMain.handle(CHANNELS.serversRemove, (event, raw) => {
-    if (!trusted(event) || !host.servers) {
-      throw new Error("Unauthorized");
-    }
-    const id = Id.parse(raw);
-    return host.servers.remove(id);
-  });
-  ipcMain.handle(CHANNELS.serversTest, (event, raw) => {
-    if (!trusted(event) || !host.servers) {
-      throw new Error("Unauthorized");
-    }
-    const id = Id.parse(raw);
-    return host.servers.test(id);
-  });
+  ipcMain.handle(CHANNELS.serversRemove, (event, raw) => managed(event).remove(Id.parse(raw)));
+  ipcMain.handle(CHANNELS.serversTest, (event, raw) => managed(event).test(Id.parse(raw)));
   ipcMain.handle(CHANNELS.serversSwitch, (event, raw) => {
     if (!trusted(event) || !host.servers) {
       throw new Error("Unauthorized");

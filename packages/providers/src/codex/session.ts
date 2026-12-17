@@ -22,6 +22,7 @@ import {
   toCodexInput,
 } from "./config";
 import { archiveThread, archiveThreadOnce, isThreadNotFound } from "./history";
+import { changedPaths } from "./items";
 import { CodexEventMapper } from "./mapper";
 import { startAppServer } from "./process";
 import type { ServerNotification } from "./protocol";
@@ -454,10 +455,7 @@ export class CodexSession implements ProviderSession {
 
   private onNotification(n: ServerNotification): void {
     if (n.method === "item/started" && n.params.item.type === "fileChange") {
-      this.filePaths.set(
-        n.params.item.id,
-        n.params.item.changes.map((c) => c.path),
-      );
+      this.filePaths.set(n.params.item.id, changedPaths(n.params.item.changes));
     }
     if (n.method === "turn/started" && this.pendingNotices.length) {
       this.mapper.beginTurn(n.params.turn.id);

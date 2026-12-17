@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { AgentEvent, type AutonomyLevel, type SessionOptions } from "@agent-rishi/contracts";
 import { afterEach, describe, expect, it } from "vitest";
@@ -298,6 +298,7 @@ describe("Codex policy with the app-server (fake)", () => {
   });
 
   it("approves a commit and an install by policy and asks the user for a force push", async () => {
+    const home = homedir();
     const dir = mkdtempSync(join(tmpdir(), "agent-rishi-codex-policy-"));
     const log = join(dir, "requests.log");
     const script = join(dir, "requests.json");
@@ -331,6 +332,25 @@ describe("Codex policy with the app-server (fake)", () => {
           },
         },
         { method: "item/fileChange/requestApproval", params: { itemId: "patch-1" } },
+        {
+          method: "item/started",
+          notify: true,
+          params: {
+            item: {
+              type: "fileChange",
+              id: "patch-2",
+              status: "inProgress",
+              changes: [
+                {
+                  path: join(cwd, "src", "a.ts"),
+                  kind: { type: "update", move_path: join(home, ".bashrc") },
+                  diff: "",
+                },
+              ],
+            },
+          },
+        },
+        { method: "item/fileChange/requestApproval", params: { itemId: "patch-2" } },
         approval("git push --force origin main"),
       ]),
     );
@@ -374,6 +394,7 @@ describe("Codex policy with the app-server (fake)", () => {
       { decision: "accept" },
       { decision: "accept" },
       { decision: "decline" },
+      { decision: "decline" },
     ]);
     const approvals = events.filter(
       (e) =>
@@ -386,6 +407,9 @@ describe("Codex policy with the app-server (fake)", () => {
       ["item.completed", "policy"],
       ["item.completed", "policy"],
       ["item.completed", "policy"],
+      // A patch that moves a file out of the worktree is the user's to allow.
+      ["item.started", undefined],
+      ["item.completed", "user"],
       ["item.started", undefined],
       ["item.completed", "user"],
     ]);

@@ -103,6 +103,26 @@ describe.skipIf(!works)("OS sandbox for agents", () => {
     expect(root.out).toBe("MOVE_DENIED\n");
   });
 
+  it("keeps the sandbox from pointing the project's own git folder at another config", () => {
+    for (const cwd of [wt, repo]) {
+      const r = sh(
+        `for f in commondir config.worktree; do
+           echo /tmp/evil > ${repo}/.git/$f || echo DENIED
+           rm -f ${repo}/.git/$f; mv ${repo}/.git/$f ${repo}/.git/x
+         done; echo END`,
+        { cwd },
+      );
+      expect(r.out).toBe("DENIED\nDENIED\nEND\n");
+    }
+    // The files that hold the place change nothing for git, inside the sandbox or outside it.
+    expect(git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").trim()).toBe(
+      join(repo, ".git"),
+    );
+    expect(git(wt, "status", "--short")).toBe("");
+    git(repo, "worktree", "add", "-q", join(base, "w2"), "-b", "more");
+    expect(git(join(base, "w2"), "log", "--format=%s").trim()).toBe("a");
+  });
+
   it("keeps git's hooks and config read-only, which would run outside the sandbox", () => {
     rmSync(join(repo, ".git", "hooks"), { recursive: true, force: true });
     const r = sh(

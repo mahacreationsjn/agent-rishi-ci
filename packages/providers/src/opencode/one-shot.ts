@@ -1,6 +1,6 @@
-import { tmpdir } from "node:os";
 import type { ResolvedCommand } from "../util/exec";
 import { explicitModel } from "../util/model";
+import { scratchFolder } from "../util/scratch-folder";
 import { type OneShotRequest, oneShotSignal, type UtilityModel } from "../utility";
 import type { OpenCodeClient } from "./client";
 import { modelRef } from "./config";
@@ -35,7 +35,7 @@ export class OpenCodeUtilityModel implements UtilityModel {
     const { signal, dispose } = oneShotSignal(request);
     let server: OpenCodeServer | undefined;
     try {
-      server = await OpenCodeServer.start(exe, { cwd: tmpdir(), signal });
+      server = await OpenCodeServer.start(exe, { cwd: scratchFolder(), signal });
       const model = explicitModel(request.model)
         ? modelRef(request.model)
         : await cheapModel(server.client, signal, this.catalog);

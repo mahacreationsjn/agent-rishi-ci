@@ -1,4 +1,3 @@
-import { tmpdir } from "node:os";
 import type { ModelInfo, ReasoningEffort } from "@agent-rishi/contracts";
 import type {
   Query,
@@ -6,6 +5,7 @@ import type {
   ModelInfo as SdkModelInfo,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { ResolvedCommand } from "../util/exec";
+import { scratchFolder } from "../util/scratch-folder";
 import { claudeEnv, executableOptions } from "./options";
 import type { ClaudeSdkModule } from "./sdk";
 
@@ -61,7 +61,7 @@ export async function listClaudeModels(
       prompt: idle(),
       options: {
         ...executableOptions(executable),
-        cwd: tmpdir(),
+        cwd: scratchFolder(),
         settingSources: [],
         persistSession: false,
         tools: [],

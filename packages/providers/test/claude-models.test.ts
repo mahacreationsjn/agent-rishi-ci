@@ -8,6 +8,7 @@ import { listClaudeModels, toModelInfos } from "../src/claude/models";
 import { type ClaudeSdkModule, claudeSdkReady } from "../src/claude/sdk";
 import type { ResolvedCommand } from "../src/util/exec";
 import { clearExecutableCache } from "../src/util/locate";
+import { scratchFolder } from "../src/util/scratch-folder";
 
 const exe: ResolvedCommand = { kind: "native", path: "/opt/claude/claude" };
 
@@ -118,7 +119,7 @@ describe("listClaudeModels", () => {
     const [options] = sdk.state.launches;
     expect(options).toMatchObject({
       pathToClaudeCodeExecutable: exe.path,
-      cwd: tmpdir(),
+      cwd: scratchFolder(),
       settingSources: [],
       persistSession: false,
       tools: [],

@@ -30,6 +30,8 @@ if (!home) {
   console.error("agent-rishi runner: --home or AGENT_RISHI_HOME is required");
   process.exit(2);
 }
+// Providers start CLIs with no project in a folder there. `agentEnv` keeps it from what they run.
+process.env.AGENT_RISHI_HOME = home;
 const backend = RunnerBackendId.safeParse(values.backend ?? "local");
 if (!backend.success) {
   console.error(`agent-rishi runner: unknown --backend "${values.backend}"`);

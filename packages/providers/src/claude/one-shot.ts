@@ -1,6 +1,6 @@
-import { tmpdir } from "node:os";
 import type { ResolvedCommand } from "../util/exec";
 import { explicitModel } from "../util/model";
+import { scratchFolder } from "../util/scratch-folder";
 import { str } from "../util/text";
 import { type OneShotRequest, oneShotSignal, type UtilityModel } from "../utility";
 import { claudeEnv, executableOptions } from "./options";
@@ -51,7 +51,7 @@ export class ClaudeUtilityModel implements UtilityModel {
         prompt: request.prompt,
         options: {
           ...executableOptions(exe),
-          cwd: tmpdir(),
+          cwd: scratchFolder(),
           model: explicitModel(request.model) ?? CLAUDE_UTILITY_MODEL,
           maxTurns: 1,
           tools: [],

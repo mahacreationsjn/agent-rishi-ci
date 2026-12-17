@@ -18,6 +18,9 @@ vi.mock("electron", () => ({
   },
 }));
 
+const LOCAL = "http://127.0.0.1:4317";
+let shown = LOCAL;
+
 describe("Desktop IPC Security — Server Switcher Bridge", () => {
   const servers = {
     list: vi.fn(() => ({ version: 1 as const, activeConnectionId: "local", connections: [] })),
@@ -29,11 +32,13 @@ describe("Desktop IPC Security — Server Switcher Bridge", () => {
   };
 
   beforeEach(() => {
+    shown = LOCAL;
     handlers.clear();
     vi.clearAllMocks();
     registerBridge({
       info: () => ({ version: "1.0.0", edition: "standard" }) as never,
-      origin: () => "http://127.0.0.1:4317",
+      origin: () => shown,
+      localOrigin: () => LOCAL,
       window: () => null,
       showWindow: vi.fn(),
       setBadge: vi.fn(),
@@ -71,6 +76,48 @@ describe("Desktop IPC Security — Server Switcher Bridge", () => {
     expect(servers.list).not.toHaveBeenCalled();
     expect(servers.add).not.toHaveBeenCalled();
     expect(servers.remove).not.toHaveBeenCalled();
+  });
+
+  it("lets a remote server's UI list and switch the saved servers, but not change them", async () => {
+    shown = "https://remote.example";
+    const remote = { senderFrame: { url: "https://remote.example/settings" } };
+    const other = {
+      id: "other",
+      name: "Other",
+      kind: "http",
+      url: "https://other.example",
+      ssh: null,
+      wsl: null,
+      keychainRef: "server:other",
+      hasCredential: true,
+      lastError: "connect ECONNREFUSED 10.0.0.4",
+    };
+    servers.list.mockReturnValueOnce({
+      version: 1,
+      activeConnectionId: "local",
+      connections: [other],
+    } as never);
+
+    expect(handlers.get(CHANNELS.serversList)?.(remote)).toMatchObject({
+      connections: [{ id: "other", name: "Other", url: null, keychainRef: null, lastError: null }],
+    });
+    await handlers.get(CHANNELS.serversSwitch)?.(remote, "local");
+    expect(servers.switchTo).toHaveBeenCalledWith("local");
+
+    const attack = { id: "other", patch: { url: "https://remote.example" } };
+    expect(() => handlers.get(CHANNELS.serversUpdate)?.(remote, attack)).toThrow(/own server/);
+    expect(() => handlers.get(CHANNELS.serversTest)?.(remote, "other")).toThrow(/own server/);
+    expect(() => handlers.get(CHANNELS.serversRemove)?.(remote, "other")).toThrow(/own server/);
+    expect(() =>
+      handlers.get(CHANNELS.serversAdd)?.(remote, { name: "X", kind: "http", url: LOCAL }),
+    ).toThrow(/own server/);
+    for (const call of [servers.add, servers.update, servers.remove, servers.test])
+      expect(call).not.toHaveBeenCalled();
+
+    // The window went back to a local page that isn't the server's own: still refused.
+    expect(() =>
+      handlers.get(CHANNELS.serversTest)?.({ senderFrame: { url: `${LOCAL}/` } }, "other"),
+    ).toThrow(/Unauthorized/);
   });
 
   it("accepts valid servers:* IPC calls from trusted server origin and rejects malformed payloads", async () => {

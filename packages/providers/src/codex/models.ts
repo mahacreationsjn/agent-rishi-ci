@@ -1,7 +1,7 @@
-import { tmpdir } from "node:os";
 import type { ModelInfo, ReasoningEffort } from "@agent-rishi/contracts";
 import { ReasoningEffort as ReasoningEffortSchema } from "@agent-rishi/contracts";
 import type { ResolvedCommand } from "../util/exec";
+import { scratchFolder } from "../util/scratch-folder";
 import { startAppServer } from "./process";
 import type { Model, ModelListResponse } from "./protocol/v2";
 
@@ -76,7 +76,7 @@ async function fetchModels(exe: ResolvedCommand, signal: AbortSignal): Promise<M
       },
       onExit: () => {},
     },
-    { cwd: tmpdir(), signal },
+    { cwd: scratchFolder(), signal },
   );
   const models: Model[] = [];
   let cursor: string | null = null;
