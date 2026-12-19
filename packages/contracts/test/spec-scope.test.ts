@@ -75,4 +75,21 @@ describe("SpecScopeFields and scope deviation", () => {
     expect(clean.outOfScopeHits).toEqual([]);
     expect(clean.dependencyManifestHits).toEqual([]);
   });
+
+  it("counts the other package managers' manifests, locks and config", () => {
+    const changedFiles = [
+      "go.mod",
+      "services/api/poetry.lock",
+      ".npmrc",
+      "Gemfile.lock",
+      "uv.lock",
+    ];
+    const report = evaluateScopeDeviation({
+      changedFiles,
+      affectedModules: [],
+      dependencies: [],
+      outOfScopeFiles: [],
+    });
+    expect(report.dependencyManifestHits).toEqual(changedFiles);
+  });
 });

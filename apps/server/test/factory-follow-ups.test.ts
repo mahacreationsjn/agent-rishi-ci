@@ -80,7 +80,7 @@ describe("review follow-ups (#339)", () => {
     const open = env.gh.openIssue({
       projectId: env.project.id,
       title: `  ${NOTE.toUpperCase()} `,
-      author: "octocat",
+      author: "agent-rishi",
     });
     const { id } = await s.verifying();
     await submit(id, { ...APPROVE, followUps: [FOLLOW_UPS[0]] });
@@ -88,6 +88,24 @@ describe("review follow-ups (#339)", () => {
     await s.tick();
     expect(s.item(id).followUps[0]?.issue?.number).toBe(open.number);
     expect(env.gh.issues.filter((i) => i.labels.includes(FOLLOW_UP_LABEL))).toHaveLength(0);
+  });
+
+  it("files a follow-up of its own when only an outsider's open issue has its title", async () => {
+    env = createFactoryEnv();
+    s.enable("dark_factory");
+    const outsiders = env.gh.openIssue({
+      projectId: env.project.id,
+      title: NOTE,
+      author: "mallory",
+    });
+    const { id } = await s.verifying();
+    await submit(id, { ...APPROVE, followUps: [FOLLOW_UPS[0]] });
+    await s.tick();
+    await s.tick();
+    const issue = s.item(id).followUps[0]?.issue;
+    expect(issue?.number).toBeDefined();
+    expect(issue?.number).not.toBe(outsiders.number);
+    expect(env.gh.issues.filter((i) => i.labels.includes(FOLLOW_UP_LABEL))).toHaveLength(1);
   });
 
   it("lists follow-ups in the software factory for a person to file with File issue", async () => {

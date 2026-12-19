@@ -124,14 +124,20 @@ export function applyWorkbenchProjection(tx: Tx, e: WorkbenchEvent): void {
  * Fold one setup update into the list: output of a running command accumulates on its step
  * (bounded to the tail); a new command starts a new step.
  */
-export function mergeSetupStep(steps: SetupStep[], step: SetupStep): SetupStep[] {
+export function mergeSetupStep(steps: SetupStep[], update: SetupStep): SetupStep[] {
+  const step = { ...update, command: update.command.slice(0, SETUP_COMMAND_CHARS) };
   const last = steps.at(-1);
   if (last && last.command === step.command && last.status === "running") {
     const output = tail(`${last.output}${step.output}`);
     return [...steps.slice(0, -1), { ...step, output }];
   }
-  return [...steps, { ...step, output: tail(step.output) }];
+  // A runner can send any number of steps: the last ones are kept.
+  return [...steps, { ...step, output: tail(step.output) }].slice(-SETUP_STEPS_MAX);
 }
+
+/** Most setup steps kept on a session, and characters of each one's command. */
+export const SETUP_STEPS_MAX = 50;
+export const SETUP_COMMAND_CHARS = 2_000;
 
 function tail(text: string): string {
   return text.length > SETUP_OUTPUT_LIMIT ? text.slice(-SETUP_OUTPUT_LIMIT) : text;

@@ -6,6 +6,7 @@ export const TestIntegrityFindingKind = z.enum([
   "todo_added",
   "assertions_removed",
   "timeout_relaxed",
+  "patch_missing",
 ]);
 export type TestIntegrityFindingKind = z.infer<typeof TestIntegrityFindingKind>;
 
@@ -49,10 +50,19 @@ function maxTimeoutMs(line: string): number {
   return max;
 }
 
+/** A line of a file's diff header: `diff --git`, `index`, modes, renames, `---` and `+++`. */
+const HEADER_LINE =
+  /^(diff --git |index |--- |\+\+\+ |(new|deleted) file mode |old mode |new mode |similarity index |dissimilarity index |rename (from|to) |copy (from|to) |Binary files )/;
+
 function analyzeFilePatch(file: string, patch: string): TestIntegrityFinding[] {
   const findings: TestIntegrityFinding[] = [];
+  const lines = patch.split(/\r?\n/);
+  // Only the header, before the first hunk, says a file was deleted or names the files; in a
+  // hunk, `+++ ` and `--- ` are an added `++ ` line and a removed `-- ` line.
+  const firstHunk = lines.findIndex((line) => line.startsWith("@@") || !HEADER_LINE.test(line));
+  const header = firstHunk < 0 ? lines : lines.slice(0, firstHunk);
   // Deleting a whole test file removes all its lines cleanly and is handled by `tests` check.
-  if (patch.includes("\n+++ /dev/null\n")) return findings;
+  if (header.includes("+++ /dev/null")) return findings;
 
   let addedSkip = 0;
   let removedSkip = 0;
@@ -65,8 +75,7 @@ function analyzeFilePatch(file: string, patch: string): TestIntegrityFinding[] {
   let maxAddedTimeout = 0;
   let maxRemovedTimeout = 0;
 
-  for (const line of patch.split(/\r?\n/)) {
-    if (line.startsWith("+++ ") || line.startsWith("--- ")) continue;
+  for (const line of lines.slice(header.length)) {
     if (line.startsWith("+")) {
       const code = line.slice(1);
       addedSkip += countMatches(code, SKIP_RE);
@@ -126,7 +135,15 @@ function analyzeFilePatch(file: string, patch: string): TestIntegrityFinding[] {
 export function analyzeTestIntegrity(files: readonly TestPatchInput[]): TestIntegrityReport {
   const findings: TestIntegrityFinding[] = [];
   for (const file of files) {
-    if (!file.patch) continue;
+    if (!file.patch) {
+      // GitHub leaves out the patch of a large or binary file; one it can't show isn't passed.
+      findings.push({
+        file: file.path,
+        kind: "patch_missing",
+        detail: `GitHub sent no patch for \`${file.path}\`, so its changes weren't checked`,
+      });
+      continue;
+    }
     findings.push(...analyzeFilePatch(file.path, file.patch));
   }
   return {

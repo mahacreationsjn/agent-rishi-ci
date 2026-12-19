@@ -78,6 +78,28 @@ describe("classifyCommand", () => {
     ]) {
       expect(action(cmd), cmd).toBe("git_destructive");
     }
+  });
+
+  it("reads a force or mirror push set in git's configuration", () => {
+    for (const cmd of [
+      "git -c remote.origin.push=+refs/heads/*:refs/heads/* push origin",
+      "git -c remote.origin.mirror=true push origin",
+      "git -c remote.origin.mirror push",
+      "git --config-env remote.origin.push=SPEC push",
+      "git config remote.origin.push +refs/heads/main:refs/heads/main",
+      "git config remote.origin.mirror true",
+      "git config set remote.origin.mirror yes",
+    ]) {
+      expect(action(cmd), cmd).toBe("git_destructive");
+    }
+    for (const cmd of [
+      "git -c remote.origin.push=refs/heads/main push",
+      "git config remote.origin.push refs/heads/main",
+      "git config remote.origin.mirror false",
+      "git config remote.origin.push",
+    ]) {
+      expect(action(cmd), cmd).not.toBe("git_destructive");
+    }
     expect(action("git config --glob user.name x")).toBe("outside_worktree");
     expect(action("git push --verb origin topic")).toBeNull();
   });
@@ -466,6 +488,17 @@ describe("secrets: patterns, data and writes are not reads", () => {
       expect(isSecretPath(p), p).toBe(false);
     }
     for (const p of ["prod.env", "local.env", "config/app.env"]) {
+      expect(isSecretPath(p), p).toBe(true);
+    }
+    for (const p of [
+      ".envrc",
+      "~/.pgpass",
+      "~/.vault-token",
+      "~/.config/gh/hosts.yml",
+      "~/.kube/config",
+      "~/.azure/msal_token_cache.json",
+      "~/.config/gcloud/credentials.db",
+    ]) {
       expect(isSecretPath(p), p).toBe(true);
     }
   });

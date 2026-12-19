@@ -9,7 +9,11 @@ import { rowToSession } from "../src/db/rows";
 import { checkpoints, sessions } from "../src/db/schema";
 import { ingestRunnerEvent } from "../src/events/ingest";
 import { EventStore } from "../src/events/store";
-import { mergeSetupStep } from "../src/events/workbench-projection";
+import {
+  mergeSetupStep,
+  SETUP_COMMAND_CHARS,
+  SETUP_STEPS_MAX,
+} from "../src/events/workbench-projection";
 import { Outbox } from "../src/services/sessions/outbox";
 import { sampleSession } from "./helpers";
 import { removeTree } from "./support/remove-tree";
@@ -148,6 +152,22 @@ describe("setup step merging", () => {
     expect(steps).toHaveLength(1);
     expect(steps[0]?.output.length).toBe(16_000);
     expect(steps[0]?.output.endsWith("b".repeat(20))).toBe(true);
+  });
+
+  it("keeps the last steps and a short command, however many a runner sends", () => {
+    const at = "2026-11-07T10:00:00.000Z";
+    let steps: Parameters<typeof mergeSetupStep>[0] = [];
+    for (let i = 0; i < SETUP_STEPS_MAX + 10; i++) {
+      steps = mergeSetupStep(steps, {
+        command: `${i} ${"y".repeat(10_000)}`,
+        status: "succeeded",
+        output: "",
+        updatedAt: at,
+      });
+    }
+    expect(steps).toHaveLength(SETUP_STEPS_MAX);
+    expect(steps[0]?.command.startsWith(`${10} `)).toBe(true);
+    expect(steps.every((s) => s.command.length <= SETUP_COMMAND_CHARS)).toBe(true);
   });
 });
 

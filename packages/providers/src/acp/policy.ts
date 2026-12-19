@@ -278,6 +278,18 @@ export class AcpPolicy {
       return `execute:${workdirOf(call, this.ctx.cwd)}\n${commandOf(call)}`;
     }
     const paths = pathsOf(call, this.ctx.cwd).sort().join("\n");
-    return `${kind}:${call.name ?? ""}:${paths || (call.title ?? "")}`;
+    // Without paths, the arguments (a fetch's URL) say what was approved; the title is the model's.
+    return `${kind}:${call.name ?? ""}:${paths || stableJson(call.rawInput ?? call.title ?? "")}`;
   }
+}
+
+/** JSON with object keys sorted, so the same arguments give the same key in any order. */
+function stableJson(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(
+          Object.entries(v as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)),
+        )
+      : v,
+  );
 }

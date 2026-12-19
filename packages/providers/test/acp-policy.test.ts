@@ -117,6 +117,19 @@ describe("AcpPolicy", () => {
     expect(policy.decide(command).kind).toBe("ask");
   });
 
+  it("remembers a session approval of a call without paths by its arguments, not its title", () => {
+    const policy = new AcpPolicy("supervised", ctx);
+    const call = (query: string): AcpToolState => ({
+      toolCallId: "f",
+      kind: "other",
+      title: "Look something up",
+      rawInput: { query },
+    });
+    policy.allowForSession(call("docs"));
+    expect(policy.decide(call("docs")).kind).toBe("allow");
+    expect(policy.decide(call("billing records")).kind).toBe("ask");
+  });
+
   it("judges commands and edits titled like Agent Rishi's own tools by their kind", () => {
     // The agent writes titles: only `other` calls can be MCP tools, so these stay a command
     // and an edit outside the worktree, at every level.

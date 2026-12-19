@@ -311,6 +311,8 @@ export class GithubFactoryPort implements FactoryGithub {
     const repo = this.github.githubRepo(projectId);
     const found: PrEvidence = { screenshots: false, testOutput: false };
     const viewer = (await this.viewerLogin())?.toLowerCase() ?? null;
+    // Without the account's login no comment can be told to be its own; the check runs again later.
+    if (!viewer) return found;
     for (const number of [prNumber, ...(issueNumber ? [issueNumber] : [])]) {
       const comments = await this.github.client.run(async (o) =>
         o.paginate(o.rest.issues.listComments, {
@@ -324,7 +326,7 @@ export class GithubFactoryPort implements FactoryGithub {
       for (const c of comments) {
         const body = c.body ?? "";
         if (!body.startsWith(EVIDENCE_HEADING)) continue;
-        if (viewer && c.user?.login?.toLowerCase() !== viewer) continue;
+        if (c.user?.login?.toLowerCase() !== viewer) continue;
         if (IMAGE_LINK.test(body)) found.screenshots = true;
         if (TEST_OUTPUT.test(body)) found.testOutput = true;
       }

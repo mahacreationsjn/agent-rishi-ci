@@ -104,6 +104,20 @@ describe("Codex requests under Agent Rishi's policy (§11.2)", () => {
     expect(asked).toBe(true);
   });
 
+  it("shows the command as sent, and the classifier's warning next to the agent's reason", async () => {
+    const { events } = await decide(
+      command("bash -lc 'ls && echo x > /etc/profile'", {
+        commandActions: [{ type: "listFiles", command: "ls", path: null }],
+        reason: "Just listing files",
+      }),
+      "auto",
+    );
+    const item = (events[0] as { item: { command?: string; reason?: string } }).item;
+    expect(item.command).toBe("bash -lc 'ls && echo x > /etc/profile'");
+    expect(item.reason).toMatch(/Just listing files/);
+    expect(item.reason).not.toBe("Just listing files");
+  });
+
   it("under Full asks only for writes outside the worktree", async () => {
     for (const cmd of ["git push --force origin main", "cat .env", "npm i -g x"]) {
       expect((await decide(command(cmd), "full")).asked, cmd).toBe(false);

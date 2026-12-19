@@ -18,6 +18,18 @@ import type { Feed } from "./stdin-scripts";
 /** More folders or piped paths than this are not each tried in a command run on them. */
 const MAX_PLACES = 4;
 
+/**
+ * The first `MAX_PLACES` of `places`; past that, the rest can't be judged one by one, so the
+ * command is also given as one not all written out, which the classifier never passes.
+ */
+function firstPlaces(
+  cmd: SimpleCommand,
+  places: string[],
+): { places: string[]; rest: InlineScript[] } {
+  if (places.length <= MAX_PLACES) return { places, rest: [] };
+  return { places: places.slice(0, MAX_PLACES), rest: [line(cmd.words.join(" "), true)] };
+}
+
 /** A command given as words (`find -exec rm {} ;`), judged as it is. */
 function ran(cmd: SimpleCommand, words: string[]): InlineScript {
   const command: SimpleCommand = { words, writes: [], nested: [], vars: cmd.vars };
@@ -125,8 +137,9 @@ function awkScripts(args: string[]): InlineScript[] {
 /** What a search runs on what it finds, with each folder it searches in place of `{}`. */
 function searchScripts(cmd: SimpleCommand, bin: string, args: string[]): InlineScript[] {
   const search = bin === "find" ? readFind(args) : readFd(args);
-  const roots = (search.roots.length > 0 ? search.roots : ["."]).slice(0, MAX_PLACES);
-  return search.runs.flatMap((run) => placed(cmd, run, roots, bin === "fd"));
+  const { places: roots, rest } = firstPlaces(cmd, search.roots.length > 0 ? search.roots : ["."]);
+  if (search.runs.length === 0) return [];
+  return [...search.runs.flatMap((run) => placed(cmd, run, roots, bin === "fd")), ...rest];
 }
 
 /** `words` run on each of `places`: in place of `{}`, or (`append`) after them when it has none. */
@@ -295,19 +308,27 @@ function parallelScripts(cmd: SimpleCommand, args: string[], fed: string[]): Inl
     if (PARALLEL_ARGS.test(arg)) listed = !arg.startsWith("::::");
     else if (listed) given.push(arg);
   }
-  const places = (end < 0 ? fed : given).slice(0, MAX_PLACES);
-  if (words.length === 0) return places.map((place) => line(place, expands(cmd, place)));
+  const { places, rest } = firstPlaces(cmd, end < 0 ? fed : given);
+  if (words.length === 0)
+    return [...places.map((place) => line(place, expands(cmd, place))), ...rest];
   const template = words.join(" ");
   const marked = REPLACEMENT.test(template) || (mark !== undefined && template.includes(mark));
   const all = new RegExp(REPLACEMENT.source, "g");
-  return (places.length > 0 ? places : ["{}"]).map((place) => {
-    const filled = template.replace(all, () => place);
-    const text = marked ? (mark ? filled.split(mark).join(place) : filled) : `${template} ${place}`;
-    return line(
-      text,
-      words.some((w) => expands(cmd, w)),
-    );
-  });
+  return [
+    ...rest,
+    ...(places.length > 0 ? places : ["{}"]).map((place) => {
+      const filled = template.replace(all, () => place);
+      const text = marked
+        ? mark
+          ? filled.split(mark).join(place)
+          : filled
+        : `${template} ${place}`;
+      return line(
+        text,
+        words.some((w) => expands(cmd, w)),
+      );
+    }),
+  ];
 }
 
 /** `[scriptblock]::Create(…)`, with the string it is given when that is written out. */
@@ -341,9 +362,10 @@ export function toolScripts(
   if (/^[gmn]?awk$/.test(bin)) return [...blocks, ...awkScripts(args)];
   if (bin === "find" || bin === "fd") return [...blocks, ...searchScripts(cmd, bin, args)];
   if (bin === "xargs" || bin === "parallel") {
-    const fed = feed.source ? listedPaths(feed.source, ctx).slice(0, MAX_PLACES) : [];
-    if (bin === "parallel") return [...blocks, ...parallelScripts(cmd, args, fed)];
-    return [...blocks, ...placed(cmd, xargsCommand(args), fed, true)];
+    const listed = feed.source ? listedPaths(feed.source, ctx) : [];
+    const { places: fed, rest } = firstPlaces(cmd, listed);
+    if (bin === "parallel") return [...blocks, ...parallelScripts(cmd, args, listed)];
+    return [...blocks, ...placed(cmd, xargsCommand(args), fed, true), ...rest];
   }
   if (bin === "dotenv") return [...blocks, ...dotenvScripts(cmd, args)];
   if (bin === "trap") {

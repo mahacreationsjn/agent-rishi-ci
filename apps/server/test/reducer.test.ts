@@ -1,6 +1,11 @@
 import type { AgentEvent, Item } from "@agent-rishi/contracts";
 import { beforeEach, describe, expect, it } from "vitest";
-import { applyDelta, latestFollowups, runFailedInbox } from "../src/events/reducer/items";
+import {
+  applyDelta,
+  latestFollowups,
+  runFailedInbox,
+  STREAMED_TEXT_CHARS,
+} from "../src/events/reducer/items";
 import { FACTORY_STARTER } from "../src/services/factory/starter";
 import { sampleSession } from "./helpers";
 import { MemoryProjection } from "./support/memory-projection";
@@ -227,6 +232,22 @@ describe("items", () => {
       completed({ id: "x2", kind: "notice", status: "completed", level: "info", message: "b" }),
     );
     expect([p.item("x1")?.position, p.item("x2")?.position]).toEqual([0, 1]);
+  });
+
+  it("applyDelta stops growing a message's text and a summary past their limit", () => {
+    const big = "x".repeat(STREAMED_TEXT_CHARS);
+    const message: Item = { id: "m", kind: "assistant_message", status: "in_progress", text: big };
+    const grown = applyDelta(message, { type: "text", text: "more" });
+    expect(grown.kind === "assistant_message" && grown.text.length).toBe(STREAMED_TEXT_CHARS);
+    const reasoning: Item = {
+      id: "r",
+      kind: "reasoning",
+      status: "in_progress",
+      text: "",
+      summary: big,
+    };
+    const summed = applyDelta(reasoning, { type: "reasoning_summary", text: "more" });
+    expect(summed.kind === "reasoning" && summed.summary?.length).toBe(STREAMED_TEXT_CHARS);
   });
 
   it("applyDelta covers reasoning summaries and leaves mismatches unchanged", () => {

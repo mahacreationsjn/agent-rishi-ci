@@ -36,6 +36,8 @@ for (const [network, prefix] of [
   ["100::", 64], // discard
   ["2001:db8::", 32], // documentation
   ["2002::", 16], // 6to4 (can embed any IPv4 address)
+  ["64:ff9b::", 96], // NAT64 (reaches any IPv4 address through a gateway)
+  ["64:ff9b:1::", 48], // local-use NAT64
   ["fc00::", 7], // unique local
   ["fe80::", 10], // link-local
   ["fec0::", 10], // site-local

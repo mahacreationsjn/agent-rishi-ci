@@ -188,7 +188,7 @@ describe("held review follow-ups (#435)", () => {
     const open = env.gh.openIssue({
       projectId: env.project.id,
       title: "  DEBOUNCE the counter's save ",
-      author: "octocat",
+      author: "agent-rishi",
     });
     const { id } = await mergeWith([
       ...FOLLOW_UPS,
@@ -206,7 +206,7 @@ describe("held review follow-ups (#435)", () => {
     env.gh.openIssue({
       projectId: env.project.id,
       title: "Document the counter shortcut",
-      author: "octocat",
+      author: "agent-rishi",
     });
     await s.tick();
     expect((await held()).map((h) => h.title)).toEqual(["Rename the counter's reset helper"]);

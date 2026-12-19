@@ -31,6 +31,8 @@ describe("public addresses", () => {
       "::ffff:127.0.0.1",
       "::ffff:a9fe:a9fe",
       "::ffff:192.168.0.1",
+      "64:ff9b::a9fe:a9fe",
+      "64:ff9b:1::a00:1",
       "not an address",
       "",
     ]) {

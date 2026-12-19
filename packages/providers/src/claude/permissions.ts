@@ -191,7 +191,7 @@ export class ClaudePolicy {
     // doesn't approve reading the runner's token after a `cd` into Agent Rishi's home.
     const remembered = touchesAgentRishi(risk)
       ? this.credentialAllow.has(this.credentialKey(toolName, input, dir))
-      : this.sessionAllow.has(this.key(toolName, input));
+      : this.sessionAllow.has(this.key(toolName, input, dir));
     if (remembered) return { ask: false };
     if (this.autonomy === "supervised") {
       if (risk.risky) return { ask: true, action: risk.action, reason: risk.reason };
@@ -237,7 +237,7 @@ export class ClaudePolicy {
   allowForSession(toolName: string, input: Record<string, unknown>, dir?: string): void {
     // A declared tool is approved one call at a time (§7).
     if (this.kindOf(toolName)) return;
-    this.sessionAllow.add(this.key(toolName, input));
+    this.sessionAllow.add(this.key(toolName, input, dir));
     if (touchesAgentRishi(this.assess(toolName, input, dir))) {
       this.credentialAllow.add(this.credentialKey(toolName, input, dir));
     }
@@ -248,8 +248,11 @@ export class ClaudePolicy {
     return `${toolName}\n${dir ?? this.ctx.cwd}\n${JSON.stringify(input)}`;
   }
 
-  private key(toolName: string, input: Record<string, unknown>): string {
-    if (COMMAND_TOOLS.has(toolName)) return `${toolName}:${str(input, "command") ?? ""}`;
+  /** A command is remembered with the directory its relative paths resolve from. */
+  private key(toolName: string, input: Record<string, unknown>, dir?: string): string {
+    if (COMMAND_TOOLS.has(toolName)) {
+      return `${toolName}:${dir ?? this.ctx.cwd}\n${str(input, "command") ?? ""}`;
+    }
     if (EDIT_TOOLS.has(toolName)) {
       return `edit:${str(input, "file_path") ?? str(input, "notebook_path") ?? ""}`;
     }
