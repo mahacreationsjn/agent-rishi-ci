@@ -104,8 +104,11 @@ const DOC_FILE = /\.(md|txt|rst|png|jpe?g|gif|webp|ico)$/i;
  * a dot-folder (`.github/`, `.claude/`, `.codex/`, `.agents/`, `.cursor/`, ...), where tools read
  * files as configuration or prompts. License files are always protected (`isLicenseFile`).
  */
+const DOCS_FOLDER = /(^|\/)docs?\//i;
+const KNOWN_DOC =
+  /(^|\/)(README|CHANGELOG|CHANGES|HISTORY|NEWS|CONTRIBUTING|CODE_OF_CONDUCT|SECURITY|SUPPORT|AUTHORS|CONTRIBUTORS|ROADMAP|MAINTAINERS|GOVERNANCE)(\.[\w-]+)?\.(md|txt|rst)$/i;
 const NOT_DOCS =
-  /(^|\/)(requirements|constraints)([-._][^/]*)?\.txt$|(^|\/)requirements\/[^/]+\.txt$|(^|\/)CMakeLists\.txt$|(^|\/)(CLAUDE|AGENTS|GEMINI)(\.[\w-]+)?\.md$|(^|\/)\.[^/]+\//i;
+  /(^|\/)(requirements|constraints)([-._][^/]*)?\.txt$|(^|\/)requirements\/[^/]+\.txt$|(^|\/)CMakeLists\.txt$|(^|\/)(CLAUDE|AGENTS?|GEMINI|CONVENTIONS|COPILOT-INSTRUCTIONS)(\.[\w-]+)?\.md$|(^|\/)\.[^/]+\//i;
 /**
  * License files: `LICENSE`, `LICENCE`, `UNLICENSE`, `COPYING` and `NOTICE` at any depth, bare,
  * with a variant (`LICENSE-MIT`, `COPYING.LESSER`) or as prose (`LICENSE.md`, `NOTICE.txt`),
@@ -140,6 +143,10 @@ export function isDocFile(path: string): boolean {
   return (
     DOC_FILE.test(normalized) &&
     !NOT_DOCS.test(normalized) &&
+    // Tools read `.txt` lists (`packages.txt`, `runtime.txt`) and agents a root `.md` of any name
+    // (`CONVENTIONS.md`): only known names, and the files of a docs folder, are prose.
+    (!/\.txt$/i.test(normalized) || DOCS_FOLDER.test(normalized) || KNOWN_DOC.test(normalized)) &&
+    (normalized.includes("/") || !/\.md$/i.test(normalized) || KNOWN_DOC.test(normalized)) &&
     !isTestFile(normalized) &&
     !isLicenseFile(normalized)
   );

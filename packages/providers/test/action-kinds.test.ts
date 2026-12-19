@@ -21,6 +21,14 @@ const RULES: ToolKindRule[] = [
 ];
 
 describe("tool kind rules", () => {
+  it("match Claude Code's name for a server whose name it rewrites", () => {
+    const rules = [{ server: "my.mail server", tool: "send", kind: "outbound-message" as const }];
+    expect(qualifiedToolKind(rules, "mcp__my_mail_server__send")).toMatchObject({
+      kind: "outbound-message",
+      tool: "send",
+    });
+  });
+
   it("match a tool exactly, else its server's every-tool rule; never Agent Rishi's own", () => {
     expect(toolKindOf(RULES, "stripe", "refund")).toBe("money");
     expect(toolKindOf(RULES, "stripe", "list_charges")).toBe("destructive");

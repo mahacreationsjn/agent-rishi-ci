@@ -29,6 +29,9 @@ export interface ToolKindsSyncDeps {
  * a time and each sends the rules as they are when it goes, so a late one never puts older rules
  * back. A runner too old to keep them gets no work while any are declared.
  */
+/** How long work waits for a runner to connect before its tool kinds can be checked. */
+const CONNECT_MS = 30_000;
+
 export class ToolKindsSync {
   /** The pushes to each runner, in order. */
   private readonly queues = new WeakMap<RunnerPort, Promise<void>>();
@@ -45,6 +48,17 @@ export class ToolKindsSync {
    * when the runner had other ones.
    */
   async run<T>(runner: RunnerPort, send: (digest: string | undefined) => Promise<T>): Promise<T> {
+    // Whether a runner keeps them is known only once it is connected: an older one could start
+    // in the meantime and take the work without them.
+    if (!runner.isConnected() && this.rules().length > 0) {
+      if (!(await runner.waitForConnection(CONNECT_MS))) {
+        throw new ServiceError(
+          503,
+          "runner_unavailable",
+          "This session's runner isn't connected, so the tool kinds you declared can't be checked on it yet. Try again in a moment.",
+        );
+      }
+    }
     if (runner.isConnected() && runner.toolKinds?.() !== true) {
       if (this.rules().length > 0) {
         throw new ServiceError(

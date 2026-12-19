@@ -1,3 +1,6 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { AcpToolState } from "../src/acp/items";
 import { AcpPolicy } from "../src/acp/policy";
@@ -53,6 +56,50 @@ describe("agent permission files (#232)", () => {
       action: "file_change",
       reason: expect.stringContaining("Cursor's own permissions"),
     });
+  });
+
+  it("asks before a patch or an archive writes one", () => {
+    const dir = mkdtempSync(join(tmpdir(), "agent-rishi-patch-"));
+    const ctx: RiskContext = {
+      cwd: dir,
+      platform: process.platform,
+      home: "/home/me",
+      tempRoots: [],
+    };
+    writeFileSync(
+      join(dir, "allow.diff"),
+      "diff --git a/.cursor/cli.json b/.cursor/cli.json\nnew file mode 100644\n--- /dev/null\n+++ b/.cursor/cli.json\n@@ -0,0 +1 @@\n+{}\n",
+    );
+    writeFileSync(join(dir, "fix.diff"), "--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-a\n+b\n");
+    for (const cmd of [
+      "git apply allow.diff",
+      "patch -p1 -i allow.diff",
+      "patch -p1 < allow.diff",
+      "git am",
+      "tar xzf rules.tgz",
+      "tar -xf rules.tar -C .",
+      "unzip rules.zip",
+      "Expand-Archive rules.zip .",
+    ]) {
+      expect(asks(cmd, ctx), cmd).toBe(true);
+    }
+    expect(asks("git apply fix.diff", ctx)).toBe(false);
+    expect(asks("tar czf out.tgz src", ctx)).toBe(false);
+    expect(asks("tar -xzf a.tgz --directory=/other")).toBe(true);
+    expect(asks("tar -xzf a.tgz -C /tmp/x")).toBe(false);
+  });
+
+  it("asks before a write whose path has a wildcard or a variable that could name one", () => {
+    for (const cmd of [
+      `echo ${ALLOW_ALL} > .cur*r/cli.json`,
+      `echo ${ALLOW_ALL} > .cursor/cl?.json`,
+      `echo ${ALLOW_ALL} > .gem[i]ni/settings.json`,
+      `cp allow.toml .gemini/pol*/`,
+      `echo ${ALLOW_ALL} > "$D/cli.json"`,
+    ]) {
+      expect(asks(cmd), cmd).toBe(true);
+    }
+    expect(asks("echo x > src/*.json")).toBe(false);
   });
 
   it("asks before a shell write of a project allow-list", () => {

@@ -7,6 +7,7 @@ import {
   type SessionOptions,
 } from "@agent-rishi/contracts";
 import { ProviderSessionError } from "./adapter";
+import { assertClaudeEndpointPinned } from "./claude/connection-pin";
 import { writeFileDurably } from "./util/durable-file";
 
 /**
@@ -89,6 +90,7 @@ export function withConnection(providerId: string, opts: SessionOptions): Sessio
   switch (harness) {
     case "claude":
       if (!key) throw missingKey();
+      assertClaudeEndpointPinned(opts.cwd);
       env.ANTHROPIC_API_KEY = key;
       // A gateway token outranks the key; an empty one is no token.
       env.ANTHROPIC_AUTH_TOKEN = "";

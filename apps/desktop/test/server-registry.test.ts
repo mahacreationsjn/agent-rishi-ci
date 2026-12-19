@@ -96,7 +96,7 @@ describe("ServerConnectionRegistryStore", () => {
     const remote = store.add({
       name: "Remote",
       kind: "http",
-      url: "http://10.0.0.2:4317",
+      url: "https://10.0.0.2:4317",
       terminalShell: "auto",
       credential: "tok-123",
     });
@@ -104,12 +104,28 @@ describe("ServerConnectionRegistryStore", () => {
     const res1 = await store.test(remote.id);
     expect(res1.ok).toBe(true);
     expect(res1.status).toBe("connected");
-    expect(checkHealth).toHaveBeenCalledWith("http://10.0.0.2:4317", "tok-123");
+    expect(checkHealth).toHaveBeenCalledWith("https://10.0.0.2:4317", "tok-123");
 
     const res2 = await store.test(remote.id);
     expect(res2.ok).toBe(false);
     expect(res2.status).toBe("auth_failed");
     expect(store.get(remote.id)?.lastError).toBe("Authentication failed (401)");
+  });
+
+  it("takes a server on another computer only at an https address", async () => {
+    const store = new ServerConnectionRegistryStore({
+      homeDir: makeHome(),
+      credentials: makeMemoryCreds(),
+      checkHealth: async () => ({ ok: true, status: "connected", error: null }),
+    });
+    const add = (url: string) =>
+      store.add({ name: "R", kind: "http", url, terminalShell: "auto", credential: "tok" });
+    expect(() => add("http://10.0.0.9:4317")).toThrow(/https/);
+    expect(() => add("ftp://x.example")).toThrow(/https/);
+    const ok = add("https://r.example");
+    expect(() => store.update(ok.id, { url: "http://r.example" })).toThrow(/https/);
+    expect(add("http://127.0.0.1:4317").url).toBe("http://127.0.0.1:4317");
+    expect(add("http://localhost:4317").url).toBe("http://localhost:4317");
   });
 
   it("never keeps a credential for a server at another address", () => {
@@ -151,7 +167,7 @@ describe("ServerConnectionRegistryStore", () => {
     const remote = store.add({
       name: "Temp Remote",
       kind: "http",
-      url: "http://10.0.0.9:4317",
+      url: "https://10.0.0.9:4317",
       terminalShell: "auto",
       credential: "secret-temp",
     });

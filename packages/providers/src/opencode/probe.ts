@@ -2,6 +2,7 @@ import type { ModelInfo } from "@agent-rishi/contracts";
 import type { ResolvedCommand } from "../util/exec";
 import { scratchFolder } from "../util/scratch-folder";
 import { openCodeModelList } from "./models";
+import { probeConfig } from "./project-config";
 import type { OcCredential, OcProvider } from "./protocol";
 import { CATALOG_DEADLINE_MS, type CatalogPolling, readProviderCatalog } from "./ready";
 import { OpenCodeServer } from "./server";
@@ -69,7 +70,7 @@ async function run(
     signal,
     startTimeoutMs: timeoutMs,
     requestTimeoutMs: timeoutMs,
-    ...(opts.projectConfig ? { projectConfig: opts.projectConfig } : {}),
+    ...(opts.projectConfig ? { projectConfig: probeConfig(opts.projectConfig) } : {}),
   });
   try {
     const c = server.client;

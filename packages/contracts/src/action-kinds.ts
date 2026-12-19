@@ -152,6 +152,8 @@ export function toolKindOf(
  * `<server>__…`: it asks more, never less. Agent Rishi's own server has no rules, so its tools
  * never have a kind.
  */
+const cliName = (server: string) => server.replace(/[^A-Za-z0-9_-]/g, "_");
+
 export function qualifiedToolKind(
   rules: readonly ToolKindRule[],
   name: string,
@@ -161,7 +163,8 @@ export function qualifiedToolKind(
   let exact: ToolKindRule | undefined;
   let every: ToolKindRule | undefined;
   for (const rule of rules) {
-    const head = `${prefix}${rule.server}${separator}`;
+    // Claude Code writes a server's name with `_` for what isn't a letter, digit, `_` or `-`.
+    const head = `${prefix}${cliName(rule.server)}${separator}`;
     if (rule.server === OWN_MCP_SERVER || !name.startsWith(head) || name.length === head.length) {
       continue;
     }
@@ -176,7 +179,7 @@ export function qualifiedToolKind(
   return {
     kind: rule.kind,
     server: rule.server,
-    tool: name.slice(`${prefix}${rule.server}${separator}`.length),
+    tool: name.slice(`${prefix}${cliName(rule.server)}${separator}`.length),
   };
 }
 

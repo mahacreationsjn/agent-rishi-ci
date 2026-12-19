@@ -75,6 +75,7 @@ export function projectConfigCommand(
   ctx: PathContext,
 ): RiskAssessment | undefined {
   return commandWrite(cmd, {
+    ctx,
     write: (path) => projectConfigWrite(path, ctx),
     mention: (code) => {
       const named = MENTION.exec(code);

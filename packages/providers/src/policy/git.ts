@@ -26,13 +26,10 @@ export function classifyGit(
     if (option === "-C" || option.startsWith("--git-dir") || option.startsWith("--work-tree")) {
       elsewhere = true;
     }
-    i +=
-      option === "-c" || option === "-C" || option === "--git-dir" || option === "--work-tree"
-        ? 2
-        : 1;
+    i += GLOBAL_VALUED.has(option) ? 2 : 1;
   }
   const sub = args[i]?.toLowerCase();
-  const raw = args.slice(i + 1);
+  const raw = args.slice(i + 1).map(unabbreviated);
   const rest = raw.map((a) => a.toLowerCase());
   if (sub === "push") {
     return classifyPush(raw, { ...ctx, inWorktree: ctx.inWorktree && !elsewhere });
@@ -48,6 +45,44 @@ export function classifyGit(
     if (writesConfig(rest)) return risky("outside_worktree", "Changes global git configuration");
   }
   return SAFE;
+}
+
+/** git's own options that take the next word as their value. */
+const GLOBAL_VALUED = new Set([
+  "-c",
+  "-C",
+  "--git-dir",
+  "--work-tree",
+  "--namespace",
+  "--config-env",
+  "--super-prefix",
+]);
+
+/** The long options the rules look for, in the order a shortened one is read as. */
+const RULED = [
+  "--delete",
+  "--force",
+  "--mirror",
+  "--global",
+  "--system",
+  "--all",
+  "--branches",
+  "--tags",
+  "--prune",
+  "--force-with-lease",
+];
+
+/**
+ * git takes any unique start of a long option (`--mirr` for `--mirror`). A start of one the rules
+ * look for is read as that one: where git finds it ambiguous it refuses, so asking costs nothing.
+ */
+function unabbreviated(arg: string): string {
+  if (!arg.startsWith("--") || arg.length < 4) return arg;
+  const eq = arg.indexOf("=");
+  const name = eq < 0 ? arg : arg.slice(0, eq);
+  if (RULED.includes(name)) return arg;
+  const full = RULED.find((option) => option.startsWith(name));
+  return full ? full + (eq < 0 ? "" : arg.slice(eq)) : arg;
 }
 
 /**

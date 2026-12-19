@@ -159,7 +159,7 @@ export class ClaudePolicy {
   /** An edit tool writing inside Claude's notes folders (its plans folder, auto-memory). */
   private isNotesEdit(toolName: string, input: Record<string, unknown>): boolean {
     if (!EDIT_TOOLS.has(toolName)) return false;
-    const target = editPath(input);
+    const target = editPath(input, toolName);
     return target !== "" && isInNotes(target, this.ctx);
   }
 

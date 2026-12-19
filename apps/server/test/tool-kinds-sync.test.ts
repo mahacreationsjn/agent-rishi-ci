@@ -40,6 +40,30 @@ function sync(rules: ToolKindRule[] | (() => ToolKindRule[]), runners: RunnerPor
   });
 }
 
+describe("tool kinds on a runner that isn't connected", () => {
+  it("waits for it, then refuses it when it turns out too old", async () => {
+    let connected = false;
+    const r = runner({ keeps: false });
+    const port = {
+      ...r.port,
+      isConnected: () => connected,
+      waitForConnection: async () => {
+        connected = true;
+        return true;
+      },
+    } as unknown as RunnerPort;
+    await expect(sync([MAIL]).run(port, r.work)).rejects.toMatchObject({
+      code: "tool_kinds_unsupported",
+    });
+    expect(r.sent).toEqual([]);
+    const gone = { ...r.port, isConnected: () => false, waitForConnection: async () => false };
+    await expect(sync([MAIL]).run(gone as unknown as RunnerPort, r.work)).rejects.toMatchObject({
+      code: "runner_unavailable",
+    });
+    expect(r.sent).toEqual([]);
+  });
+});
+
 describe("tool kinds on the runners", () => {
   it("sends a runner that lacks the current rules them first, then the work again", async () => {
     const r = runner();

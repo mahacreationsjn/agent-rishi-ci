@@ -1,8 +1,8 @@
-import { realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { currentFolderLength } from "./current-folder";
 import { fromDevicePath } from "./device-paths";
+import { realpath, staysInside } from "./real-paths";
 import type { ShellDialect } from "./shell-builder";
 
 export { isSecretPath } from "./secret-paths";
@@ -238,6 +238,11 @@ export function isInside(target: string, root: string, ctx: PathContext): boolea
   return rel === "" || (!climbsOut(rel) && !pathApi(ctx).isAbsolute(rel));
 }
 
+/** `isInside`, also for the files the paths really are (`./real-paths`). */
+const isReallyInside = (abs: string, root: string, ctx: PathContext) =>
+  isInside(abs, root, ctx) &&
+  staysInside(abs, root, ctx.platform ?? process.platform, (a, r) => isInside(a, r, ctx));
+
 /**
  * True when a relative path leaves its folder: it starts with `..`, or with another name starting
  * with `..` (`..x`, which a variable may have been glued onto: `..$X`). A name of three or more dots
@@ -251,11 +256,13 @@ function climbsOut(rel: string): boolean {
 
 function relative(root: string, target: string, ctx: PathContext): string {
   const p = pathApi(ctx);
-  const norm = (s: string) => (isWin(ctx) ? p.resolve(s).toLowerCase() : p.resolve(s));
+  // Windows and macOS file systems ignore case by default.
+  const folds = isWin(ctx) || (ctx.platform ?? process.platform) === "darwin";
+  const norm = (s: string) => (folds ? p.resolve(s).toLowerCase() : p.resolve(s));
   return p.relative(norm(root), norm(target));
 }
 
-/** True when two absolute paths name the same file. Case-insensitive on Windows. */
+/** True when two absolute paths name the same file. Case-insensitive on Windows and macOS. */
 export function samePath(a: string, b: string, ctx: PathContext): boolean {
   return relative(a, b, ctx) === "";
 }
@@ -311,7 +318,7 @@ export function providerPath(target: string, ctx: PathContext): ProviderPath | u
 /** True when `target` is inside the worktree or one of the extra roots. */
 export function isInWorkspace(target: string, ctx: PathContext): boolean {
   const abs = resolveAgainst(target, ctx);
-  return [ctx.cwd, ...(ctx.extraRoots ?? [])].some((root) => isInside(abs, root, ctx));
+  return [ctx.cwd, ...(ctx.extraRoots ?? [])].some((root) => isReallyInside(abs, root, ctx));
 }
 
 /** True when `target` is strictly inside one of the OS temp directories (never the root). */
@@ -319,7 +326,7 @@ export function isInTemp(target: string, ctx: PathContext): boolean {
   const abs = resolveAgainst(target, ctx);
   return tempRootsOf(ctx).some((root) => {
     const rel = relative(root, abs, ctx);
-    return rel !== "" && isInside(abs, root, ctx);
+    return rel !== "" && isReallyInside(abs, root, ctx);
   });
 }
 
@@ -333,7 +340,7 @@ export function isTempRoot(target: string, ctx: PathContext): boolean {
 export function isInNotes(target: string, ctx: PathContext): boolean {
   if (!ctx.notesRoots?.length) return false;
   const abs = resolveAgainst(target, ctx);
-  return ctx.notesRoots.some((root) => isInside(abs, root, ctx));
+  return ctx.notesRoots.some((root) => isReallyInside(abs, root, ctx));
 }
 
 /**
@@ -365,14 +372,6 @@ export function tempRootsFrom(
   }
   return out;
 }
-
-const realpath = (p: string): string | undefined => {
-  try {
-    return realpathSync.native(p);
-  } catch {
-    return undefined;
-  }
-};
 
 let cachedTempRoots: string[] | undefined;
 

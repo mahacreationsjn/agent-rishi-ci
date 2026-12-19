@@ -124,7 +124,8 @@ describe("isDocFile", () => {
   it.each([
     "README.md",
     "docs/guide.md",
-    "NOTES.txt",
+    "docs/NOTES.txt",
+    "CHANGELOG.md",
     "docs/api.rst",
     "docs/img.png",
     "assets/photo.JPG",
@@ -170,6 +171,14 @@ describe("isDocFile", () => {
     "services/api/requirements/base.txt",
     "constraints.txt",
     "CMakeLists.txt",
+    "packages.txt",
+    "runtime.txt",
+    "NOTES.txt",
+    // Any other `.md` at the root may be read by an agent as instructions.
+    "CONVENTIONS.md",
+    "AGENT.md",
+    "PROMPT.md",
+    "apps/x/CONVENTIONS.md",
     // Tests, fixtures included.
     "apps/server/test/x.test.ts",
     "apps/server/test/fixtures/expected.md",

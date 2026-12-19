@@ -9,6 +9,7 @@ import {
   type ServerConnectionStatus,
   UpdateServerConnectionRequest,
 } from "@agent-rishi/contracts";
+import { INSECURE_URL, isSecureServerUrl } from "./server-bridge";
 import { type CredentialStore, SafeStorageCredentialStore } from "./server-credentials";
 
 export type HealthCheckFn = (
@@ -167,6 +168,7 @@ export class ServerConnectionRegistryStore {
 
   add(input: CreateServerConnectionRequest): ServerConnection {
     const parsed = CreateServerConnectionRequest.parse(input);
+    if (parsed.url && !isSecureServerUrl(parsed.url)) throw new Error(INSECURE_URL);
     const id = randomUUID();
     const now = new Date().toISOString();
     let keychainRef: string | null = null;
@@ -205,6 +207,7 @@ export class ServerConnectionRegistryStore {
     const parsed = UpdateServerConnectionRequest.parse(patch);
     const existing = this.get(id);
     if (!existing) throw new Error(`Server connection "${id}" not found`);
+    if (parsed.url && !isSecureServerUrl(parsed.url)) throw new Error(INSECURE_URL);
 
     let keychainRef = existing.keychainRef;
     let hasCredential = existing.hasCredential;
@@ -272,6 +275,8 @@ export class ServerConnectionRegistryStore {
     if (existing.kind === "local" || existing.kind === "http") {
       if (!existing.url) {
         result = { ok: false, status: "unreachable", error: "Missing server URL" };
+      } else if (!isSecureServerUrl(existing.url)) {
+        result = { ok: false, status: "unreachable", error: INSECURE_URL };
       } else {
         result = await this.checkHealth(existing.url, this.getCredential(id));
       }

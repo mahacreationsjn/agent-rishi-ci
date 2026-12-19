@@ -69,7 +69,7 @@ export async function runCommand(args: string[], parsed: ParsedCli): Promise<num
   if (running) {
     const url = `http://127.0.0.1:${running.port}/?token=${token}`;
     console.log(`Agent Rishi is already running: ${url}`);
-    if (!values["no-open"]) openBrowser(url);
+    if (!values["no-open"]) openBrowser(url, home);
     return 0;
   }
 
@@ -141,7 +141,7 @@ export async function runCommand(args: string[], parsed: ParsedCli): Promise<num
     for (const a of server.network.addresses()) console.log(`  ${a.label.padEnd(16)} ${a.url}`);
   }
   console.log("Press Ctrl+C to stop the server (agents keep running in the runner).");
-  if (!values["no-open"]) openBrowser(server.launchUrl);
+  if (!values["no-open"]) openBrowser(server.launchUrl, home);
 
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);

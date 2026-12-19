@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { chmodSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -50,7 +50,10 @@ export type HomePaths = ReturnType<typeof homePaths>;
 export function ensureHome(home: string): HomePaths {
   const paths = homePaths(home);
   const { home: root, runnerDir, worktrees, artifacts, logs, profiles } = paths;
-  for (const dir of [root, runnerDir, worktrees, artifacts, logs, profiles]) {
+  // Only this user may read the data folder: it holds the database, logs and sign-ins.
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  if (process.platform !== "win32") chmodSync(root, 0o700);
+  for (const dir of [runnerDir, worktrees, artifacts, logs, profiles]) {
     mkdirSync(dir, { recursive: true });
   }
   return paths;

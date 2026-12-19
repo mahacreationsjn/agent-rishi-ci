@@ -233,7 +233,11 @@ describe("runAutonomy: the approved level is a ceiling (#389)", () => {
 
   it("caps at the approved level, or the default when it was approved at the default", () => {
     expect(runAutonomy(automation({ approvedAutonomy: "supervised" }), run)).toBe("supervised");
-    expect(runAutonomy(automation({ approvedAutonomy: "full" }), run)).toBe("full");
+    // Off, it may have been changed since: never above the project's default either.
+    expect(runAutonomy(automation({ approvedAutonomy: "full" }), run)).toBeUndefined();
+    expect(runAutonomy(automation({ approvedAutonomy: "full" }), { ...run, on: true })).toBe(
+      "full",
+    );
     expect(runAutonomy(automation({ approvedAutonomy: "default" }), run)).toBeUndefined();
     const plain = { type: "start_session" as const, prompt: "Audit" };
     expect(runAutonomy(automation({ action: plain, approvedAutonomy: "read_only" }), run)).toBe(

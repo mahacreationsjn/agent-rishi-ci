@@ -135,7 +135,7 @@ The repository's git hooks and settings, and the CLI's own settings, hooks and p
 
 ### The desktop app and other servers
 
-The desktop app can show another Agent Rishi server (HTTP, SSH or WSL). That server controls the page in the window, so the app trusts it less than this computer's own: it can list your saved servers by name and switch between them, but not see their addresses, or add, change, remove or test one. Switch back to the local server to manage them. A saved credential belongs to the address it was given for: changing the address removes it, and the app asks for it again.
+The desktop app can show another Agent Rishi server (HTTP, SSH or WSL). A server on another computer needs an `https://` address: the app refuses to save, test or open one at `http://`, which would send its sign-in unencrypted. That server controls the page in the window, so the app trusts it less than this computer's own: it can list your saved servers by name and switch between them, but not see their addresses, or add, change, remove or test one. Switch back to the local server to manage them. A saved credential belongs to the address it was given for: changing the address removes it, and the app asks for it again.
 
 ### Agents' own allow-lists
 
@@ -145,11 +145,12 @@ An agent could switch Agent Rishi's approvals off by writing its own allow-list.
 - Gemini CLI: `settings.json` and `trustedFolders.json` in `.gemini` (the project's or your `~/.gemini`), the system `settings.json` and `system-defaults.json` in `gemini-cli`, and any policy file in `.gemini/policies` or `gemini-cli/policies`.
 - Copying or moving something into a `.cursor` or `.gemini` folder.
 
-This covers the agent's edit tools and shell writes: redirects (`>`, `>>`), `tee`, `cp`, `mv`, `ln`, `dd of=`, `sed -i`, `git checkout`/`restore`/`mv`, PowerShell's `Set-Content`, `Out-File`, `Copy-Item`, `New-Item` and `[IO.File]` calls, and inline code (`node -e`, `python -c`) that names one. Reading, searching, diffing, staging or deleting them doesn't ask.
+This covers the agent's edit tools and shell writes: redirects (`>`, `>>`), `tee`, `cp`, `mv`, `ln`, `dd of=`, `sed -i`, `git checkout`/`restore`/`mv`, PowerShell's `Set-Content`, `Out-File`, `Copy-Item`, `New-Item` and `[IO.File]` calls, and inline code (`node -e`, `python -c`) that names one. A path with a wildcard or a variable asks when it could be one (`.cur*r/cli.json`, `$D/cli.json`). A patch (`git apply`, `patch`) is read for the files it writes, and one from standard input asks; so does unpacking an archive (`tar -x`, `unzip`, `Expand-Archive`) anywhere but a temp folder, since what it holds can't be seen from the command. Reading, searching, diffing, staging or deleting them doesn't ask.
 
 Known gaps:
 - **Codex** edits files and runs commands inside its workspace-write sandbox without asking, at Auto and Full. Those writes never reach Agent Rishi, so a Codex session can write one of these files in its worktree; only what Codex asks to run outside its sandbox is judged.
 - **Paths Agent Rishi can't read from the command**, such as one built while it runs (`> $f`), or a program that writes the file itself.
+- **git commands that move the worktree to other commits** (`git checkout <branch>`, `merge`, `pull`): what they write is already in the repository's history, and the start-of-session check below covers it.
 
 That's why Agent Rishi also checks at the start of each session. When a Cursor or Gemini CLI session starts in a worktree that already has rules like these (`permissions.allow` in `.cursor/cli.json`; `tools.allowed`, `tools.autoAccept`, `mcp.allowed` or a trusted MCP server in `.gemini/settings.json`; `allow` rules in `.gemini/policies/*.toml`), its first turn shows a warning naming them. For a factory session, the warning also goes on the factory item and into your inbox, since nobody may be watching the transcript. Check such rules before relying on Agent Rishi's levels: they may have come in with a merged change.
 

@@ -36,9 +36,13 @@ export function parseMcpName(name: string): { server: string; tool: string } | u
   return m?.[1] && m[2] ? { server: m[1], tool: m[2] } : undefined;
 }
 
-/** The file an edit tool writes (`file_path`, `notebook_path` or `path`), or "". */
-export function editPath(input: Input): string {
-  return str(input, "file_path") ?? str(input, "notebook_path") ?? str(input, "path") ?? "";
+/**
+ * The file an edit tool writes, or "": NotebookEdit writes its `notebook_path`, whatever else the
+ * input names, and the other edit tools their `file_path`.
+ */
+export function editPath(input: Input, name: string): string {
+  if (name === "NotebookEdit") return str(input, "notebook_path") ?? "";
+  return str(input, "file_path") ?? str(input, "path") ?? "";
 }
 
 /** Build a `tool_call` item for a Claude `tool_use` block. */
@@ -56,7 +60,7 @@ export function toolCallItem(
     return { ...base, toolKind: "command", command, cwd, title };
   }
   if (EDIT_TOOLS.has(name)) {
-    const path = editPath(input);
+    const path = editPath(input, name);
     return {
       ...base,
       toolKind: "file_edit",
@@ -228,7 +232,7 @@ export function assessClaudeTool(name: string, input: Input, ctx: RiskContext): 
     const shell = name === "PowerShell" ? "powershell" : "posix";
     return classifyCommand(str(input, "command") ?? "", { ...ctx, shell });
   }
-  if (EDIT_TOOLS.has(name)) return classifyWrite(editPath(input), ctx);
+  if (EDIT_TOOLS.has(name)) return classifyWrite(editPath(input, name), ctx);
   if (name === "Read") return classifyRead(str(input, "file_path") ?? "", ctx);
   // Grep reads the files under `path` (those its `glob` filter matches, at any depth), like
   // `rg`; its `pattern` is not a file. Glob only lists names, so only Agent Rishi's own home asks.
@@ -261,7 +265,7 @@ export function defaultApprovalAction(name: string): ApprovalAction {
 export function approvalTitle(name: string, input: Input): string {
   if (COMMAND_TOOLS.has(name)) return `Run \`${shorten(str(input, "command") ?? name, 100)}\``;
   if (EDIT_TOOLS.has(name))
-    return `${name === "Write" ? "Write" : "Edit"} ${editPath(input) || "a file"}`;
+    return `${name === "Write" ? "Write" : "Edit"} ${editPath(input, name) || "a file"}`;
   if (name === PLAN_TOOL) return "Approve the plan and start implementing";
   if (name === "WebFetch") return `Fetch ${str(input, "url") ?? "a URL"}`;
   if (name === "Read") return `Read ${str(input, "file_path") ?? "a file"}`;

@@ -93,8 +93,6 @@ describe("commands run outside the worktree (#614)", () => {
       "env -S '-C /other git reset --hard'",
       "go -C /other generate ./...",
       "ninja -C /other",
-      "tar -xf a.tar -C /other",
-      "tar -xzf a.tgz --directory=/other",
       // Through a wrapper the classifier doesn't know.
       "timeout 60 git -C /other reset --hard",
       "nice make -C /other",

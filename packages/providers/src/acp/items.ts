@@ -207,6 +207,15 @@ export function mcpOf(
   return undefined;
 }
 
+/** The MCP server and tool of a call by what the agent reports (`mcpOf` without the model's text). */
+export function reportedMcp(
+  state: AcpToolState,
+  servers: readonly string[],
+): { server: string; tool: string } | undefined {
+  if (typeof state.kind === "string" && BUILTIN_KINDS.has(state.kind)) return undefined;
+  return state.mcp ?? (state.name ? mcpParts(state.name, servers) : undefined);
+}
+
 function itemStatus(status: AcpToolState["status"]): ItemStatus {
   if (status === "completed") return "completed";
   if (status === "failed") return "failed";
