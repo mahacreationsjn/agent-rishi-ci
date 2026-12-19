@@ -261,7 +261,12 @@ export class GithubFactoryPort implements FactoryGithub {
   prForSession(projectId: string, sessionId: string, branch: string | null): GitHubPrRef | null {
     const pr = this.github.data
       .prs(projectId, "all", 200)
-      .find((p) => p.sessionId === sessionId || (branch !== null && p.headBranch === branch));
+      // A fork's branch may have any name, so only one of this repository counts by its name.
+      .find(
+        (p) =>
+          p.sessionId === sessionId ||
+          (branch !== null && p.fromFork === false && p.headBranch === branch),
+      );
     return pr ? { number: pr.number, url: pr.url, state: pr.state, title: pr.title } : null;
   }
 

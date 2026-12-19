@@ -328,3 +328,10 @@ export function startedItem(item: ThreadItem, names: AgentNames = noNames): Item
   if (!mapped || mapped.kind === "user_message" || mapped.kind === "notice") return mapped;
   return { ...mapped, status: "in_progress" } as Item;
 }
+
+/** Every path a patch writes: of a renamed file, the old one and the new one. */
+export function changedPaths(changes: readonly FileUpdateChange[]): string[] {
+  return changes.flatMap(({ path, kind }) =>
+    kind.type === "update" && kind.move_path ? [path, kind.move_path] : [path],
+  );
+}

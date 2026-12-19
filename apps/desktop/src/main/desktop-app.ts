@@ -21,6 +21,7 @@ import { armQuitWatchdog, forceExit } from "./exit";
 import { registerBridge } from "./ipc";
 import { appMenuTemplate } from "./menu";
 import { loadAfterReady, waitForServer } from "./recovery";
+import { redactedServers, serverBridge } from "./server-bridge";
 import { homeFiles, mayReconnect, serverHealthy } from "./server-plan";
 import { ServerStartError } from "./server-process";
 import { ServerConnectionRegistryStore } from "./server-registry";
@@ -184,40 +185,19 @@ export class DesktopApp {
     registerBridge({
       info: () => this.info(),
       origin: () => this.window.serverOrigin,
+      localOrigin: () => this.localOrigin(),
       window: () => this.window.window,
       showWindow: () => this.show(),
       setBadge: (count) => this.badge.set(count),
       icon: this.asset("icon.png"),
       log: this.log,
       browser: this.browser.browsers,
-      servers: {
-        list: () => this.serverRegistry.list(),
-        add: (input) => {
-          const created = this.serverRegistry.add(input);
-          this.notifyServerRegistryChanged();
-          return created;
-        },
-        update: (id, patch) => {
-          const updated = this.serverRegistry.update(id, patch);
-          this.notifyServerRegistryChanged();
-          return updated;
-        },
-        remove: (id) => {
-          const res = this.serverRegistry.remove(id);
-          this.notifyServerRegistryChanged();
-          return res;
-        },
-        test: async (id) => {
-          const activeTunnel = this.sshTunnels.current();
-          const res = await this.serverRegistry.test(
-            id,
-            activeTunnel?.connectionId === id ? activeTunnel.localUrl : undefined,
-          );
-          this.notifyServerRegistryChanged();
-          return res;
-        },
+      servers: serverBridge({
+        registry: () => this.serverRegistry,
+        tunnel: () => this.sshTunnels.current(),
+        changed: () => this.notifyServerRegistryChanged(),
         switchTo: (id) => this.switchServerConnection(id),
-      },
+      }),
     });
     this.exposeForTests();
     await this.open();
@@ -341,8 +321,18 @@ export class DesktopApp {
     else await this.open();
   }
 
+  /** The origin of this computer's own server, whatever server the window shows. */
+  private localOrigin(): string | null {
+    return this.conn ? new URL(this.conn.url).origin : null;
+  }
+
   private notifyServerRegistryChanged(): void {
-    this.window?.window?.webContents.send(CHANNELS.serversChanged, this.serverRegistry.list());
+    const registry = this.serverRegistry.list();
+    const local = this.window?.serverOrigin === this.localOrigin();
+    this.window?.window?.webContents.send(
+      CHANNELS.serversChanged,
+      local ? registry : redactedServers(registry),
+    );
   }
 
   private async switchServerConnection(

@@ -27,7 +27,7 @@ class FakeTarget implements RelayTarget {
   send(method: string, params: Json | undefined, child?: string): Promise<unknown> {
     this.sent.push({ method, params, child });
     if (this.hang.has(method)) return new Promise(() => {});
-    if (method === "Fail.me") return Promise.reject(new Error("Boom"));
+    if (method === "Runtime.failMe") return Promise.reject(new Error("Boom"));
     return Promise.resolve({ echoed: method, child: child ?? null });
   }
   onEvent(l: Listener) {
@@ -195,6 +195,49 @@ describe("CDP relay: a browser endpoint that knows one session's views", () => {
     );
   });
 
+  it("keeps a page's session, and its frames', to that page", async () => {
+    const host = new FakeHost();
+    const target = (await host.createTarget("https://example.com/")) as FakeTarget;
+    const c = client(new CdpRelay(host, opts));
+    await c.send("Target.setAutoAttach", { autoAttach: true, flatten: true });
+    const page = c.events("Target.attachedToTarget")[0]?.params?.sessionId as string;
+    target.emit("Target.attachedToTarget", { sessionId: "CHILD", targetInfo: {} });
+    for (const session of [page, "CHILD"]) {
+      for (const [method, params] of [
+        ["Target.getTargets", {}],
+        ["Target.attachToTarget", { targetId: "APP", flatten: true }],
+        ["Target.getTargetInfo", { targetId: "APP" }],
+        ["Target.createTarget", { url: "https://example.com/" }],
+        ["Target.exposeDevToolsProtocol", { targetId: "APP" }],
+        ["Target.sendMessageToTarget", { message: "{}" }],
+        ["Browser.setDownloadBehavior", { behavior: "allow", downloadPath: "/x" }],
+        ["Page.setDownloadBehavior", { behavior: "allow", downloadPath: "/x" }],
+        ["Browser.setWindowBounds", { windowId: 1, bounds: {} }],
+        ["Storage.getCookies", {}],
+        ["Tracing.start", {}],
+        ["SystemInfo.getInfo", {}],
+        ["nonsense", {}],
+      ] as [string, Json][]) {
+        expect((await c.send(method, params, session)).error, method).toMatchObject({
+          code: -32601,
+        });
+      }
+      const local = await c.send("Page.navigate", { url: "file:///etc/passwd" }, session);
+      expect(local.error).toBeTruthy();
+      for (const method of [
+        "Target.setAutoAttach",
+        "Target.getTargetInfo",
+        "Browser.getWindowForTarget",
+        "DOM.setFileInputFiles",
+        "Fetch.enable",
+      ]) {
+        expect((await c.send(method, {}, session)).result, method).toMatchObject({
+          echoed: method,
+        });
+      }
+    }
+  });
+
   it("refuses browser-internal pages and local files, and keeps the user's colour scheme", async () => {
     const host = new FakeHost();
     const c = client(new CdpRelay(host, opts));
@@ -295,6 +338,9 @@ describe("CDP relay: a browser endpoint that knows one session's views", () => {
     await c.send("Target.setAutoAttach", { autoAttach: true, flatten: true });
     await c.send("Target.createTarget", { url: "about:blank" });
     const page = c.events("Target.attachedToTarget")[0]?.params?.sessionId as string;
-    expect((await c.send("Fail.me", {}, page)).error).toEqual({ code: -32000, message: "Boom" });
+    expect((await c.send("Runtime.failMe", {}, page)).error).toEqual({
+      code: -32000,
+      message: "Boom",
+    });
   });
 });

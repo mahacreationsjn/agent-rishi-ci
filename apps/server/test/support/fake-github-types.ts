@@ -42,6 +42,8 @@ export interface FakeIssue {
     base: string;
     headSha: string;
     draft: boolean;
+    /** The head branch is in a fork. */
+    fromFork?: boolean;
     merged: boolean;
     mergedAt: string | null;
     checks: FakeCheck[];

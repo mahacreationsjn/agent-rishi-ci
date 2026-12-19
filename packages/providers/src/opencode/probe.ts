@@ -1,6 +1,6 @@
-import { tmpdir } from "node:os";
 import type { ModelInfo } from "@agent-rishi/contracts";
 import type { ResolvedCommand } from "../util/exec";
+import { scratchFolder } from "../util/scratch-folder";
 import { openCodeModelList } from "./models";
 import type { OcCredential, OcProvider } from "./protocol";
 import { CATALOG_DEADLINE_MS, type CatalogPolling, readProviderCatalog } from "./ready";
@@ -65,7 +65,7 @@ async function run(
   opts: OpenCodeProbeOptions,
 ): Promise<OpenCodeProbe> {
   const server = await OpenCodeServer.start(exe, {
-    cwd: tmpdir(),
+    cwd: scratchFolder(),
     signal,
     startTimeoutMs: timeoutMs,
     requestTimeoutMs: timeoutMs,

@@ -1,10 +1,8 @@
-import { mkdirSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { startAgent } from "../acp/process";
 import type { AcpInitializeResult, AcpSessionSetup } from "../acp/protocol";
 import { AcpRpcError, METHOD_NOT_FOUND } from "../acp/rpc";
 import type { ResolvedCommand } from "../util/exec";
+import { scratchFolder } from "../util/scratch-folder";
 
 /** The arguments that start Gemini CLI's ACP server. */
 export const GEMINI_ACP_ARGS = ["--acp"] as const;
@@ -17,17 +15,6 @@ export interface GeminiProbe {
   info?: AcpInitializeResult;
   /** Why the ACP server didn't start, when it didn't. */
   error?: string;
-}
-
-/** A folder of Agent Rishi's own to run the probe in, so it never touches a project. */
-function scratchDir(): string {
-  const dir = path.join(tmpdir(), "agent-rishi-gemini-probe");
-  try {
-    mkdirSync(dir, { recursive: true });
-  } catch {
-    // The probe still runs, in the runner's own folder.
-  }
-  return dir;
 }
 
 /**
@@ -56,7 +43,7 @@ export async function probeGemini(
       {
         args: GEMINI_ACP_ARGS,
         label: "Gemini CLI",
-        cwd: scratchDir(),
+        cwd: scratchFolder(),
         timeoutMs: opts.timeoutMs ?? 20_000,
       },
     );
@@ -90,7 +77,7 @@ export async function listGeminiModels(
   opts: { timeoutMs?: number } = {},
 ): Promise<GeminiModelListing> {
   const timeoutMs = opts.timeoutMs ?? 30_000;
-  const cwd = scratchDir();
+  const cwd = scratchFolder();
   let stderr = "";
   let started: Awaited<ReturnType<typeof startAgent>> | undefined;
   try {

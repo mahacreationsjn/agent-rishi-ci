@@ -1,10 +1,8 @@
-import { mkdirSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { startAgent } from "../acp/process";
 import type { AcpInitializeResult, AcpSessionSetup } from "../acp/protocol";
 import { AcpRpcError, METHOD_NOT_FOUND } from "../acp/rpc";
 import type { ResolvedCommand } from "../util/exec";
+import { scratchFolder } from "../util/scratch-folder";
 
 /**
  * The arguments that start Antigravity CLI's ACP server. `--process-per-session` is required:
@@ -19,17 +17,6 @@ export interface AgyProbe {
   info?: AcpInitializeResult;
   /** Why the ACP server didn't start, when it didn't. */
   error?: string;
-}
-
-/** A folder of Agent Rishi's own to run the probe in, so it never touches a project. */
-function scratchDir(): string {
-  const dir = path.join(tmpdir(), "agent-rishi-agy-probe");
-  try {
-    mkdirSync(dir, { recursive: true });
-  } catch {
-    // The probe still runs, in the runner's own folder.
-  }
-  return dir;
 }
 
 /**
@@ -57,7 +44,7 @@ export async function probeAgy(
       {
         args: AGY_ACP_ARGS,
         label: "Antigravity CLI",
-        cwd: scratchDir(),
+        cwd: scratchFolder(),
         timeoutMs: opts.timeoutMs ?? 20_000,
       },
     );
@@ -89,7 +76,7 @@ export async function listAgyModels(
   opts: { cliDir?: string; timeoutMs?: number } = {},
 ): Promise<AgyModelListing> {
   const timeoutMs = opts.timeoutMs ?? 30_000;
-  const cwd = scratchDir();
+  const cwd = scratchFolder();
   let stderr = "";
   let started: Awaited<ReturnType<typeof startAgent>> | undefined;
   try {

@@ -46,10 +46,19 @@ const READ_ONLY_GIT = new Set([
 /** Global options that take the next word as their value (`git -C dir log`). */
 const GIT_VALUED = new Set(["-C", "--git-dir", "--work-tree", "--namespace"]);
 /**
- * `git -c key=value` is allowed only with a plain value: a pager, editor or other command set
- * through it could run anything.
+ * `git -c key=value` is allowed only for settings of what is shown, with a plain value: others
+ * name a program, or allow a transport that runs one (`protocol.ext.allow=always`). What a
+ * setting turns off is fine (`core.fsmonitor=false`).
  */
-const SAFE_GIT_CONFIG = /^[a-z0-9.-]+=(false|true|cat|never|always|auto|0|1)?$/i;
+const SAFE_GIT_CONFIG = [
+  /^(color|column|advice|log|status|diff|blame|branch|tag|format|grep|rerere|merge|submodule)\.[a-z0-9.-]+=(false|true|never|always|auto|0|1)?$/i,
+  /^core\.(quotepath|abbrev|autocrlf|safecrlf|longpaths|precomposeunicode|ignorecase|filemode|symlinks|optionallocks|preloadindex|untrackedcache)=(false|true|auto|0|1)?$/i,
+  /^(core\.pager|pager\.[a-z0-9-]+)=(cat|false|0)?$/i,
+  /^[a-z0-9.-]+=(false|0)$/i,
+];
+
+/** A remote that git hands to a helper program: `ext::sh -c …` runs a command. */
+const HELPER_REMOTE = /^[a-z0-9][a-z0-9+.-]*::/i;
 
 /** Long options that write a file or run a program, refused with every subcommand. */
 const WRITING_LONG = [
@@ -179,7 +188,7 @@ export function gitDenial(args: string[]): string | undefined {
     const option = args[i] as string;
     if (GIT_VALUED.has(option)) i += 1;
     else if (option === "-c") {
-      if (!SAFE_GIT_CONFIG.test(args[i + 1] ?? "")) {
+      if (!SAFE_GIT_CONFIG.some((safe) => safe.test(args[i + 1] ?? ""))) {
         return "git -c with this setting is not allowed in a read-only session";
       }
       i += 1;
@@ -196,6 +205,9 @@ export function gitDenial(args: string[]): string | undefined {
   }
   if (sub === "grep" && rest.some((a) => !a.startsWith("--") && refusedShort(a, "O", "efABCm"))) {
     return "git grep -O runs a program, which is not allowed in a read-only session";
+  }
+  if ((sub === "ls-remote" || sub === "remote") && rest.some((a) => HELPER_REMOTE.test(a))) {
+    return `git ${sub} with a remote helper runs a program, which is not allowed in a read-only session`;
   }
   if (sub === "branch" || sub === "tag") return refDenial(sub, rest);
   const reading = READING_SUBCOMMANDS[sub];

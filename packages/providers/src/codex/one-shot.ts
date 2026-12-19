@@ -1,6 +1,6 @@
-import { tmpdir } from "node:os";
 import type { ResolvedCommand } from "../util/exec";
 import { explicitModel } from "../util/model";
+import { scratchFolder } from "../util/scratch-folder";
 import { type OneShotRequest, oneShotSignal, type UtilityModel } from "../utility";
 import { startAppServer } from "./process";
 import type { ServerNotification } from "./protocol";
@@ -61,7 +61,7 @@ export class CodexUtilityModel implements UtilityModel {
           onExit: (code) => fail(new Error(`codex app-server exited (code ${code ?? "unknown"})`)),
         },
         // A stalled handshake ends with the job: app-server is closed on abort.
-        { cwd: tmpdir(), signal },
+        { cwd: scratchFolder(), signal },
       );
     } catch (error) {
       dispose();
@@ -83,7 +83,7 @@ export class CodexUtilityModel implements UtilityModel {
       live();
       const model = explicitModel(request.model ?? CODEX_UTILITY_MODEL);
       const thread = await rpc.request<ThreadStartResponse>("thread/start", {
-        cwd: tmpdir(),
+        cwd: scratchFolder(),
         ephemeral: true,
         approvalPolicy: "never",
         sandbox: "read-only",

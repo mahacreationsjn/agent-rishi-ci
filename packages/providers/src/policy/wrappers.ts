@@ -1,3 +1,5 @@
+import { screenCommand, tmuxCommand } from "./multiplexers";
+
 /**
  * Programs that run another command (§11.2): elevation (`sudo -u root rm …`) and wrappers
  * (`timeout 9 rm …`, `nice -n 5 rm …`, `busybox rm …`, `wsl rm …`, `gosu user rm …`), also through a
@@ -209,6 +211,10 @@ export const elevates = (bin: string): boolean => ELEVATORS.has(bin);
 export function wrappedCommand(bin: string, args: string[], chdir: string[]): string[] | undefined {
   const spec = ELEVATORS.get(bin) ?? WRAPPERS.get(bin);
   if (!spec) return undefined;
+  // What they run or type in a terminal that is open already.
+  const sent =
+    bin === "tmux" ? tmuxCommand(args) : bin === "screen" ? screenCommand(args) : undefined;
+  if (sent) return sent;
   if (spec.command) {
     const { short, long } = spec.command;
     // Also after other short options: `script -qc '…'`, `su -lc '…'`.

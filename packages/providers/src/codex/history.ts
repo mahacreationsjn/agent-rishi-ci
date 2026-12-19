@@ -1,10 +1,10 @@
-import { tmpdir } from "node:os";
 import {
   PROVIDER_HISTORY_PREVIEW_MAX,
   type ProviderHistoryEntry,
   type ProviderHistoryHideResult,
 } from "@agent-rishi/contracts";
 import type { ResolvedCommand } from "../util/exec";
+import { scratchFolder } from "../util/scratch-folder";
 import { startAppServer } from "./process";
 import type { ThreadListResponse } from "./protocol/v2";
 import type { CodexRpc } from "./rpc";
@@ -91,7 +91,7 @@ async function historyServer(
       onRequest: async () => ({ decision: "decline" }),
       onExit: () => {},
     },
-    { cwd: opts.cwd ?? tmpdir(), ...(opts.env ? { env: opts.env } : {}) },
+    { cwd: opts.cwd ?? scratchFolder(), ...(opts.env ? { env: opts.env } : {}) },
   );
   return rpc;
 }

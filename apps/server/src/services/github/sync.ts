@@ -261,7 +261,8 @@ export class GithubSync {
     for (const pr of open) {
       const unsettled = pr.checks.state === "pending" || pr.mergeable === "unknown";
       // An unlinked PR whose head branch a session now works on is linked on this poll.
-      const linkable = pr.sessionId === null && sessionBranches.has(pr.headBranch);
+      const linkable =
+        pr.sessionId === null && pr.fromFork !== true && sessionBranches.has(pr.headBranch);
       if (unsettled || linkable || pr.sessionId !== null || tick % 4 === 0) refresh.add(pr.number);
     }
     if (refresh.size > 0) {
@@ -322,17 +323,21 @@ export class GithubSync {
     return GithubIssue.parse(issue);
   }
 
-  /** Map a PR and link it to its session: kept from before, or the session on its branch. */
+  /**
+   * Map a PR and link it to its session: kept from before, or the session on its branch. Anyone
+   * can open a PR from a fork whose branch has a session's branch name, so such a PR is only the
+   * session's when the session itself opened it, whatever was kept from before.
+   */
   private prOf(projectId: string, node: GqlPullRequest, prev: GithubPr | undefined): GithubPr {
-    let sessionId = prev?.sessionId ?? null;
-    if (!sessionId) {
+    const pr = toGithubPr(projectId, node, prev?.sessionId ?? null);
+    if (!pr.sessionId || pr.fromFork) {
       const owner = this.deps.store
         .projectSessions(projectId)
-        .filter((s) => s.branch === node.headRefName || s.pr?.number === node.number)
+        .filter((s) => (!pr.fromFork && s.branch === pr.headBranch) || s.pr?.number === node.number)
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-      sessionId = owner?.id ?? null;
+      pr.sessionId = owner?.id ?? null;
     }
-    return GithubPr.parse(toGithubPr(projectId, node, sessionId));
+    return GithubPr.parse(pr);
   }
 
   /** Branches of the project's sessions (to link PRs opened on them). */
@@ -350,7 +355,7 @@ export class GithubSync {
   hasUnlinkedPr(projectId: string, branch: string): boolean {
     return this.deps.store
       .prs(projectId, "open")
-      .some((pr) => pr.sessionId === null && pr.headBranch === branch);
+      .some((pr) => pr.sessionId === null && pr.fromFork !== true && pr.headBranch === branch);
   }
 
   private hasActiveSessionPr(projectId: string): boolean {

@@ -1,8 +1,8 @@
-import { tmpdir } from "node:os";
 import type { ImageGenerationItem, ServerNotification, ServerRequest } from "../codex/protocol";
 import type { JsonValue } from "../codex/protocol/serde_json/JsonValue";
 import type { ThreadStartResponse } from "../codex/protocol/v2";
 import { CodexRpcError, type CodexRpcHandlers } from "../codex/rpc";
+import { scratchFolder } from "../util/scratch-folder";
 import { ImageGenerationError, toImageError } from "./errors";
 
 /** The slice of `CodexRpc` an image turn needs; tests pass a fake. */
@@ -169,7 +169,7 @@ export async function runCodexImageTurn(
   signal.addEventListener("abort", onAbort, { once: true });
   let rpc: ImageTurnRpc | undefined;
   try {
-    const cwd = tmpdir();
+    const cwd = scratchFolder();
     connecting = connect(
       {
         onNotification,

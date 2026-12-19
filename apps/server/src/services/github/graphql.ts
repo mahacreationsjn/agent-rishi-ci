@@ -16,7 +16,7 @@ import type { GithubClient } from "./client";
 const PR_FIELDS = `
 fragment PrFields on PullRequest {
   number title url state isDraft merged mergedAt closedAt createdAt updatedAt body
-  headRefName baseRefName headRefOid mergeable reviewDecision
+  headRefName isCrossRepository baseRefName headRefOid mergeable reviewDecision
   author { login }
   closingIssuesReferences(first: 10) { nodes { number } }
   commits(last: 50) { nodes { commit { oid messageHeadline } } }
@@ -65,6 +65,8 @@ export interface GqlPullRequest {
   updatedAt: string;
   body: string;
   headRefName: string;
+  /** The head branch is in another repository. */
+  isCrossRepository: boolean;
   baseRefName: string;
   headRefOid: string | null;
   mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
@@ -277,6 +279,8 @@ export function toGithubPr(
     url: node.url,
     author: node.author?.login ?? null,
     headBranch: node.headRefName,
+    // Not said (an older GitHub Enterprise): a fork, so nothing is taken from the branch's name.
+    fromFork: node.isCrossRepository !== false,
     baseBranch: node.baseRefName,
     headSha: node.headRefOid,
     checks: summarizeChecks(node.head.nodes.at(-1)?.commit.statusCheckRollup ?? null),

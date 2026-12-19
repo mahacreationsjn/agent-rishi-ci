@@ -364,6 +364,7 @@ export class FakeGithub {
       updatedAt: i.updatedAt,
       body: i.body,
       headRefName: pr.head,
+      isCrossRepository: pr.fromFork === true,
       baseRefName: pr.base,
       headRefOid: pr.headSha,
       mergeable: pr.mergeable,

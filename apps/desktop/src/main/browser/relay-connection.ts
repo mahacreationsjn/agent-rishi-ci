@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { isPageMethod } from "./page-methods";
 import type { Json, RelayHost, RelayOptions, RelaySocket, RelayTarget } from "./relay";
 import { isAllowedBrowserUrl } from "./urls";
 
@@ -89,7 +90,10 @@ export class RelayConnection {
       }
       if (page) return await this.pageLevel(id, sessionId, page.target, method, params);
       const child = this.children.get(sessionId);
-      if (child) return await this.forward(id, sessionId, child, method, params, sessionId);
+      if (child) {
+        allowOnPage(method, params);
+        return await this.forward(id, sessionId, child, method, params, sessionId);
+      }
       throw new CdpError(`No session with given id: ${sessionId}`);
     } catch (error) {
       this.fail(id, sessionId, error);
@@ -191,6 +195,7 @@ export class RelayConnection {
     method: string,
     params: Json,
   ): Promise<void> {
+    allowOnPage(method, params);
     switch (method) {
       case "Page.bringToFront":
         this.host.activateTarget(target);
@@ -198,11 +203,6 @@ export class RelayConnection {
       case "Page.close":
         await this.host.closeTarget(target);
         return this.reply(id, sessionId, {});
-      case "Page.navigate":
-        if (typeof params.url !== "string" || !isAllowedBrowserUrl(params.url)) {
-          throw new CdpError(`Navigation to ${String(params.url)} is not allowed`);
-        }
-        break;
       default:
         if (SWALLOWED.has(method)) return this.reply(id, sessionId, {});
     }
@@ -324,6 +324,15 @@ export class RelayConnection {
 
   private out(message: Json): void {
     if (!this.closed) this.socket.send(JSON.stringify(message));
+  }
+}
+
+/** Refuse what reaches past the page a session (a tab's, or one of its frames') is for. */
+function allowOnPage(method: string, params: Json): void {
+  if (!isPageMethod(method, params)) throw new CdpError(`'${method}' wasn't found`, -32601);
+  if (method !== "Page.navigate") return;
+  if (typeof params.url !== "string" || !isAllowedBrowserUrl(params.url)) {
+    throw new CdpError(`Navigation to ${String(params.url)} is not allowed`);
   }
 }
 

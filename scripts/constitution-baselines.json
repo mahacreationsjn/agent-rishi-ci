@@ -10,7 +10,7 @@
     "apps/server/src/services/sessions/launcher.ts": 931,
     "apps/server/src/services/connections/connection-service.ts": 806,
     "apps/web/src/components/settings/execution-targets-settings.tsx": 784,
-    "apps/desktop/src/main/desktop-app.ts": 736,
+    "apps/desktop/src/main/desktop-app.ts": 726,
     "apps/server/src/services/sessions/repo.ts": 730,
     "apps/runner/src/session-host.ts": 718,
     "apps/web/src/lib/api/mock/factory.ts": 678,
@@ -75,14 +75,12 @@
     "apps/web/src/components/composer/model-picker/model-picker.tsx": 414,
     "apps/server/src/services/videos/video-service.ts": 413,
     "apps/web/src/components/automations/import-dialog.tsx": 413,
-    "packages/contracts/src/github.ts": 411,
     "apps/server/src/services/automations/executor.ts": 409,
     "apps/server/src/services/images/image-service.ts": 409,
     "packages/providers/src/codex/subagents.ts": 406,
     "apps/server/src/services/models/profile.ts": 403,
     "packages/contracts/src/settings.ts": 403,
     "packages/providers/src/acp/subagents.ts": 403,
-    "apps/desktop/src/main/server-registry.ts": 402,
     "packages/providers/src/policy/shell.ts": 402
   }
 }

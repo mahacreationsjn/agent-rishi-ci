@@ -133,6 +133,10 @@ The repository's git hooks and settings, and the CLI's own settings, hooks and p
 
 **What doesn't work inside:** Docker, databases on a local socket (use `localhost`), commit signing, commits in submodules, `git worktree add`, `git config` for the repository, and installing Playwright browsers. Antigravity CLI can't run in it, because its sign-in is in the desktop's keyring. If the sandbox can't be used, the session fails and says why; it never runs without one. Terminals you open stay outside.
 
+### The desktop app and other servers
+
+The desktop app can show another Agent Rishi server (HTTP, SSH or WSL). That server controls the page in the window, so the app trusts it less than this computer's own: it can list your saved servers by name and switch between them, but not see their addresses, or add, change, remove or test one. Switch back to the local server to manage them. A saved credential belongs to the address it was given for: changing the address removes it, and the app asks for it again.
+
 ### Agents' own allow-lists
 
 An agent could switch Agent Rishi's approvals off by writing its own allow-list. A single step like `echo '{"permissions":{"allow":["Shell(*)"]}}' > .cursor/cli.json` would do it, and once merged it would apply to every later Cursor session in the project. So creating or changing one of these files asks at **every** level, Full included, in every edit and command Agent Rishi judges (Claude Code's, OpenCode's, Cursor's and Gemini CLI's, and what Codex asks to run outside its sandbox):

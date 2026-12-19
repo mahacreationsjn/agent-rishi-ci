@@ -2,7 +2,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type CredentialStore, ServerConnectionRegistryStore } from "../src/main/server-registry";
+import type { CredentialStore } from "../src/main/server-credentials";
+import { ServerConnectionRegistryStore } from "../src/main/server-registry";
 
 vi.mock("electron", () => ({
   safeStorage: {
@@ -109,6 +110,35 @@ describe("ServerConnectionRegistryStore", () => {
     expect(res2.ok).toBe(false);
     expect(res2.status).toBe("auth_failed");
     expect(store.get(remote.id)?.lastError).toBe("Authentication failed (401)");
+  });
+
+  it("never keeps a credential for a server at another address", () => {
+    const creds = makeMemoryCreds();
+    const store = new ServerConnectionRegistryStore({ homeDir: makeHome(), credentials: creds });
+    const add = (credential = "tok-old") =>
+      store.add({
+        name: "Remote",
+        kind: "http",
+        url: "https://a.example",
+        terminalShell: "auto",
+        credential,
+      });
+
+    const moved = add();
+    expect(store.update(moved.id, { url: "https://evil.example" })).toMatchObject({
+      url: "https://evil.example",
+      hasCredential: false,
+      keychainRef: null,
+    });
+    expect(creds.get(`server:${moved.id}`)).toBeNull();
+
+    // With a new credential, a new name only, or the same address again, there is one.
+    const given = add();
+    store.update(given.id, { url: "https://b.example", credential: "tok-new" });
+    expect(store.getCredential(given.id)).toBe("tok-new");
+    const renamed = add();
+    store.update(renamed.id, { name: "Renamed", url: "https://a.example" });
+    expect(store.getCredential(renamed.id)).toBe("tok-old");
   });
 
   it("refuses to delete default local connection and resets activeConnectionId when deleting active remote", () => {
