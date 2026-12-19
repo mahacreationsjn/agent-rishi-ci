@@ -11,6 +11,7 @@ import type { FactoryContext } from "./context";
 import {
   type FollowUpPass,
   filedAtOnce,
+  followUpTrust,
   heldFollowUps,
   holdFollowUp,
   maintainHeldFollowUps,
@@ -79,12 +80,13 @@ async function fileOne(
   project: Project,
   item: FactoryItem,
   index: number,
+  trusted: ReadonlySet<string>,
   filed: GitHubIssueRef[] = [],
 ): Promise<GitHubIssueRef> {
   const f = item.followUps[index] as FactoryFollowUp;
   if (f.issue) return f.issue;
   const issue =
-    openIssueFor(ctx, project.id, f.title, filed) ??
+    openIssueFor(ctx, project.id, f.title, trusted, filed) ??
     (await ctx.github.createIssue(project.id, {
       title: f.title,
       body: issueBody(item, f),
@@ -111,6 +113,7 @@ export async function fileDueFollowUps(
   const pass: FollowUpPass = {
     filed: [],
     held: hold ? heldFollowUps(ctx, project.id).map((h) => h.title) : [],
+    trusted: await followUpTrust(ctx, project),
   };
   for (const item of ctx.store.itemsWithFollowUpsDue(project.id)) {
     const since = Date.parse(item.nudges[FOLLOW_UPS_DUE] ?? "");
@@ -121,7 +124,7 @@ export async function fileDueFollowUps(
         const current = ctx.store.item(item.id) ?? item;
         try {
           if (hold && !filedAtOnce(f)) holdFollowUp(ctx, project, current, index, pass);
-          else await fileOne(ctx, project, current, index, pass.filed);
+          else await fileOne(ctx, project, current, index, pass.trusted, pass.filed);
         } catch (error) {
           failed = true;
           ctx.log?.(`factory: filing a follow-up of ${item.id}: ${errorMessage(error)}`);
@@ -138,7 +141,7 @@ export async function fileDueFollowUps(
       { touch: false },
     );
   }
-  if (dark) maintainHeldFollowUps(ctx, project);
+  if (dark) maintainHeldFollowUps(ctx, project, pass.trusted);
 }
 
 /** "File issue" on the item page, and "File now" on the scout's held list: file one follow-up of a merged item (once). */
@@ -156,6 +159,6 @@ export async function fileFollowUp(
       "no_follow_up",
     );
   }
-  await fileOne(ctx, project, item, index);
+  await fileOne(ctx, project, item, index, await followUpTrust(ctx, project));
   return ctx.store.item(item.id) ?? item;
 }

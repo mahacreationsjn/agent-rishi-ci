@@ -70,11 +70,14 @@ export function existing(root: ConfigRoot, absolutePath: string, meta: Meta): Ag
   return entry.exists ? [entry] : [];
 }
 
-/** Every `*.md` (or `ext`) file under `dir`, recursively, sorted. */
+/** At most this many files are listed from one folder; a repository chooses what is in it. */
+export const FILES_UNDER_MAX = 500;
+
+/** Every `*.md` (or `ext`) file under `dir`, recursively, sorted; at most `FILES_UNDER_MAX`. */
 export function filesUnder(dir: string, ext = ".md"): string[] {
   const out: string[] = [];
   const walk = (d: string, depth: number) => {
-    if (depth > 8) return;
+    if (depth > 8 || out.length >= FILES_UNDER_MAX) return;
     let entries: import("node:fs").Dirent[];
     try {
       entries = readdirSync(d, { withFileTypes: true });
@@ -85,6 +88,7 @@ export function filesUnder(dir: string, ext = ".md"): string[] {
       const full = join(d, e.name);
       if (e.isDirectory()) walk(full, depth + 1);
       else if (e.isFile() && e.name.toLowerCase().endsWith(ext)) out.push(full);
+      if (out.length >= FILES_UNDER_MAX) return;
     }
   };
   walk(dir, 0);

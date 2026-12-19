@@ -14,6 +14,9 @@ const SECRET_BASENAMES = new Set([
   "id_ecdsa",
   "id_ed25519",
   "credentials",
+  ".envrc",
+  ".pgpass",
+  ".vault-token",
   "credentials.json",
   "secrets.json",
   "secrets.yaml",
@@ -75,5 +78,9 @@ export function isSecretPath(target: string): boolean {
   if (SECRET_BASENAMES.has(base)) return true;
   if (SECRET_EXTENSIONS.some((ext) => base.endsWith(ext))) return true;
   if (isLoginFileName(normalized)) return true;
-  return /(^|\/)\.(ssh|aws|gnupg|docker)\//i.test(normalized) && !base.endsWith(".pub");
+  if (/(^|\/)\.config\/gh\/hosts\.ya?ml$/i.test(normalized)) return true;
+  return (
+    /(^|\/)(\.(ssh|aws|gnupg|docker|kube|azure)|\.config\/gcloud)\//i.test(normalized) &&
+    !base.endsWith(".pub")
+  );
 }

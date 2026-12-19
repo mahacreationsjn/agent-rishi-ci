@@ -49,6 +49,14 @@ describe("find and fd deleting what they find (#518)", () => {
     ]) {
       expect(action(cmd, posix), cmd).toBe("outside_worktree");
     }
+    // More places than are each tried: what isn't tried isn't passed.
+    for (const cmd of [
+      "find a b c d ~/old -exec rm -rf {} +",
+      "fd . a b c d ~/old -x rm -rf",
+      "parallel rm -rf ::: a b c d ~/old",
+    ]) {
+      expect(action(cmd, posix), cmd).not.toBeNull();
+    }
     expect(action("find /c/Users/me/Documents -type f -exec rm {} \\;", gitBash)).toBe(
       "outside_worktree",
     );

@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { chmodSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { drizzle } from "drizzle-orm/node-sqlite";
@@ -38,6 +38,7 @@ export interface Database {
 export function openDatabase(file: string, migrationsDir?: string): Database {
   const client = new DatabaseSync(file);
   client.exec("PRAGMA journal_mode = WAL;");
+  ownerOnly(file, `${file}-wal`, `${file}-shm`);
   client.exec("PRAGMA synchronous = NORMAL;");
   client.exec("PRAGMA foreign_keys = ON;");
   client.exec("PRAGMA busy_timeout = 5000;");
@@ -50,6 +51,12 @@ export function openDatabase(file: string, migrationsDir?: string): Database {
       if (client.isOpen) client.close();
     },
   };
+}
+
+/** Makes existing files readable and writable by this user only (not on Windows). */
+export function ownerOnly(...files: string[]): void {
+  if (process.platform === "win32") return;
+  for (const f of files) if (existsSync(f)) chmodSync(f, 0o600);
 }
 
 export { schema };

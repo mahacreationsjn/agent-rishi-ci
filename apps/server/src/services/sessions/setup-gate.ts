@@ -93,6 +93,15 @@ export async function settleSetup(
   return failed ? `${failed}\n\n${note}` : note;
 }
 
+/** `text` as a markdown code span, with a fence longer than any backtick run in it. */
+function codeSpan(text: string): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  const longest = Math.max(0, ...(flat.match(/`+/g) ?? []).map((t) => t.length));
+  const fence = "`".repeat(longest + 1);
+  const pad = flat.startsWith("`") || flat.endsWith("`") ? " " : "";
+  return `${fence}${pad}${flat}${pad}${fence}`;
+}
+
 /** The inbox item: "Setup commands changed in #N: run them?", with the commands. */
 function setupChangeItem(
   id: string,
@@ -105,8 +114,9 @@ function setupChangeItem(
   // A fence longer than any backtick run in the commands, so none can end the code block.
   const ticks = held.commands.flatMap((c) => c.match(/`+/g) ?? []);
   const fence = "`".repeat(Math.max(3, ...ticks.map((t) => t.length + 1)));
+  // The subject is anyone's text: shown as code, so no link or emphasis in it renders.
   const commit = held.commit
-    ? ` (commit \`${held.commit}\`${held.subject ? `: ${held.subject}` : ""})`
+    ? ` (commit \`${held.commit}\`${held.subject ? `: ${codeSpan(held.subject)}` : ""})`
     : "";
   const body = [
     `The setup commands in \`.agent-rishi/project.json\` changed${pr ? ` in #${pr}` : ""}${commit} since a person last saw them. New worktrees run them on this computer, so they did not run in the worktree that found them:`,

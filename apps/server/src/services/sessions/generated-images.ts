@@ -1,4 +1,4 @@
-import { readFile, stat } from "node:fs/promises";
+import { open } from "node:fs/promises";
 import { basename, isAbsolute } from "node:path";
 import {
   type AgentEventOf,
@@ -223,13 +223,23 @@ async function readImage(
       }));
   } else {
     if (!isAbsolute(path)) throw new Error("not an absolute path");
-    const info = await stat(path).catch((error: unknown) => {
+    // One open file for the check and the read, so the file can't be swapped in between.
+    const handle = await open(path, "r").catch((error: unknown) => {
       const missing = (error as { code?: string }).code === "ENOENT";
       throw missing ? new Error("the file no longer exists") : error;
     });
-    if (!info.isFile()) throw new Error("not a file");
-    if (info.size > MAX_ATTACHMENT_BYTES) throw new Error("larger than 20 MB");
-    bytes = await readFile(path);
+    try {
+      const info = await handle.stat();
+      if (!info.isFile()) throw new Error("not a file");
+      if (info.size > MAX_ATTACHMENT_BYTES) throw new Error("larger than 20 MB");
+      // One byte past the size it had: a file grown since is refused, not cut short.
+      const buf = Buffer.alloc(info.size + 1);
+      const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
+      if (bytesRead > info.size) throw new Error("it changed while it was read");
+      bytes = buf.subarray(0, bytesRead);
+    } finally {
+      await handle.close();
+    }
   }
   const meta = imageInfo(bytes);
   if (!meta) throw new Error("not an image");

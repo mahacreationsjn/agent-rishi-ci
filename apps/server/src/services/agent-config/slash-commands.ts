@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { closeSync, openSync, readSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import {
   AGENT_EVENT_PREFIX,
@@ -20,6 +20,17 @@ import { dirsFromRootTo } from "./paths";
  * working folder, plus the commands its provider reports (built-in, plugin).
  */
 
+/** The first `bytes` of a file as text, without reading the rest. */
+function readHead(file: string, bytes: number): string {
+  const fd = openSync(file, "r");
+  try {
+    const buf = Buffer.alloc(bytes);
+    return buf.subarray(0, readSync(fd, buf, 0, bytes, 0)).toString("utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** Names the composer can complete: no whitespace. */
 export const COMMAND_NAME = /^\S+$/;
 
@@ -27,7 +38,7 @@ export const COMMAND_NAME = /^\S+$/;
 export function commandInfo(file: string): { description: string; argumentHint?: string } {
   let text: string;
   try {
-    text = readFileSync(file, "utf8").slice(0, 8_000);
+    text = readHead(file, 8_000);
   } catch {
     return { description: "" };
   }

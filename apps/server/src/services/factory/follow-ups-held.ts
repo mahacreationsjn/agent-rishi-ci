@@ -15,6 +15,7 @@ import { badRequest, conflict } from "../errors";
 import type { FactoryContext } from "./context";
 import { localDay } from "./policy";
 import { FOLLOW_UPS_HELD } from "./store";
+import { isTrustedAuthor, trustedLogins } from "./trust";
 
 /**
  * Review follow-ups held for the dark factory's scout (§10.1, #435). Filing every follow-up the
@@ -113,16 +114,28 @@ export function setFollowUp(
   );
 }
 
-/** The open issue with this title, or one filed earlier in the same pass (`filed`), or null. */
+/** The project's trusted authors and Agent Rishi's GitHub account, lower-cased (`trust.ts`). */
+export async function followUpTrust(ctx: FactoryContext, project: Project): Promise<Set<string>> {
+  return trustedLogins(project.factoryLimits, await ctx.github.viewerLogin());
+}
+
+/**
+ * The open issue with this title that a trusted author opened (`trusted`), or one filed earlier
+ * in the same pass (`filed`), or null. Anyone can open an issue on a public repository, and an
+ * outsider's issue with a follow-up's title must not take it over.
+ */
 export function openIssueFor(
   ctx: FactoryContext,
   projectId: string,
   title: string,
+  trusted: ReadonlySet<string>,
   filed: readonly GitHubIssueRef[] = [],
 ): GitHubIssueRef | null {
   const earlier = filed.find((i) => sameFollowUpTitle(i.title ?? "", title));
   if (earlier) return earlier;
-  const open = ctx.github.openIssues(projectId).find((i) => sameFollowUpTitle(i.title, title));
+  const open = ctx.github
+    .openIssues(projectId)
+    .find((i) => sameFollowUpTitle(i.title, title) && isTrustedAuthor(i.author, trusted));
   return open ? { number: open.number, url: open.url, title: open.title } : null;
 }
 
@@ -131,6 +144,8 @@ export interface FollowUpPass {
   filed: GitHubIssueRef[];
   /** Titles held: the list before the pass, plus the ones it held. */
   held: string[];
+  /** Whose open issues a follow-up may be linked to (`followUpTrust`). */
+  trusted: ReadonlySet<string>;
 }
 
 /**
@@ -147,7 +162,7 @@ export function holdFollowUp(
 ): void {
   const f = item.followUps[index] as FactoryFollowUp;
   const at = ctx.now().toISOString();
-  const open = openIssueFor(ctx, project.id, f.title, pass.filed);
+  const open = openIssueFor(ctx, project.id, f.title, pass.trusted, pass.filed);
   if (open) {
     setFollowUp(ctx, item.id, index, { issue: open, filedAt: at });
   } else if (pass.held.some((t) => sameFollowUpTitle(t, f.title))) {
@@ -168,12 +183,16 @@ function drop(ctx: FactoryContext, h: HeldFollowUp, reason: FollowUpDropReason, 
  * longer than `HELD_FOLLOW_UP_DAYS` is dropped, and past `HELD_FOLLOW_UPS_MAX` the oldest
  * low-severity ones are dropped first.
  */
-export function maintainHeldFollowUps(ctx: FactoryContext, project: Project): void {
+export function maintainHeldFollowUps(
+  ctx: FactoryContext,
+  project: Project,
+  trusted: ReadonlySet<string>,
+): void {
   const at = ctx.now().toISOString();
   const expiry = ctx.now().getTime() - HELD_FOLLOW_UP_DAYS * DAY_MS;
   const kept: HeldFollowUp[] = [];
   for (const h of heldFollowUps(ctx, project.id)) {
-    const open = openIssueFor(ctx, project.id, h.title);
+    const open = openIssueFor(ctx, project.id, h.title, trusted);
     if (open) setFollowUp(ctx, h.itemId, h.index, { issue: open, filedAt: at });
     else if (Date.parse(h.heldAt) < expiry) drop(ctx, h, "expired", at);
     else kept.push(h);

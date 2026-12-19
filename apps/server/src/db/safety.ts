@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -11,6 +12,7 @@ import { join } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
 import { DATABASE_DAMAGED } from "@agent-rishi/contracts";
 import { errorMessage, safely } from "../services/errors";
+import { ownerOnly } from "./client";
 
 /**
  * Keeping the database safe (F1 of `docs/foundation.md`): verified backups in
@@ -110,7 +112,8 @@ export async function backupDatabase(
   version: string,
   opts: { now?: Date; keep?: number } = {},
 ): Promise<DbBackup> {
-  mkdirSync(dir, { recursive: true });
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (process.platform !== "win32") chmodSync(dir, 0o700);
   const now = opts.now ?? new Date();
   const name = `agent-rishi-${stamp(now)}-v${version}.db`;
   const file = join(dir, name);
@@ -121,6 +124,7 @@ export async function backupDatabase(
     await backup(db, partial);
     const problems = checkDatabaseFile(partial);
     if (problems.length) throw new Error(`the backup failed its check: ${problems[0]}`);
+    ownerOnly(partial);
     renameSync(partial, file);
   } catch (error) {
     rmSync(partial, { force: true });

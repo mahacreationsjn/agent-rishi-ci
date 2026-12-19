@@ -23,7 +23,8 @@ function withRisk(item: ApprovalItem, risk: RiskAssessment): ApprovalItem {
   return {
     ...item,
     action: item.action === "network" ? item.action : risk.action,
-    reason: item.reason ?? risk.reason,
+    // The agent's own reason never hides the classifier's warning.
+    reason: item.reason ? `${risk.reason} (agent: ${item.reason})` : risk.reason,
   };
 }
 
@@ -35,9 +36,9 @@ export async function handleServerRequest(
   switch (req.method) {
     case "item/commandExecution/requestApproval": {
       const p = req.params;
-      const command = p.commandActions?.length
-        ? p.commandActions.map((a) => a.command).join(" && ")
-        : (p.command ?? "");
+      // The card shows what will run; Codex's parsed actions are only its reading of it.
+      const command =
+        p.command || (p.commandActions ?? []).map((a) => a.command).join(" && ") || "";
       const risk = commandRisk(
         [p.command ?? "", ...(p.commandActions ?? []).map((a) => a.command)],
         ac.risk,

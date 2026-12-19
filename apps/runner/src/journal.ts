@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type RunnerEvent, RunnerEventMessage } from "@agent-rishi/contracts";
 import { writeFileDurably } from "@agent-rishi/providers";
@@ -64,7 +64,9 @@ export class Journal {
   private persistTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(dir: string, opts: JournalOptions = {}) {
-    mkdirSync(dir, { recursive: true });
+    // Session events can hold what agents read and wrote: only this user may read them.
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (process.platform !== "win32") chmodSync(dir, 0o700);
     this.file = join(dir, "journal.jsonl");
     this.stateFile = join(dir, "state.json");
     this.compactEntries = opts.compactEntries ?? 1000;
@@ -106,7 +108,7 @@ export class Journal {
       event,
     };
     const line = `${JSON.stringify(msg)}\n`;
-    if (!this.handedOver) appendFileSync(this.file, line);
+    if (!this.handedOver) appendFileSync(this.file, line, { mode: 0o600 });
     const bytes = Buffer.byteLength(line);
     this.entries.push({ msg, bytes });
     this.fileBytes += bytes;
@@ -193,7 +195,9 @@ export class Journal {
   private compact(): void {
     const live = this.entries.slice(this.head);
     // Durable: a power cut during compaction must not leave an empty journal behind.
-    writeFileDurably(this.file, live.map((e) => `${JSON.stringify(e.msg)}\n`).join(""));
+    writeFileDurably(this.file, live.map((e) => `${JSON.stringify(e.msg)}\n`).join(""), {
+      mode: 0o600,
+    });
     this.entries = live;
     this.head = 0;
     this.fileBytes -= this.ackedBytes;
@@ -201,7 +205,7 @@ export class Journal {
   }
 
   private writeState(state: JournalState): void {
-    writeFileDurably(this.stateFile, `${JSON.stringify(state, null, 2)}\n`);
+    writeFileDurably(this.stateFile, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
   }
 
   private loadState(): JournalState {

@@ -484,6 +484,17 @@ describe("Agent Rishi's own credential files: every level", () => {
     );
   });
 
+  it("a session approval of a command covers it only in the directory it was given for", () => {
+    const p = new ClaudePolicy("supervised", posix);
+    const clean = { command: "rm -rf build" };
+    p.allowForSession("Bash", clean, posix.cwd);
+    expect(p.gate("Bash", clean, posix.cwd).ask).toBe(false);
+    expect(p.gate("Bash", clean, "/home/me")).toMatchObject({
+      ask: true,
+      action: "outside_worktree",
+    });
+  });
+
   describe("OpenCode", () => {
     const shell = (command: string, workdir?: string): PermissionCall => ({
       request: { id: "p", sessionID: "s", action: "shell", resources: [command] },

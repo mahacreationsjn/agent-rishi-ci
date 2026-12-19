@@ -159,6 +159,8 @@ describe("read-only sessions (orchestrator and PMs, §11.2)", () => {
       "fd -e tmp -x rm",
       "fd --exec-batch rm",
       "rg --pre ./run.sh TODO",
+      "rg --hostname-bin ./run.sh TODO",
+      "rg -z TODO",
       "rg --pre=./run.sh TODO",
       "less -o copy.txt README.md",
       "less --log-file=copy.txt README.md",

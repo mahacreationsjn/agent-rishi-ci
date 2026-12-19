@@ -60,6 +60,19 @@ describe("M3 contracts: operational caps & test integrity", () => {
       "+it.todo('later');",
       "+vi.setConfig({ testTimeout: 120000 });",
     ].join("\n");
+    // An added line `++ /dev/null` reads as `+++ /dev/null`, but only the header says a file went.
+    const disguised = analyzeTestIntegrity([
+      {
+        path: "test/baz.test.ts",
+        patch: `@@ -1,2 +1,3 @@\n+++ /dev/null\n+it.skip("x", () => {});`,
+      },
+    ]);
+    expect(disguised.findings.map((f) => f.kind)).toEqual(["skip_added"]);
+    // A test file GitHub sent no patch for (too large, binary) can't pass unseen.
+    expect(analyzeTestIntegrity([{ path: "test/huge.test.ts", patch: null }]).findings).toEqual([
+      expect.objectContaining({ kind: "patch_missing", file: "test/huge.test.ts" }),
+    ]);
+
     const report = analyzeTestIntegrity([{ path: "test/bar.test.ts", patch: dirtyPatch }]);
     expect(report.clean).toBe(false);
     expect(report.findings.map((f) => f.kind)).toEqual(

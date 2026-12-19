@@ -59,7 +59,8 @@ const RULES: Record<string, Rule> = {
     ],
   },
   fd: { short: "xX", valued: "deEtjcS", long: ["--exec", "--exec-batch"] },
-  rg: { long: ["--pre"] },
+  // `--pre` and `--hostname-bin` run a program; `-z` runs decompressors.
+  rg: { short: "z", long: ["--pre", "--hostname-bin", "--search-zip"] },
   date: { short: "s", valued: "dfIr", long: ["--set"] },
   file: { short: "C", valued: "mfFeP", long: ["--compile"] },
 };

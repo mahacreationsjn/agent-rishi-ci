@@ -25,17 +25,26 @@ export function isOpenRequest(item: Item): item is RequestItem {
   return isRequestItem(item) && item.status === "in_progress";
 }
 
+/**
+ * Most characters a message's, reasoning's or plan's text (and a reasoning summary) grows to from
+ * deltas; a runner can send any number of them, so the rest is dropped.
+ */
+export const STREAMED_TEXT_CHARS = 2_000_000;
+
+const grow = (text: string, delta: string) =>
+  text.length >= STREAMED_TEXT_CHARS ? text : (text + delta).slice(0, STREAMED_TEXT_CHARS);
+
 /** Apply an incremental delta to an item (pure). Unknown combinations leave the item unchanged. */
 export function applyDelta(item: Item, delta: ItemDelta): Item {
   switch (delta.type) {
     case "text":
       if (item.kind === "assistant_message" || item.kind === "reasoning" || item.kind === "plan") {
-        return { ...item, text: item.text + delta.text };
+        return { ...item, text: grow(item.text, delta.text) };
       }
       return item;
     case "reasoning_summary":
       return item.kind === "reasoning"
-        ? { ...item, summary: (item.summary ?? "") + delta.text }
+        ? { ...item, summary: grow(item.summary ?? "", delta.text) }
         : item;
     case "tool_output":
       if (item.kind !== "tool_call") return item;

@@ -21,18 +21,29 @@ export function classifyGit(
   // Skip global options like `-C dir` / `-c k=v`; another directory is not the worktree.
   let i = 0;
   let elsewhere = false;
+  const settings: string[] = [];
   while (i < args.length && args[i]?.startsWith("-")) {
     const option = args[i] as string;
     if (option === "-C" || option.startsWith("--git-dir") || option.startsWith("--work-tree")) {
       elsewhere = true;
     }
+    if (option === "-c") settings.push(args[i + 1] ?? "");
+    // `--config-env name=VAR` takes the value from the environment, so any value could be set.
+    const env = option === "--config-env" ? args[i + 1] : option.match(/^--config-env=(.*)$/)?.[1];
+    if (env) settings.push(`${env.split("=")[0]}=?`);
     i += GLOBAL_VALUED.has(option) ? 2 : 1;
   }
   const sub = args[i]?.toLowerCase();
   const raw = args.slice(i + 1).map(unabbreviated);
   const rest = raw.map((a) => a.toLowerCase());
   if (sub === "push") {
+    if (settings.some((s) => forcesPush(...splitSetting(s)))) {
+      return risky("git_destructive", "Force-pushes or mirrors, set in git's configuration");
+    }
     return classifyPush(raw, { ...ctx, inWorktree: ctx.inWorktree && !elsewhere });
+  }
+  if (sub === "config" && writesConfig(rest) && setsForcedPush(raw)) {
+    return risky("git_destructive", "Makes a remote's pushes force-push or mirror");
   }
   if (sub === "branch" && deletesUnmerged(raw)) {
     return risky("git_destructive", "Deletes a branch with unmerged work (-D)");
@@ -45,6 +56,31 @@ export function classifyGit(
     if (writesConfig(rest)) return risky("outside_worktree", "Changes global git configuration");
   }
   return SAFE;
+}
+
+/** `name=value` of a `-c` setting; a bare name is set to true. */
+function splitSetting(setting: string): [string, string] {
+  const at = setting.indexOf("=");
+  return at < 0 ? [setting, "true"] : [setting.slice(0, at), setting.slice(at + 1)];
+}
+
+/**
+ * True when a setting makes `git push` force or mirror: `remote.<name>.push` with a `+` refspec,
+ * or `remote.<name>.mirror` true. A value of `?` is unknown (`--config-env`) and counts.
+ */
+function forcesPush(name: string, value: string): boolean {
+  const key = name.toLowerCase();
+  if (!/^remote\..+\.(push|mirror)$/.test(key)) return false;
+  if (value === "?") return true;
+  if (key.endsWith(".push")) return value.trim().startsWith("+");
+  return /^(true|yes|on|1)$/i.test(value.trim());
+}
+
+/** True when `git config <args>` sets a remote's push to force or its mirror on. */
+function setsForcedPush(args: string[]): boolean {
+  const at = args.findIndex((a) => /^remote\..+\.(push|mirror)$/i.test(a));
+  if (at < 0) return false;
+  return forcesPush(args[at] as string, args[at + 1] ?? "true");
 }
 
 /** git's own options that take the next word as their value. */
