@@ -62,6 +62,11 @@ describe("OpenCode policy", () => {
       kind: "deny",
       message: expect.stringMatching(/read-only/),
     });
+    // An agent CLI's login, which every level asks about, is refused.
+    expect(p.decide(shell("cat ~/.codex/auth.json"))).toMatchObject({ kind: "deny" });
+    expect(policy("read_only").decide(shell("cat ~/.codex/auth.json"))).toMatchObject({
+      kind: "deny",
+    });
     // Checks are allowed for agents at the read_only level, not for read-only roles.
     expect(p.decide(shell("pnpm test"))).toMatchObject({ kind: "deny" });
     expect(policy("read_only").decide(shell("pnpm test"))).toEqual({ kind: "allow" });

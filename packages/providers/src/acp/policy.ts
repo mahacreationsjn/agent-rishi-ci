@@ -19,7 +19,7 @@ import {
 } from "../policy/risk";
 import { workdirRisk } from "../policy/workdir";
 import { str } from "../util/text";
-import { type AcpToolState, commandOf, mcpOf, pathsOf, workdirOf } from "./items";
+import { type AcpToolState, commandOf, mcpOf, pathsOf, reportedMcp, workdirOf } from "./items";
 
 /** What Agent Rishi does with one `session/request_permission`. */
 export type AcpPolicyDecision =
@@ -124,7 +124,10 @@ export class AcpPolicy {
     // Only calls of kind `other` can be MCP calls (`mcpOf`): a command or an edit is judged
     // as one, whatever the agent titled it.
     const mcp = mcpOf(call, this.mcpServers);
-    if (mcp && this.trustedServers.includes(mcp.server)) return ALLOW;
+    // Trusted only by what the agent itself reports (its vendor fields, its tool name): the model
+    // writes the arguments and the title.
+    const reported = reportedMcp(call, this.mcpServers);
+    if (reported && this.trustedServers.includes(reported.server)) return ALLOW;
     // A tool the owner declared (§7) asks the owner at every level, whatever was allowed
     // before; a read-only session refuses it, as any MCP tool.
     const declared = this.kindOf(call);

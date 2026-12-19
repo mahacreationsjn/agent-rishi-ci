@@ -82,7 +82,7 @@ export function reviewedHead(item: Pick<FactoryItem, "nudges">): string | null {
 }
 
 /** The diff fingerprint recorded for the head last seen: `{ head, key }`, or null. */
-function seenDiff(nudges: FactoryItem["nudges"]): { head: string; key: string } | null {
+export function seenDiff(nudges: FactoryItem["nudges"]): { head: string; key: string } | null {
   const mark = markOf(nudges, DIFF);
   const at = mark?.lastIndexOf(":") ?? -1;
   return mark && at > 0 ? { head: mark.slice(0, at), key: mark.slice(at + 1) } : null;

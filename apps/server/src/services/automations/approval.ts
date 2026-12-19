@@ -47,14 +47,18 @@ export interface RunApproval {
  * but never above the level a person last approved. Undefined leaves it to the project's
  * default. Without a recorded approval, an automation that is on runs as defined (it was
  * switched on before approvals were recorded, and any change to what it does since switches it
- * off) and one that is off gets no more than the project's default, like any session a PM starts.
+ * off) and one that is off gets no more than the project's default, like any session a PM starts,
+ * also when a person approved more before it was switched off.
  */
 export function runAutonomy(a: Automation, run: RunApproval): AutonomyLevel | undefined {
   const asked = askedAutonomy(a);
   if (run.byPerson) return asked;
   const ceiling = a.approvedAutonomy ?? (run.on ? undefined : "default");
   if (ceiling === undefined) return asked;
-  const max = ceiling === "default" ? run.fallback : ceiling;
+  // Off, what it does may have changed since a person approved it (a PM's edit, a merged file).
+  const capped =
+    ceiling === "default" || (!run.on && RANK[run.fallback] < RANK[ceiling as AutonomyLevel]);
+  const max = capped ? run.fallback : (ceiling as AutonomyLevel);
   if (RANK[asked ?? run.fallback] <= RANK[max]) return asked;
-  return ceiling === "default" ? undefined : ceiling;
+  return capped ? undefined : max;
 }

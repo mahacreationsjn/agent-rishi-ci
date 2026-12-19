@@ -2,6 +2,25 @@ import type { ServerConnectionRegistry } from "@agent-rishi/contracts";
 import type { BridgeHost } from "./ipc";
 import type { ServerConnectionRegistryStore } from "./server-registry";
 
+export const INSECURE_URL =
+  "Use an https:// address for a server on another computer: its sign-in and pages would cross the network unencrypted";
+
+/**
+ * True for an address the app may load in its window and send a credential to: https, or http
+ * on this computer (the local server, a WSL server, an SSH tunnel's end).
+ */
+export function isSecureServerUrl(raw: string): boolean {
+  try {
+    const url = new URL(raw);
+    if (url.protocol === "https:") return true;
+    if (url.protocol !== "http:") return false;
+    const host = url.hostname.replace(/^\[|\]$/g, "");
+    return host === "localhost" || host === "::1" || /^127\./.test(host);
+  } catch {
+    return false;
+  }
+}
+
 /** The saved servers as the bridge offers them: every change is told to the window. */
 export function serverBridge(deps: {
   registry: () => ServerConnectionRegistryStore;

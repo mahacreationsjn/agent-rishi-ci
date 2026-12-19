@@ -191,6 +191,10 @@ export const startSession = defineTool({
     await assertMayStartOnIssues(services, { caller, sessionId }, project, [
       ...issuesNamed(input),
       ...handoffIssues(services, input.handoff),
+      // Joining sends the prompt to a session on its own issue: the same rule.
+      ...(input.conflict?.resolution === "join"
+        ? handoffIssues(services, { sourceSessionId: input.conflict.sessionId })
+        : []),
     ]);
     if (input.handoff && (input.prompt?.length ?? 0) > HANDOFF_TASK_MAX) {
       throw new ToolError(

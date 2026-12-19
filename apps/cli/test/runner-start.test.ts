@@ -43,7 +43,10 @@ describe("runner-start CLI launch resolution & cwd independence", () => {
 
   it("starts runner from a different cwd (/tmp), verifies runner-status, and stops cleanly", () => {
     const home = mkdtempSync(join(tmpdir(), "agent-rishi-cli-start-"));
-    cleanup.push(() => rmSync(home, { recursive: true, force: true }));
+    // Windows frees a killed runner's files a moment later.
+    cleanup.push(() =>
+      rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }),
+    );
 
     const mainTs = join(import.meta.dirname, "../src/main.ts");
     const tsxBin = resolveRunnerStartLaunch({ home, preferSource: true }).args[1] ?? "tsx";
@@ -74,7 +77,7 @@ describe("runner-start CLI launch resolution & cwd independence", () => {
     }
 
     // Give process a moment to exit.
-    const deadline = Date.now() + 3_000;
+    const deadline = Date.now() + 10_000;
     let afterStatus = "running";
     while (Date.now() < deadline) {
       try {
@@ -90,5 +93,5 @@ describe("runner-start CLI launch resolution & cwd independence", () => {
       }
     }
     expect(["stale", "stopped"]).toContain(afterStatus);
-  }, 20_000);
+  }, 40_000);
 });

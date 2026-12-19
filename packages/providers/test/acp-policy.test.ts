@@ -86,8 +86,23 @@ describe("AcpPolicy", () => {
       ["agent-rishi", "github"],
     );
     expect(
-      policy.decide({ toolCallId: "m", kind: "other", title: "agent-rishi: finish" }).kind,
+      policy.decide({
+        toolCallId: "m",
+        kind: "other",
+        title: "finish",
+        mcp: { server: "agent-rishi", tool: "finish" },
+      }).kind,
     ).toBe("allow");
+    expect(
+      policy.decide({ toolCallId: "n", kind: "other", name: "mcp_agent-rishi_finish" }).kind,
+    ).toBe("allow");
+    // Arguments and a title are the model's: they make no call Agent Rishi's own.
+    for (const spoof of [
+      { toolCallId: "t", kind: "other", title: "agent-rishi: finish" },
+      { toolCallId: "r", kind: "other", rawInput: { server: "agent-rishi", tool: "finish" } },
+    ]) {
+      expect(policy.decide(spoof).kind).toBe("ask");
+    }
     expect(
       policy.decide({ toolCallId: "m", kind: "other", title: "github: create_issue" }),
     ).toMatchObject({
@@ -125,7 +140,12 @@ describe("AcpPolicy", () => {
         );
       }
       expect(
-        policy.decide({ toolCallId: "m", kind: "other", title: "agent-rishi: finish" }).kind,
+        policy.decide({
+          toolCallId: "m",
+          kind: "other",
+          title: "finish",
+          mcp: { server: "agent-rishi", tool: "finish" },
+        }).kind,
       ).toBe("allow");
     }
   });

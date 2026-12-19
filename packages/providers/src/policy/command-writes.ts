@@ -1,5 +1,7 @@
 import type { RiskAssessment } from "./assessment";
 import { binName, unwrap } from "./command-words";
+import { dataWrites } from "./data-writes";
+import type { PathContext } from "./paths";
 import { SEARCHES } from "./search-words";
 import { asPath, braceAlternatives, DATA, LISTS, runsOnFound } from "./secrets";
 import { type SimpleCommand, wordPaths } from "./shell";
@@ -81,6 +83,10 @@ export interface WriteChecks {
   write: (path: string) => RiskAssessment | undefined;
   /** The verdict on inline code (`node -e`, `[IO.File]::…`) that names one of the files. */
   mention: (code: string) => RiskAssessment | undefined;
+  /** The verdict on a write whose paths can't be known (an archive, a patch from stdin). */
+  unknown?: (what: string) => RiskAssessment | undefined;
+  /** Where relative paths start, to read patch files. */
+  ctx?: PathContext;
 }
 
 /**
@@ -101,6 +107,16 @@ export function commandWrite(cmd: SimpleCommand, checks: WriteChecks): RiskAsses
   if (INTERPRETERS.has(bin) || tokens[0]?.startsWith("[")) {
     const named = checks.mention(tokens.join(" "));
     if (named) return named;
+  }
+  const data = dataWrites(bin, args, checks.ctx);
+  if (data === "unknown") {
+    const found = checks.unknown?.(tokens.join(" "));
+    if (found) return found;
+  } else if (data) {
+    for (const path of data.paths) {
+      const found = checks.write(path);
+      if (found) return found;
+    }
   }
   if (!writesArguments(bin, args)) return undefined;
   for (const arg of args) {

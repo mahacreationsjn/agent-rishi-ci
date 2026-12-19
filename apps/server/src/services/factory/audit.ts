@@ -1,5 +1,6 @@
 import type { FactoryItem, FactoryTuning, ProjectCheck, Session } from "@agent-rishi/contracts";
 import { errorMessage } from "../errors";
+import { seenDiff } from "./approval";
 import type { FactoryContext } from "./context";
 import type { FactoryPr } from "./github-port";
 import { runAudit } from "./outcomes";
@@ -112,6 +113,9 @@ async function runChecks(
 function carryOver(item: FactoryItem, pr: FactoryPr, key: string): void {
   const prev = trackedHead(item);
   if (!prev || prev === pr.headSha || !item.nudges[`${UPDATE}${prev}`]) return;
+  // Only for the same change: the update mark says what was asked, not what was pushed.
+  const diff = seenDiff(item.nudges);
+  if (!pr.diffKey || diff?.head !== prev || diff.key !== pr.diffKey) return;
   const was = results.get(keyOf(item, prev));
   if (was && !results.has(key)) results.set(key, was);
 }

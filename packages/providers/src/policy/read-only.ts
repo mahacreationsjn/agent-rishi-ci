@@ -100,6 +100,10 @@ const READ_ONLY_BINS = new Set([
   "pop-location",
 ]);
 
+/** Where the system's own programs are; a path elsewhere may be the repository's file. */
+const SYSTEM_PROGRAM =
+  /^(\/usr\/(local\/)?s?bin|\/s?bin|[a-z]:[\\/]windows[\\/]system32)[\\/][^\\/]+$/i;
+
 const bin = (token: string | undefined): string =>
   (token ?? "")
     .replace(/\\/g, "/")
@@ -149,9 +153,27 @@ const CHECK_COMMANDS: Record<string, string[] | null> = {
 const WRITING_FLAG =
   /^(--fix|--fix-type=.*|--write|--apply|--apply-unsafe|--unsafe|-u|--update|--update-snapshots?|--updatesnapshot|--watch|-w)(=.*)?$/;
 
+/**
+ * Options of a check that write a file it names or run a program or module it names: a report
+ * (`--junitxml`, `-o`), the output of a compiler, a formatter, plugin or `go -exec` wrapper.
+ */
+const CHECK_OUTPUT =
+  /^(-o|-f|--?(exec|toolexec|vettool)|--(output|out)([-_]?(file|dir))?|--outputfile|--outdir|--declarationdir|--tsbuildinfofile|--generatetrace|--junit[-_]?xml|--html|--[a-z-]*-report|--basetemp|--resultlog|--log-file|--results-directory|--logger|--format(ter)?|--reporters?|--plugins?|--rulesdir|--resolve-plugins-relative-to)$/;
+
+/** Programs whose `-p` names something to load (pytest's plugin), not a project or package. */
+const LOADS_WITH_P = new Set(["pytest", "python", "python3", "py"]);
+
 /** True when `name args` runs a known check without writing flags. */
 function isCheck(name: string, args: string[]): boolean {
   if (args.some((a) => WRITING_FLAG.test(a))) return false;
+  const options = args.map((a) => a.split("=", 1)[0] as string);
+  if (options.some((o) => CHECK_OUTPUT.test(o) || (o === "-p" && LOADS_WITH_P.has(name)))) {
+    return false;
+  }
+  // tsc writes the compiled files unless told not to.
+  if (name === "tsc" && !options.includes("--noemit") && !options.includes("-noemit")) {
+    return false;
+  }
   const positional = args.filter((a) => !a.startsWith("-"));
   if (PACKAGE_MANAGERS.has(name)) {
     const script = positional[0] === "run" ? positional[1] : positional[0];
@@ -206,6 +228,13 @@ export function readOnlyCommandDenial(
       return "Variables and $'…' quoting are not allowed in a read-only session; write the value out";
     }
     const name = bin(words[0]?.raw);
+    const program = words[0]?.text ?? "";
+    // `./cat` or `cat.bat` is a file of the repository, whatever its name.
+    if (/[\\/]/.test(program) || /\.(cmd|bat|ps1|sh)$/i.test(program)) {
+      if (!SYSTEM_PROGRAM.test(program)) {
+        return `${program} is a file, not a program on the read-only allowlist`;
+      }
+    }
     const tokens = words.map((w) => w.text);
     const args = tokens.slice(1).map((a) => a.toLowerCase());
     const grouping = groupingDenial(name, unquoted(simple));

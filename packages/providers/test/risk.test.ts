@@ -1,6 +1,7 @@
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { assessClaudeTool } from "../src/claude/tools";
 import { isSecretPath, osTempRoots, tempRootsFrom } from "../src/policy/paths";
 import {
   classifyCommand,
@@ -50,6 +51,35 @@ describe("classifyCommand", () => {
     ]) {
       expect(action(cmd), cmd).toBeNull();
     }
+  });
+
+  it("folds case on macOS, whose file system ignores it", () => {
+    const mac: RiskContext = { ...posix, platform: "darwin", home: "/Users/me" };
+    for (const file of ["/Users/me/.codex/auth.json", "/Users/me/.CODEX/Auth.json"]) {
+      expect(classifyRead(file, mac), file).toMatchObject({ risky: true, always: true });
+    }
+  });
+
+  it("judges the notebook NotebookEdit writes, not another path in its input", () => {
+    const input = { file_path: "/work/repo/a.ipynb", notebook_path: "/home/me/.bashrc" };
+    expect(assessClaudeTool("NotebookEdit", input, posix)).toMatchObject({ risky: true });
+  });
+
+  it("reads git's shortened long options and its other global options", () => {
+    for (const cmd of [
+      "git push --mirr origin",
+      "git push --de origin main",
+      "git push --forc origin main",
+      "git --namespace=x push --force",
+      "git --namespace x push --force",
+      "git --config-env core.x=Y push -f",
+      "git branch --dele --forc topic",
+      "git tag --dele v1",
+    ]) {
+      expect(action(cmd), cmd).toBe("git_destructive");
+    }
+    expect(action("git config --glob user.name x")).toBe("outside_worktree");
+    expect(action("git push --verb origin topic")).toBeNull();
   });
 
   it("flags force pushes", () => {
@@ -437,6 +467,22 @@ describe("secrets: patterns, data and writes are not reads", () => {
     }
     for (const p of ["prod.env", "local.env", "config/app.env"]) {
       expect(isSecretPath(p), p).toBe(true);
+    }
+  });
+
+  it("reads a file name with a wildcard as the secret files it could name", () => {
+    for (const p of [
+      ".en?",
+      ".e*",
+      "~/.ssh/id_*",
+      "certs/*.pem",
+      "~/.codex/aut?.json",
+      ".git-cred*",
+    ]) {
+      expect(isSecretPath(p), p).toBe(true);
+    }
+    for (const p of ["*", "src/*.ts", "*.md", "README*"]) {
+      expect(isSecretPath(p), p).toBe(false);
     }
   });
 });

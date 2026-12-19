@@ -173,6 +173,18 @@ function withoutServers(mcp: Record<string, unknown>, names: string[]): Record<s
   return out;
 }
 
+/** The keys of a project's config a model-list probe needs. */
+const PROBE_KEYS = ["provider", "model", "small_model", "enabled_providers", "disabled_providers"];
+
+/**
+ * A project's config as a model-list probe takes it: its providers and model choices only. The
+ * probe runs no agent, so the project's MCP servers, commands and the rest have no use there and
+ * would only start programs or reach addresses the repository names.
+ */
+export function probeConfig(config: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(config).filter(([key]) => PROBE_KEYS.includes(key)));
+}
+
 /**
  * `{env:NAME}` in the config's strings, replaced from the server's environment (empty when it
  * isn't set), as OpenCode does for its config files. `{file:…}` is left as it is: Agent Rishi never

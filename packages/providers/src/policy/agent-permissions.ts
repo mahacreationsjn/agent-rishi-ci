@@ -2,6 +2,7 @@ import type { RiskAssessment } from "./assessment";
 import { commandWrite } from "./command-writes";
 import { type PathContext, resolveAgainst } from "./paths";
 import type { SimpleCommand } from "./shell";
+import { WILDCARD, wildcardPattern } from "./wildcard";
 
 /**
  * Agents' own permission files (§11.2). Cursor and Gemini CLI run what their allow-lists permit
@@ -36,6 +37,10 @@ export function agentPermissionPath(target: string, ctx: PathContext): Permissio
     .toLowerCase()
     .split("/")
     .filter(Boolean);
+  if (WILDCARD.test(target) || target.includes("$")) {
+    const found = patternPermissionPath(parts);
+    if (found) return found;
+  }
   const base = parts.at(-1) ?? "";
   const parent = parts.at(-2);
   const file = (owner: Owner) => ({ owner, folder: false });
@@ -55,6 +60,42 @@ export function agentPermissionPath(target: string, ctx: PathContext): Permissio
   if (policies >= 0) return { owner: "Gemini CLI", folder: policies === parts.length - 1 };
   if (base === ".cursor") return { owner: "Cursor", folder: true };
   if (base === ".gemini") return { owner: "Gemini CLI", folder: true };
+  return undefined;
+}
+
+/** The files and folders `agentPermissionPath` knows, by their last parts. */
+const KNOWN: [string, Owner, boolean][] = [
+  [".cursor/cli.json", "Cursor", false],
+  [".cursor/cli-config.json", "Cursor", false],
+  ["cursor/cli-config.json", "Cursor", false],
+  [".gemini/settings.json", "Gemini CLI", false],
+  [".gemini/trustedfolders.json", "Gemini CLI", false],
+  ["gemini-cli/settings.json", "Gemini CLI", false],
+  ["gemini-cli/system-defaults.json", "Gemini CLI", false],
+  [".gemini/policies/x.toml", "Gemini CLI", false],
+  ["gemini-cli/policies/x.toml", "Gemini CLI", false],
+  [".gemini/policies", "Gemini CLI", true],
+  [".cursor", "Cursor", true],
+  [".gemini", "Gemini CLI", true],
+];
+
+/**
+ * What a path with a wildcard or a variable (`.cur*r/cli.json`, `$D/cli.json`) could be: any of
+ * the known ones its last parts could match, a variable matching anything. A path of wildcards
+ * and variables only is left to the other rules.
+ */
+function patternPermissionPath(parts: string[]): PermissionPath | undefined {
+  for (const [known, owner, folder] of KNOWN) {
+    const depth = known.split("/").length;
+    const tail = parts
+      .slice(-depth)
+      .join("/")
+      .replace(/\$(\{[^}]*\}|\w+)?/g, "*");
+    // Only wildcards (`$out`, `*`) name nothing in particular.
+    if (!/[^*?[\]/]/.test(tail)) continue;
+    const pattern = wildcardPattern(tail, true);
+    if (!pattern || pattern.test(known)) return { owner, folder };
+  }
   return undefined;
 }
 
@@ -93,7 +134,14 @@ export function agentPermissionsCommand(
   ctx: PathContext,
 ): RiskAssessment | undefined {
   return commandWrite(cmd, {
+    ctx,
     write: (path) => agentPermissionsWrite(path, ctx),
+    unknown: (what) => ({
+      risky: true,
+      action: "file_change",
+      reason: `Writes files that Agent Rishi can't see from the command (${what}); one could be Cursor's or Gemini CLI's own permissions`,
+      always: true,
+    }),
     mention: (code) => {
       const named = MENTION.exec(code);
       return named ? agentPermissionsRisk(named[1] ? "Cursor" : "Gemini CLI", named[0]) : undefined;

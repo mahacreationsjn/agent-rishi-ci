@@ -1,4 +1,5 @@
-import { isLoginFileName } from "./login-names";
+import { isLoginFileName, LOGIN_FILE_NAMES } from "./login-names";
+import { WILDCARD, wildcardPattern } from "./wildcard";
 
 /** Files that commonly hold credentials, by name (§11.2). */
 
@@ -22,6 +23,30 @@ const SECRET_BASENAMES = new Set([
 const SAFE_ENV_SUFFIXES = [".example", ".sample", ".template", ".dist", ".defaults"];
 const SECRET_EXTENSIONS = [".pem", ".key", ".p12", ".pfx", ".keystore", ".jks"];
 
+/** Names of secret files a wildcard is tried against. */
+const SECRET_EXAMPLES = [
+  ...SECRET_BASENAMES,
+  ".env.local",
+  ".env.production",
+  "prod.env",
+  ...SECRET_EXTENSIONS.map((ext) => `server${ext}`),
+  ...LOGIN_FILE_NAMES,
+];
+
+/**
+ * True when a file name with a wildcard (`.en?`, `id_*`, `*.pem`) could be a secret file's. A
+ * name of wildcards only (`*`) names no file in particular, and, as in a shell, a wildcard at the
+ * start doesn't match a leading dot.
+ */
+function couldNameSecret(base: string): boolean {
+  if (!/[^*?[\]]/.test(base)) return false;
+  const pattern = wildcardPattern(base, true);
+  if (!pattern) return true;
+  return SECRET_EXAMPLES.some(
+    (name) => !(name.startsWith(".") && !base.startsWith(".")) && pattern.test(name),
+  );
+}
+
 /** A process's environment on Linux: `/proc/self/environ`, `/proc/1/environ`, a thread's. */
 const PROC_ENVIRON = /^\/proc\/[^/]+\/(task\/[^/]+\/)?environ$/;
 
@@ -37,6 +62,7 @@ export function isSecretPath(target: string): boolean {
     .replace(/\\/g, "/");
   const base = normalized.split("/").pop()?.toLowerCase() ?? "";
   if (!base) return false;
+  if (WILDCARD.test(base) && couldNameSecret(base)) return true;
   if (PROC_ENVIRON.test(normalized)) return true;
   if (base === ".env" || base.startsWith(".env.")) {
     return !SAFE_ENV_SUFFIXES.some((s) => base.endsWith(s));
