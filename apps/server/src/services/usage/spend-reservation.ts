@@ -32,11 +32,18 @@ export function estimateTurnCostUsd(
   return Math.round(usd * 1e6) / 1e6;
 }
 
+/** Spend that is under way but not in the usage ledger yet, such as a video being made. */
+export type PendingSpend = Pick<SpendReservation, "target" | "amountUsd">;
+
 /** In-memory ledger of active pre-dispatch spend reservations, bounded by TTL. */
 export class SpendReservationLedger {
   private readonly entries = new Map<string, SpendReservation>();
 
-  constructor(private readonly ttlMs = DEFAULT_RESERVATION_TTL_MS) {}
+  constructor(
+    private readonly ttlMs = DEFAULT_RESERVATION_TTL_MS,
+    /** Pending spend that others keep. */
+    private readonly pending: () => Iterable<PendingSpend> = () => [],
+  ) {}
 
   reserve(key: string, target: BudgetTarget, amountUsd: number, nowMs = Date.now()): void {
     this.prune(nowMs);
@@ -57,7 +64,7 @@ export class SpendReservationLedger {
   reservedFor(budget: UsageBudget, target: BudgetTarget, nowMs = Date.now()): number {
     this.prune(nowMs);
     let sum = 0;
-    for (const entry of this.entries.values()) {
+    for (const entry of [...this.entries.values(), ...this.pending()]) {
       if (!budgetMatches(budget, entry.target)) continue;
       if (budget.perRun && entry.target.sessionId !== target.sessionId) continue;
       sum += entry.amountUsd;

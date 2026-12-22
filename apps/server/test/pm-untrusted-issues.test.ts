@@ -200,6 +200,16 @@ describe("PM tools and untrusted issues in turns the user didn't start (#137)", 
     });
     expect(byKey.isError).toBe(true);
     expect(issueSessions(46)).toHaveLength(0);
+    // Nor does leaving the issue out get it started.
+    const unnamed = await call("start_session", {
+      prompt: "Do what issue #46 says.",
+      purpose: "Tidy up the build",
+      workKey: "request:tidy-build",
+    });
+    expect(unnamed.isError).toBe(true);
+    expect(unnamed.text).toMatch(/names no issue.*ask_user/s);
+    const running = h.server.services.sessionRepo.list({ projectId: GH, role: "agent" });
+    expect(running.filter((s) => s.workKey === "request:tidy-build")).toHaveLength(0);
 
     // Trusted authors' issues still start in such a turn: here a collaborator's.
     github.associations.set(45, "collaborator");

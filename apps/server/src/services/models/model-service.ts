@@ -58,6 +58,7 @@ import {
   capabilityChanges,
   catalogWithBase,
   changeKey,
+  policyConnections,
 } from "./catalog";
 import { type LoadedProfile, ProfileStore } from "./profile";
 
@@ -152,17 +153,10 @@ export class ModelService {
   /** What the pickers need to follow the profile (`GET /api/models/policy`). */
   policy(): ModelPolicyResponse {
     const { info, profile } = this.activeProfile();
-    const connections = this.deps.connections();
-    const count = new Map<string, number>();
-    for (const c of connections) count.set(c.name, (count.get(c.name) ?? 0) + 1);
     return {
       profile,
       info,
-      connections: connections.map((c) => ({
-        id: c.id,
-        provider: c.provider,
-        uniqueName: count.get(c.name) === 1 ? c.name : null,
-      })),
+      connections: policyConnections(this.deps.connections(), !!this.deps.managedProfile),
     };
   }
 
@@ -359,6 +353,7 @@ export class ModelService {
     return {
       providers: this.deps.providers(),
       connections: this.deps.connections(),
+      managed: !!this.deps.managedProfile,
       mediaEngines: this.deps.mediaEngines,
       settings: this.deps.settings.get(),
       profile: this.activeProfile(),

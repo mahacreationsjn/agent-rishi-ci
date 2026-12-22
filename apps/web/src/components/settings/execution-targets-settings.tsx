@@ -11,6 +11,11 @@ import { Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { CapabilitySummary } from "@/components/settings/capability-summary";
+import {
+  DockerDiskField,
+  diskLimitOf,
+  withDiskLimit,
+} from "@/components/settings/docker-disk-field";
 import { Segmented, SettingsSection } from "@/components/settings/settings-ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -62,6 +67,7 @@ interface TargetFormState {
   sshKnownHostFingerprint: string;
   sshRunnerBinary: string;
   vaultSecretId: string;
+  diskGb: string;
 }
 
 const DEFAULT_FORM: TargetFormState = {
@@ -78,6 +84,7 @@ const DEFAULT_FORM: TargetFormState = {
   sshKnownHostFingerprint: "",
   sshRunnerBinary: "agent-rishi",
   vaultSecretId: "",
+  diskGb: diskLimitOf(null),
 };
 
 function formFromTarget(target: ExecutionTarget): TargetFormState {
@@ -95,6 +102,7 @@ function formFromTarget(target: ExecutionTarget): TargetFormState {
     sshKnownHostFingerprint: target.ssh?.knownHostFingerprint ?? "",
     sshRunnerBinary: target.ssh?.runnerBinary ?? "agent-rishi",
     vaultSecretId: target.vaultSecretId ?? "",
+    diskGb: diskLimitOf(target.docker),
   };
 }
 
@@ -311,6 +319,7 @@ export function ExecutionTargetsSettings() {
       patch.vaultSecretId = form.vaultSecretId || null;
     }
 
+    if (target.kind === "docker") patch.docker = withDiskLimit(target.docker, form.diskGb);
     updateMutation.mutate({ id: target.id, patch });
   };
 
@@ -738,6 +747,13 @@ export function ExecutionTargetsSettings() {
                       />
                     </div>
                   </div>
+                )}
+
+                {target.kind === "docker" && (
+                  <DockerDiskField
+                    value={form.diskGb}
+                    onChange={(diskGb) => setForm((f) => ({ ...f, diskGb }))}
+                  />
                 )}
 
                 {formError && <div className="text-[12px] text-destructive">{formError}</div>}

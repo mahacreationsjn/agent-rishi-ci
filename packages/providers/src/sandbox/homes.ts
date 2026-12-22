@@ -125,14 +125,15 @@ export function hiddenInHome(home: string, env: Env, own: readonly string[]): st
 }
 
 /**
- * The package managers' download caches, which installs write. What other programs run from them
- * (the browsers Agent Rishi itself opens, the package managers Corepack keeps) stays read-only.
+ * The package managers' caches, which installs write: a sandbox gets its own in their place, since
+ * programs outside it run what is in the user's. What is only used from them (the browsers Agent
+ * Rishi itself opens, the package managers Corepack keeps) is shown read-only.
  */
-export function caches(home: string, env: Env): { writable: string[]; protected: string[] } {
+export function caches(home: string, env: Env): { own: string[]; shown: string[] } {
   const cache = env.XDG_CACHE_HOME || path.join(home, ".cache");
   const data = env.XDG_DATA_HOME || path.join(home, ".local", "share");
   return {
-    writable: [
+    own: [
       cache,
       path.join(data, "pnpm", "store"),
       ...(env.PNPM_HOME ? [path.join(env.PNPM_HOME, "store")] : []),
@@ -148,6 +149,6 @@ export function caches(home: string, env: Env): { writable: string[]; protected:
         ".m2/repository",
       ].map((name) => path.join(home, name)),
     ],
-    protected: ["ms-playwright", "puppeteer", "node"].map((name) => path.join(cache, name)),
+    shown: ["ms-playwright", "puppeteer", "node"].map((name) => path.join(cache, name)),
   };
 }

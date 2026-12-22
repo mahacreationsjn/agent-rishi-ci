@@ -65,7 +65,8 @@ export function sandboxedCommand(
 ): [string, string[]] {
   if ((spec.platform ?? process.platform) !== "linux") throw new Error(ONLY_LINUX);
   const mounts = sandboxMounts(spec);
-  const binds = mounts.flatMap(({ path, mode }) => {
+  const binds = mounts.flatMap(({ path, mode, from }) => {
+    if (mode === "own") return from ? ["--bind", from, path] : ["--tmpfs", path];
     if (mode === "rw") return ["--bind", path, path];
     if (mode === "ro") return ["--ro-bind", path, path];
     return isFolder(path) ? ["--tmpfs", path] : ["--ro-bind", "/dev/null", path];

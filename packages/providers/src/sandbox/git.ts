@@ -5,6 +5,8 @@ import path from "node:path";
 export interface GitPaths {
   /** The folder `.git` is in. */
   checkout?: string;
+  /** The repository's own git folder, which its worktrees share. */
+  common?: string;
   writable: string[];
   /** Inside the writable ones: what git runs or follows when it is used outside the sandbox. */
   protected: string[];
@@ -71,6 +73,7 @@ export function gitPaths(cwd: string): GitPaths {
   for (const dir of new Set([common, own])) hold(path.join(dir, "config.worktree"), "");
   return {
     checkout,
+    common,
     writable: own === common ? [common] : [common, own],
     protected: [
       ...(found.isFile ? [found.path] : []),

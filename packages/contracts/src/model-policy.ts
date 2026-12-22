@@ -16,6 +16,28 @@ export interface SourceFacts {
   provider?: ApiProvider;
   /** A connection's name, when no other connection has it. */
   uniqueName?: string;
+  /** A connection's address. */
+  baseUrl?: string | null;
+  /** See `PolicyConnection.needsAddress`. */
+  needsAddress?: PolicyConnection["needsAddress"];
+}
+
+/** Whether two base URLs are one address, whatever their case and closing slashes. */
+function sameAddress(a: string, b: string): boolean {
+  const plain = (url: string) => new URL(url).href.replace(/\/+$/, "");
+  try {
+    return plain(a) === plain(b);
+  } catch {
+    return false;
+  }
+}
+
+/** Whether a rule, whose source covers a connection, also holds for the connection's address. */
+function addressMatches(rule: ProfileRule, source: SourceFacts): boolean {
+  if (source.kind !== "connection" || rule.source === "*") return true;
+  if (rule.baseUrl) return !!source.baseUrl && sameAddress(rule.baseUrl, source.baseUrl);
+  if (source.needsAddress === "by-name") return !rule.source.startsWith("connection:");
+  return source.needsAddress !== "always";
 }
 
 /** Whether a rule's `source` covers a model's source. */
@@ -64,8 +86,11 @@ export function modelMatches(pattern: string, model: string): boolean {
   return i === p.length;
 }
 
+const covers = (rule: ProfileRule, source: SourceFacts) =>
+  sourceMatches(rule.source, source) && addressMatches(rule, source);
+
 function ruleMatches(rule: ProfileRule, source: SourceFacts, model: string): boolean {
-  return sourceMatches(rule.source, source) && rule.models.some((p) => modelMatches(p, model));
+  return covers(rule, source) && rule.models.some((p) => modelMatches(p, model));
 }
 
 function rulesFor(profile: ModelProfile, capability: Capability): ProfileRule[] {
@@ -107,7 +132,7 @@ export function allowsEveryModel(
   capability: Capability,
 ): boolean {
   return rulesFor(profile, capability).some(
-    (r) => sourceMatches(r.source, source) && r.models.some((m) => m.trim() === "*"),
+    (r) => covers(r, source) && r.models.some((m) => m.trim() === "*"),
   );
 }
 
@@ -145,6 +170,14 @@ export const PolicyConnection = z.strictObject({
   provider: ApiProvider,
   /** Its name, unless another connection has it too (then a rule by name matches neither). */
   uniqueName: z.string().nullable(),
+  /** Its address, also when it is the provider's own. Older servers omit this. */
+  baseUrl: z.string().nullable().optional(),
+  /**
+   * Under a profile the OS administrator manages, a rule must give the connection's address
+   * (`ProfileRule.baseUrl`) to cover it: `always`, or only when it goes by the connection's name,
+   * since a provider's name does stand for the provider's own address.
+   */
+  needsAddress: z.enum(["by-name", "always"]).optional(),
 });
 export type PolicyConnection = z.infer<typeof PolicyConnection>;
 
@@ -166,5 +199,7 @@ export function connectionFacts(c: PolicyConnection): SourceFacts {
     id: c.id,
     provider: c.provider,
     ...(c.uniqueName !== null ? { uniqueName: c.uniqueName } : {}),
+    ...(c.baseUrl ? { baseUrl: c.baseUrl } : {}),
+    ...(c.needsAddress ? { needsAddress: c.needsAddress } : {}),
   };
 }

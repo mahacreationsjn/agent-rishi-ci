@@ -46,6 +46,8 @@ const services = () =>
     projects: env.factory.ctx.projects,
     settings: env.settings,
     sessionRepo: { find: () => stored },
+    // The user asked for the work in this turn.
+    orchestration: { loops: { humanLed: () => true } },
   }) as unknown as AppServices;
 
 const ctx = (role: "pm" | "orchestrator") =>

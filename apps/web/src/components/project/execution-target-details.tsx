@@ -28,7 +28,7 @@ export function TargetConfigFields({ target }: { target: ExecutionTarget }) {
     rows.push({ label: "Image", value: target.docker.image ?? "Default sandbox image" });
     rows.push({
       label: "Resources",
-      value: `${target.docker.cpus} vCPU · ${target.docker.memoryMb} MB RAM`,
+      value: `${target.docker.cpus} vCPU · ${target.docker.memoryMb} MB RAM · ${target.docker.diskGb} GB disk`,
     });
   }
 

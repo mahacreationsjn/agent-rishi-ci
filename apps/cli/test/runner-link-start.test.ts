@@ -43,11 +43,12 @@ function link(...args: string[]): Promise<string | number | null> {
 const lock = () =>
   JSON.parse(readFileSync(join(home, "runner", "runner.json"), "utf8")) as { pid: number };
 
+// A CLI the runner asked something may hold its folder for a while on Windows.
 afterEach(async () => {
   for (const child of children.splice(0)) child.kill();
   if (existsSync(join(home, "runner", "runner.json"))) process.kill(lock().pid, "SIGTERM");
   await removeTree(home);
-});
+}, 60_000);
 
 describe("agent-rishi runner-link --start", () => {
   it("starts the runner when none runs, and reuses it after that", async () => {

@@ -49,6 +49,8 @@ export class ScriptedBackend implements ExecutionBackend {
   failStart: Error | null = null;
   /** What `state` reports for every sandbox; `start` makes it `running`. */
   sandboxState: SandboxSummary["state"] | null = "running";
+  /** What `diskUsageMb` reports for every sandbox. */
+  diskMb = 100;
   /** Links opened (one per connection). */
   links = 0;
   /** The runner home each sandbox links to, fixed when it is provisioned. */
@@ -107,6 +109,10 @@ export class ScriptedBackend implements ExecutionBackend {
   async state(): Promise<SandboxSummary["state"] | null> {
     this.calls.push("state");
     return this.sandboxState;
+  }
+
+  async diskUsageMb(): Promise<number> {
+    return this.diskMb;
   }
 
   async start(): Promise<void> {

@@ -49,4 +49,14 @@ The standalone Windows app has its own Start menu entry, update source and data 
 
 Provision one Enterprise install per department workspace. The operating system administrator installs a [model profile](../docs/foundation.md#5-capabilities-and-model-profiles) at `/etc/agent-rishi/department.yaml` and grants the desktop user's account read access. Keep both the directory and the profile owned by root with group and other writes disabled, for example modes `0755` and `0644`. Use a regular directory and file. Settings › Models shows the profile and its YAML. Enterprise uses only the profile supplied there, including when it is missing or has an error, in which case model calls are denied. Changes to the administrator's file take effect on the next policy read.
 
+A rule for a connection must say where it goes, because its name is what the user typed. Without `baseUrl`, a `connection:<name>` rule matches nothing, and a provider such as `openai` matches only connections to the provider's own address:
+
+```yaml
+allow:
+  code-agent:
+    - source: connection:Company gateway
+      baseUrl: https://llm.example.com/v1
+      models: ["*"]
+```
+
 Solo includes the Business priorities review automation template. Enterprise includes Department delivery review. In either edition, add the template from Automations when you need it. Both run manually with read-only autonomy.

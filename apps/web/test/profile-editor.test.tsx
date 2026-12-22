@@ -20,6 +20,7 @@ describe("a profile's rules as rows", () => {
       description: "Ours",
       allow: {
         "*": [{ source: "sign-in:claude", models: ["opus"] }],
+        chat: [{ source: "connection:Work", baseUrl: "https://llm.example/v1", models: ["*"] }],
         "code-agent": [{ source: "sarvam-ai", models: ["sarvam-*", "kimi-*"] }],
       },
       tags: { indic: [{ source: "sarvam-ai", models: ["sarvam-*"] }] },
@@ -28,6 +29,7 @@ describe("a profile's rules as rows", () => {
     expect(rows.map((r) => [r.part, r.capability, r.models])).toEqual([
       ["allow", "*", "opus"],
       ["allow", "code-agent", "sarvam-*, kimi-*"],
+      ["allow", "chat", "*"],
       ["tags", "indic", "sarvam-*"],
     ]);
     const blank = { ...emptyRow("allow"), models: " , " };

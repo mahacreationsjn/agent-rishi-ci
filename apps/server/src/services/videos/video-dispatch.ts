@@ -4,8 +4,9 @@ import {
   VideoCredentialUnavailable,
   type VideoEngine,
 } from "@agent-rishi/providers";
+import type { VideoServiceDeps } from "./deps";
 import type { StoredVideoJob } from "./jobs";
-import type { VideoServiceDeps } from "./video-service";
+import { videoBudgetConnection } from "./spend";
 
 class DispatchDeferred extends Error {
   constructor(
@@ -15,8 +16,6 @@ class DispatchDeferred extends Error {
     super(reason);
   }
 }
-
-export const videoBudgetConnection = (id: string) => `connection:video-${id}`;
 
 interface Ports
   extends Pick<

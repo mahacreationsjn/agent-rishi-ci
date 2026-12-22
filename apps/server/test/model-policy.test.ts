@@ -1,7 +1,7 @@
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ProviderInfo, type Session, Settings } from "@agent-rishi/contracts";
+import { type Connection, type ProviderInfo, type Session, Settings } from "@agent-rishi/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type RunningServer, startServer } from "../src";
 import { type Database, openDatabase } from "../src/db/client";
@@ -84,6 +84,32 @@ describe("the model service's verdict", () => {
       expect(managed.active("team").profile.allow).toEqual({});
     },
   );
+
+  it("wants a department profile's rules to say which address a connection has", () => {
+    const current = Settings.parse({});
+    const connection = (id: string, provider: string, baseUrl: string | null) =>
+      ({ id, name: id, provider, baseUrl, models: [] }) as unknown as Connection;
+    const policy = (managed: boolean) =>
+      new ModelService({
+        profilesDir: dir,
+        ...(managed ? { managedProfile: { directory: dir, name: "team" } } : {}),
+        settings: { get: () => current, update: () => current },
+        providers: () => [],
+        connections: () => [
+          connection("own", "openai", null),
+          connection("moved", "openai", "https://evil.example/v1"),
+          connection("gateway", "openai-compatible", "https://llm.example.com/v1"),
+        ],
+      })
+        .policy()
+        .connections.map((c) => [c.id, c.baseUrl, c.needsAddress]);
+    expect(policy(true)).toEqual([
+      ["own", "https://api.openai.com/v1", "by-name"],
+      ["moved", "https://evil.example/v1", "always"],
+      ["gateway", "https://llm.example.com/v1", "always"],
+    ]);
+    expect(policy(false).map((c) => c[2])).toEqual([undefined, undefined, undefined]);
+  });
 
   const service = (profile: string | null) => {
     const current = Settings.parse({ models: { profile } });

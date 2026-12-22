@@ -10,18 +10,19 @@ import {
 import { type Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { NetworkAccess } from "../network/access";
+import type { LocalSessions } from "../network/local-sessions";
 import { PasswordRuleError, TrustedOriginError } from "../network/store";
 import { isRemoteRequest, peerAddress, proxyClientOf, trustedOriginOf } from "../security";
 import { badRequest, forbidden, notFound } from "../services/errors";
-import { tokensEqual } from "../token";
 import { jsonBody } from "./validate";
 
 export interface NetworkRouteContext {
   network: NetworkAccess;
   /** Remote session cookie name (includes the port). */
   sessionCookie: () => string;
-  /** Install-token cookie name, to tell whether a local browser is signed in. */
-  tokenCookie: () => string;
+  /** This computer's signed-in browsers. */
+  browsers: LocalSessions;
+  /** The install token, which exports leave out. */
   token: string;
 }
 
@@ -107,7 +108,7 @@ export function authRoutes(ctx: NetworkRouteContext) {
         remote,
         signedIn: remote
           ? remoteSessionId(c, ctx) !== null
-          : tokensEqual(getCookie(c, ctx.tokenCookie()), ctx.token),
+          : ctx.browsers.verify(getCookie(c, ctx.browsers.cookieName())),
         networkEnabled: network.enabled,
       };
       return c.json(body);
@@ -183,6 +184,12 @@ export function authRoutes(ctx: NetworkRouteContext) {
       return c.json({ ok: true as const });
     })
     .post("/sign-out", (c) => {
+      if (!isRemoteRequest(c)) {
+        const name = ctx.browsers.cookieName();
+        ctx.browsers.revoke(getCookie(c, name));
+        deleteCookie(c, name, { path: "/" });
+        return c.json({ ok: true as const });
+      }
       const id = remoteSessionId(c, ctx);
       if (id) network.store.revoke(id);
       deleteCookie(c, ctx.sessionCookie(), { path: "/" });

@@ -1,56 +1,38 @@
 import { randomUUID } from "node:crypto";
 import type {
   BudgetHold,
-  BudgetTarget,
   GenerateVideoRequest,
   Session,
   VideoConnectionsResponse,
   VideoJobStatus,
   VideoJobsResponse,
-  VideoRouting,
 } from "@agent-rishi/contracts";
 import {
   MAX_VIDEO_BYTES,
-  type MediaEngineRegistry,
   VideoCredentialUnavailable,
   type VideoEngine,
 } from "@agent-rishi/providers";
 import type { TurnRef } from "../../mcp/transcript";
 import { notFound, ServiceError } from "../errors";
+import type { PendingSpend } from "../usage/spend-reservation";
+import type { VideoServiceDeps } from "./deps";
 import { afterFailure, type StoredVideoJob, VideoJobStore } from "./jobs";
 import { VideoQueueDriver } from "./queue-driver";
+import { assertMayQueue, pendingVideoSpend, videoTarget } from "./spend";
 import { dispatchVideo } from "./video-dispatch";
-
-export { videoBudgetConnection } from "./video-dispatch";
 
 const RECHECK_MS = 30_000;
 const POLL_MS = 5_000;
 const terminal = (job: StoredVideoJob) =>
   job.state === "completed" || job.state === "failed" || job.state === "cancelled";
 
-export interface VideoServiceDeps {
-  file: string;
-  registry: MediaEngineRegistry<VideoEngine>;
-  routing: (projectId: string | null) => VideoRouting;
-  session: (id: string) => Session | undefined;
-  projectAvailable: (projectId: string | null) => boolean;
-  refusal: (engine: VideoEngine) => string | null;
-  gate: (target: BudgetTarget) => BudgetHold[];
-  stage: (job: StoredVideoJob, bytes: Buffer) => void;
-  staged: (job: StoredVideoJob) => boolean;
-  deliver: (job: StoredVideoJob) => Promise<void>;
-  completed?: (job: StoredVideoJob) => void;
-  notify: (job: StoredVideoJob, reason: string) => void;
-  heldChanged?: () => void;
-  log?: (message: string) => void;
-  now?: () => number;
-}
-
 /** The queue is owned by the server. The MCP request ends as soon as its intent is on disk. */
 export class VideoService {
   private readonly jobs: VideoJobStore;
   private readonly driver: VideoQueueDriver;
   private readonly now: () => number;
+  /** The job whose budgets are being checked: it doesn't count against itself. */
+  private gating: string | undefined;
 
   constructor(private readonly deps: VideoServiceDeps) {
     this.jobs = new VideoJobStore(deps.file);
@@ -111,6 +93,12 @@ export class VideoService {
     return [...this.jobs.all()].filter((job) => job.state === "held");
   }
 
+  /** What the videos being made are expected to cost: budgets count it until it is recorded. */
+  pendingSpend(): Iterable<PendingSpend> {
+    const jobs = [...this.jobs.all()].filter((job) => job.jobId !== this.gating);
+    return pendingVideoSpend(jobs, this.deps, this.now());
+  }
+
   async connections(): Promise<VideoConnectionsResponse> {
     return Promise.all(
       this.deps.registry.list().map(async (engine) => {
@@ -149,6 +137,7 @@ export class VideoService {
         "Enable video generation for this project first.",
       );
     }
+    assertMayQueue([...this.jobs.all()].filter((j) => j.sessionId === session.id && !terminal(j)));
     const job = this.jobs.put({
       jobId: randomUUID(),
       sessionId: session.id,
@@ -217,7 +206,7 @@ export class VideoService {
           projectAvailable: this.deps.projectAvailable,
           refusal: this.deps.refusal,
           detect: (engine) => this.detect(engine),
-          gate: (session, connection) => this.gate(session, connection),
+          gate: (session, connection) => this.gate(job, session, connection),
           find: (id) => this.jobs.find(id),
           update: (active, patch) => this.update(active, patch),
           wait: (active, reason, heldBy) => this.wait(active, reason, heldBy),
@@ -339,14 +328,13 @@ export class VideoService {
     this.update(job, afterFailure(job, reason, this.now(), POLL_MS));
   }
 
-  private gate(session: Session, connection: string): BudgetHold[] {
-    return this.deps.gate({
-      projectId: session.projectId,
-      sessionId: session.id,
-      role: session.role,
-      team: session.team ?? undefined,
-      connection,
-    });
+  private gate(job: StoredVideoJob, session: Session, connection: string): BudgetHold[] {
+    this.gating = job.jobId;
+    try {
+      return this.deps.gate(videoTarget(session, connection));
+    } finally {
+      this.gating = undefined;
+    }
   }
 
   private wait(job: StoredVideoJob, reason: string, heldBy: BudgetHold[] = []): void {

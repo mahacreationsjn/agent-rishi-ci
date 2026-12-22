@@ -68,13 +68,17 @@ import {
   evaluateBudget,
   type HeldByBudget,
   liveAllowances,
-  unpricedModelHold,
 } from "./budgets";
 import { answerResolution, endEpisode, episodeKey, keyOf, round } from "./episode-helpers";
 import { BUNDLED_PRICES, findPrice } from "./prices";
 import { buildReport, type ReportNames, toCsv } from "./report";
-import { estimateTurnCostUsd, SpendReservationLedger } from "./spend-reservation";
+import {
+  estimateTurnCostUsd,
+  type PendingSpend,
+  SpendReservationLedger,
+} from "./spend-reservation";
 import { subagentCosts } from "./subagents";
+import { unpricedHold } from "./unpriced";
 
 export interface UsageServiceOptions {
   db: Db;
@@ -84,6 +88,9 @@ export interface UsageServiceOptions {
   /** How each provider is paid for (from login detection). */
   billing?: () => Promise<Record<string, BillingMode>>;
   videoConnections?: () => readonly { id: string; label: string }[];
+  /** Whether a connection's models run on this computer or network. */
+  localConnection?: (id: string) => boolean;
+  pendingSpend?: () => Iterable<PendingSpend>;
   /** Delay before checking budgets and limits after usage arrives (default 1.5 s). */
   alertDelayMs?: number;
   /** Whether budgets with Stop stop work (§8, F10b). Enabled by default. */
@@ -117,9 +124,11 @@ export class UsageService {
     (from, to) => this.rows(from, to),
     (sessionId, turnId) => this.row(sessionId, turnId),
   );
-  private readonly reservations = new SpendReservationLedger();
+  private readonly reservations: SpendReservationLedger;
 
-  constructor(private readonly opts: UsageServiceOptions) {}
+  constructor(private readonly opts: UsageServiceOptions) {
+    this.reservations = new SpendReservationLedger(undefined, opts.pendingSpend);
+  }
 
   /** Connect `BudgetRelease` once wired (§8, F10b): triggers release sweeps and summarizes held work. */
   setReleaseHook(hook: {
@@ -701,20 +710,12 @@ export class UsageService {
     if (!this.enforced()) return [];
     const settings = this.reload(); // A hand edit is what holds are judged on.
     const clock = this.clock(settings);
-    const unpriced = settings.failClosedUnpriced
-      ? unpricedModelHold(target, settings.prices, clock.today)
-      : null;
-    if (!settings.budgets.some((budget) => budget.stop)) {
-      return unpriced ? [unpriced] : [];
-    }
+    const rows = () => this.monthRows(clock, settings);
+    const unpriced = unpricedHold(settings, target, clock, rows, this.opts.localConnection);
+    if (!settings.budgets.some((budget) => budget.stop)) return unpriced ? [unpriced] : [];
     const nowMs = this.now();
-    const holds = budgetHolds(
-      settings.budgets,
-      this.monthRows(clock, settings),
-      target,
-      clock,
-      this.budgetNames(),
-      (b) => this.reservations.reservedFor(b, target, nowMs),
+    const holds = budgetHolds(settings.budgets, rows(), target, clock, this.budgetNames(), (b) =>
+      this.reservations.reservedFor(b, target, nowMs),
     );
     return unpriced ? [unpriced, ...holds] : holds;
   }

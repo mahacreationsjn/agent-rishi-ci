@@ -9,7 +9,7 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 - By default the **server and the runner listen on 127.0.0.1 only.** Nothing is exposed to your LAN or the internet.
 - **Network access is opt-in** (Settings › Network access, or `agent-rishi network on`): it needs a password and then moves only the server's web listener to all interfaces on the same port, so phones and tablets on your network or VPN can sign in. The runner, its MCP proxy and the agents' `/mcp` endpoint stay on 127.0.0.1. See [Network access](#network-access) below and [Phones, tablets and network access](remote-access.md).
 - **Every local request needs the install token**: a random 256-bit token in `~/.agent-rishi/install-token`, created on first run (readable only by you where the OS supports file modes). It's required on every HTTP, WebSocket and MCP request, and compared in constant time.
-- **The browser gets the token once**, through the launch URL that `agent-rishi` opens. The server swaps it for an **HttpOnly, `SameSite=Strict` cookie** and redirects to a clean URL, so the token doesn't linger in your address bar or history. Opening Agent Rishi without it shows a "Agent Rishi is locked" page.
+- **The browser gets the token once**, through the launch URL that `agent-rishi` opens. The server swaps it for an **HttpOnly, `SameSite=Strict` cookie** and redirects to a clean URL, so the token doesn't linger in your address bar or history. The cookie holds a value made for that browser, never the token itself, since browsers show a `127.0.0.1` cookie to every local server you open. It works for 90 days, ends when you sign out, and only its keyed hash is stored. Opening Agent Rishi without it shows a "Agent Rishi is locked" page.
 - **`Host` must be a loopback name** (`127.0.0.1`, `localhost`, `[::1]`), which blocks DNS-rebinding attacks.
 - **`Origin`, when present, must be Agent Rishi's own**, which blocks other websites, including other apps on other localhost ports.
 - The cookie name includes the port, so two installs side by side don't clash.
@@ -121,7 +121,7 @@ Gemini CLI works the same way over its ACP server (`gemini --acp`). Agent Rishi 
 
 Permissions decide what an agent may ask for. On Linux and WSL you can also hold back what it does: turn on **Settings → General → Agent sandbox** for a project, and its agents, project checks and setup commands run in [Bubblewrap](https://github.com/containers/bubblewrap) (install your system's `bubblewrap` package first). It is off by default, and only you can change it.
 
-Inside, an agent can write only its worktree, the repository's git folder, its CLI's own folder, package caches and the temp folder. It can't see:
+Inside, an agent can write only its worktree, the repository's git folder and its CLI's own folder. It also gets a temp folder and package caches of its own (npm, pnpm, Cargo and others, one set for each repository), so it can't change what your other programs run from yours. They are kept in `~/.agent-rishi/sandbox` and deleted after their project folder is gone. It can't see:
 
 - Agent Rishi's data folder and your other projects,
 - the other agents' sign-ins, cloud credentials (AWS, Azure, Google Cloud, Kubernetes, Docker), keyrings and browser profiles,
@@ -131,7 +131,7 @@ The repository's git hooks and settings, and the CLI's own settings, hooks and p
 
 **What it does not do.** The network stays open, and the rest of your files can be read, SSH keys and the GitHub CLI's sign-in included, because pushing needs them. So it limits damage to your files; it doesn't stop a misled agent from sending away what it can read. Code an agent writes also runs outside the sandbox when you run it yourself.
 
-**What doesn't work inside:** Docker, databases on a local socket (use `localhost`), commit signing, commits in submodules, `git worktree add`, `git config` for the repository, and installing Playwright browsers. Antigravity CLI can't run in it, because its sign-in is in the desktop's keyring. If the sandbox can't be used, the session fails and says why; it never runs without one. Terminals you open stay outside.
+**What doesn't work inside:** Docker, databases on a local socket (use `localhost`), commit signing, commits in submodules, `git worktree add`, `git config` for the repository, and installing Playwright browsers. Files in `/tmp` aren't shared with programs outside, so put a file for an agent in the project. The first install in each repository downloads its packages again. Antigravity CLI can't run in it, because its sign-in is in the desktop's keyring. If the sandbox can't be used, the session fails and says why; it never runs without one. Terminals you open stay outside.
 
 ### The desktop app and other servers
 

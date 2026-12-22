@@ -26,6 +26,8 @@ export interface ExecutionBackend {
   openLink(ref: SandboxRef): ExecLinkConfig;
   /** The sandbox's state: `null` when it no longer exists. */
   state(ref: SandboxRef): Promise<SandboxSummary["state"] | null>;
+  /** How much the sandbox's disk holds, in MiB. */
+  diskUsageMb(ref: SandboxRef): Promise<number>;
   /** Start a stopped sandbox (its runner starts with it). */
   start(ref: SandboxRef): Promise<void>;
   /** Stop a sandbox, keeping its disk. */

@@ -22,6 +22,8 @@ Inside the data directory:
   agent-rishi.db            SQLite database (event log + projections)
   settings.json         settings
   install-token         the per-install token (mode 600 where supported)
+  browser-sessions.json hashes of this computer's browser sign-ins
+  sandbox/              temp folders and package caches of sandboxed agents
   server.json           running server's port and pid
   runner/               runner lock file and event journal
   wt/<project>/<id>/    agent worktrees (short paths for Windows)

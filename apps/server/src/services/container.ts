@@ -562,6 +562,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     settingsFile: join(opts.paths.home, "usage-settings.json"),
     billing: async () => (setup.lastStatus ? billingFromSetup(setup.lastStatus) : {}),
     videoConnections: () => videoEngines.list(),
+    localConnection: (id) => connections.isLocal(id),
+    pendingSpend: () => video.pendingSpend(),
     ...opts.usage,
     log: opts.log,
   });
@@ -735,6 +737,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       !id || projects.list().some((project) => project.id === id && !project.archivedAt),
     refusal: (engine) => models.mediaRefusal(engine),
     gate: budgetGate,
+    prices: () => usage.settings().prices,
     ...videoDelivery({
       db: opts.db,
       store: opts.store,

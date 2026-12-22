@@ -8,7 +8,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { SandboxSpec } from "@agent-rishi/contracts";
+import { type SandboxSpec, sandboxRefFor } from "@agent-rishi/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DockerBackend, installId } from "../src/execution/docker/backend";
 import type { ImageSource } from "../src/execution/docker/image";
@@ -254,6 +254,24 @@ describe("the Docker backend", () => {
       ["agent-rishi-a", "s1", "running"],
     ]);
     expect(calls.at(-1)?.args).toContain(`label=agent-rishi.install=${installId(base)}`);
+  });
+
+  it("measures a sandbox's disk from a container of its own, which the agent can't reach", async () => {
+    const ref = sandboxRefFor("agent-rishi-a");
+    answer = (args) =>
+      args[0] === "container"
+        ? { stdout: "sha256:abc\n" }
+        : args[0] === "run"
+          ? { stdout: "3145729\t/data\n" }
+          : {};
+    expect(await backend().diskUsageMb(ref)).toBe(3073);
+    const run = calls.at(-1)?.args.join(" ") ?? "";
+    expect(run).toMatch(/^run --rm --user 0:0 .*--network none .*--read-only /);
+    expect(run).toContain("--cap-drop ALL --cap-add DAC_READ_SEARCH");
+    expect(run).toContain("source=agent-rishi-a-data,target=/data,readonly");
+    expect(run).toMatch(/--entrypoint timeout sha256:abc \d+ du -sk \/data$/);
+    answer = (args) => (args[0] === "run" ? { code: 124 } : { stdout: "sha256:abc" });
+    await expect(backend().diskUsageMb(ref)).rejects.toThrow(/measuring/);
   });
 
   it("opens the link as docker exec -i without starting it", () => {

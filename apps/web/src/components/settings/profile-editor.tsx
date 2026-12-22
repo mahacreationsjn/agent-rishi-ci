@@ -254,9 +254,14 @@ function RulesForm({ file, onSaved }: { file: ProfileFile; onSaved: () => void }
               aria-label="Source"
               list={listId}
               value={r.source}
-              onChange={(e) => set(r.key, { source: e.target.value })}
+              onChange={(e) => set(r.key, { source: e.target.value, baseUrl: undefined })}
               className="h-7 w-40 shrink-0 font-mono text-xs"
             />
+            {r.baseUrl && (
+              <span className="max-w-40 truncate font-mono text-2xs" title={r.baseUrl}>
+                at {r.baseUrl}
+              </span>
+            )}
             <Input
               aria-label="Models"
               placeholder="Model ids or patterns, e.g. sarvam-*"

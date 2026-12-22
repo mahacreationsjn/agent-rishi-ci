@@ -7,6 +7,7 @@ import { Hono } from "hono";
 import { afterEach, beforeEach } from "vitest";
 import { NetworkAccess } from "../../src/network/access";
 import type { BindHost, HttpListener } from "../../src/network/listener";
+import { LocalSessions } from "../../src/network/local-sessions";
 import { RemoteAccessStore } from "../../src/network/store";
 import { authRoutes, networkRoutes } from "../../src/routes/network";
 import { errorResponse } from "../../src/routes/validate";
@@ -43,9 +44,11 @@ export let dir: string;
 export let listener: FakeListener;
 export let network: NetworkAccess;
 export let app: Hono;
+export let browsers: LocalSessions;
 
 function build() {
   listener = new FakeListener();
+  browsers = new LocalSessions(join(dir, "browser-sessions.json"), TOKEN, () => PORT);
   network = new NetworkAccess({
     store: new RemoteAccessStore(join(dir, "remote-access.json")),
     listener: listener as unknown as HttpListener,
@@ -76,7 +79,7 @@ function build() {
   const ctx = {
     network,
     sessionCookie: () => `agent_rishi_session_${PORT}`,
-    tokenCookie: () => `agent_rishi_token_${PORT}`,
+    browsers,
     token: TOKEN,
   };
   const base = new Set(loopbackOrigins(PORT));
@@ -85,7 +88,7 @@ function build() {
     "*",
     securityMiddleware({
       token: TOKEN,
-      cookieName: ctx.tokenCookie,
+      browsers,
       allowedOrigins: () =>
         new Set([...base, ...[...network.ownHosts()].map((h) => `http://${h}:${PORT}`)]),
       publicPaths: new Set(["/api/health", "/mcp"]),
