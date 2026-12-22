@@ -13,6 +13,8 @@ vi.mock("electron-builder", () => {
     Platform: { WINDOWS: platform, MAC: platform, LINUX: platform },
   };
 });
+// macOS packages a Node.js of its own, which it would download here.
+vi.mock("../scripts/own-node.mjs", () => ({ bringsNode: () => false }));
 vi.mock("node:child_process", () => ({ spawnSync }));
 vi.mock("node:fs", () => ({
   cpSync: vi.fn(),

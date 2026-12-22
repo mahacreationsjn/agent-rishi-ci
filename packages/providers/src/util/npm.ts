@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { type ResolvedCommand, resolveExecutable } from "./exec";
+import { ownNodePath, type ResolvedCommand, resolveExecutable } from "./exec";
 
 /**
  * How to run npm for on-demand installs. Prefers the npm that started us (`npm_execpath`,
@@ -9,7 +9,7 @@ import { type ResolvedCommand, resolveExecutable } from "./exec";
  */
 export function resolveNpm(
   env: NodeJS.ProcessEnv = process.env,
-  execPath = process.execPath,
+  execPath = ownNodePath(),
   platform: NodeJS.Platform = process.platform,
 ): ResolvedCommand | undefined {
   const fromEnv = env.npm_execpath;

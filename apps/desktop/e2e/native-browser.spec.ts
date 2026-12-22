@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -11,7 +19,8 @@ import { appLaunch, makeRepo, runnerCommand } from "./support";
  * Native browser views (§17 Phase 2) in the real app: opening the browser panel shows a native
  * view at the panel's bounds and keeps it there through a resize; agent commands (sent to the
  * runner as the agent tools do) navigate, snapshot and click in it; two sessions keep their
- * cookies apart; a menu over the view hides it; quitting hands the open sessions to the
+ * cookies apart; a page saves only ordinary files, and opens the mail app only when the user
+ * agrees; a menu over the view hides it; quitting hands the open sessions to the
  * runner's own Chromium with their URLs and cookies.
  */
 type ViewState = {
@@ -67,6 +76,11 @@ test.beforeAll(async () => {
   makeRepo(join(base, "repo"));
   site = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://x");
+    const file = /^\/save\/(.+)$/.exec(url.pathname)?.[1];
+    if (file) {
+      res.setHeader("content-disposition", `attachment; filename="${file}"`);
+      return res.end("saved");
+    }
     res.setHeader("content-type", "text/html; charset=utf-8");
     if (url.pathname === "/set")
       res.setHeader("set-cookie", `who=${url.searchParams.get("v")}; Path=/`);
@@ -181,20 +195,77 @@ test("native browser views: placement, agents, isolation, overlays and the quit 
     await shot(electronApp, "panel");
   });
 
+  /** Send the page in the native view to `path` or `url`, as a script in it would. */
+  const pageGoes = (to: string) =>
+    electronApp.evaluate(
+      ({ webContents }, { site, to }) =>
+        webContents
+          .getAllWebContents()
+          .find((w) => w.getURL() === site)
+          ?.executeJavaScript(`location.href = ${JSON.stringify(to)}; 0`),
+      { site: siteUrl, to },
+    );
+
+  await test.step("a page saves ordinary files, and never a program", async () => {
+    const downloads = join(base, "downloads");
+    mkdirSync(downloads);
+    await electronApp.evaluate(({ app }, dir) => app.setPath("downloads", dir), downloads);
+    await pageGoes("/save/setup.exe");
+    await pageGoes("/save/run.bat");
+    await pageGoes("/save/report.txt");
+    await expect.poll(() => readdirSync(downloads)).toEqual(["report.txt"]);
+    await pageGoes("/save/report.txt");
+    await expect.poll(() => readdirSync(downloads).length).toBe(2);
+    expect(readdirSync(downloads).every((name) => name.endsWith(".txt"))).toBe(true);
+    expect((await shown(one))?.url).toBe(siteUrl);
+  });
+
+  await test.step("a mail link opens only when the user agrees", async () => {
+    await electronApp.evaluate(({ dialog, shell }) => {
+      const seen = { asked: [] as string[], opened: [] as string[], answer: 0 };
+      Object.assign(globalThis, { __links: seen });
+      dialog.showMessageBox = (async (_win: unknown, options: { detail: string }) => {
+        seen.asked.push(options.detail);
+        return { response: seen.answer, checkboxChecked: false };
+      }) as unknown as typeof dialog.showMessageBox;
+      shell.openExternal = async (url) => void seen.opened.push(url);
+    });
+    const links = (answer?: number) =>
+      electronApp.evaluate((_e, next) => {
+        const seen = (globalThis as unknown as { __links: Record<string, unknown> }).__links;
+        if (next !== undefined) seen.answer = next;
+        return { asked: seen.asked, opened: seen.opened };
+      }, answer);
+    await pageGoes("mailto:a@example.com");
+    const first = { asked: ["mailto:a@example.com"], opened: ["mailto:a@example.com"] };
+    await expect.poll(() => links()).toEqual(first);
+    await links(1);
+    await pageGoes("tel:123");
+    const refused = { asked: [...first.asked, "tel:123"], opened: first.opened };
+    await expect.poll(() => links()).toEqual(refused);
+    // After a no the page isn't heard for a while.
+    await links(0);
+    await pageGoes("mailto:b@example.com");
+    await page.waitForTimeout(500);
+    expect(await links()).toEqual(refused);
+  });
+
   await test.step("a resize keeps the view on the panel", async () => {
     const before = (await shown(one))?.bounds;
     await electronApp.evaluate(({ BrowserWindow }) => {
       const win = BrowserWindow.getAllWindows()[0];
       if (!win) return;
       win.unmaximize();
-      win.setSize(1200, 820);
+      // Smaller than it is: a screen may have no room for a larger window.
+      const [width = 0, height = 0] = win.getSize();
+      win.setSize(width - 60, height - 60);
     });
     await expect.poll(async () => (await shown(one))?.bounds?.height).not.toBe(before?.height);
     await expectOverPanel(one);
     // Collapsing the sidebar moves and widens the panel: the view follows.
-    await page.keyboard.press("Control+b");
+    await page.keyboard.press("ControlOrMeta+b");
     await expectOverPanel(one);
-    await page.keyboard.press("Control+b");
+    await page.keyboard.press("ControlOrMeta+b");
     await expectOverPanel(one);
   });
 

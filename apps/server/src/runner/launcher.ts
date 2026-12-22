@@ -2,7 +2,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { RunnerLock } from "@agent-rishi/contracts";
-import { ownNodeEnv } from "@agent-rishi/providers";
+import { ownNodeEnv, ownNodePath } from "@agent-rishi/providers";
 import { isProcessAlive, readLiveRunnerLock } from "./lock";
 
 /** How to start the runner process. */
@@ -36,11 +36,11 @@ export const DEFAULT_RUNNER_START_TIMEOUT_MS = 5 * 60_000;
 export function defaultRunnerLaunch(extraArgs: string[] = []): RunnerLaunchConfig | undefined {
   const here = import.meta.dirname;
   const bundled = resolve(here, "runner.js");
-  if (existsSync(bundled)) return { command: process.execPath, args: [bundled, ...extraArgs] };
+  if (existsSync(bundled)) return { command: ownNodePath(), args: [bundled, ...extraArgs] };
   const source = resolve(here, "../../../runner/src/main.ts");
   if (existsSync(source)) {
     const tsx = import.meta.resolve("tsx");
-    return { command: process.execPath, args: ["--import", tsx, source, ...extraArgs] };
+    return { command: ownNodePath(), args: ["--import", tsx, source, ...extraArgs] };
   }
   return undefined;
 }
@@ -57,8 +57,8 @@ function spawnRunnerChild(config: RunnerLaunchConfig, home: string): ChildProces
       stdio: ["ignore", log, log],
       windowsHide: true,
       cwd: home,
-      // In the desktop app `process.execPath` is the Electron binary: run it as Node.js (§17).
-      env: config.command === process.execPath ? ownNodeEnv(env) : env,
+      // In the desktop app this may be the Electron binary: run it as Node.js (§17).
+      env: config.command === ownNodePath() ? ownNodeEnv(env) : env,
     });
     // A failed spawn (missing command) is reported through `exit` below, never thrown later.
     child.on("error", () => undefined);

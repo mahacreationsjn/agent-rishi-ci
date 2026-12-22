@@ -39,6 +39,7 @@ export { type DurableWriteOptions, writeFileDurably } from "./util/durable-file"
 export {
   isElectronRuntime,
   ownNodeEnv,
+  ownNodePath,
   type ResolvedCommand,
   resolveExecutable,
   scriptRuntime,

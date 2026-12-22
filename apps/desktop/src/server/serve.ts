@@ -1,9 +1,4 @@
-import {
-  AGENT_RISHI_VERSION,
-  DesktopHostMessage,
-  type DesktopServerMessage,
-  EditionConfig,
-} from "@agent-rishi/contracts";
+import { AGENT_RISHI_VERSION, DesktopHostMessage, EditionConfig } from "@agent-rishi/contracts";
 import {
   dbBackupDir,
   ensureHome,
@@ -13,6 +8,7 @@ import {
   startServer,
 } from "@agent-rishi/server";
 import { serverLog } from "./log";
+import { listenToApp, sendToApp } from "./parent";
 import { IpcDesktopUpdater } from "./update-bridge";
 
 /** How long a server whose app went away gets to close before it exits anyway. */
@@ -32,7 +28,6 @@ export async function serve(opts: {
   restoreNewestBackup?: boolean;
 }): Promise<void> {
   const edition = opts.edition === undefined ? undefined : EditionConfig.parse(opts.edition);
-  const send = (message: DesktopServerMessage) => process.send?.(message);
   const home = resolveHome(opts.home);
   const paths = ensureHome(home);
   if (opts.restoreNewestBackup) {
@@ -42,7 +37,7 @@ export async function serve(opts: {
     );
   }
   const token = ensureInstallToken(paths.token);
-  const desktop = new IpcDesktopUpdater(send, AGENT_RISHI_VERSION);
+  const desktop = new IpcDesktopUpdater(sendToApp, AGENT_RISHI_VERSION);
   let closing = false;
 
   const server = await startServer({
@@ -80,17 +75,19 @@ export async function serve(opts: {
       },
     );
   };
-  process.on("message", (raw) => {
-    const parsed = DesktopHostMessage.safeParse(raw);
-    if (!parsed.success) return;
-    if (parsed.data.type === "shutdown") close(parsed.data.stopRunner);
-    else desktop.handle(parsed.data);
-  });
-  // The app quit or crashed without asking: close; the runner keeps the agents going. Nobody
-  // is left to stop this process if closing hangs, so it exits on its own after a while.
-  process.on("disconnect", () => {
-    close(false);
-    setTimeout(() => process.exit(0), ORPHAN_CLOSE_MS).unref();
+  listenToApp({
+    message: (raw) => {
+      const parsed = DesktopHostMessage.safeParse(raw);
+      if (!parsed.success) return;
+      if (parsed.data.type === "shutdown") close(parsed.data.stopRunner);
+      else desktop.handle(parsed.data);
+    },
+    // The app quit or crashed without asking: close; the runner keeps the agents going. Nobody
+    // is left to stop this process if closing hangs, so it exits on its own after a while.
+    gone: () => {
+      close(false);
+      setTimeout(() => process.exit(0), ORPHAN_CLOSE_MS).unref();
+    },
   });
   // A signal while already closing means the app gave up waiting: exit now.
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
@@ -109,7 +106,7 @@ export async function serve(opts: {
       console.log(`  ${address.label}: ${address.url}`);
     }
   }
-  send({
+  sendToApp({
     type: "ready",
     url: server.url,
     port: server.port,

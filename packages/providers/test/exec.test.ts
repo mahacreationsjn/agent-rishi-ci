@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   isElectronRuntime,
   ownNodeEnv,
+  ownNodePath,
   quoteCmdArg,
   resolveExecutable,
   runCommand,
@@ -21,6 +22,14 @@ describe("the desktop app's runtime", () => {
     expect(isElectronRuntime(electron)).toBe(true);
     expect(ownNodeEnv({ A: "1" }, electron)).toEqual({ A: "1", ELECTRON_RUN_AS_NODE: "1" });
     expect(ownNodeEnv({ A: "1" }, process.versions)).toEqual({ A: "1" });
+  });
+
+  it("runs them on the Node.js the macOS app brings, which needs no variable", () => {
+    const env = { AGENT_RISHI_NODE: "/App/Contents/Resources/node/node" };
+    expect(ownNodePath(env, electron)).toBe(env.AGENT_RISHI_NODE);
+    expect(ownNodeEnv(env, electron)).toEqual(env);
+    expect(ownNodePath({}, electron)).toBe(process.execPath);
+    expect(ownNodePath(env, process.versions)).toBe(process.execPath);
   });
 
   it("uses this Node.js for user scripts outside the desktop app", () => {

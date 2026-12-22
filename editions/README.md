@@ -52,6 +52,8 @@ Provision one Enterprise install per department workspace. The operating system 
 A rule for a connection must say where it goes, because its name is what the user typed. Without `baseUrl`, a `connection:<name>` rule matches nothing, and a provider such as `openai` matches only connections to the provider's own address:
 
 ```yaml
+version: 1
+name: Department
 allow:
   code-agent:
     - source: connection:Company gateway

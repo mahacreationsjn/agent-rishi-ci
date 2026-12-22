@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   acquireInstallLock,
   ownNodeEnv,
+  ownNodePath,
   type ResolvedCommand,
   resolveNpm,
   runNpm,
@@ -127,7 +128,7 @@ export async function installAppVersion(opts: InstallAppOptions): Promise<void> 
 export function reportedVersion(entry: string): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(
-      process.execPath,
+      ownNodePath(),
       [entry, "--version"],
       {
         env: ownNodeEnv({ ...process.env, AGENT_RISHI_NO_SWITCH: "1" }),

@@ -2,7 +2,8 @@
 //
 //   node scripts/package.mjs [--dir] [--publish never|always] [--arch x64|arm64 ...]
 //
-// --dir      unpacked app only (release/<platform>-unpacked), no installer: fast, for tests.
+// --dir      unpacked app only (release/<platform>-unpacked), no installer: fast, for tests
+//            (Playwright can attach to it on macOS too, which it can't to the app in an installer).
 // --publish  `always` uploads installers and update metadata to the GitHub Release (CI).
 // --edition-release embeds the configured edition feed; upload is handled by the release job.
 // --arch     architectures to build (default: the host's; macOS release builds pass both).
@@ -20,6 +21,7 @@ import { Arch, build, Platform } from "electron-builder";
 import { editionPackaging, loadEdition } from "../../../scripts/release/edition-build.mjs";
 import baseConfig, { keyringBinary } from "../electron-builder.config.mjs";
 import { assertNsisPathsFit } from "./nsis-paths.mjs";
+import { bringsNode, stageNode, withOwnNode } from "./own-node.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const { values } = parseArgs({
@@ -36,10 +38,12 @@ const editionRelease = values["edition-release"];
 if (editionRelease && !edition) throw new Error("--edition-release needs --edition");
 if (edition && values.publish !== "never")
   throw new Error("The edition workflow uploads installers");
-const config = edition
-  ? editionPackaging(baseConfig, edition, process.platform, editionRelease)
-  : baseConfig;
 const archs = values.arch?.length ? values.arch : [process.arch];
+const nodeDir = ".stage/node";
+const base = bringsNode()
+  ? withOwnNode(baseConfig, { dir: nodeDir, archs, inspectable: values.dir })
+  : baseConfig;
+const config = edition ? editionPackaging(base, edition, process.platform, editionRelease) : base;
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 const require = createRequire(join(root, "package.json"));
 const electronVersion = JSON.parse(
@@ -130,6 +134,8 @@ if (missing.length) {
     ...missing.map((name) => `${name}@${keyring.version}`),
   ]);
 }
+
+if (bringsNode()) for (const arch of archs) await stageNode(join(root, nodeDir), arch);
 
 // The lockfile did its job; it is no part of the app.
 rmSync(join(stage, "package-lock.json"), { force: true });

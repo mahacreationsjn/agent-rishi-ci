@@ -6,9 +6,10 @@
 #   1. verifies the code signature (codesign --verify --deep --strict), that it uses the
 #      hardened runtime with our entitlements, and that every executable and native module
 #      inside carries a valid signature (Apple silicon kills unsigned code);
-#   2. launches it from the .dmg: the main binary as Node.js (how the server and runner run),
-#      loading node-pty (and spawning a PTY through its helper) and the keychain module, then
-#      the app itself with the Fake provider until its server and runner answer;
+#   2. launches it from the .dmg: its own Node.js (how the runner runs), loading node-pty (and
+#      spawning a PTY through its helper) and the keychain module; the main binary as Node.js,
+#      which must refuse; then the app itself with the Fake provider until its server and
+#      runner answer;
 #   3. marks it as downloaded (the quarantine attribute a browser adds) and asks Gatekeeper
 #      about it (spctl --assess). An app without a Developer ID is rejected (not notarized),
 #      which the user can allow once; the job fails if the signature is missing or broken,
@@ -129,7 +130,7 @@ check_launch() {
   local limit=90
   [ "$archs" = "$(uname -m)" ] || limit=300
 
-  echo "--- launch: the main binary as Node.js ($label)"
+  echo "--- launch: the app's own Node.js ($label)"
   local script='
     const dir = process.env.MODULES;
     require(dir + "/@napi-rs/keyring");
@@ -138,13 +139,30 @@ check_launch() {
     let out = "";
     p.onData((d) => { out += d; });
     p.onExit(({ exitCode }) => {
-      console.log("electron " + process.versions.electron + " (" + process.arch + "), pty: " + out.trim());
+      console.log("node " + process.versions.node + " (" + process.arch + "), pty: " + out.trim());
       process.exit(exitCode === 0 && out.includes("pty-ok") ? 0 : 1);
     });'
-  if ! with_timeout "$limit" env ELECTRON_RUN_AS_NODE=1 MODULES="$modules" "$bin" -e "$script"; then
-    fail "$label: the main binary did not run as Node.js with its native modules"
+  if ! with_timeout "$limit" env MODULES="$modules" "$app/Contents/Resources/node/node" -e "$script"; then
+    fail "$label: the app's Node.js did not run with its native modules"
     return
   fi
+
+  # The keychain trusts the main binary, so it must run no script but the app's own.
+  echo "--- fuses: runAsNode and --inspect are off ($label)"
+  local fuses
+  fuses="$(perl -0777 -ne 'print "$1\n" if /dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX..(.{6})/s' \
+    "$app/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework")"
+  echo "fuse wire: $fuses"
+  case "$fuses" in
+    0??0*) ;;
+    *) fail "$label: the app's binary still runs other people's scripts (fuses $fuses)" ;;
+  esac
+  local ran="$work/ran-as-node-$label"
+  echo 'require("fs").writeFileSync(process.env.RAN, "")' > "$work/other.cjs"
+  with_timeout 20 env ELECTRON_RUN_AS_NODE=1 RAN="$ran" "$bin" "$work/other.cjs" --home "$work/refused-$label" --fake --hidden \
+    > /dev/null 2>&1 || true
+  pkill -f "refused-$label" 2> /dev/null || true
+  [ ! -e "$ran" ] || fail "$label: the app's binary ran a script as Node.js"
 
   echo "--- launch: the app with its own server and runner ($label)"
   local home="$work/home-$label" port=$((47000 + RANDOM % 2000))
