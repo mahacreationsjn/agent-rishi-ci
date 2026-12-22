@@ -213,8 +213,8 @@ export class SessionBrowser implements RelayHost {
       if (mayAsk && isExternalOnlyUrl(url)) void this.externalLinks.request(url);
       else this.host.log(`browser: blocked navigation to ${url.slice(0, 200)}`);
     };
-    contents.on("will-navigate", (event, url) => refuse(event, url, true));
-    contents.on("will-frame-navigate", (event) => refuse(event, event.url));
+    // Comes for the page too, and first: once refused here, `will-navigate` never comes.
+    contents.on("will-frame-navigate", (event) => refuse(event, event.url, event.isMainFrame));
     contents.on("will-redirect", (event, url) => refuse(event, url));
     contents.on("will-attach-webview", (event) => event.preventDefault());
     contents.setWindowOpenHandler(({ url }) => {
