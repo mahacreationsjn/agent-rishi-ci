@@ -18,6 +18,8 @@ COPY agent-rishi/package.json ./
 RUN npm install --omit=dev --no-audit --no-fund && npm cache clean --force
 
 FROM node:24-bookworm-slim
+# The container's own disk is read-only, so the user's home folder (git's settings, the tools'
+# caches) is in the volume, which Docker fills with the image's /data when it is new.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends git ca-certificates \
   && rm -rf /var/lib/apt/lists/* \
@@ -29,8 +31,9 @@ COPY agent-rishi/ /opt/agent-rishi/
 RUN printf '#!/bin/sh\nexec node /opt/agent-rishi/dist/cli.js "$@"\n' > /usr/local/bin/agent-rishi \
   && printf '#!/bin/sh\nexec node /opt/agent-rishi/dist/runner.js "$@"\n' > /usr/local/bin/agent-rishi-runner \
   && chmod 755 /usr/local/bin/agent-rishi /usr/local/bin/agent-rishi-runner \
-  && mkdir -p /data \
-  && chown node:node /data
+  && mkdir -p /data/home \
+  && usermod --home /data/home node \
+  && chown -R node:node /data
 USER node
 WORKDIR /data
 CMD ["agent-rishi-runner", "--home", "/data", "--backend", "docker", "--no-builtin"]

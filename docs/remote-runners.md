@@ -115,7 +115,7 @@ interface ExecutionBackend {
   Each comes with the fix.
 - **Image.** `agent-rishi-runner:<version>` is built on first use from `apps/cli/docker/Dockerfile`, copied to `dist/docker` in the package.
   - The context is a temp folder holding the package's JS bundle (`runner.js`, `cli.js` and their chunks; no web UI) and a `package.json` with only its runtime dependencies.
-  - Multi-stage: node-pty compiles with build tools in the first stage, and the image is `node:24-bookworm-slim` with git, `agent-rishi` and `agent-rishi-runner` on PATH, running as `node` (uid 1000). It has no provider CLIs and no Chromium yet.
+  - Multi-stage: node-pty compiles with build tools in the first stage, and the image is `node:24-bookworm-slim` with git, `agent-rishi` and `agent-rishi-runner` on PATH, running as `node` (uid 1000). The user's home folder is `/data/home`, in the volume, since the container's own disk is read-only. It has no provider CLIs and no Chromium yet.
   - A `agent-rishi.build` label holds the context's hash, so a changed bundle (a new build from a checkout) builds again under the same tag.
   - A copy without the CLI bundle (a checkout before `pnpm build`, or the desktop app, which ships no `cli.js`) can't build it, and says so.
 - **Provision.**
