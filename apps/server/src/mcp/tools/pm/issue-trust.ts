@@ -46,18 +46,42 @@ export function handoffIssues(
  * Refuse to start a session on issues whose author isn't trusted (the rule triage uses), unless
  * the user asked for it in this turn. Projects without GitHub issues have no outside authors.
  */
+export async function assertTrustedIssues(
+  services: AppServices,
+  caller: Caller,
+  project: Project,
+  numbers: number[],
+): Promise<void> {
+  if (project.kind !== "github" || userAskedThisTurn(services, caller)) return;
+  for (const number of numbers) {
+    const trust = await services.automations.triage.issueAuthorTrust(project, number);
+    if (!trust.trusted) throw new ToolError(startRefusal(number, trust));
+  }
+}
+
+/**
+ * The same for new work: without the user's word it must name an issue, and a trusted one. What
+ * the PM leaves out can't be checked, and a stranger's issue can talk it into leaving it out.
+ */
 export async function assertMayStartOnIssues(
   services: AppServices,
   caller: Caller,
   project: Project,
   numbers: number[],
 ): Promise<void> {
-  if (project.kind !== "github" || numbers.length === 0) return;
-  if (userAskedThisTurn(services, caller)) return;
-  for (const number of numbers) {
-    const trust = await services.automations.triage.issueAuthorTrust(project, number);
-    if (!trust.trusted) throw new ToolError(startRefusal(number, trust));
+  if (project.kind === "github" && !numbers.length && !userAskedThisTurn(services, caller)) {
+    throw new ToolError(
+      `Not started: this names no issue, and this turn wasn't started by the user's own message, so only work on a trusted author's issue can start in it. If it is for such an issue, pass its number as issueNumber. Otherwise ${raise(services, caller)}. Don't call start_session for it again in this turn.`,
+    );
   }
+  await assertTrustedIssues(services, caller, project, numbers);
+}
+
+/** How the PM puts something to the user from a turn that isn't theirs. */
+function raise(services: AppServices, caller: Caller): string {
+  return caller.sessionId && services.factory.isUnattended(caller.sessionId)
+    ? "record it with factory_record_decision (needsHuman: true)"
+    : "ask them with ask_user";
 }
 
 /**
@@ -97,12 +121,8 @@ export async function mayCarryMemory(
 /** Refuse `factory_admit_issue` unless the user asked for it in this turn. */
 export function assertMayAdmit(services: AppServices, caller: Caller): void {
   if (userAskedThisTurn(services, caller)) return;
-  const raise =
-    caller.sessionId && services.factory.isUnattended(caller.sessionId)
-      ? "record it with factory_record_decision (needsHuman: true)"
-      : "ask them with ask_user";
   throw new ToolError(
-    `Not let in: only the user can let in an issue whose author isn't trusted, and this turn wasn't started by the user's own message. It stays in the factory's ignored list, where the user can let it in. If it looks worth taking on, ${raise}. Don't call factory_admit_issue for it again in this turn.`,
+    `Not let in: only the user can let in an issue whose author isn't trusted, and this turn wasn't started by the user's own message. It stays in the factory's ignored list, where the user can let it in. If it looks worth taking on, ${raise(services, caller)}. Don't call factory_admit_issue for it again in this turn.`,
   );
 }
 
@@ -117,12 +137,8 @@ export function assertMayRetry(
   item: { trust: "trusted" | "untrusted" | "admitted" },
 ): void {
   if (item.trust === "trusted" || userAskedThisTurn(services, caller)) return;
-  const raise =
-    caller.sessionId && services.factory.isUnattended(caller.sessionId)
-      ? "record it with factory_record_decision (needsHuman: true)"
-      : "ask them with ask_user";
   throw new ToolError(
-    `Not retried: this work comes from an issue whose author isn't trusted, and this turn wasn't started by the user's own message, so only the user can run it again. If it looks worth retrying, ${raise}. Don't call factory_retry_item for it again in this turn.`,
+    `Not retried: this work comes from an issue whose author isn't trusted, and this turn wasn't started by the user's own message, so only the user can run it again. If it looks worth retrying, ${raise(services, caller)}. Don't call factory_retry_item for it again in this turn.`,
   );
 }
 

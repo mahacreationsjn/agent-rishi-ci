@@ -273,6 +273,35 @@ describe("ExecutionTargetsSettings", () => {
     });
   });
 
+  it("sets how much disk a container may use", async () => {
+    const docker: ExecutionTarget = {
+      ...(makeTargets()[0] as ExecutionTarget),
+      id: "docker",
+      name: "Docker",
+      kind: "docker",
+      isBuiltin: true,
+      workspaceRoot: "/workspace",
+      wsl: null,
+      ssh: null,
+      docker: null,
+    };
+    const client = setupClient([docker]);
+    renderWithClient(<ExecutionTargetsSettings />, client);
+
+    fireEvent.click(await screen.findByTestId("edit-target-docker"));
+    const limit = screen.getByLabelText("Disk limit per container (GB)");
+    expect((limit as HTMLInputElement).value).toBe("20");
+    fireEvent.change(limit, { target: { value: "50" } });
+    fireEvent.submit(screen.getByTestId("edit-target-form-docker"));
+
+    await waitFor(() => {
+      expect(client.updateExecutionTarget).toHaveBeenCalledWith("docker", {
+        workspaceRoot: "/workspace",
+        docker: { image: null, cpus: 2, memoryMb: 4096, diskGb: 50 },
+      });
+    });
+  });
+
   it("deletes a custom target", async () => {
     const client = setupClient(makeTargets());
     renderWithClient(<ExecutionTargetsSettings />, client);

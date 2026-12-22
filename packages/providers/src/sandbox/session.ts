@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { SessionOptions } from "@agent-rishi/contracts";
 import { ProviderSessionError } from "../adapter";
+import { guardPluginDir } from "../opencode/plugin";
 import type { ResolvedCommand } from "../util/exec";
 import { isHidden, type SandboxSpec, sandboxMounts } from "./mounts";
 
@@ -22,7 +23,11 @@ export function sandboxSpec(provider: string, opts: SessionOptions): SandboxSpec
       ...(opts.artifactsDir ? [opts.artifactsDir] : []),
       ...(home ? [join(home, "connection-homes", opts.sessionId)] : []),
     ],
-    readable: home ? [join(home, "gemini")] : [],
+    readable: [
+      ...(home ? [join(home, "gemini")] : []),
+      // In the user's temp folder, which the sandbox has its own in place of.
+      ...(provider === "opencode" ? [guardPluginDir()] : []),
+    ],
     ...(home ? { agentRishiHome: home } : {}),
   };
 }

@@ -2,6 +2,7 @@ import { existsSync, rmSync } from "node:fs";
 import {
   AGENT_RISHI_VERSION,
   HOME_RUNNER_ID,
+  type InboxItem,
   type LocalOwner,
   type ManagedModelProfile,
   type ServerLock,
@@ -16,6 +17,7 @@ import { type Database, openDatabase } from "./db/client";
 import { dbBackupDir, prepareDatabase, startDbBackups } from "./db/safety";
 import { EventStore } from "./events/store";
 import type { ExecutionBackend } from "./execution/backend";
+import { SandboxDiskWatch } from "./execution/disk-watch";
 import { DockerBackend } from "./execution/docker/backend";
 import type { TargetAdapters } from "./execution/remote-adapter";
 import { RemoteTargets } from "./execution/remote-targets";
@@ -26,6 +28,7 @@ import { createMcpHandler } from "./mcp/endpoint";
 import { NetworkAccess } from "./network/access";
 import type { InterfaceMap } from "./network/addresses";
 import { HttpListener } from "./network/listener";
+import { LocalSessions } from "./network/local-sessions";
 import { RemoteAccessStore } from "./network/store";
 import { ensureHome, type HomePaths } from "./paths";
 import { BROWSER_LOOPBACK_ONLY_PATHS, mountBrowserSockets } from "./realtime/browser-routes";
@@ -45,6 +48,7 @@ import { type AppServices, createServices, type ServicesOptions } from "./servic
 import { safely } from "./services/errors";
 import { type Exec, runTool } from "./services/exec";
 import { FILE_RESET_NOTICES, reportFileReset } from "./services/file-reset-notice";
+import { gitIdentity } from "./services/git-identity";
 import { expireGithubComments } from "./services/integrations/github-comment";
 import { ensureLocalOwner } from "./services/owner";
 import { SearchBackfill } from "./services/search/backfill";
@@ -288,13 +292,14 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
     connectTimeoutMs: opts.sandboxConnectTimeoutMs,
     log,
   });
+  const docker =
+    opts.executionBackends?.docker ??
+    new DockerBackend({ home: paths.home, exec, gitIdentity: () => gitIdentity(exec), log });
   const sandboxes = new SandboxService({
     remote: remoteTargets,
     db: database.db,
     hub: runners,
-    docker:
-      opts.executionBackends?.docker ??
-      new DockerBackend({ home: paths.home, exec, gitIdentity: () => gitIdentity(exec), log }),
+    docker,
     // Sandboxes run only providers that need no credentials yet: Fake, when the server has it.
     fake: opts.enableFakeProvider === true,
     connectTimeoutMs: opts.sandboxConnectTimeoutMs,
@@ -393,7 +398,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
     log,
   });
   const sessionCookie = () => `agent_rishi_session_${port}`;
-  const tokenCookie = () => `agent_rishi_token_${port}`;
+  const browsers = new LocalSessions(paths.browserSessions, opts.token, () => port);
   const allowedOrigins = () => {
     const own = [...network.ownHosts()].map((h) => `http://${h}:${port}`);
     return own.length === 0 ? baseOrigins : new Set([...baseOrigins, ...own]);
@@ -404,7 +409,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
     "*",
     securityMiddleware({
       token: opts.token,
-      cookieName: tokenCookie,
+      browsers,
       allowedOrigins,
       // `/mcp` authenticates agents with per-session tokens instead of the install token.
       publicPaths: new Set(["/api/health", "/mcp"]),
@@ -424,7 +429,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
     services,
     runnerStatus,
     startedAt,
-    network: { network, sessionCookie, tokenCookie, token: opts.token },
+    network: { network, sessionCookie, browsers, token: opts.token },
     log,
     shutdown: ({ stopRunner }) => {
       opts.onShutdownStart?.();
@@ -521,6 +526,8 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
 
   // Sessions in containers and targets from before this start continue there, through new links.
   void sandboxes.reattach();
+  const raise = (item: InboxItem) => void services.inbox.put(item);
+  const diskWatch = new SandboxDiskWatch({ db: database.db, backend: docker, raise, log }).start();
 
   async function close(closeOpts: { stopRunner?: boolean } = {}): Promise<void> {
     closing ??= (async () => {
@@ -552,6 +559,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
       stopUpdateEvents();
       stopTerminalEvents();
       remoteTargets.close();
+      await diskWatch.stop();
       await runners.close({ stopHome: closeOpts.stopRunner });
       hub.close();
       wss.close();
@@ -582,12 +590,3 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
 
 /** Type of the HTTP API for the Hono RPC client (`hc<AppType>(baseUrl + "/api")`). */
 export type AppType = ReturnType<typeof createApi>;
-
-/** The user's git name and email on this machine, for commits made in sandboxes. */
-async function gitIdentity(exec: Exec): Promise<{ name: string | null; email: string | null }> {
-  const read = async (key: string) => {
-    const result = await exec("git", ["config", "--get", key], { timeoutMs: 5_000 });
-    return result.code === 0 ? result.stdout.trim() || null : null;
-  };
-  return { name: await read("user.name"), email: await read("user.email") };
-}

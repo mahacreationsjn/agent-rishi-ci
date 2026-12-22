@@ -15,6 +15,8 @@ export interface RuleRow {
   part: "allow" | "tags";
   capability: Capability | "*";
   source: string;
+  /** The address its connections must have; kept as the file has it. */
+  baseUrl?: string;
   /** The model patterns, separated by commas or spaces. */
   models: string;
 }
@@ -40,7 +42,15 @@ export function rowsFromProfile(profile: Pick<ModelProfile, "allow" | "tags">): 
   const rows: RuleRow[] = [];
   const add = (part: RuleRow["part"], capability: RuleRow["capability"], rules: ProfileRule[]) => {
     for (const r of rules) {
-      rows.push({ key: newKey(), part, capability, source: r.source, models: r.models.join(", ") });
+      const { source, baseUrl } = r;
+      rows.push({
+        key: newKey(),
+        part,
+        capability,
+        source,
+        ...(baseUrl ? { baseUrl } : {}),
+        models: r.models.join(", "),
+      });
     }
   };
   for (const c of ["*", ...CAPABILITIES] as const) add("allow", c, profile.allow[c] ?? []);
@@ -70,7 +80,7 @@ export function profileFromRows(
     const models = patternsOf(row.models);
     const source = row.source.trim();
     if (!source || models.length === 0) continue;
-    const rule = { source, models };
+    const rule = { source, ...(row.baseUrl ? { baseUrl: row.baseUrl } : {}), models };
     if (row.part === "allow") allow[row.capability] = [...(allow[row.capability] ?? []), rule];
     else if (row.capability !== "*") tags[row.capability] = [...(tags[row.capability] ?? []), rule];
   }

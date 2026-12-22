@@ -1,5 +1,5 @@
 /** HTTP status codes services may signal. */
-export type ServiceStatus = 400 | 403 | 404 | 409 | 413 | 415 | 422 | 500 | 502 | 503;
+export type ServiceStatus = 400 | 403 | 404 | 409 | 413 | 415 | 422 | 429 | 500 | 502 | 503;
 
 /**
  * An expected failure with a machine-readable code. Routes turn it into

@@ -75,11 +75,26 @@ export const ProfileModelPattern = z
   .max(200)
   .refine((v) => !/[\s,]/.test(v), "A model pattern has no spaces or commas");
 
-/** Models from some sources. */
-export const ProfileRule = z.strictObject({
-  source: ProfileSourcePattern,
-  models: z.array(ProfileModelPattern).min(1).max(200),
-});
+/**
+ * Models from some sources. `baseUrl` holds a connection's rule (by name or provider) to
+ * connections at that address: a name and a provider are what the user of the install typed.
+ */
+export const ProfileRule = z
+  .strictObject({
+    source: ProfileSourcePattern,
+    baseUrl: z
+      .url({ protocol: /^https?$/ })
+      .max(2000)
+      .optional(),
+    models: z.array(ProfileModelPattern).min(1).max(200),
+  })
+  .refine(
+    (r) =>
+      r.baseUrl === undefined ||
+      r.source.startsWith("connection:") ||
+      ApiProvider.safeParse(r.source).success,
+    { message: "Only a rule for a connection or an API provider has a baseUrl", path: ["baseUrl"] },
+  );
 export type ProfileRule = z.infer<typeof ProfileRule>;
 
 const Rules = z.array(ProfileRule).max(200);

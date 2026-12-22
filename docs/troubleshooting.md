@@ -59,7 +59,7 @@ If it's a stale Agent Rishi, `agent-rishi stop` then start again.
 
 ### The page says "Agent Rishi is locked"
 
-The browser doesn't have the install token cookie, for example after clearing cookies, using another browser, or changing the port. Run `agent-rishi` again: it prints and opens an authenticated link, even when Agent Rishi is already running.
+The browser isn't signed in, for example after an update to a version with new sign-ins, 90 days, clearing cookies, using another browser, or changing the port. Run `agent-rishi` again: it prints and opens an authenticated link, even when Agent Rishi is already running.
 
 ### "Agent Rishi needs Node.js 24 or newer"
 

@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   app,
   auth,
+  browsers,
   cookieOf,
   dir,
   enable,
@@ -102,7 +103,7 @@ describe("remote requests", () => {
     const attempts: Record<string, string>[] = [
       {},
       auth,
-      { cookie: `agent_rishi_token_${PORT}=${TOKEN}` },
+      { cookie: `agent_rishi_token_${PORT}=${browsers.create()}` },
       { "x-forwarded-for": "127.0.0.1", "x-real-ip": "127.0.0.1", forwarded: "for=127.0.0.1" },
       { "x-forwarded-host": `127.0.0.1:${PORT}`, "x-forwarded-proto": "https", ...auth },
     ];

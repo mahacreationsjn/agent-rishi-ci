@@ -130,6 +130,12 @@ export class ConnectionService {
       .map(toConnection);
   }
 
+  /** Whether its models run on this computer or a private network, so using them costs nothing. */
+  isLocal(id: string): boolean {
+    const { provider, baseUrl } = this.list().find((c) => c.id === id) ?? {};
+    return provider === "openai-compatible" && !!baseUrl && privateAddress(new URL(baseUrl));
+  }
+
   get(id: string): Connection {
     return toConnection(this.row(id));
   }

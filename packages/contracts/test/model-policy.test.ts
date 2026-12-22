@@ -7,7 +7,7 @@ import {
   ModelPolicyResponse,
   profileAllows,
 } from "../src/model-policy";
-import { BUILT_IN_PROFILE, ModelProfile, ModelSource } from "../src/model-profiles";
+import { BUILT_IN_PROFILE, ModelProfile, ModelSource, ProfileRule } from "../src/model-profiles";
 
 const team: ModelProfile = {
   version: 1,
@@ -69,6 +69,52 @@ describe("evaluating a profile", () => {
     expect(
       profileAllows(profile, { kind: "media", id: "media:video:openai" }, "gpt-image-1", "image"),
     ).toBe(false);
+  });
+
+  it("holds a rule that gives an address to connections at that address", () => {
+    const gateway = ModelProfile.parse({
+      version: 1,
+      name: "Pinned",
+      allow: {
+        chat: [{ source: "connection:Work", baseUrl: "https://llm.example.com/v1", models: ["*"] }],
+      },
+    });
+    const at = (baseUrl: string | null) =>
+      connectionFacts({ id: "con_1", provider: "openai-compatible", uniqueName: "Work", baseUrl });
+    expect(profileAllows(gateway, at("https://LLM.example.com/v1/"), "m", "chat")).toBe(true);
+    for (const other of ["https://evil.example/v1", "https://llm.example.com/v2", null]) {
+      expect(profileAllows(gateway, at(other), "m", "chat")).toBe(false);
+    }
+    const rule = (source: string) =>
+      ProfileRule.safeParse({ source, baseUrl: "https://llm.example.com/v1", models: ["*"] });
+    expect(rule("openai").success).toBe(true);
+    for (const source of ["*", "sign-in", "sign-in:claude", "media:image:openai"]) {
+      expect(rule(source).success).toBe(false);
+    }
+  });
+
+  it("wants the address in the rule for a connection that needs it", () => {
+    const profile = (rule: object) =>
+      ModelProfile.parse({ version: 1, name: "P", allow: { chat: [{ models: ["*"], ...rule }] } });
+    const facts = (needsAddress?: "by-name" | "always") =>
+      connectionFacts({
+        id: "con_1",
+        provider: "openai",
+        uniqueName: "Work",
+        baseUrl: "https://api.openai.com/v1",
+        ...(needsAddress ? { needsAddress } : {}),
+      });
+    const allows = (rule: object, needs?: "by-name" | "always") =>
+      profileAllows(profile(rule), facts(needs), "m", "chat");
+    const address = { baseUrl: "https://api.openai.com/v1" };
+    expect(allows({ source: "connection:Work" })).toBe(true);
+    expect(allows({ source: "connection:Work" }, "by-name")).toBe(false);
+    expect(allows({ source: "connection:Work", ...address }, "by-name")).toBe(true);
+    expect(allows({ source: "openai" }, "by-name")).toBe(true);
+    expect(allows({ source: "openai" }, "always")).toBe(false);
+    expect(allows({ source: "openai", ...address }, "always")).toBe(true);
+    // Any source is what it says.
+    expect(allows({ source: "*" }, "always")).toBe(true);
   });
 
   it("round-trips the policy the pickers read", () => {

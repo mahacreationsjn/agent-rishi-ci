@@ -578,7 +578,7 @@ export const BudgetHold = z.object({
   spentUsd: z.number().nonnegative(),
   /** INR equivalent when budget currency is INR (or FX conversion is surfaced). */
   spentInr: z.number().nonnegative().optional(),
-  limitUsd: z.number().positive(),
+  limitUsd: z.number().nonnegative(), // 0: no budget is behind it (`failClosedUnpriced`).
   /** Why, in words: "Monthly budget for Shop: $52.10 of $50.00". */
   reason: z.string(),
 });

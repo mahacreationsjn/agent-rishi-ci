@@ -4,7 +4,7 @@ import {
   aggregateValidationReports,
   selectDistinctFamilyModels,
 } from "../src/services/teams/parallel-validate";
-import { unpricedModelHold } from "../src/services/usage/budgets";
+import { unpricedModelHold } from "../src/services/usage/unpriced";
 
 describe("Track B — Decision Intelligence & Fail-Closed Budget Guard", () => {
   it("selects 3 distinct model families from runtime catalog without hardcoding versions", () => {

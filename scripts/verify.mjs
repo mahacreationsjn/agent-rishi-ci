@@ -206,7 +206,7 @@ async function packedCli(port) {
       const token = readFileSync(join(home, "install-token"), "utf8").trim();
       const index = await (
         await fetch(`http://127.0.0.1:${port}/`, {
-          headers: { cookie: `agent_rishi_token_${port}=${token}` },
+          headers: { authorization: `Bearer ${token}` },
         })
       ).text();
       check(index.includes("<title>Agent Rishi"), "the web UI was not served");
@@ -221,7 +221,13 @@ async function packedCli(port) {
       server.kill();
     }
   } finally {
-    rmSync(work, { recursive: true, force: true, maxRetries: 3 });
+    try {
+      rmSync(work, { recursive: true, force: true, maxRetries: 20 });
+    } catch (error) {
+      // Windows keeps the folders of a program that just ended for a moment. Failing here would
+      // also hide what went wrong above.
+      console.warn(`warning: left ${work} behind: ${error.message}`);
+    }
   }
 }
 

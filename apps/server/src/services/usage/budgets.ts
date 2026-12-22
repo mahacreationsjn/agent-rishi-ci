@@ -5,7 +5,6 @@ import {
   type BudgetRunStatus,
   type BudgetStatus,
   type BudgetTarget,
-  type ModelPrice,
   type Role,
   type UsageBudget,
   ZERO_BUDGET_HELD,
@@ -13,7 +12,6 @@ import {
 import { type PricedRow, sourceKey } from "./aggregate";
 import { atLimit, budgetStatus, periodStart } from "./alerts";
 import { BudgetSpendIndex } from "./budget-spend-index";
-import { findPrice } from "./prices";
 
 export { BudgetSpendIndex };
 
@@ -300,27 +298,6 @@ function matchesPremiumModel(model: string, premiumModels: readonly string[]): b
       (normalized === p || normalized.startsWith(`${p}-`) || normalized.endsWith(`/${p}`))
     );
   });
-}
-
-/**
- * Fail-closed hold when `failClosedUnpriced` is enabled and the target specifies a concrete model
- * with neither a `ModelPrice` override nor a bundled table entry.
- */
-export function unpricedModelHold(
-  target: BudgetTarget,
-  prices: readonly ModelPrice[],
-  today: string,
-): BudgetHold | null {
-  if (!target.provider || !target.model) return null;
-  if (findPrice(target.provider, target.model, [...prices])) return null;
-  return {
-    budgetId: `unpriced:${target.provider}:${target.model}`,
-    periodStart: today,
-    sessionId: target.sessionId,
-    spentUsd: 0,
-    limitUsd: 0,
-    reason: `Unpriced model ${target.provider}/${target.model}: configure a ModelPrice override before paid dispatch`,
-  };
 }
 
 /**

@@ -7,7 +7,7 @@ import { autoOrder } from "../../../services/sessions/provider-order";
 import { defineTool, ToolError } from "../../define";
 import { agentSessionOf, projectFor } from "../shared/helpers";
 import { assertProviderLoaded, describeProviderParam } from "../shared/provider-choices";
-import { assertMayStartOnIssues } from "./issue-trust";
+import { assertTrustedIssues } from "./issue-trust";
 
 /** Start options of "keep going until checks pass" (§9), as `start_session` takes them. */
 export const ChecksOptions = {
@@ -42,12 +42,7 @@ async function sourceFor(
 ): Promise<Session> {
   const source = agentSessionOf(services, id, caller.projectId);
   const project = projectFor(services, caller.projectId);
-  await assertMayStartOnIssues(
-    services,
-    caller,
-    project,
-    source.issue ? [source.issue.number] : [],
-  );
+  await assertTrustedIssues(services, caller, project, source.issue ? [source.issue.number] : []);
   return source;
 }
 

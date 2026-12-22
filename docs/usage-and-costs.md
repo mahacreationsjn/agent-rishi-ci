@@ -36,9 +36,9 @@ A Claude Code alias (`fable`, `opus`, `sonnet`, `haiku`) is reported and priced 
 
 OpenCode usually reports each turn's cost itself. OpenCode's free models (`opencode/…-free`) count as zero. When it reports none for a provider it has no prices for, OpenCode model ids such as `anthropic/claude-opus-5-5` and `openai/gpt-5.5` are priced from the Claude and OpenAI rows; other vendors' models are unpriced unless you add a price for the full id under provider `opencode`.
 
-Sarvam also serves open-weight models (DeepSeek, GLM, Kimi and others). Other providers use the same ids at other prices, so those are unpriced until you enter Sarvam's price. A budget can only stop what has a price: enter prices before you rely on one.
+Sarvam also serves open-weight models (DeepSeek, GLM, Kimi and others). Other providers use the same ids at other prices, so those are unpriced until you enter Sarvam's price. A budget with **Stop** on holds a cloud model that has no price, because it couldn't count it: enter its price first. Models on your own computer or private network go on.
 
-Cursor bills through your Cursor plan and reports no prices, so its turns show the token counts and context use the CLI reports (when it reports them) and count as **unpriced**. Add a price under provider `cursor` if you want an estimate.
+Cursor bills through your Cursor plan and reports no prices, so its turns show the token counts and context use the CLI reports (when it reports them) and count as **unpriced**. Add a price under provider `cursor` if you want an estimate, or if a budget with Stop on should let them run.
 
 Gemini CLI and Antigravity CLI report each turn's tokens but no cost. Their Gemini models are priced from Google's standard rates (Gemini 4 Carbon and Argon at the rates from 1 December 2026); Antigravity CLI's Claude models (`claude-opus-4-6-thinking`) are priced as Claude's. Other models count as **unpriced** until you add a price under provider `gemini` or `antigravity`.
 
@@ -70,7 +70,7 @@ Add budgets on the Usage page:
 - **Daily** or **monthly**, in USD.
 - **What it counts:** all projects or one, every role or one (orchestrator, project manager, agent), and every connection or one (an API-key connection, or a CLI's own sign-in). With **each session on its own**, the limit applies to every session separately.
 - A **warning** share (default 80%) and the limit itself. Crossing either raises an inbox item and a notification, once per budget and period. Spend that goes straight past the limit between two checks raises only the limit's item.
-- **Stop:** a budget added now has Stop on. Reaching its limit will hold new sessions and messages in its scope and ask you in the inbox to raise the limit, allow the rest of the period, or keep it stopped. **Stop isn't in effect yet**: it is saved with the budget and takes effect once budgets that stop work are complete. Until then every budget alerts as before. Budgets saved before Stop existed have it off; turn it on from the list.
+- **Stop:** a budget added now has Stop on. Reaching its limit holds new sessions and messages in its scope and asks you in the inbox to raise the limit, allow the rest of the period, or keep it stopped. Budgets saved before Stop existed have it off; turn it on from the list.
 
 To hard-stop autonomous work on spend today, use the [factory's daily budget](software-factory.md#settings-and-limits).
 

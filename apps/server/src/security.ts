@@ -3,6 +3,7 @@ import type { Context, MiddlewareHandler } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
 import { isLoopbackAddress, normalizeAddress } from "./network/addresses";
 import { proxiedSockets } from "./network/listener";
+import type { LocalSessions } from "./network/local-sessions";
 import { tokensEqual } from "./token";
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
@@ -44,8 +45,8 @@ export interface RemoteAuth {
 export interface SecurityOptions {
   /** The per-install token. */
   token: string;
-  /** Cookie name; includes the port so side-by-side installs don't clash (cookies ignore ports). */
-  cookieName: () => string;
+  /** This computer's signed-in browsers: what the cookie is checked against. */
+  browsers: LocalSessions;
   /** Exact origins allowed to call the API (scheme://host:port). */
   allowedOrigins: () => ReadonlySet<string>;
   /** Paths reachable without a token (still subject to Host/Origin checks). */
@@ -170,8 +171,9 @@ function isShellRequest(c: Context): boolean {
  *    LAN/VPN addresses on the server port (blocks DNS rebinding).
  * 2. `Origin`, when present, must be one of ours (blocks other websites, including other
  *    ports on the same host, which count as same-site for cookies, and `null`).
- * 3. Loopback peers need the install token via `Authorization: Bearer`, the HttpOnly cookie,
- *    or `?token=` (exchanged for the cookie and stripped from the URL with a redirect).
+ * 3. Loopback peers need the install token via `Authorization: Bearer` or `?token=` (exchanged
+ *    for a browser session's HttpOnly cookie and stripped from the URL with a redirect), or that
+ *    cookie, which never holds the install token itself.
  * 3b. A request whose `Host` is a trusted origin's (a reverse proxy on this machine, §15.1)
  *    is remote even from a loopback peer, with its own `Origin` rule, and only while network
  *    access is on. A loopback request carrying a proxy's forwarding headers for any other
@@ -228,11 +230,14 @@ export function securityMiddleware(opts: SecurityOptions): MiddlewareHandler {
     const queryToken = c.req.query("token");
     if (queryToken !== undefined) {
       if (!tokensEqual(queryToken, opts.token)) return c.text("Invalid token", 401);
-      setCookie(c, opts.cookieName(), opts.token, {
-        httpOnly: true,
-        sameSite: "Strict",
-        path: "/",
-      });
+      const name = opts.browsers.cookieName();
+      if (!opts.browsers.verify(getCookie(c, name))) {
+        setCookie(c, name, opts.browsers.create(), {
+          httpOnly: true,
+          sameSite: "Strict",
+          path: "/",
+        });
+      }
       if (c.req.method === "GET" && !c.req.path.startsWith("/api/") && c.req.path !== "/ws") {
         const url = new URL(c.req.url);
         url.searchParams.delete("token");
@@ -245,7 +250,7 @@ export function securityMiddleware(opts: SecurityOptions): MiddlewareHandler {
     const bearer = auth?.toLowerCase().startsWith("bearer ") ? auth.slice(7).trim() : undefined;
     if (
       tokensEqual(bearer, opts.token) ||
-      tokensEqual(getCookie(c, opts.cookieName()), opts.token)
+      opts.browsers.verify(getCookie(c, opts.browsers.cookieName()))
     ) {
       return next();
     }

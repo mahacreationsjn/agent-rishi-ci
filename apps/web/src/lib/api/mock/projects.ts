@@ -99,7 +99,7 @@ function mockTargets(): ExecutionTarget[] {
       workspaceRoot: "/var/lib/agent-rishi/workspaces",
       wsl: null,
       ssh: null,
-      docker: { image: "agent-rishi/sandbox:latest", cpus: 2, memoryMb: 4096 },
+      docker: { image: "agent-rishi/sandbox:latest", cpus: 2, memoryMb: 4096, diskGb: 20 },
       vaultSecretId: null,
       state: "ready",
       isolationLevel: "container_isolation",

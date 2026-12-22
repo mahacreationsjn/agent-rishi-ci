@@ -330,6 +330,23 @@ describe("F11 Hardening & Implementation Step 1", () => {
       .where(eq(connections.id, sarvamConn.id))
       .run();
     await env.services.connections.update(sarvamConn.id, { manualModels: ["sarvam-m"] });
+    // Without a price a budget with Stop would hold it.
+    const before = env.services.usage.settingsResponse().settings;
+    env.services.usage.updateSettings({
+      ...before,
+      prices: [
+        ...before.prices,
+        {
+          provider: "opencode",
+          model: "sarvam-m",
+          inputPerMTok: 0.1,
+          outputPerMTok: 0.3,
+          cacheReadPerMTok: 0,
+          cacheWritePerMTok: 0,
+          asOf: "2026-12-12",
+        },
+      ],
+    });
     const { budget: zen } = env.addBudget({
       limitUsd: 9,
       connection: "sign-in:opencode",

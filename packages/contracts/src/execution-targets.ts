@@ -113,11 +113,15 @@ export const SshTargetConfig = z.object({
 });
 export type SshTargetConfig = z.infer<typeof SshTargetConfig>;
 
+export const DEFAULT_SANDBOX_DISK_GB = 20;
+
 /** Docker execution target configuration. */
 export const DockerTargetConfig = z.object({
   image: z.string().min(1).nullable().default(null),
   cpus: z.number().positive().default(2),
   memoryMb: z.int().positive().default(4096),
+  /** A container whose volume holds more than this many GB is stopped. */
+  diskGb: z.int().min(1).max(10_000).default(DEFAULT_SANDBOX_DISK_GB),
 });
 export type DockerTargetConfig = z.infer<typeof DockerTargetConfig>;
 

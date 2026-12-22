@@ -61,13 +61,34 @@ describe("security", () => {
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe("/");
     const cookie = res.headers.get("set-cookie") ?? "";
-    expect(cookie).toContain(`agent_rishi_token_${server.port}=${TOKEN}`);
+    expect(cookie).toContain(`agent_rishi_token_${server.port}=cdl_`);
     expect(cookie).toMatch(/HttpOnly/i);
     expect(cookie).toMatch(/SameSite=Strict/i);
     const withCookie = await fetch(`${server.url}/api/snapshot`, {
       headers: { cookie: cookie.split(";")[0] as string },
     });
     expect(withCookie.status).toBe(200);
+  });
+
+  it("never gives the browser the install token, and signs one browser out alone", async () => {
+    const signIn = async () => {
+      const res = await fetch(`${server.url}/?token=${TOKEN}`, { redirect: "manual" });
+      const cookie = (res.headers.get("set-cookie") ?? "").split(";")[0] as string;
+      expect(cookie).not.toContain(TOKEN);
+      return cookie;
+    };
+    const status = async (cookie: string) =>
+      (await fetch(`${server.url}/api/snapshot`, { headers: { cookie } })).status;
+    const [one, two] = [await signIn(), await signIn()];
+    // The cookie is no bearer token, and the install token no cookie.
+    const name = one.split("=")[0];
+    expect(await status(`${name}=${TOKEN}`)).toBe(401);
+    const bearer = { authorization: `Bearer ${one.split("=")[1]}` };
+    expect((await fetch(`${server.url}/api/snapshot`, { headers: bearer })).status).toBe(401);
+
+    await fetch(`${server.url}/api/auth/sign-out`, { method: "POST", headers: { cookie: one } });
+    expect(await status(one)).toBe(401);
+    expect(await status(two)).toBe(200);
   });
 
   it("rejects foreign origins and hosts", async () => {

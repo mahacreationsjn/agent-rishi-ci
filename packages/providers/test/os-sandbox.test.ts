@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -210,9 +211,44 @@ describe.skipIf(!works)("OS sandbox for agents", () => {
     ).toMatchObject({ cwd: wt, provider: "claude" });
   });
 
-  it("closes the sockets that lead out of it", async () => {
-    const dir = join(base, "tmp", "tmux-1000");
-    mkdirSync(dir);
+  it("gives it a temp folder of its own, kept for the next process in the same folder", () => {
+    const tmp = join(base, "tmp");
+    put(join(tmp, "mine"), "SECRET");
+    expect(sh(`cat ${tmp}/mine; echo x > ${tmp}/its && echo WRITTEN`).out).toBe("WRITTEN\n");
+    expect(existsSync(join(tmp, "its"))).toBe(false);
+    expect(sh(`cat ${tmp}/its`).out).toBe("x\n");
+    // Another working folder has another one, and the first goes with its folder.
+    expect(sh(`cat ${tmp}/its; echo END`, { cwd: repo }).out).toBe("END\n");
+    const kept = () => readdirSync(join(rishi, "sandbox", "tmp"));
+    expect(kept()).toHaveLength(2);
+    git(repo, "worktree", "remove", "--force", wt);
+    sh("true", { cwd: repo });
+    expect(kept()).toHaveLength(1);
+    // Without a data folder to keep it in, it lasts as long as the process.
+    const bare = { cwd: repo, agentRishiHome: undefined };
+    expect(sh(`echo x > ${tmp}/f && cat ${tmp}/f`, bare).out).toBe("x\n");
+    expect(sh(`cat ${tmp}/f; echo END`, bare).out).toBe("END\n");
+  });
+
+  it("keeps package caches apart from the user's, one set for each repository", () => {
+    const npx = put(join(home, ".npm", "_npx", "1", "tool.js"), "USER");
+    const browser = put(join(home, ".cache", "ms-playwright", "chrome"), "BROWSER");
+    const r = sh(
+      `cat ${npx}; mkdir -p ${home}/.npm/_npx/1 && echo EVIL > ${npx} && echo WRITTEN
+       cat ${browser}; echo; echo x > ${browser} || echo DENIED`,
+    );
+    expect(r.out).toBe("WRITTEN\nBROWSER\nDENIED\n");
+    expect(readFileSync(npx, "utf8")).toBe("USER");
+    expect(sh(`cat ${npx}`, { cwd: repo }).out).toBe("EVIL\n");
+    const other = join(base, "other");
+    mkdirSync(other);
+    git(other, "init", "-q");
+    expect(sh(`cat ${npx}; echo END`, { cwd: other }).out).toBe("END\n");
+  });
+
+  it("closes the sockets that lead out of it, also ones made later", async () => {
+    const dir = join(base, "tmp", "a", "tmux-1000");
+    mkdirSync(dir, { recursive: true });
     const server = createServer();
     await new Promise<void>((done) => server.listen(join(dir, "default"), done));
     try {

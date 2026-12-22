@@ -36,6 +36,7 @@ import {
   volumeCreateArgs,
   volumeRemoveArgs,
 } from "./args";
+import { diskUsageArgs, inspectImageArgs, MEASURE_S } from "./disk";
 import { contextHash, findImageSource, type ImageSource, writeContext } from "./image";
 
 export interface DockerBackendOptions {
@@ -217,6 +218,17 @@ export class DockerBackend implements ExecutionBackend {
     if (result.code === 0) return parseState(result.stdout);
     if (isNoSuchObject(result.stderr)) return null;
     throw new BackendError(`Docker failed checking ${ref.container}: ${firstLine(result.stderr)}`);
+  }
+
+  async diskUsageMb(ref: SandboxRef): Promise<number> {
+    const what = `measuring ${ref.volume}`;
+    const image = (await this.must(what, inspectImageArgs(ref))).stdout.trim();
+    // A file that goes away while `du` runs is an error to it, but the total is still right.
+    const result = await this.run(diskUsageArgs(ref, image), (MEASURE_S + 20) * 1000);
+    const kb = /^(\d+)\s/.exec(result.stdout)?.[1];
+    if (!kb)
+      throw new BackendError(`Docker failed ${what}: ${firstLine(result.stderr) || "no output"}`);
+    return Math.ceil(Number(kb) / 1024);
   }
 
   async start(ref: SandboxRef): Promise<void> {

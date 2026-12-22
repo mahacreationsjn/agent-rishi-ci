@@ -14,12 +14,14 @@ import {
   type VideoProviderStatus,
 } from "@agent-rishi/providers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { VideoServiceDeps } from "../src/services/videos/deps";
 import { VideoJobStore } from "../src/services/videos/jobs";
 import {
-  VideoService,
-  type VideoServiceDeps,
+  MAX_OPEN_VIDEOS,
+  UNKNOWN_VIDEO_USD,
   videoBudgetConnection,
-} from "../src/services/videos/video-service";
+} from "../src/services/videos/spend";
+import { VideoService } from "../src/services/videos/video-service";
 import { sampleSession } from "./helpers";
 import { removeTree } from "./support/remove-tree";
 
@@ -251,6 +253,44 @@ describe("durable video jobs", () => {
     });
     expect(first.engine.generate).not.toHaveBeenCalled();
     expect(second.engine.generate).not.toHaveBeenCalled();
+  });
+
+  it("counts the videos being made as spend, but never a job against itself", async () => {
+    const seen: number[] = [];
+    budget.mockImplementation(() => {
+      seen.push([...service.pendingSpend()].length);
+      return [];
+    });
+    service.submit(sampleSession, request, null);
+    await service.tick();
+    expect(Math.max(...seen)).toBe(0);
+    // Its price isn't known, so it counts as an expensive one.
+    expect([...service.pendingSpend()]).toEqual([
+      expect.objectContaining({ amountUsd: UNKNOWN_VIDEO_USD }),
+    ]);
+
+    seen.length = 0;
+    service.submit(sampleSession, { ...request, requestKey: "second" }, null);
+    await service.tick();
+    expect(Math.min(...seen)).toBe(1);
+
+    await restart();
+    expect([...service.pendingSpend()]).toHaveLength(2);
+    now += 10_000;
+    await service.tick();
+    await service.tick();
+    expect([...service.pendingSpend()]).toHaveLength(0);
+  });
+
+  it("refuses more unfinished videos in one session than its limit", () => {
+    for (let i = 0; i < MAX_OPEN_VIDEOS; i++) {
+      service.submit(sampleSession, { ...request, requestKey: `clip-${i}` }, null);
+    }
+    expect(() =>
+      service.submit(sampleSession, { ...request, requestKey: "one-more" }, null),
+    ).toThrow(/unfinished videos/);
+    // Asking for one it has again is no new one.
+    expect(service.submit(sampleSession, { ...request, requestKey: "clip-0" }, null)).toBeDefined();
   });
 
   it("can cancel a held job without dispatching it on release", async () => {

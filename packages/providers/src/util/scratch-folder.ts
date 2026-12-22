@@ -24,7 +24,13 @@ export function scratchFolder(): string {
   }
   if (!temporary) {
     const dir = mkdtempSync(path.join(tmpdir(), "agent-rishi-scratch-"));
-    process.once("exit", () => rmSync(dir, { recursive: true, force: true }));
+    process.once("exit", () => {
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch {
+        // A CLI that is still closing holds it on Windows; an empty temp folder is harmless.
+      }
+    });
     temporary = dir;
   }
   return temporary;

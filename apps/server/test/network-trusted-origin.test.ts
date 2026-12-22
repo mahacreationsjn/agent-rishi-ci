@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { BindHost } from "../src/network/listener";
 import {
   auth,
+  browsers,
   cookieOf,
   dir,
   enable,
@@ -72,7 +73,7 @@ describe("trusted origin through a proxy on this machine", () => {
     expect(
       (
         await proxied("/api/snapshot", {
-          headers: { cookie: `agent_rishi_token_${PORT}=${TOKEN}` },
+          headers: { cookie: `agent_rishi_token_${PORT}=${browsers.create()}` },
         })
       ).status,
     ).toBe(401);

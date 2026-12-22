@@ -4,17 +4,20 @@ import {
   type CapabilityOrigin,
   type CatalogModel,
   type Connection,
+  connectionFacts,
   connectionSource,
   type ModelCapabilityChange,
   ModelCapabilityChange as ModelCapabilityChangeSchema,
   type ModelCatalog,
   mediaModelSource,
+  type PolicyConnection,
   type ProviderInfo,
   profileAllows,
   type Settings,
   signInSource,
 } from "@agent-rishi/contracts";
 import type { MediaEngineDescriptor } from "@agent-rishi/providers";
+import { baseUrlFor } from "../connections/model-list";
 import { allowedFor, type LoadedProfile, type SourceFacts, taggedWith } from "./profile";
 
 /**
@@ -31,6 +34,8 @@ export interface CatalogInput {
   /** The runner's providers (CLI sign-ins) and their models. */
   providers: readonly ProviderInfo[];
   connections: readonly Connection[];
+  /** The profile is the OS administrator's, so its rules must say where a connection goes. */
+  managed?: boolean;
   mediaEngines?: readonly MediaEngineDescriptor[];
   settings: Settings;
   profile: LoadedProfile;
@@ -59,6 +64,25 @@ function uniqueNames(connections: readonly Connection[]): {
   const shared = new Set<string>();
   for (const [name, n] of count) (n === 1 ? unique : shared).add(name);
   return { unique, shared };
+}
+
+/** The connections as profile rules see them. */
+export function policyConnections(
+  connections: readonly Connection[],
+  managed: boolean,
+): PolicyConnection[] {
+  const { unique } = uniqueNames(connections);
+  return connections.map((c) => {
+    const baseUrl = baseUrlFor(c.provider, c.baseUrl);
+    const own = c.provider !== "openai-compatible" && baseUrl === baseUrlFor(c.provider, null);
+    return {
+      id: c.id,
+      provider: c.provider,
+      uniqueName: unique.has(c.name) ? c.name : null,
+      baseUrl,
+      ...(managed ? { needsAddress: own ? "by-name" : "always" } : {}),
+    };
+  });
 }
 
 export function buildCatalog(input: CatalogInput): ModelCatalog {
@@ -134,13 +158,9 @@ export function catalogWithBase(input: CatalogInput): {
   }
 
   const names = uniqueNames(input.connections);
-  for (const c of input.connections) {
-    const facts: SourceFacts = {
-      kind: "connection",
-      id: c.id,
-      provider: c.provider,
-      ...(names.unique.has(c.name) ? { uniqueName: c.name } : {}),
-    };
+  const seenAs = policyConnections(input.connections, input.managed ?? false);
+  for (const [i, c] of input.connections.entries()) {
+    const facts = connectionFacts(seenAs[i] as PolicyConnection);
     for (const m of c.models) {
       const probed: Capability[] = m.toolCheck?.result === "passed" ? ["code-agent"] : [];
       add(facts, connectionSource(c.id), c.name, m.id, m.name, probed);
@@ -163,5 +183,16 @@ export function catalogWithBase(input: CatalogInput): {
     (name) =>
       `Two or more connections are named "${name}", so a profile rule "connection:${name}" matches none of them. Give each its own name.`,
   );
+  const rules = [...Object.values(profile.allow), ...Object.values(profile.tags)].flat();
+  const noAddress = new Set(
+    rules.filter((r) => r.source.startsWith("connection:") && !r.baseUrl).map((r) => r.source),
+  );
+  if (input.managed) {
+    for (const source of noAddress) {
+      warnings.push(
+        `The rule "${source}" in the department profile gives no baseUrl, so it matches no connection. Ask your administrator to add the connection's address to it.`,
+      );
+    }
+  }
   return { catalog: { profile: input.profile.info, models, warnings }, base };
 }

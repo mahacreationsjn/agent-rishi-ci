@@ -7,9 +7,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { resolveRunnerStartLaunch } from "../src/runner-start";
 
 const cleanup: Array<() => void> = [];
+// A CLI the runner asked something may hold its folder for a while on Windows.
 afterEach(() => {
   for (const fn of cleanup.splice(0).reverse()) fn();
-});
+}, 60_000);
 
 describe("runner-start CLI launch resolution & cwd independence", () => {
   it("resolves tsx fallback relative to package location, independent of caller cwd", () => {

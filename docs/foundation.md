@@ -284,6 +284,7 @@ F7 lands in three parts:
     - `sign-in`: any CLI's own login; `sign-in:<cli>`: one CLI's.
     - An API provider such as `anthropic` or `sarvam-ai`: any connection to it.
     - `connection:<name>`: one connection, by name, since a file is shared between installs. A name two connections share matches neither, and Settings warns.
+    - A rule for a connection or a provider can give a `baseUrl`. It then matches only connections at that address. Enterprise's managed profile needs it for every `connection:<name>`, and for a provider's connections that don't use the provider's own address.
   - **Models** are patterns: `*` is any run of characters, `?` any one character, and everything else is literal. Case is ignored.
   - A capability with no rule allows nothing.
 - **Which profile is used:** `settings.models.profile`, a file's name, or none for the built-in profile. The built-in one allows every model for every capability and tags nothing. That is Solo's default, and it keeps today's behaviour.
@@ -541,6 +542,8 @@ The owner decided (F10):
 
 The owner decided (F10b):
 - Each budget has a **Stop** switch. Budgets saved before F10b keep alerting only (off); a new one starts with it on.
+- While a Stop budget covers a turn, a cloud model with no price is held too, since the budget couldn't count it. Models at an address on this computer or a private network, and OpenCode's own sign-in, which reports its costs, go on.
+- A generated video's likely cost is set aside before the job is sent ($5 when it isn't known), and a session has at most 10 unfinished videos.
 - The checks after a turn (tests, lint) still run, since they cost no model use; the repair turn they would send stops.
 - A turn waiting on the owner's answer or approval may finish once answered; the next message stops.
 - Utility jobs (titles, summaries, follow-up suggestions, the factory's intake) are counted in the ledger and the budgets but never stopped (F10c).
