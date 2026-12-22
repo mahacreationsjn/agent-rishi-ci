@@ -58,6 +58,16 @@ describe("lessons on trusted work that strangers commented on", () => {
     expect(item(id).lessonsNote).toContain(`@mallory (on #${pr.ref.number})`);
   });
 
+  it("are not recorded when the stranger deleted the comment after a builder could read it", async () => {
+    await start();
+    strangerComments(3);
+    const { id } = await verifying("success", "Add a counter", 3);
+    env.gh.comments = env.gh.comments.filter((c) => c.author !== "mallory");
+    await review(id, withLessons(LESSON));
+    expect(lessons()).toEqual([]);
+    expect(item(id).lessonsNote).toContain("@mallory (on #3)");
+  });
+
   it("are not recorded when GitHub can't be read to tell who commented", async () => {
     await start();
     const { id } = await verifying("success", "Add a counter", 3);

@@ -24,7 +24,10 @@ export function isTrustedAuthor(author: string | null, trusted: ReadonlySet<stri
   return trusted.has(author.replace(/^@/, "").toLowerCase());
 }
 
-/** The repository's owner, members of the organization that owns it, and collaborators. */
+/**
+ * The repository's owner, and members and collaborators, whose write access was confirmed when
+ * their association was read from GitHub (`../github/write-access.ts`).
+ */
 const WRITE_ACCESS: ReadonlySet<GithubAuthorAssociation> = new Set([
   "owner",
   "member",

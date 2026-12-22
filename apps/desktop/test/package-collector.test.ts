@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 const { build, spawnSync } = vi.hoisted(() => ({
   build: vi.fn(async () => []),
-  spawnSync: vi.fn(() => ({ status: 0 })),
+  spawnSync: vi.fn((_command: string, _args: unknown) => ({ status: 0 })),
 }));
 
 vi.mock("electron-builder", () => {
@@ -45,6 +45,13 @@ it("selects the npm collector for an npm stage when launched by pnpm", async () 
   const script = "../scripts/package.mjs";
   await import(/* @vite-ignore */ script);
 
-  expect(spawnSync).toHaveBeenCalledOnce();
+  // The locked install runs no package's scripts; then node-pty alone is built.
+  const commands = spawnSync.mock.calls.map(([command, args]) =>
+    Array.isArray(args) ? [command, ...args].join(" ") : command,
+  );
+  expect(commands).toEqual([
+    expect.stringMatching(/^npm ci .*--ignore-scripts/),
+    "npm rebuild node-pty",
+  ]);
   expect(build).toHaveBeenCalledOnce();
 });

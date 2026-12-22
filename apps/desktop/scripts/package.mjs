@@ -8,8 +8,8 @@
 // --arch     architectures to build (default: the host's; macOS release builds pass both).
 //
 // Steps: stage the app in .stage/app (dist/ plus a package.json naming the runtime
-// dependencies), install those with npm (production only, plus the keychain module's binary
-// for every target architecture), then run electron-builder on the stage. pnpm's symlinked
+// dependencies), install those with npm (production only, the exact versions and contents in
+// runtime-lock.json, plus the keychain module's binary for every target architecture), then run electron-builder on the stage. pnpm's symlinked
 // node_modules never reach the app.
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -108,7 +108,11 @@ const npm = (args) => {
       : spawnSync("npm", args, { cwd: stage, stdio: "inherit" });
   if (result.status !== 0) throw new Error(`npm ${args.join(" ")} failed`);
 };
-npm(["install", "--omit=dev", "--no-audit", "--no-fund", "--no-package-lock"]);
+// Only what the committed lockfile names, checked against its hashes. Install scripts run for the
+// one package that needs them (node-pty builds its Linux binary), never for the others.
+cpSync(join(root, "runtime-lock.json"), join(stage, "package-lock.json"));
+npm(["ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"]);
+npm(["rebuild", "node-pty"]);
 const keyring = JSON.parse(
   readFileSync(join(stage, "node_modules", "@napi-rs", "keyring", "package.json"), "utf8"),
 );
@@ -122,10 +126,13 @@ if (missing.length) {
     "--force",
     "--no-audit",
     "--no-fund",
-    "--no-package-lock",
+    "--ignore-scripts",
     ...missing.map((name) => `${name}@${keyring.version}`),
   ]);
 }
+
+// The lockfile did its job; it is no part of the app.
+rmSync(join(stage, "package-lock.json"), { force: true });
 
 // 3. Build.
 const platform = { win32: Platform.WINDOWS, darwin: Platform.MAC, linux: Platform.LINUX }[
@@ -135,7 +142,7 @@ const archList = archs.map((a) => Arch[a]);
 if (archList.some((a) => a === undefined)) throw new Error(`Unknown --arch in ${archs.join(", ")}`);
 const hostOnly = archs.length === 1 && archs[0] === process.arch;
 const targets = platform.createTarget(values.dir ? ["dir"] : null, ...archList);
-// The stage was installed with npm and has no lockfile. The inherited pnpm user agent
+// The stage was installed with npm and has no lockfile left. The inherited pnpm user agent
 // would select electron-builder's pnpm collector and fall back to workspace dependencies.
 process.env.npm_config_user_agent = "npm";
 const artifacts = await build({

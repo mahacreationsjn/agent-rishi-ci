@@ -18,6 +18,7 @@ function services(on = true) {
       },
       ctx: {
         memory: { work: { on: () => on } },
+        store: { item: () => undefined },
         projects: { get: () => project },
         github: {
           isGithubProject: () => true,

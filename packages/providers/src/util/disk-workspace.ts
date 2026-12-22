@@ -4,7 +4,6 @@ import {
   type Dirent,
   existsSync,
   mkdirSync,
-  openSync,
   readdirSync,
   readSync,
   renameSync,
@@ -18,6 +17,7 @@ import {
   FS_LIST_MAX_ENTRIES,
   type SessionFileEntry,
 } from "@agent-rishi/contracts";
+import { openRealFile } from "./real-file";
 import {
   assertWorkspaceReadable,
   assertWorkspaceWritable,
@@ -151,18 +151,15 @@ export class DiskWorkspace {
     offset = 0,
     length = FS_CHUNK_MAX_BYTES,
   ): { bytes: Buffer; sizeBytes: number; eof: boolean } {
-    const { real, sizeBytes } = this.readable(path);
-    const count = Math.max(0, Math.min(length, FS_CHUNK_MAX_BYTES, sizeBytes - offset));
-    const bytes = Buffer.alloc(count);
-    if (count > 0) {
-      const fd = openSync(real, "r");
-      try {
-        readSync(fd, bytes, 0, count, offset);
-      } finally {
-        closeSync(fd);
-      }
+    const { fd, sizeBytes } = openRealFile(this.readable(path).real);
+    try {
+      const count = Math.max(0, Math.min(length, FS_CHUNK_MAX_BYTES, sizeBytes - offset));
+      const bytes = Buffer.alloc(count);
+      if (count > 0) readSync(fd, bytes, 0, count, offset);
+      return { bytes, sizeBytes, eof: offset + count >= sizeBytes };
+    } finally {
+      closeSync(fd);
     }
-    return { bytes, sizeBytes, eof: offset + count >= sizeBytes };
   }
 
   /** A path that may be written (made folders when `createDirs`): its lexical target. */

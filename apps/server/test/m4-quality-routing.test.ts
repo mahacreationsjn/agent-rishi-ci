@@ -53,6 +53,7 @@ function makeItem(patch: Partial<FactoryItem> = {}): FactoryItem {
     reviewerNote: null,
     review: null,
     lessonsNote: null,
+    seenCommenters: [],
     followUps: [],
     spotCheck: null,
     checks: [],

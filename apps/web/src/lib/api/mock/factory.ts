@@ -101,10 +101,7 @@ const OWNING = ["backlog", "building", "verifying", "escalated", "failed"];
 /** No agent has worked on items in these stages yet. */
 const UNSTARTED = ["candidate", "ignored", "backlog"];
 
-/**
- * A plausible cost for a demo item: a few dollars of API-equivalent spend, more for each revise
- * round, nothing before an agent worked on it.
- */
+/** A demo item's plausible API-equivalent cost: more per revise round, none before work starts. */
 function demoCost(
   w: FixtureWorkItem,
   cap: FactoryLimits["itemBudget"] = {},
@@ -343,6 +340,7 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
       reviewerProvider: "codex",
       reviewerNote: null,
       review: w.mergedAt ? demoReview(itemId) : null,
+      seenCommenters: [],
       lessonsNote: itemId === DROPPED_LESSONS.itemId ? DROPPED_LESSONS.note : null,
       // Merged: the first follow-up is filed already, the other waits for "File issue".
       spotCheck: spotCheckOf(s, itemId),

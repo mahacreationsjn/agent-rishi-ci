@@ -238,11 +238,11 @@ export const FactoryItem = z.object({
   reviewerNote: z.string().nullable(),
   review: ReviewVerdict.nullable(),
   /**
-   * Why its review's lessons weren't kept: someone the project doesn't trust commented on its
-   * issue or pull request, or GitHub couldn't be read to tell. Null when they were kept, or when
-   * there were none.
-   */
+   * Why its review's lessons weren't kept (an untrusted commenter, or GitHub couldn't be read to
+   * tell); null when they were, or there were none. Then every untrusted commenter ever seen on
+   * its issue and pull request: one stays when the comment is deleted (`comment-trust.ts`). */
   lessonsNote: z.string().nullable().default(null),
+  seenCommenters: z.array(z.object({ login: z.string(), on: z.array(z.int()) })).default([]),
   /**
    * The review's follow-ups, taken from the verdict on record when the pull request merged, each
    * with the issue that tracks it once filed (by the dark factory, or with "File issue").

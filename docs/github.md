@@ -64,7 +64,7 @@ When a pull request owned by a session **you** started fails its checks, gets a 
 
 On a public repository anyone can review a pull request, and a review passed on to an agent is a prompt. So requested changes are passed on only when the reviewer:
 
-- has write access to the repository: its owner, a member of the organization that owns it, or a collaborator (GitHub's author association);
+- has write access to the repository: its owner, or a member of the organization that owns it or a collaborator for whom GitHub confirms write access (one with read access only isn't trusted);
 - is the GitHub account Agent Rishi uses (the one `gh` is signed in as);
 - is one of the project's **Trusted authors** (in its [factory settings](software-factory.md#who-the-factory-works-for)).
 

@@ -1,6 +1,5 @@
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { DiskWorkspace, WorkspaceFsError, workspaceRelative } from "@agent-rishi/providers";
+import { DiskWorkspace, readRealFile, workspaceRelative } from "@agent-rishi/providers";
 import type { WorkspaceFs } from "./workspace-fs";
 
 /**
@@ -33,9 +32,8 @@ export class LocalWorkspaceFs implements WorkspaceFs {
 
   async readFile(path: string, maxBytes: number) {
     const ws = this.open();
-    const { real, sizeBytes } = ws.readable(path);
-    if (sizeBytes > maxBytes) throw new WorkspaceFsError("too_large", "The file is too large");
-    return { bytes: readFileSync(real), realPath: workspaceRelative(ws.realRoot, real) };
+    const { real } = ws.readable(path);
+    return { bytes: readRealFile(real, maxBytes), realPath: workspaceRelative(ws.realRoot, real) };
   }
 
   async writeFile(path: string, bytes: Buffer, opts: { createDirs?: boolean } = {}) {
