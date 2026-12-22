@@ -21,7 +21,7 @@ import { type ConnectionProxy, startConnectionProxy } from "./connection-proxy";
 import type { TurnOutcome } from "./errors";
 import { noticeEvent, type SessionNotice, userMessageEvent } from "./items";
 import { OpenCodeEventMapper } from "./mapper";
-import { OpenCodePolicy } from "./policy";
+import { OpenCodePolicy, riskContext } from "./policy";
 import { readProjectConfig } from "./project-config";
 import type { OcEvent } from "./protocol";
 import { OpenCodeServer } from "./server";
@@ -77,14 +77,11 @@ export class OpenCodeSession implements ProviderSession {
     private readonly config: OpenCodeSessionConfig,
   ) {
     const emit = (event: AgentEvent) => {
-      if (
-        (event.type === "turn.completed" ||
-          event.type === "turn.failed" ||
-          event.type === "turn.interrupted") &&
-        event.threadId === this.mapper.rootThreadId
-      ) {
-        this.turnPending = false;
-      }
+      const ended =
+        event.type === "turn.completed" ||
+        event.type === "turn.failed" ||
+        event.type === "turn.interrupted";
+      if (ended && event.threadId === this.mapper.rootThreadId) this.turnPending = false;
       this.events.push(event);
       // The turn opens (on OpenCode's execution event or once the prompt is queued, whichever
       // comes first): its user message comes before anything the agent does.
@@ -105,15 +102,9 @@ export class OpenCodeSession implements ProviderSession {
     this.broker = new ApprovalBroker(emit);
     this.policy = new OpenCodePolicy(
       opts.autonomy,
-      {
-        cwd: opts.cwd,
-        extraRoots: opts.additionalDirectories,
-        ...(opts.agentRishiHome ? { agentRishiHome: opts.agentRishiHome } : {}),
-        ...(opts.artifactsDir ? { artifactsDir: opts.artifactsDir } : {}),
-        ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
-      },
-      opts.readOnly ?? false,
-      opts.toolKinds ?? [],
+      riskContext(opts),
+      opts.readOnly,
+      opts.toolKinds,
     );
     this.toolKinds = opts.toolKinds ?? [];
     this.models = new OpenCodeModelChoice(opts.model, opts.effort, config.modelEfforts);
@@ -145,15 +136,23 @@ export class OpenCodeSession implements ProviderSession {
   async setToolKinds(rules: readonly ToolKindRule[]): Promise<void> {
     this.toolKinds = rules;
     this.policy.setToolKinds(rules);
+    await this.sendRules();
+  }
+
+  private async sendRules(): Promise<void> {
     const id = this.mapper.rootSession;
-    const client = this.server?.client;
-    if (!id || !client) return;
-    await client.patch(`/api/session/${seg(id)}`, { permissions: sessionPermissions(rules) });
+    if (!id) return;
+    await this.server?.client.patch(`/api/session/${seg(id)}`, { permissions: this.rules() });
   }
 
   /** Applies from the next permission request, inside a running turn too (`liveAutonomy`). */
   async setAutonomy(level: AutonomyLevel): Promise<void> {
     this.policy.setAutonomy(level);
+    await this.sendRules();
+  }
+
+  private rules() {
+    return sessionPermissions(this.toolKinds, this.policy.isReadOnly && this.opts.mcpServers);
   }
 
   async send(input: UserInput): Promise<void> {
@@ -361,7 +360,7 @@ export class OpenCodeSession implements ProviderSession {
       directory: this.opts.cwd,
       models: this.models,
       systemPrompt: this.opts.systemPrompt,
-      toolKinds: this.toolKinds,
+      permissions: this.rules(),
       adopt: (id) => {
         this.mapper.rootSession = id;
       },

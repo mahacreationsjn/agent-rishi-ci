@@ -7,7 +7,7 @@ import {
   type McpLinkResponse,
   type McpLinkRunnerFrame,
 } from "@agent-rishi/contracts";
-import { jsonRpcError, type McpUpstream } from "./proxy";
+import { jsonRpcError, type McpUpstream, readBody } from "./proxy";
 
 /** A server connection MCP frames can go out on (the attached `ServerConnection`). */
 export interface McpLinkChannel {
@@ -78,8 +78,8 @@ export class LinkMcpUpstream implements McpUpstream {
       return tooLarge();
     }
     const hasBody = request.method !== "GET" && request.method !== "HEAD";
-    const body = hasBody ? Buffer.from(await request.arrayBuffer()) : undefined;
-    if (body && body.length > MCP_LINK_MAX_REQUEST_BYTES) return tooLarge();
+    const body = hasBody ? await readBody(request, MCP_LINK_MAX_REQUEST_BYTES) : undefined;
+    if (body === null) return tooLarge();
     const headers: Record<string, string> = {};
     for (const name of MCP_REQUEST_HEADERS) {
       const value = request.headers.get(name);

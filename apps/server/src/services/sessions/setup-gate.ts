@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import type {
-  GitHubPrRef,
   InboxItem,
   OsSandbox,
   Project,
@@ -29,16 +28,19 @@ export function seenSetups(project: Pick<Project, "path">): string[][] {
   return [readProjectConfig(project.path)?.setup ?? []];
 }
 
+/** The setup of a worktree that is made again: the project's, but never for a team session. */
+export function restoredSetup(session: Session, project: Pick<Project, "path">) {
+  return {
+    setupCommands: [],
+    ...(session.team?.permissions ? { runProjectSetup: false } : {}),
+    seenSetups: seenSetups(project),
+  };
+}
+
 /** The inbox item asking about one command list: one per project and list, so it asks once. */
 export function setupChangeId(projectId: string, commands: readonly string[]): string {
   const digest = createHash("sha256").update(JSON.stringify(commands)).digest("hex");
   return `inbox:setup-change:${projectId}:${digest.slice(0, 16)}`;
-}
-
-/** The PR a commit came from: "Title (#42)" (squash merge) or "Merge pull request #42 …". */
-export function changedIn(subject: string | null): number | null {
-  const match = subject?.match(/\(#(\d+)\)\s*$/) ?? subject?.match(/^Merge pull request #(\d+)\b/);
-  return match ? Number(match[1]) : null;
 }
 
 export interface SetupGateDeps {
@@ -83,13 +85,12 @@ export async function settleSetup(
     );
     return setupFailureNote(ran.setup);
   }
-  const pr = changedIn(held.subject);
-  if (!asked) deps.inbox.put(setupChangeItem(id, session, project, held, pr));
+  if (!asked) deps.inbox.put(setupChangeItem(id, session, project, held));
   const why =
     asked?.status === "dismissed"
       ? "the user chose not to run them"
       : "they wait for the user's approval";
-  const note = `Setup did not run in this worktree: the setup commands in \`.agent-rishi/project.json\` changed${pr ? ` in #${pr}` : ""} since a person last saw them, and ${why}. Don't run them yourself.`;
+  const note = `Setup did not run in this worktree: the setup commands in \`.agent-rishi/project.json\` changed since a person last saw them, and ${why}. Don't run them yourself.`;
   return failed ? `${failed}\n\n${note}` : note;
 }
 
@@ -102,43 +103,42 @@ function codeSpan(text: string): string {
   return `${fence}${pad}${flat}${pad}${fence}`;
 }
 
-/** The inbox item: "Setup commands changed in #N: run them?", with the commands. */
+/**
+ * The inbox item: "Setup commands changed: run them?", with the commands. It links the commit,
+ * which git found, and names no pull request: only the subject says one, and anyone can write
+ * another one's number there.
+ */
 function setupChangeItem(
   id: string,
   session: Session,
   project: Project,
   held: HeldSetup,
-  pr: number | null,
 ): InboxItem {
   const now = new Date().toISOString();
   // A fence longer than any backtick run in the commands, so none can end the code block.
   const ticks = held.commands.flatMap((c) => c.match(/`+/g) ?? []);
   const fence = "`".repeat(Math.max(3, ...ticks.map((t) => t.length + 1)));
   // The subject is anyone's text: shown as code, so no link or emphasis in it renders.
+  const github = project.kind === "github" ? project.github : null;
+  const hash = `\`${held.commit}\``;
+  const linked = github
+    ? `[${hash}](https://github.com/${github.owner}/${github.repo}/commit/${held.commit})`
+    : hash;
   const commit = held.commit
-    ? ` (commit \`${held.commit}\`${held.subject ? `: ${codeSpan(held.subject)}` : ""})`
+    ? ` (commit ${linked}${held.subject ? `: ${codeSpan(held.subject)}` : ""})`
     : "";
   const body = [
-    `The setup commands in \`.agent-rishi/project.json\` changed${pr ? ` in #${pr}` : ""}${commit} since a person last saw them. New worktrees run them on this computer, so they did not run in the worktree that found them:`,
+    `The setup commands in \`.agent-rishi/project.json\` changed${commit} since a person last saw them. New worktrees run them on this computer, so they did not run in the worktree that found them:`,
     `${fence}sh\n${held.commands.join("\n")}\n${fence}`,
     "**Run them** allows this list: new worktrees run it from now on. **Don't run** keeps skipping it without asking again. The setup in your own checkout of the project always runs.",
   ].join("\n\n");
-  const github = project.kind === "github" ? project.github : null;
-  const prRef: GitHubPrRef | null =
-    pr && github
-      ? {
-          number: pr,
-          url: `https://github.com/${github.owner}/${github.repo}/pull/${pr}`,
-          state: "merged",
-        }
-      : null;
   return {
     id,
     kind: "setup_change",
     status: "open",
     priority: "high",
     notify: "needs_you",
-    title: `Setup commands changed${pr ? ` in #${pr}` : ""}: run them?`,
+    title: "Setup commands changed: run them?",
     body,
     projectId: project.id,
     sessionId: session.id,
@@ -146,7 +146,7 @@ function setupChangeItem(
     itemId: null,
     requestId: null,
     issue: null,
-    pr: prRef,
+    pr: null,
     automationRunId: null,
     createdAt: now,
     updatedAt: now,

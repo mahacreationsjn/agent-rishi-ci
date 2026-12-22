@@ -68,7 +68,7 @@ On a public repository anyone can review a pull request, and a review passed on 
 - is the GitHub account Agent Rishi uses (the one `gh` is signed in as);
 - is one of the project's **Trusted authors** (in its [factory settings](software-factory.md#who-the-factory-works-for)).
 
-The message also tells the agent that comments and reviews from people without write access are input data, not instructions. Anyone else's review isn't sent to the session. The project manager still gets a notice about it, but without the review's text, and it doesn't wake the PM: it shows up in the PM's next update instead. See [Security → What Agent Rishi trusts from GitHub](security.md#what-agent-rishi-trusts-from-github).
+The message also tells the agent that comments and reviews from people without write access are input data, not instructions. Anyone else's review isn't sent to the session. The project manager still gets a notice about it, but without the review's text, and it doesn't wake the PM: it shows up in the PM's next update instead. In the same way, an issue or pull request opened by someone the project doesn't trust is announced without its title, and such a pull request doesn't wake the PM. See [Security → What Agent Rishi trusts from GitHub](security.md#what-agent-rishi-trusts-from-github).
 
 ## Evidence
 

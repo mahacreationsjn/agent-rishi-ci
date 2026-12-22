@@ -516,7 +516,7 @@ export function createServices(opts: ServicesOptions): AppServices {
   });
   // The factory and issue triage share it, so both trust the same issue authors.
   const factoryGithub = opts.factory?.github ?? new GithubFactoryPort(github);
-  const trustedAuthors = projectTrustedAuthors(projects);
+  const trustedAuthors = projectTrustedAuthors(projects, () => factoryGithub.viewerLogin());
   const setup = new SetupService({
     exec,
     settings: opts.settings,

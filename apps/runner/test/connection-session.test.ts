@@ -9,6 +9,7 @@ import {
 } from "@agent-rishi/providers";
 import { afterEach, describe, expect, it } from "vitest";
 import { executeCommand, type RunnerCore } from "../src/commands";
+import { OperationReceipts } from "../src/receipts";
 import { SessionHost } from "../src/session-host";
 
 const KEY = "sk-conn-test-0123456789abcdef";
@@ -139,7 +140,8 @@ describe("a session on an API-key connection", () => {
       };
       return session;
     };
-    host = new SessionHost(new ProviderRegistry([adapter]), () => {});
+    const receipts = new OperationReceipts();
+    host = new SessionHost(new ProviderRegistry([adapter]), () => {}, { receipts });
     const core = { host, backend: "local", isDraining: () => false } as unknown as RunnerCore;
     // The first message goes with the start.
     const started = executeCommand(core, {
@@ -148,9 +150,14 @@ describe("a session on an API-key connection", () => {
       providerId: "opencode",
       options,
       checkpoints: false,
+      operationId: "op-1",
       input: { text: "hi", attachments: [] },
     });
     await expect(started).rejects.toThrow("bad key [redacted]");
+    // What is kept for a server that asks again later hides it too.
+    expect(receipts.get("op-1")).toMatchObject({
+      error: { message: "provider said: bad key [redacted]" },
+    });
     const sent = executeCommand(core, {
       name: "session.send",
       sessionId: "s1",

@@ -3,6 +3,7 @@ import type { NativeBrowserShortcut } from "@agent-rishi/contracts";
 import {
   type BrowserWindow,
   clipboard,
+  dialog,
   Menu,
   type Session,
   shell,
@@ -13,6 +14,7 @@ import {
 import { sameRect, type ViewRect } from "./bounds";
 import { contextMenuTemplate } from "./context-menu";
 import { type BrowserKeyAction, routeKey } from "./keys";
+import { ExternalLinks } from "./page-limits";
 import { CdpRelay, type RelayHost, type RelayTarget } from "./relay";
 import { isAllowedBrowserUrl, isExternalOnlyUrl } from "./urls";
 import { ViewTarget } from "./view-target";
@@ -184,22 +186,40 @@ export class SessionBrowser implements RelayHost {
     this.host.changed();
   }
 
+  private readonly externalLinks = new ExternalLinks({
+    ask: async (url) => {
+      const win = this.host.window();
+      if (!win || win.isDestroyed()) return false;
+      const { response } = await dialog.showMessageBox(win, {
+        type: "question",
+        message: "Let this page open another app?",
+        detail: url.slice(0, 200),
+        buttons: ["Open", "Don't open"],
+        defaultId: 1,
+        cancelId: 1,
+      });
+      return response === 0;
+    },
+    open: (url) => void shell.openExternal(url),
+  });
+
   /** Navigation rules, popups as tabs, the context menu and keys for one view. */
   private guard(tab: NativeTab): void {
     const contents = tab.view.webContents;
-    const refuse = (event: { preventDefault(): void }, url: string) => {
+    // Only the page itself, not a frame in it or a redirect, may ask for the mail or phone app.
+    const refuse = (event: { preventDefault(): void }, url: string, mayAsk = false) => {
       if (isAllowedBrowserUrl(url)) return;
       event.preventDefault();
-      if (isExternalOnlyUrl(url)) void shell.openExternal(url);
+      if (mayAsk && isExternalOnlyUrl(url)) void this.externalLinks.request(url);
       else this.host.log(`browser: blocked navigation to ${url.slice(0, 200)}`);
     };
-    contents.on("will-navigate", (event, url) => refuse(event, url));
+    contents.on("will-navigate", (event, url) => refuse(event, url, true));
     contents.on("will-frame-navigate", (event) => refuse(event, event.url));
     contents.on("will-redirect", (event, url) => refuse(event, url));
     contents.on("will-attach-webview", (event) => event.preventDefault());
     contents.setWindowOpenHandler(({ url }) => {
       if (isExternalOnlyUrl(url)) {
-        void shell.openExternal(url);
+        void this.externalLinks.request(url);
         return { action: "deny" };
       }
       if (!isAllowedBrowserUrl(url)) return { action: "deny" };

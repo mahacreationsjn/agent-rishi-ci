@@ -1,5 +1,5 @@
-import { open } from "node:fs/promises";
-import { basename, isAbsolute } from "node:path";
+import { tmpdir } from "node:os";
+import nodePath, { basename, isAbsolute, type PlatformPath, win32 } from "node:path";
 import {
   type AgentEventOf,
   agentEventToNewEvent,
@@ -7,16 +7,18 @@ import {
   type Item,
   type RawEventEnvelope,
 } from "@agent-rishi/contracts";
-import { imageInfo, platformPath } from "@agent-rishi/providers";
+import { imageInfo, platformPath, readRealFile } from "@agent-rishi/providers";
 import { and, eq, sql } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { items } from "../../db/schema";
 import type { EventStore } from "../../events/store";
 import { type ArtifactService, MAX_ATTACHMENT_BYTES, sharedArtifactNotice } from "../artifacts";
 import { errorMessage } from "../errors";
+import { realPathOf } from "../files/path-guard";
 import { isRemoteRunner, type RunnerDeps, type RunnerPort, runnerForSession } from "../runner-port";
 import { RunnerWorkspaceFs } from "../workspace-fs/runner";
 import type { SessionRepo } from "./repo";
+import { sessionWorkdir } from "./workdir";
 
 /** Captions are cut to the length `share_to_chat` accepts. */
 const MAX_CAPTION = 1_000;
@@ -113,7 +115,10 @@ export class GeneratedImages {
       if (this.posting.has(key) || this.posted(sessionId, noticeId)) continue;
       this.posting.add(key);
       try {
-        const file = await readImage(image.path, this.remoteRunner(sessionId));
+        const file = await readImage(image.path, this.remoteRunner(sessionId), [
+          sessionWorkdir(session),
+          this.deps.artifacts.sessionDir(sessionId),
+        ]);
         const artifact = this.deps.artifacts.save({
           bytes: file.bytes,
           name: basename(image.path),
@@ -185,6 +190,25 @@ function hasImages(
   return item.kind === "tool_call" && item.status === "completed" && !!item.generatedImages?.length;
 }
 
+/** The folders agent CLIs keep generated images in, wherever their home is. */
+const CLI_IMAGE_FOLDERS: ReadonlySet<string> = new Set(["generated_images", ".cursor"]);
+
+function isImagePlace(file: string, roots: readonly string[], platform: PlatformPath = nodePath) {
+  if (
+    platform
+      .dirname(file)
+      .split(/[\\/]/)
+      .some((part) => CLI_IMAGE_FOLDERS.has(part))
+  )
+    return true;
+  return roots.some((root) => {
+    const rel = platform.relative(root, file);
+    return rel !== "" && rel.split(platform.sep)[0] !== ".." && !platform.isAbsolute(rel);
+  });
+}
+
+const misplaced = () => new Error("it isn't in the session's folder or an image folder");
+
 /** Shown in place of an image that could not be stored, so the user knows it is missing. */
 function unavailableNotice(id: string, image: GeneratedImage, error: unknown): Item {
   return {
@@ -202,15 +226,22 @@ function unavailableNotice(id: string, image: GeneratedImage, error: unknown): I
  * JPEG, GIF or WebP image. Anything else is refused, so no other file becomes an artifact. On a
  * runner that doesn't share this disk (`remote`), the path is the runner's and is read through
  * it, in its folder (its own guards apply).
+ *
+ * The agent names the path, so it must be where an image it generated can be: the session's
+ * `folders`, the temp folder, or an agent CLI's own image folder. The user's other pictures, which
+ * a sandboxed agent couldn't open itself, are none of these.
  */
 async function readImage(
   path: string,
   remote: RunnerPort | undefined,
+  folders: readonly string[],
 ): Promise<{ bytes: Buffer; mediaType: string }> {
   let bytes: Buffer;
   if (remote) {
     const platform = platformPath(remote.remote?.().platform);
     if (!platform.isAbsolute(path)) throw new Error("not an absolute path");
+    const temp = platform === win32 ? [] : ["/tmp", "/var/tmp"];
+    if (!isImagePlace(platform.resolve(path), [...folders, ...temp], platform)) throw misplaced();
     const files = new RunnerWorkspaceFs(remote, platform.dirname(path));
     ({ bytes } = await files
       .readFile(platform.basename(path), MAX_ATTACHMENT_BYTES)
@@ -223,23 +254,11 @@ async function readImage(
       }));
   } else {
     if (!isAbsolute(path)) throw new Error("not an absolute path");
-    // One open file for the check and the read, so the file can't be swapped in between.
-    const handle = await open(path, "r").catch((error: unknown) => {
-      const missing = (error as { code?: string }).code === "ENOENT";
-      throw missing ? new Error("the file no longer exists") : error;
-    });
-    try {
-      const info = await handle.stat();
-      if (!info.isFile()) throw new Error("not a file");
-      if (info.size > MAX_ATTACHMENT_BYTES) throw new Error("larger than 20 MB");
-      // One byte past the size it had: a file grown since is refused, not cut short.
-      const buf = Buffer.alloc(info.size + 1);
-      const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
-      if (bytesRead > info.size) throw new Error("it changed while it was read");
-      bytes = buf.subarray(0, bytesRead);
-    } finally {
-      await handle.close();
-    }
+    const real = realPathOf(path);
+    if (!real) throw new Error("the file no longer exists");
+    const roots = [...folders, tmpdir()].flatMap((folder) => realPathOf(folder) ?? []);
+    if (!isImagePlace(real, roots)) throw misplaced();
+    bytes = readRealFile(real, MAX_ATTACHMENT_BYTES);
   }
   const meta = imageInfo(bytes);
   if (!meta) throw new Error("not an image");

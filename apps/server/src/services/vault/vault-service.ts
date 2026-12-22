@@ -35,7 +35,8 @@ import {
   VaultSealError,
 } from "./crypto";
 import { parseEnvText } from "./env-import";
-import { redactEvent, sortValues } from "./redaction";
+import { HiddenValues } from "./hidden-values";
+import { redactEvent } from "./redaction";
 
 /** Where and by whom a value is to be applied, matched against grants (§3.3). */
 export interface VaultUse {
@@ -84,10 +85,8 @@ export class VaultService {
   private key: Buffer | null = null;
   private state: VaultState = "unavailable";
   private reason: string | null = "The Vault has not been opened yet.";
-  /** Values of the readable items, by id. */
-  private readonly values = new Map<string, string>();
-  /** The same values, longest first, for redaction. */
-  private sorted: string[] = [];
+  /** Values of the readable items by id, and the ones still to hide. */
+  private readonly values = new HiddenValues();
 
   constructor(private readonly deps: VaultServiceDeps) {}
 
@@ -103,7 +102,6 @@ export class VaultService {
   async open(): Promise<VaultStatus> {
     this.key = null;
     this.values.clear();
-    this.sorted = [];
     const items = this.itemCount();
     const { keys } = this.deps;
     if (keys.backend === "memory" && !this.deps.allowMemoryKey) {
@@ -177,7 +175,6 @@ export class VaultService {
         this.deps.log?.(`vault: item ${row.id} can't be decrypted`);
       }
     }
-    this.sorted = sortValues(this.values.values());
     return this.settle("ready", null);
   }
 
@@ -263,7 +260,6 @@ export class VaultService {
       }
     });
     for (const { row, value } of made) this.values.set(row.id, value);
-    this.sorted = sortValues(this.values.values());
     return made.map(({ row }) => this.toItem(row));
   }
 
@@ -297,7 +293,6 @@ export class VaultService {
       this.record(tx, "item.deleted", row, {});
     });
     this.values.delete(id);
-    this.sorted = sortValues(this.values.values());
     if (this.state !== "ready" && this.itemCount() === 0) await this.open();
   }
 
@@ -428,12 +423,12 @@ export class VaultService {
 
   /** Every readable value, longest first: for redaction outside the event log (exports). */
   knownValues(): readonly string[] {
-    return this.sorted;
+    return this.values.all;
   }
 
   /** Hides every known value in an event before the event log stores it. */
   redactor(): EventRedactor {
-    return (event) => redactEvent(event, this.sorted);
+    return (event) => redactEvent(event, this.values.all);
   }
 
   private settle(state: VaultState, reason: string | null): VaultStatus {
@@ -464,7 +459,6 @@ export class VaultService {
 
   private remember(id: string, value: string): void {
     this.values.set(id, value);
-    this.sorted = sortValues(this.values.values());
   }
 
   private itemCount(): number {

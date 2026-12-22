@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AgentEventOf, agentEventToNewEvent } from "@agent-rishi/contracts";
@@ -90,6 +90,26 @@ const notices = () =>
     );
 
 describe("generated images", () => {
+  it("never takes a picture from outside the session's and the CLIs' image folders", async () => {
+    const service = await startService();
+    const far = realpathSync.native(join(import.meta.dirname, "..", ".."));
+    const root = mkdtempSync(join(far, ".genimg-test-"));
+    try {
+      mkdirSync(join(root, "generated_images"));
+      writeFileSync(join(root, "private.png"), PNG);
+      writeFileSync(join(root, "generated_images", "ok.png"), PNG);
+      complete("ig_far", join(root, "private.png"));
+      complete("ig_cli", join(root, "generated_images", "ok.png"));
+      await service.idle();
+      expect(artifacts.list({ sessionId: "s1" }).map((a) => a.name)).toEqual(["ok.png"]);
+      expect(notices().find((n) => n.id.startsWith("ig_far"))).toMatchObject({
+        message: expect.stringContaining("isn't in the session's folder"),
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("stores a finished call's image once and shows it in the call's turn", async () => {
     const service = await startService();
     const file = image("ig_1.png");

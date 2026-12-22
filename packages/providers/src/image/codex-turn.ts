@@ -190,7 +190,14 @@ export async function runCodexImageTurn(
       rpc
         .request<{ config: Record<string, unknown> }>("config/read", { cwd })
         .then((r) => Object.keys((r.config.mcp_servers as Record<string, unknown> | null) ?? {}))
-        .catch(() => [] as string[]),
+        // Unknown servers can't be turned off, and nobody approves what the turn would do with them.
+        .catch((error: unknown) => {
+          throw new ImageGenerationError(
+            "provider_error",
+            "codex",
+            `Codex didn't say which MCP servers to turn off: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }),
     );
     const thread = await race(
       rpc.request<ThreadStartResponse>("thread/start", {

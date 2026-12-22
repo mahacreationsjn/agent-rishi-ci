@@ -60,7 +60,7 @@ export function mcpServerConfig(server: McpServerConfig): Record<string, unknown
  * The session's permission rules (appended after the agent's own, and the last match wins).
  * Every edit, command, path outside the worktree and web fetch asks, and Agent Rishi decides each
  * ask with its own policy (`OpenCodePolicy`): approved on the spot, refused, or shown to the
- * user. Because the rules never change, an autonomy change applies from the next tool call.
+ * user. An autonomy change applies from the next tool call.
  */
 export const SESSION_PERMISSIONS: readonly OcPermissionRule[] = [
   { action: "edit", resource: "*", effect: "ask" },
@@ -81,19 +81,32 @@ export function mcpPermission(server: string, tool: string): string {
  * The session's rules with the owner's tool kinds (`docs/foundation.md` §7): each declared tool
  * asks too, after the user's own rules (the last match wins), so Agent Rishi's policy sends it to
  * the owner whatever OpenCode's config allows.
+ *
+ * A read-only session (`readOnly`: the MCP servers Agent Rishi gave it) asks about every MCP tool
+ * but those of its trusted ones too, which the policy refuses: nothing says whether such a tool
+ * only reads.
  */
-export function sessionPermissions(toolKinds: readonly ToolKindRule[] = []): OcPermissionRule[] {
-  if (toolKinds.length === 0) return [...SESSION_PERMISSIONS];
+export function sessionPermissions(
+  toolKinds: readonly ToolKindRule[] = [],
+  readOnly: readonly McpServerConfig[] | false = false,
+): OcPermissionRule[] {
+  if (toolKinds.length === 0 && !readOnly) return [...SESSION_PERMISSIONS];
+  const all = (action: string, effect: "ask" | "allow") => ({ action, resource: "*", effect });
   return [
+    // First: `external_directory` has the form of an MCP tool's name, and its own rule below.
+    ...(readOnly
+      ? [
+          all("*_*", "ask"),
+          ...readOnly
+            .filter((s) => s.transport === "http" && s.trusted)
+            .map((s) => all(mcpPermission(s.name, EVERY_TOOL), "allow")),
+        ]
+      : []),
     ...SESSION_PERMISSIONS,
     // Code Mode off (OpenCode then lists every MCP tool directly): each call is a permission
     // request of its own, the way Agent Rishi checks declared tools.
     { action: "execute", resource: "*", effect: "deny" as const },
-    ...toolKinds.map((r) => ({
-      action: mcpPermission(r.server, r.tool),
-      resource: "*",
-      effect: "ask" as const,
-    })),
+    ...toolKinds.map((r) => all(mcpPermission(r.server, r.tool), "ask")),
   ];
 }
 

@@ -1,5 +1,6 @@
 import { basename } from "node:path";
 import { Notification, type Session, session as sessions, shell } from "electron";
+import { DownloadLimits } from "./page-limits";
 import { allowViewPermission, browserUserAgent, partitionName, uniquePath } from "./policy";
 
 export { partitionName };
@@ -25,9 +26,27 @@ export function sessionPartition(sessionId: string, opts: PartitionOptions): Ses
   });
   partition.setPermissionCheckHandler((_wc, permission) => allowViewPermission(permission));
   partition.setDevicePermissionHandler(() => false);
-  partition.on("will-download", (_event, item) => {
+  const limits = new DownloadLimits();
+  partition.on("will-download", (event, item) => {
+    const refused = limits.refuse(item.getFilename());
+    if (refused) {
+      event.preventDefault();
+      opts.log(`browser: refused a download for session ${sessionId}: ${refused}`);
+      return;
+    }
     const path = uniquePath(opts.downloads(), item.getFilename());
     item.setSavePath(path);
+    let counted = 0;
+    const count = () => {
+      const received = item.getReceivedBytes();
+      const within = limits.take(received - counted);
+      counted = received;
+      return within;
+    };
+    item.on("updated", () => {
+      if (!count()) item.cancel();
+    });
+    item.once("done", count);
     opts.log(`browser: downloading ${item.getURL().slice(0, 200)} to ${path}`);
     item.once("done", (_e, state) => {
       if (state !== "completed" || !Notification.isSupported()) return;

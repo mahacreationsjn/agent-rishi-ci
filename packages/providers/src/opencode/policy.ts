@@ -4,6 +4,7 @@ import {
   type AutonomyLevel,
   EVERY_TOOL,
   kindReason,
+  type SessionOptions,
   type ToolKindRule,
 } from "@agent-rishi/contracts";
 import { asksAtEveryLevel, mostSevere, touchesAgentRishi } from "../policy/assessment";
@@ -57,6 +58,17 @@ const ALLOW: PolicyDecision = { kind: "allow" };
  * Asks that come from the user's own OpenCode rules (subagents, skills, MCP tools, `.env`
  * reads) go to the user unless the classifier clears them.
  */
+/** What the session's paths and commands are judged against. */
+export function riskContext(opts: SessionOptions): RiskContext {
+  return {
+    cwd: opts.cwd,
+    extraRoots: opts.additionalDirectories,
+    ...(opts.agentRishiHome ? { agentRishiHome: opts.agentRishiHome } : {}),
+    ...(opts.artifactsDir ? { artifactsDir: opts.artifactsDir } : {}),
+    ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
+  };
+}
+
 export class OpenCodePolicy {
   private readonly sessionAllow = new Set<string>();
 
@@ -153,6 +165,10 @@ export class OpenCodePolicy {
       case "read":
         return this.gate(this.firstRisk(request.resources, classifyRead), undefined, true);
       default:
+        // An MCP tool nobody declared: it may change things outside the session.
+        if (this.isReadOnly && request.action.includes("_")) {
+          return { kind: "deny", message: "This session is read-only: this tool is not allowed." };
+        }
         return {
           kind: "ask",
           action: "tool",

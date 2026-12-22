@@ -126,6 +126,30 @@ describe("generate_image and the image settings", () => {
     expect(text(missing)).toMatch(/Reference image not found/);
   });
 
+  it("takes a reference from its project's artifacts, not from another project's", async () => {
+    const { artifacts, sessionRepo } = h.server.services;
+    const save = (id: string, projectId: string | null) => {
+      const own = sessionRepo.get(sessionId);
+      const session = { ...own, id, projectId };
+      h.server.store.append([{ type: "session.created", sessionId: id, payload: { session } }]);
+      return artifacts.filePath(
+        artifacts.save({
+          bytes: PNG,
+          name: "a.png",
+          mediaType: "image/png",
+          kind: "image",
+          sessionId: id,
+        }),
+      );
+    };
+    const use = async (path: string) =>
+      mcp.callTool({ name: "generate_image", arguments: { prompt: "x", referenceImages: [path] } });
+    expect((await use(save("same-project", h.projectId))).isError).toBeFalsy();
+    const refused = await use(save("no-project", null));
+    expect(refused.isError).toBe(true);
+    expect(text(refused)).toMatch(/your project's artifacts/);
+  });
+
   it("enforces the daily cap and the project's own cap", async () => {
     const total = (await h.server.services.images.engines()).usage.total;
     await h.api("PATCH", "/settings", { imageGeneration: { dailyCap: total + 1 } });

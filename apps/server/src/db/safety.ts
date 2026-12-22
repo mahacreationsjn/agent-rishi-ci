@@ -230,7 +230,25 @@ export function restoreDatabase(
     }
   }
   copyFileSync(restored.file, file);
+  revokeSessionTokens(file, now);
   return { restored, setAside };
+}
+
+/**
+ * Revoke every session token in a restored database: ones revoked after the backup would work
+ * again otherwise. Sessions get new ones when they start.
+ */
+function revokeSessionTokens(file: string, now: Date): void {
+  const db = new DatabaseSync(file);
+  try {
+    const has = db.prepare("select 1 from sqlite_master where name = 'mcp_tokens'").get();
+    if (!has) return;
+    db.prepare("update mcp_tokens set revoked_at = ? where revoked_at is null").run(
+      now.toISOString(),
+    );
+  } finally {
+    db.close();
+  }
 }
 
 /**

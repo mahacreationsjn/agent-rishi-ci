@@ -167,6 +167,25 @@ describe("OpenCode session", () => {
     ]);
   });
 
+  it("asks about other servers' tools only while the session is read-only", async () => {
+    const { session, reader } = await open({ autonomy: "read_only" });
+    await reader.until((e) => e.type === "session.updated" && !!e.resumeToken);
+    const others = { action: "*_*", resource: "*", effect: "ask" };
+    expect(requests(/^\/api\/session$/, "POST")[0]?.body).toMatchObject({
+      permissions: expect.arrayContaining([others]),
+    });
+    const rules = () =>
+      requests(/^\/api\/session\/ses_[^/]+$/, "PATCH").flatMap(
+        (r) => (r.body as { permissions?: unknown[] }).permissions ?? [],
+      );
+    await session.setAutonomy?.("supervised");
+    expect(rules()).not.toHaveLength(0);
+    expect(rules()).not.toContainEqual(others);
+    await session.setAutonomy?.("auto");
+    await session.setAutonomy?.("read_only");
+    expect(rules()).toContainEqual(others);
+  });
+
   it("still runs when OpenCode can't archive the session", async () => {
     process.env.FAKE_OPENCODE_MODE = "no-archive";
     const { session, reader } = await open();

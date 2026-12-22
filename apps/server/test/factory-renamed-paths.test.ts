@@ -145,7 +145,12 @@ describe("the size check counts a rename out of reviewed code", () => {
 
   it("counts a file moved from code into a generated folder", () => {
     const moved = [{ path: "vendor/engine.ts", previousPath: "src/engine.ts", lines: 6000 }];
-    expect(changeSize(pr(moved))).toEqual({ lines: 6000, files: 1, uncounted: 0 });
+    expect(changeSize(pr(moved))).toEqual({
+      lines: 6000,
+      files: 1,
+      uncounted: 0,
+      uncountedLines: 0,
+    });
     const { check } = checksFor({
       type: "feature",
       files: ["vendor/engine.ts"],
@@ -158,7 +163,12 @@ describe("the size check counts a rename out of reviewed code", () => {
 
   it("still leaves out a rename within generated or vendored files", () => {
     const moved = [{ path: "dist/b.js", previousPath: "dist/a.js", lines: 6000 }];
-    expect(changeSize(pr(moved))).toEqual({ lines: 0, files: 0, uncounted: 1 });
+    expect(changeSize(pr(moved))).toEqual({
+      lines: 0,
+      files: 0,
+      uncounted: 1,
+      uncountedLines: 6000,
+    });
   });
 });
 

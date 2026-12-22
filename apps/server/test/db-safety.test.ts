@@ -211,6 +211,21 @@ describe("restoreDatabase", () => {
     expect(countRows(setAside as string)).toBe(12);
   });
 
+  it("revokes the session tokens in the backup, which may have been revoked since", async () => {
+    const db = new DatabaseSync(dbFile);
+    db.exec("CREATE TABLE mcp_tokens (id TEXT, revoked_at TEXT)");
+    db.exec("INSERT INTO mcp_tokens VALUES ('a', NULL), ('b', '2026-11-01T00:00:00.000Z')");
+    db.close();
+    const taken = await backupDatabase(dbFile, dir, "0.8.0");
+    restoreDatabase(dbFile, dir, taken.name, at("2026-11-27T13:00:00.000Z"));
+    const restored = new DatabaseSync(dbFile);
+    expect(restored.prepare("SELECT revoked_at AS at FROM mcp_tokens ORDER BY id").all()).toEqual([
+      { at: "2026-11-27T13:00:00.000Z" },
+      { at: "2026-11-01T00:00:00.000Z" },
+    ]);
+    restored.close();
+  });
+
   it("changes nothing for a backup that doesn't exist or fails its check", async () => {
     makeDb(dbFile, 1);
     expect(() => restoreDatabase(dbFile, dir, "agent-rishi-20260101T000000Z-v0.1.0.db")).toThrow(

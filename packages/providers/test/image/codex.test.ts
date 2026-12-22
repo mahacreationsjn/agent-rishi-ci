@@ -118,6 +118,26 @@ describe("runCodexImageTurn", () => {
     expect(fake.closed()).toBe(1);
   });
 
+  it("doesn't start a turn when the MCP servers to turn off aren't known", async () => {
+    const fake = fakeCodex(() => []);
+    const connect: typeof fake.connect = async (handlers, cwd) => {
+      const rpc = await fake.connect(handlers, cwd);
+      const request: typeof rpc.request = (method, params) =>
+        method === "config/read"
+          ? Promise.reject(new Error("bad config"))
+          : rpc.request(method, params);
+      return { ...rpc, request };
+    };
+    const turn = runCodexImageTurn(connect, {
+      prompt: "x",
+      count: 1,
+      referenceImages: [],
+      signal: new AbortController().signal,
+    });
+    await expect(turn).rejects.toThrow(/which MCP servers to turn off/);
+    expect(fake.calls.map((c) => c.method)).not.toContain("thread/start");
+  });
+
   it("collects several images in one turn", async () => {
     const fake = fakeCodex(({ threadId }) => [
       imageItem(threadId, fakePng(1, 1)),

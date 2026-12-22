@@ -403,7 +403,7 @@ export class DesktopApp {
     this.monitor = new ActivityMonitor({
       baseUrl: targetUrl,
       token,
-      onChange: (status) => this.onStatus(status),
+      onChange: (status) => this.onStatus(status, true),
     });
     this.monitor.start();
     const nextUrl = token ? launchUrl({ url: targetUrl, token }, "/") : targetUrl;
@@ -605,12 +605,12 @@ export class DesktopApp {
     else this.quit("server-crash");
   }
 
-  private onStatus(status: ServerStatus): void {
+  private onStatus(status: ServerStatus, remote = false): void {
     this.status = status;
-    const desktop = status.settings?.desktop;
+    const desktop = remote ? undefined : status.settings?.desktop; // Settings for its own computer.
     if (desktop) applyLaunchAtLogin(desktop.launchAtLogin);
-    const running = status.activity?.running ?? 0;
-    this.keepAwake.set(Boolean(desktop?.keepAwake ?? true) && running > 0);
+    const running = remote ? 0 : (status.activity?.running ?? 0);
+    this.keepAwake.set((desktop?.keepAwake ?? true) && running > 0);
     this.refresh();
   }
 

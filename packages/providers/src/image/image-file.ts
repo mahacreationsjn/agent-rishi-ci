@@ -1,4 +1,5 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { ImageGenerationError } from "./errors";
 import { imageFileNames } from "./paths";
@@ -103,7 +104,15 @@ export async function writeImages(
     const files: string[] = [];
     for (const [i, image] of images.entries()) {
       const file = path.join(outputDir, names[i] as string);
-      await writeFile(file, image);
+      // Beside it and renamed over it: a link an agent left under that name is replaced, never
+      // followed to a file outside the folder.
+      const temp = path.join(outputDir, `.${randomUUID()}.tmp`);
+      try {
+        await writeFile(temp, image, { flag: "wx" });
+        await rename(temp, file);
+      } finally {
+        await rm(temp, { force: true });
+      }
       files.push(file);
     }
     return files;

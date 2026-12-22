@@ -7,7 +7,17 @@ import { safely } from "../errors";
 /** The marker that ties a PM turn to an `ask_pm` call. */
 export const askMarker = (askId: string) => `(ask ${askId})`;
 
-const MARKER = /\(ask ([0-9a-f]{8})\)/g;
+/** The first line of a question, as `askPm` writes it. */
+const ASKED = /^(?:Question|Status probe) from the orchestrator \(ask ([0-9a-f]{8})\):$/gm;
+
+/**
+ * The asks a turn's input holds: lines that are a question's own first line, outside the update
+ * block, whose titles come from GitHub, where anyone can write "(ask …)".
+ */
+export function askedIn(text: string): string[] {
+  const own = text.replace(/<agent_rishi_updates>[\s\S]*?<\/agent_rishi_updates>/g, "");
+  return [...own.matchAll(ASKED)].flatMap((m) => m[1] ?? []);
+}
 
 export type AskOutcome = { status: "answered"; text: string } | { status: "pending" };
 
@@ -264,7 +274,7 @@ export class PmAsks {
       )
       .all()) {
       if (row.data.kind !== "user_message") continue;
-      for (const m of row.data.input.text.matchAll(MARKER)) if (m[1]) askIds.add(m[1]);
+      for (const id of askedIn(row.data.input.text)) askIds.add(id);
     }
     const untracked = [...askIds].filter((id) => !this.waiters.has(id) && !this.settled.has(id));
     if (untracked.length === 0) return;

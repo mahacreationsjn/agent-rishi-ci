@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { PackageManager, ProjectDetection } from "@agent-rishi/contracts";
+import { gitTrustArgs } from "@agent-rishi/providers";
 import { badRequest } from "../errors";
 import type { Exec } from "../exec";
 
@@ -103,9 +104,9 @@ export function sameRealPath(a: string, b: string): boolean {
 }
 
 async function git(exec: Exec, cwd: string, args: string[]): Promise<string | null> {
-  // Pass safe.directory=* so Windows UNC paths (e.g. \\wsl.localhost\...) are not rejected
-  // with "dubious ownership" when inspecting a project's git root and origin remote.
-  const result = await exec("git", ["-C", cwd, "-c", "safe.directory=*", ...args], {
+  // WSL folders are trusted. Elsewhere git's ownership check stays: a `.git` that another user
+  // put in a folder above must not become the project, whose setup commands run.
+  const result = await exec("git", ["-C", cwd, ...gitTrustArgs(), ...args], {
     timeoutMs: 10_000,
   });
   return result.code === 0 ? result.stdout.trim() || null : null;

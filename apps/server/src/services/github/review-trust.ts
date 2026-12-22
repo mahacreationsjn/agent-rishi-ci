@@ -42,11 +42,28 @@ export function isTrustedReviewEvent(
 /** A project's trusted authors (`factoryLimits.trustedAuthors`). */
 export type TrustedAuthors = (projectId: string) => readonly string[];
 
-/** `TrustedAuthors` over the projects; a project that is gone has none. */
-export function projectTrustedAuthors(projects: { get(id: string): Project }): TrustedAuthors {
+/**
+ * `TrustedAuthors` over the projects, with the account that owns the repository (an organization
+ * writes nothing itself) and the one Agent Rishi uses; a project that is gone has none.
+ *
+ * `viewer` is read in the background: until the first answer nobody counts as that account.
+ */
+export function projectTrustedAuthors(
+  projects: { get(id: string): Project },
+  viewer: () => Promise<string | null> = async () => null,
+): TrustedAuthors {
+  let login: string | null = null;
   return (projectId) => {
+    void viewer().then(
+      (value) => {
+        login = value;
+      },
+      () => {},
+    );
     try {
-      return projects.get(projectId).factoryLimits.trustedAuthors;
+      const project = projects.get(projectId);
+      const owner = project.kind === "github" ? [project.github.owner] : [];
+      return [...project.factoryLimits.trustedAuthors, ...owner, ...(login ? [login] : [])];
     } catch {
       return [];
     }

@@ -361,6 +361,29 @@ describe("Cursor session over ACP", () => {
     expect(events.some((e) => e.type === "turn.completed")).toBe(true);
   });
 
+  it("stays in plan mode when the agent leaves it on its own, until the user approves", async () => {
+    const leaves = { update: { sessionUpdate: "current_mode_update", currentModeId: "agent" } };
+    const { reader } = await open(
+      [
+        leaves,
+        permission({ toolCallId: "p", kind: "switch_mode", title: "Ready to code" }),
+        leaves,
+      ],
+      { planMode: true },
+    );
+    const seen: unknown[] = [];
+    reader.answer = (item) => {
+      seen.push(...reader.all.filter((e) => e.type === "session.updated" && e.planMode === false));
+      expect(item).toMatchObject({ action: "plan" });
+      return { kind: "approval", decision: "allow_once" };
+    };
+    const events = await reader.turn("Plan it");
+    // The first change was undone; only the approved one counts.
+    expect(seen).toEqual([]);
+    expect(logged("session/set_mode").map((m) => m.params.modeId)).toEqual(["plan", "plan"]);
+    expect(events).toContainEqual({ type: "session.updated", planMode: false });
+  });
+
   it("asks about a command titled like Agent Rishi's own tools instead of trusting it", async () => {
     const { reader } = await open(
       [

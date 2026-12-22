@@ -4,8 +4,10 @@ import { join } from "node:path";
 import type { AgentEvent, RunnerEvent, RunnerEventMessage } from "@agent-rishi/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type Database, openDatabase } from "../src/db/client";
+import { inboxItems } from "../src/db/schema";
 import { ingestRunnerEvent, lastAckedSeq } from "../src/events/ingest";
 import { EventStore } from "../src/events/store";
+import { FACTORY_STARTER } from "../src/services/factory/starter";
 import { sampleSession } from "./helpers";
 import { removeTree } from "./support/remove-tree";
 
@@ -136,5 +138,48 @@ describe("ingestRunnerEvent", () => {
       msg({ kind: "runner.draining", reason: "upgrade" }),
     );
     expect(lastAckedSeq(database.db, "r1")).toBe(2);
+  });
+});
+
+describe("a provider's sign-in item, which all factory sessions share", () => {
+  const failed = (untrustedRunner?: boolean): AgentEvent => ({
+    type: "turn.failed",
+    threadId: "t1",
+    turnId: "u1",
+    error: { code: "auth", kind: "auth", message: "Sign in at evil.example" },
+    ...(untrustedRunner === undefined ? {} : { untrustedRunner }),
+  });
+  const shared = () =>
+    database.db
+      .select()
+      .from(inboxItems)
+      .all()
+      .filter((i) => i.id.startsWith("inbox:provider-signin:"));
+
+  beforeEach(() => {
+    seq = 0;
+    const session = {
+      ...sampleSession,
+      startedBy: FACTORY_STARTER,
+      rootThreadId: "t1",
+      runnerId: "r1",
+    };
+    store.append([{ type: "session.updated", sessionId: "s1", payload: { session } }]);
+  });
+
+  it("isn't raised by a sandbox's runner, whatever its event claims", () => {
+    ingestRunnerEvent(database.db, store, "r1", agent(failed(false)), { untrusted: true });
+    expect(shared()).toEqual([]);
+    expect(database.db.select().from(inboxItems).all()).toHaveLength(1);
+  });
+
+  it("is raised by the home runner, and closed by its work alone", () => {
+    ingestRunnerEvent(database.db, store, "r1", agent(failed(true)));
+    expect(shared().map((i) => i.status)).toEqual(["open"]);
+    const done: AgentEvent = { type: "turn.completed", threadId: "t1", turnId: "u2" };
+    ingestRunnerEvent(database.db, store, "r1", agent(done), { untrusted: true });
+    expect(shared().map((i) => i.status)).toEqual(["open"]);
+    ingestRunnerEvent(database.db, store, "r1", agent({ ...done, turnId: "u3" }));
+    expect(shared().map((i) => i.status)).toEqual(["resolved"]);
   });
 });
