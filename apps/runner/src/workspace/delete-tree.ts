@@ -1,5 +1,5 @@
-import type { Dirent } from "node:fs";
-import { chmod, lstat, readdir, rmdir, unlink } from "node:fs/promises";
+import { constants, type Dirent, existsSync } from "node:fs";
+import { chmod, lstat, open, readdir, rmdir, unlink } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { CommandError } from "../errors";
 
@@ -31,6 +31,8 @@ function removeFile(path: string): Promise<void> {
       await unlink(path);
     } catch (error) {
       if (errorCode(error) !== "EPERM" && errorCode(error) !== "EACCES") throw error;
+      // The flag is Windows' own: elsewhere the folder decides, and `chmod` would follow a link.
+      if (process.platform !== "win32") throw error;
       await chmod(path, 0o666).catch(() => undefined);
       await unlink(path);
     }
@@ -46,29 +48,79 @@ async function kind(path: string, entry: Dirent): Promise<"dir" | "other"> {
   return stat?.isDirectory() && !stat.isSymbolicLink() ? "dir" : "other";
 }
 
+/** Linux names a process's open folders here, so a path can start at one. */
+const OPEN_FOLDERS = "/proc/self/fd";
+const { O_DIRECTORY, O_NOFOLLOW, O_RDONLY } = constants;
+
 /**
- * Empty `dir`: files and links are unlinked, real folders are emptied and removed. A symlink
- * or junction is never descended into (Windows reports junctions as links), so nothing
- * outside the tree is touched. Every branch is finished before the first failure is thrown.
+ * Run `work` on the folder `dir`. On Linux it gets a path to the folder it opened, which was no
+ * link then and stays that folder when something else takes its name (an agent in the sandbox may
+ * still be renaming things). Elsewhere it gets `dir`: agents there run as the user, who can
+ * delete the same files anyway.
  */
-async function emptyDir(dir: string): Promise<void> {
+async function inFolder(dir: string, work: (at: string) => Promise<void>): Promise<void> {
+  if (process.platform !== "linux" || !existsSync(OPEN_FOLDERS)) return work(dir);
+  const folder = await open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+  try {
+    await work(join(OPEN_FOLDERS, String(folder.fd)));
+  } finally {
+    await folder.close();
+  }
+}
+
+/** Run `op`; its error names `path`, not the open folder it went through. */
+async function naming(path: string, op: () => Promise<void>): Promise<void> {
+  try {
+    await op();
+  } catch (error) {
+    if (error instanceof Error && "path" in error && String(error.path).startsWith(OPEN_FOLDERS)) {
+      error.message = error.message.replace(String(error.path), path);
+      error.path = path;
+    }
+    throw error;
+  }
+}
+
+/**
+ * Empty `dir` (`at`: the path to reach it by): files and links are unlinked, real folders are
+ * emptied and removed. A symlink or junction is never descended into (Windows reports junctions
+ * as links), so nothing outside the tree is touched. Every branch is finished before the first
+ * failure is thrown. Folders go one after the other on Linux, where each is held open.
+ */
+async function emptyDir(dir: string, at: string): Promise<void> {
   let entries: Dirent[];
   try {
-    entries = await readdir(dir, { withFileTypes: true });
+    entries = await readdir(at, { withFileTypes: true });
   } catch (error) {
     if (errorCode(error) === "ENOENT") return;
     throw error;
   }
-  const results = await Promise.allSettled(
-    entries.map(async (entry) => {
-      const path = join(dir, entry.name);
+  const remove = (entry: Dirent) =>
+    naming(join(dir, entry.name), async () => {
+      const path = join(at, entry.name);
       if ((await kind(path, entry)) !== "dir") return removeFile(path);
-      await emptyDir(path);
-      await retry(() => rmdir(path));
-    }),
-  );
+      await removeDir(join(dir, entry.name), path);
+    });
+  const oneByOne = at !== dir;
+  const folders = oneByOne ? entries.filter((e) => e.isDirectory()) : [];
+  const together = oneByOne ? entries.filter((e) => !e.isDirectory()) : entries;
+  const results = await Promise.allSettled(together.map(remove));
+  for (const folder of folders) results.push(...(await Promise.allSettled([remove(folder)])));
   const failed = results.find((r) => r.status === "rejected");
   if (failed) throw failed.reason;
+}
+
+/** Empty and remove the folder `dir` (`at`: the path to reach it by). */
+async function removeDir(dir: string, at: string): Promise<void> {
+  try {
+    await inFolder(at, (inside) => emptyDir(dir, inside));
+    await retry(() => rmdir(at));
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") return;
+    // Something else took its name meanwhile: a link or a file, which goes as one.
+    if (errorCode(error) !== "ENOTDIR" && errorCode(error) !== "ELOOP") throw error;
+    await removeFile(at);
+  }
 }
 
 /** A short, user-facing error for a failed delete or move of the worktree folder `root`. */
@@ -108,8 +160,7 @@ export async function deleteTree(root: string): Promise<void> {
     const git = await lstat(join(root, ".git")).catch(() => undefined);
     // A clone's `.git` is a folder, and goes with the rest.
     if (git && !git.isDirectory()) await removeFile(join(root, ".git"));
-    await emptyDir(root);
-    await retry(() => rmdir(root));
+    await removeDir(root, root);
   } catch (error) {
     throw deleteFailed(root, error);
   }
