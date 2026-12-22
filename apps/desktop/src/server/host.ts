@@ -1,7 +1,8 @@
 /**
  * Server entry for the desktop app (`dist/server.js`), forked by the main process on the
- * Electron binary as Node.js (§17). Starts the same server `agent-rishi` runs, with the desktop
- * updater as its self-update host, and talks to the main process over Node IPC
+ * Electron binary as Node.js, or in a utility process on macOS (§17). Starts the same server
+ * `agent-rishi` runs, with the desktop updater as its self-update host, and talks to the main
+ * process over IPC
  * (`DesktopServerMessage` / `DesktopHostMessage`).
  *
  *   server.js --home <dir> [--port <n>] [--fake]
@@ -11,6 +12,7 @@
  */
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
+import { sendToApp } from "./parent";
 
 // This manifest also carries managed policy. An unavailable manifest cannot start a server.
 const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
@@ -42,7 +44,7 @@ import("./serve")
   )
   .catch((error: unknown) => {
     const err = error as NodeJS.ErrnoException;
-    process.send?.({
+    sendToApp({
       type: "failed",
       message: err instanceof Error ? err.message : String(error),
       code: typeof err?.code === "string" ? err.code : null,

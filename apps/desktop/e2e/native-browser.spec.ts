@@ -256,14 +256,16 @@ test("native browser views: placement, agents, isolation, overlays and the quit 
       const win = BrowserWindow.getAllWindows()[0];
       if (!win) return;
       win.unmaximize();
-      win.setSize(1200, 820);
+      // Smaller than it is: a screen may have no room for a larger window.
+      const [width = 0, height = 0] = win.getSize();
+      win.setSize(width - 60, height - 60);
     });
     await expect.poll(async () => (await shown(one))?.bounds?.height).not.toBe(before?.height);
     await expectOverPanel(one);
     // Collapsing the sidebar moves and widens the panel: the view follows.
-    await page.keyboard.press("Control+b");
+    await page.keyboard.press("ControlOrMeta+b");
     await expectOverPanel(one);
-    await page.keyboard.press("Control+b");
+    await page.keyboard.press("ControlOrMeta+b");
     await expectOverPanel(one);
   });
 

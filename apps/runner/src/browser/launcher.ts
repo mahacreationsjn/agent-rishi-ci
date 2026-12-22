@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { ownNodeEnv } from "@agent-rishi/providers";
+import { ownNodeEnv, ownNodePath } from "@agent-rishi/providers";
 import { type Browser, chromium } from "playwright-core";
 import { CommandError } from "../errors";
 import { VIEWPORT_LIMITS } from "./viewport";
@@ -119,7 +119,7 @@ export function installChromium(log?: (message: string) => void): Promise<void> 
   log?.("downloading Chromium (consented fallback)");
   return new Promise((resolve, reject) => {
     execFile(
-      process.execPath,
+      ownNodePath(),
       [cli, "install", "chromium"],
       { windowsHide: true, timeout: 10 * 60_000, env: ownNodeEnv() },
       (error) => (error ? reject(error) : resolve()),

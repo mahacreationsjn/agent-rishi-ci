@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { app } from "electron";
+import { ownNode } from "./own-node";
 import { WATCHDOG_SCRIPT } from "./watchdog-script";
 
 /** How long `app.exit` gets before the process ends itself. */
@@ -22,14 +23,15 @@ export function forceExit(code: number): void {
  */
 export function armQuitWatchdog(ms: number, log: (message: string) => void): { cancel(): void } {
   try {
+    const node = ownNode();
     const child = spawn(
-      process.execPath,
+      node ?? process.execPath,
       ["-e", WATCHDOG_SCRIPT, String(process.pid), String(ms)],
       {
         detached: true,
         stdio: ["pipe", "ignore", "ignore"],
         windowsHide: true,
-        env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+        env: node ? process.env : { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
       },
     );
     child.on("error", (error) => log(`app: quit watchdog: ${String(error)}`));

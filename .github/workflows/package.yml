@@ -3,7 +3,8 @@ name: Package
 # Build the desktop installers on a hosted runner and keep them as a workflow artifact, so a
 # release can add them (`node scripts/release/local-release.mjs --upload-only vX.Y.Z` with the
 # files downloaded) without a machine of that operating system. Linux first: Enterprise ships
-# for Linux only (docs/foundation.md). Runs for a version tag, or by hand.
+# for Linux only (docs/foundation.md). Runs for a version tag, or by hand. By hand it also builds
+# and checks the macOS app, which no release ships yet, and the Docker runner image.
 on:
   push:
     tags: ["v*"]
@@ -71,3 +72,42 @@ jobs:
             apps/desktop/release/SHA256SUMS-linux.txt
           if-no-files-found: error
           retention-days: 30
+
+  macos:
+    name: macOS app (dmg, zip)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Package the desktop app
+        working-directory: apps/desktop
+        run: node scripts/package.mjs --publish never --arch arm64 --arch x64
+      - name: Check the signature, the fuses and that it starts
+        run: bash apps/desktop/scripts/check-mac-signature.sh
+
+  runner-image:
+    name: Docker runner image
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Build the image and run a session in it
+        run: node node_modules/vitest/vitest.mjs run apps/server/test/docker-image-real.test.ts
+        env:
+          AGENT_RISHI_REAL_DOCKER: "1"

@@ -100,7 +100,8 @@ export default {
     { provider: "github", owner: "sventkrtl", repo: "agent-rishi", releaseType: "release" },
   ],
   electronFuses: {
-    // The server and runner run on the app's binary as Node.js (ELECTRON_RUN_AS_NODE).
+    // The server and runner run on the app's binary as Node.js (ELECTRON_RUN_AS_NODE), except on
+    // macOS, where scripts/own-node.mjs turns this off.
     runAsNode: true,
     enableCookieEncryption: true,
     enableNodeOptionsEnvironmentVariable: false,

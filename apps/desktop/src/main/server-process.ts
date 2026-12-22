@@ -1,4 +1,3 @@
-import { type ChildProcess, fork } from "node:child_process";
 import { closeSync, mkdirSync, openSync, renameSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 
@@ -23,6 +22,8 @@ import {
   type DesktopUpdateCommand,
 } from "@agent-rishi/contracts";
 import { loginShellPath } from "./login-shell-path";
+import { ownNode } from "./own-node";
+import { forkServer, type ServerChild, utilityServer } from "./server-child";
 
 export interface ServerReady {
   url: string;
@@ -68,12 +69,12 @@ export interface ServerProcessOptions {
 
 /**
  * The server the app starts (§17): `dist/server.js` forked on the app's own binary as Node.js
- * (Electron's `fork` sets `ELECTRON_RUN_AS_NODE` and, on macOS, uses the helper binary so no
- * second dock icon appears). It is a normal child: when the app goes away it closes, while
+ * (`ELECTRON_RUN_AS_NODE`), or in a utility process where the app brings its own Node.js
+ * (`ownNode`, macOS). It is a normal child: when the app goes away it closes, while
  * the detached runner it started keeps the agents running.
  */
 export class ServerProcess {
-  private child: ChildProcess | undefined;
+  private child: ServerChild | undefined;
   private stopping = false;
 
   constructor(private readonly opts: ServerProcessOptions) {}
@@ -91,16 +92,21 @@ export class ServerProcess {
     const args = ["--home", this.opts.home, "--port", String(this.opts.port)];
     if (this.opts.fake) args.push("--fake");
     if (this.opts.restoreNewestBackup) args.push("--restore-newest-backup");
-    let child: ChildProcess;
+    const node = ownNode();
+    const { AGENT_RISHI_NODE: _inherited, ...env } = process.env;
+    let child: ServerChild;
     try {
-      child = fork(this.opts.entry, args, {
-        stdio: ["ignore", out, out, "ipc"],
+      child = (node ? utilityServer : forkServer)({
+        entry: this.opts.entry,
+        args,
         env: {
-          ...process.env,
+          ...env,
           ...(loginPath ? { PATH: loginPath } : {}),
+          ...(node ? { AGENT_RISHI_NODE: node } : {}),
           AGENT_RISHI_DEPS_INSTALLER: "registry",
         },
-        windowsHide: true,
+        logFile: this.opts.logFile,
+        log: out,
       });
     } finally {
       closeSync(out);

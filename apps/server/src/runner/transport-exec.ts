@@ -6,7 +6,7 @@ import {
   LinkFrameDecoder,
   RUNNER_LINK_MAX_LINE_BYTES,
 } from "@agent-rishi/contracts";
-import { ownNodeEnv } from "@agent-rishi/providers";
+import { ownNodeEnv, ownNodePath } from "@agent-rishi/providers";
 import {
   RunnerFrameTooLargeError,
   type RunnerTransport,
@@ -62,8 +62,8 @@ export function spawnLinkProcess(
   const child = spawn(command, args, {
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
-    // In the desktop app `process.execPath` is the Electron binary: run it as Node.js (§17).
-    env: command === process.execPath ? ownNodeEnv(env) : env,
+    // In the desktop app this may be the Electron binary: run it as Node.js (§17).
+    env: command === ownNodePath() ? ownNodeEnv(env) : env,
   });
   let exit: { code: number | null } | undefined;
   const listeners: Array<(code: number | null) => void> = [];

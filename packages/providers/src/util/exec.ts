@@ -126,15 +126,28 @@ export function isElectronRuntime(versions: NodeJS.ProcessVersions = process.ver
 }
 
 /**
- * Environment for running one of Agent Rishi's own scripts (the runner, npm, Playwright's CLI)
- * with `process.execPath`. In the desktop app that is the Electron binary, which only acts
- * as Node.js with `ELECTRON_RUN_AS_NODE=1`; elsewhere the environment is returned unchanged.
+ * The program that runs Agent Rishi's own scripts (the runner, npm, Playwright's CLI). The macOS
+ * app's binary can't act as Node.js, so the app brings one and names it to its server (§17).
+ */
+export function ownNodePath(
+  env: NodeJS.ProcessEnv = process.env,
+  versions: NodeJS.ProcessVersions = process.versions,
+): string {
+  return (isElectronRuntime(versions) && env.AGENT_RISHI_NODE) || process.execPath;
+}
+
+/**
+ * Environment for running one of those scripts with `ownNodePath()`. In the desktop app that is
+ * mostly the Electron binary, which only acts as Node.js with `ELECTRON_RUN_AS_NODE=1`; elsewhere
+ * the environment is returned unchanged.
  */
 export function ownNodeEnv(
   env: NodeJS.ProcessEnv = process.env,
   versions: NodeJS.ProcessVersions = process.versions,
 ): NodeJS.ProcessEnv {
-  return isElectronRuntime(versions) ? { ...env, ELECTRON_RUN_AS_NODE: "1" } : env;
+  return isElectronRuntime(versions) && ownNodePath(env, versions) === process.execPath
+    ? { ...env, ELECTRON_RUN_AS_NODE: "1" }
+    : env;
 }
 
 let systemNode: string | null | undefined;
@@ -152,9 +165,9 @@ export function scriptRuntime(): { path: string; electron: boolean } {
     const found = resolveExecutable("node");
     systemNode = found?.kind === "native" ? found.path : null;
   }
-  return systemNode
-    ? { path: systemNode, electron: false }
-    : { path: process.execPath, electron: true };
+  if (systemNode) return { path: systemNode, electron: false };
+  const own = ownNodePath();
+  return { path: own, electron: own === process.execPath };
 }
 
 /** The `[command, args]` to pass to `spawn` for a resolved executable (never needs `shell`). */
