@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { basename, extname, isAbsolute, join, relative, resolve } from "node:path";
 import type {
   Artifact,
@@ -29,6 +28,7 @@ import { badRequest, errorMessage, ServiceError } from "../errors";
 import type { SessionRepo } from "../sessions/repo";
 import { sessionWorkdir } from "../sessions/workdir";
 import type { WorkspaceFs } from "../workspace-fs/workspace-fs";
+import { referencePath } from "./reference";
 import { deliverImage, stageReferences } from "./remote-workspace";
 import { ImageUsageStore } from "./usage";
 
@@ -231,7 +231,9 @@ export class ImageService {
     const references =
       remote && staging
         ? await stageReferences(remote, staging, req.referenceImages ?? [], MAX_ATTACHMENT_BYTES)
-        : (req.referenceImages ?? []).map((p) => this.referencePath(cwd as string, p));
+        : (req.referenceImages ?? []).map((p) =>
+            referencePath(this.deps, session, cwd as string, p),
+          );
     if (references.length > 0 && !engine.capabilities.referenceImages) {
       throw badRequest(`${engine.label} does not accept reference images`);
     }
@@ -374,24 +376,6 @@ export class ImageService {
     if (!isInside(root, realpathSync(dir))) {
       throw badRequest("The output path must stay inside your worktree", "invalid_output_path");
     }
-  }
-
-  private referencePath(cwd: string, path: string): string {
-    const absolute = resolve(cwd, path);
-    if (!existsSync(absolute) || !statSync(absolute).isFile()) {
-      throw badRequest(`Reference image not found: ${path}`, "reference_not_found");
-    }
-    const real = realpathSync(absolute);
-    const roots = [cwd, tmpdir(), this.deps.artifacts.rootDir]
-      .filter(existsSync)
-      .map((p) => realpathSync(p));
-    if (!roots.some((r) => isInside(r, real))) {
-      throw badRequest(
-        "Reference images must be inside your working directory, the temp folder or Agent Rishi's artifacts",
-        "reference_outside",
-      );
-    }
-    return real;
   }
 }
 

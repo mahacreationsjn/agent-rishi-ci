@@ -67,6 +67,32 @@ describe("OpenCode: declared tools", () => {
     });
   });
 
+  it("and every other MCP tool ask in a read-only session, but for Agent Rishi's own servers", () => {
+    const rules = sessionPermissions(
+      [],
+      [
+        { transport: "http", name: "agent-rishi", url: "http://127.0.0.1/mcp", trusted: true },
+        { transport: "http", name: "tracker", url: "http://127.0.0.1/mcp" },
+      ],
+    );
+    // OpenCode's rule: the last one that matches decides.
+    const effect = (action: string) =>
+      rules.findLast((r) => new RegExp(`^${r.action.replaceAll("*", ".*")}$`).test(action))?.effect;
+    expect(["tracker_close", "external_directory", "edit"].map(effect)).toEqual(
+      Array(3).fill("ask"),
+    );
+    expect(effect("agent-rishi_ask_user")).toBe("allow");
+    expect(effect("execute")).toBe("deny");
+    expect(effect("read")).toBeUndefined();
+
+    const policy = new OpenCodePolicy("auto", { cwd: tmpdir(), extraRoots: [] }, true);
+    expect(policy.decide(ask("tracker_close")).kind).toBe("deny");
+    policy.allowForSession(ask("tracker_close"));
+    expect(policy.decide(ask("tracker_close")).kind).toBe("deny");
+    const agent = new OpenCodePolicy("auto", { cwd: tmpdir(), extraRoots: [] });
+    expect(agent.decide(ask("tracker_close")).kind).toBe("ask");
+  });
+
   it("aren't claimed yet: saved approvals, plugins and older child sessions can skip the ask", () => {
     expect(new OpenCodeAdapter().capabilities().toolKinds ?? false).toBe(false);
   });

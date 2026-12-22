@@ -339,20 +339,14 @@ export class SessionHost {
         this.assertEnforced(cmd.providerId);
       } catch (error) {
         await this.stop(cmd.sessionId).catch(() => undefined);
-        receipts?.recordFailed(cmd.operationId, {
-          code: error instanceof CommandError ? error.code : "command_failed",
-          message: (error as Error).message,
-        });
+        this.recordFailed(cmd.sessionId, cmd.operationId, error);
         throw error;
       }
       try {
         await session.send(cmd.input);
         this.acknowledgeDelivery(cmd.sessionId, cmd.input);
       } catch (error) {
-        receipts?.recordFailed(cmd.operationId, {
-          code: error instanceof CommandError ? error.code : "command_failed",
-          message: (error as Error).message,
-        });
+        this.recordFailed(cmd.sessionId, cmd.operationId, error);
         throw error;
       }
     }
@@ -384,12 +378,17 @@ export class SessionHost {
         receipts?.clear(cmd.operationId);
         throw new CommandError("turn_running", error.message);
       }
-      receipts?.recordFailed(cmd.operationId, {
-        code: error instanceof CommandError ? error.code : "command_failed",
-        message: (error as Error).message,
-      });
+      this.recordFailed(cmd.sessionId, cmd.operationId, error);
       throw error;
     }
+  }
+
+  /** Record a failed command, without the connection's key, which the provider may repeat. */
+  private recordFailed(sessionId: string, operationId: string | undefined, error: unknown): void {
+    this.opts.receipts?.recordFailed(operationId, {
+      code: error instanceof CommandError ? error.code : "command_failed",
+      message: hideValues((error as Error).message, this.secrets.get(sessionId)?.values ?? []),
+    });
   }
 
   private acknowledgeDelivery(
@@ -421,10 +420,7 @@ export class SessionHost {
         receipts?.clear(cmd.operationId);
         throw new CommandError(error.code, error.message);
       }
-      receipts?.recordFailed(cmd.operationId, {
-        code: error instanceof CommandError ? error.code : "command_failed",
-        message: (error as Error).message,
-      });
+      this.recordFailed(cmd.sessionId, cmd.operationId, error);
       throw error;
     }
   }
@@ -465,10 +461,7 @@ export class SessionHost {
       // coming, so a turn the provider starts on its own later is work, and can be steered.
       await pumped();
       hosted.compactPending = false;
-      receipts?.recordFailed(operationId, {
-        code: error instanceof CommandError ? error.code : "command_failed",
-        message: (error as Error).message,
-      });
+      this.recordFailed(sessionId, operationId, error);
       throw error;
     }
   }

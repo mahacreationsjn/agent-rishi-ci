@@ -1,9 +1,9 @@
-import type { ReasoningEffort, ToolKindRule } from "@agent-rishi/contracts";
+import type { ReasoningEffort } from "@agent-rishi/contracts";
 import type { SessionConfigChange } from "../adapter";
 import { explicitModel } from "../util/model";
 import { type OpenCodeClient, OpenCodeHttpError, seg } from "./client";
-import { modelId, modelRef, openCodeVariant, sessionPermissions } from "./config";
-import type { OcModel, OcModelRef, OcSession } from "./protocol";
+import { modelId, modelRef, openCodeVariant } from "./config";
+import type { OcModel, OcModelRef, OcPermissionRule, OcSession } from "./protocol";
 
 /**
  * Opening an OpenCode session (§7.2): the model and effort it runs with, resuming it or creating
@@ -84,8 +84,8 @@ export interface OpenSessionOptions {
   systemPrompt: string | undefined;
   /** Gets the session's id as soon as it is known, before it is archived and instructed. */
   adopt: (id: string) => void;
-  /** The owner's tool kinds (§7), as permission rules that ask. */
-  toolKinds?: readonly ToolKindRule[];
+  /** The session's permission rules (`sessionPermissions`). */
+  permissions: readonly OcPermissionRule[];
 }
 
 export interface OpenedSession {
@@ -108,7 +108,7 @@ export async function openOrResume(opts: OpenSessionOptions): Promise<OpenedSess
     try {
       session = (await client.get<{ data: OcSession }>(`/api/session/${seg(resumeId)}`)).data;
       await client.patch(`/api/session/${seg(resumeId)}`, {
-        permissions: sessionPermissions(opts.toolKinds),
+        permissions: opts.permissions,
       });
       if (ref) await client.post(`/api/session/${seg(resumeId)}/model`, { model: ref });
     } catch (error) {
@@ -120,7 +120,7 @@ export async function openOrResume(opts: OpenSessionOptions): Promise<OpenedSess
   session ??= (
     await client.post<{ data: OcSession }>("/api/session", {
       location: { directory: opts.directory },
-      permissions: sessionPermissions(opts.toolKinds),
+      permissions: opts.permissions,
       ...(ref ? { model: ref } : {}),
     })
   ).data;

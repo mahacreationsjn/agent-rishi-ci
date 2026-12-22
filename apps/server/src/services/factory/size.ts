@@ -5,7 +5,16 @@ import type { FactoryPr } from "./github-port";
  * The size merge check (§10.1 step 4) counts code someone has to review. Lockfiles and
  * generated or vendored files are left out: a new dependency can add thousands of lockfile
  * lines, and a scaffold copies in UI components nobody reviews line by line.
+ *
+ * A path proves nothing, though: code could be put under such a name to stay out of review. So a
+ * folder counts as generated only outside a source folder (`src/build/` is code), and the left-out
+ * files that aren't lockfiles have a limit of their own, `UNCOUNTED_LIMIT` times the normal one.
  */
+
+const UNCOUNTED_LIMIT = 4;
+
+/** Folders that hold written code, whatever the folders in them are called. */
+const SOURCE_DIRS = new Set(["src", "lib", "app", "source"]);
 
 const LOCKFILES = new Set([
   "package-lock.json",
@@ -73,7 +82,10 @@ export function isUncountedFile(path: string): boolean {
   const name = (parts.at(-1) ?? "").toLowerCase();
   if (LOCKFILES.has(name) || GENERATED_NAME.test(name)) return true;
   const dirs = parts.slice(0, -1);
-  if (dirs.some((d) => GENERATED_DIRS.includes(d))) return true;
+  const source = dirs.findIndex((d) => SOURCE_DIRS.has(d));
+  const outside = source < 0 ? dirs : dirs.slice(0, source);
+  if (outside.some((d) => GENERATED_DIRS.includes(d))) return true;
+  if (dirs.includes("__generated__") || dirs.includes("__snapshots__")) return true;
   if (isDrizzleSnapshot(dirs, name)) return true;
   // shadcn/ui components are copied in by its CLI (`components/ui/...`).
   return dirs.some((d, i) => d === "components" && dirs[i + 1] === "ui");
@@ -84,23 +96,34 @@ export interface ChangeSize {
   files: number;
   /** Files left out of the count. */
   uncounted: number;
+  /** Lines in those files, without the lockfiles'. */
+  uncountedLines: number;
 }
 
 /** Lines and files the size check counts for a PR. */
 export function changeSize(pr: FactoryPr): ChangeSize {
   if (!pr.fileLines) {
     // No per-file numbers: count everything.
-    return { lines: pr.additions + pr.deletions, files: pr.files.length, uncounted: 0 };
+    return {
+      lines: pr.additions + pr.deletions,
+      files: pr.files.length,
+      uncounted: 0,
+      uncountedLines: 0,
+    };
   }
   let lines = 0;
   let files = 0;
+  let uncountedLines = 0;
   for (const f of pr.fileLines) {
     // A file moved out of counted code still counts, wherever it went (`vendor/`, `dist/`).
-    if (isUncountedFile(f.path) && (!f.previousPath || isUncountedFile(f.previousPath))) continue;
+    if (isUncountedFile(f.path) && (!f.previousPath || isUncountedFile(f.previousPath))) {
+      if (!isLockfile(f.path)) uncountedLines += f.lines;
+      continue;
+    }
     lines += f.lines;
     files += 1;
   }
-  return { lines, files, uncounted: pr.fileLines.length - files };
+  return { lines, files, uncounted: pr.fileLines.length - files, uncountedLines };
 }
 
 /** The size limits as a phrase ("5,000 lines", "no limit"). */
@@ -118,7 +141,9 @@ export function overSizeLimit(
   tuning: Pick<FactoryTuning, "maxChangedLines" | "maxChangedFiles">,
 ): boolean {
   return (
-    (tuning.maxChangedLines !== null && size.lines > tuning.maxChangedLines) ||
+    (tuning.maxChangedLines !== null &&
+      (size.lines > tuning.maxChangedLines ||
+        size.uncountedLines > UNCOUNTED_LIMIT * tuning.maxChangedLines)) ||
     (tuning.maxChangedFiles !== null && size.files > tuning.maxChangedFiles)
   );
 }

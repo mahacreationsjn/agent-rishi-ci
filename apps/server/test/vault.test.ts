@@ -250,7 +250,8 @@ describe("Vault grants", () => {
     service.grant({ itemId: item.id, destination: "connection:anthropic" });
     await service.delete(item.id);
     expect(service.listGrants()).toEqual([]);
-    expect(service.knownValues()).toEqual([]);
+    // A session that was given it may still run, so it stays hidden.
+    expect(service.knownValues()).toEqual([KEY_VALUE]);
     expect(service.audit({ itemId: item.id, limit: 10 }).map((e) => e.action)).toEqual([
       "item.deleted",
       "grant.created",

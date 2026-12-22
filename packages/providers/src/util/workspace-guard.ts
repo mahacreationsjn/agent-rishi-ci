@@ -36,9 +36,18 @@ export function platformPath(platform: string = process.platform): path.Platform
 
 /** True when `child` is `root` or inside it (no `..` escape, no other drive). */
 export function isInsidePath(root: string, child: string, platform: string = process.platform) {
-  const p = platformPath(platform);
   const fold = (s: string) => (caseInsensitive(platform) ? s.toLowerCase() : s);
-  const rel = p.relative(fold(root), fold(child));
+  return isWithin(platformPath(platform), fold(root), fold(child));
+}
+
+/** `isInsidePath` for two real paths of this machine (`realpathSync.native`), case included. */
+export function isInsideRealPath(root: string, child: string): boolean {
+  // `path.relative` ignores case on Windows, so a shared start is compared as text first.
+  return child.startsWith(root) && isWithin(path, root, child);
+}
+
+function isWithin(p: path.PlatformPath, root: string, child: string): boolean {
+  const rel = p.relative(root, child);
   return rel === "" || (!rel.startsWith(`..${p.sep}`) && rel !== ".." && !p.isAbsolute(rel));
 }
 
@@ -126,7 +135,8 @@ export function workspaceTarget(
 ): { target: string; real: string } {
   const target = lexicalTarget(root, requested);
   const real = realish(target);
-  if (!isInsidePath(realRoot, real)) {
+  // Real paths carry the disk's own case, so `Proj` and `proj` are two folders where they differ.
+  if (!isInsideRealPath(realRoot, real)) {
     throw new WorkspaceFsError("path_outside_root", "Path resolves outside the workspace");
   }
   return { target, real };

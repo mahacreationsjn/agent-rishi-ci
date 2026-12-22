@@ -17,6 +17,8 @@ import { closeInbox } from "./items";
  * one item per provider ("OpenCode isn't signed in (openai/gpt-5.5): run `opencode auth
  * login`"). A later failure updates it (one more attempt, the latest error); one after it closed
  * opens it again. It closes by itself when a factory session on the provider completes a turn.
+ * Only the home runner's events count: a sandbox's agent could make any up, so there the failure
+ * stays the session's own `run_failed` item.
  */
 
 /** Names for the item's text (the runner's provider list isn't known to the reducer). */

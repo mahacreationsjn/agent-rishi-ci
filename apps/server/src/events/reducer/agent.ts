@@ -160,7 +160,7 @@ function onTurnEnded(
   if (event.type === "turn.completed") {
     setStatus(d, sessionId, "idle", ts);
     const session = d.getSession(sessionId)?.session;
-    if (session) signinWorks(d, session, ts);
+    if (session && !event.untrustedRunner) signinWorks(d, session, ts);
   } else if (event.type === "turn.interrupted") {
     setStatus(d, sessionId, event.reason === "runner_restart" ? "interrupted" : "idle", ts);
   } else {
@@ -173,7 +173,7 @@ function onTurnEnded(
     }
     setStatus(d, sessionId, "failed", ts);
     const session = d.getSession(sessionId)?.session;
-    if (session && isFactorySigninFailure(session, event.error)) {
+    if (session && !event.untrustedRunner && isFactorySigninFailure(session, event.error)) {
       // The factory moves the work elsewhere; the user gets the provider's one item.
       signinFailed(d, session, event.error.message, ts);
     } else if (session) {

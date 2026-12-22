@@ -155,7 +155,7 @@ describe("GitHub notices for the PM (§8.2)", () => {
     env.gh.addPr("feature/fix", { body: "Fixes #1" });
     let mark = env.events.length;
     await env.service.syncNow(P);
-    const opened = deriveGithubNotices(env.events.slice(mark), session);
+    const opened = deriveGithubNotices(env.events.slice(mark), session, () => ["octo"]);
     expect(opened.find((d) => d.notice.type === "pr.opened")).toMatchObject({
       wake: true,
       notice: { id: `pr.opened:${P}:2` },

@@ -31,10 +31,12 @@ export class HttpMcpUpstream implements McpUpstream {
 
   async forward(request: Request): Promise<Response> {
     const hasBody = request.method !== "GET" && request.method !== "HEAD";
+    const body = hasBody ? await readBody(request, HTTP_MAX_REQUEST_BYTES) : undefined;
+    if (body === null) return jsonRpcError(413, "Request too large; share large files by path");
     const upstream = await fetch(this.url, {
       method: request.method,
       headers: pick(request.headers, MCP_REQUEST_HEADERS),
-      body: hasBody ? await request.arrayBuffer() : undefined,
+      body,
       signal: request.signal,
       redirect: "manual",
     });
@@ -44,6 +46,22 @@ export class HttpMcpUpstream implements McpUpstream {
       headers: pick(upstream.headers, MCP_RESPONSE_HEADERS),
     });
   }
+}
+
+/** The most a request to a server on this computer may hold (screenshots go as base64). */
+const HTTP_MAX_REQUEST_BYTES = 64 * 1024 * 1024;
+
+/** The request's body, or null as soon as it is over `max`: the rest is never read. */
+export async function readBody(request: Request, max: number): Promise<Buffer<ArrayBuffer> | null> {
+  if (Number(request.headers.get("content-length") ?? 0) > max) return null;
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of request.body ?? []) {
+    size += chunk.byteLength;
+    if (size > max) return null;
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
 }
 
 /** A JSON-RPC error answer from the proxy itself. */

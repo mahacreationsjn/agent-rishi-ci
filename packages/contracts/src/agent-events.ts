@@ -104,6 +104,8 @@ export const TurnCompletedEvent = z.object({
   ...turnScoped,
   /** Provider stop reason, e.g. `end_turn`, `max_tokens`. */
   stopReason: z.string().optional(),
+  /** Stamped by the server on an event of a runner it doesn't trust (a sandbox's). */
+  untrustedRunner: z.boolean().optional(),
   ...forkPoint,
 });
 
@@ -111,6 +113,8 @@ export const TurnFailedEvent = z.object({
   type: z.literal("turn.failed"),
   ...turnScoped,
   error: ErrorInfo,
+  /** Stamped by the server on an event of a runner it doesn't trust (a sandbox's). */
+  untrustedRunner: z.boolean().optional(),
   ...forkPoint,
 });
 

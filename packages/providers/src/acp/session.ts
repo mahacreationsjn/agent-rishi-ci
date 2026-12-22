@@ -474,14 +474,10 @@ export class AcpSession implements ProviderSession {
     await this.applyEffort(rpc, this.acpSession);
   }
 
+  /** Only the user ends planning: an agent that leaves the plan mode by itself is put back. */
   private onAgentMode(mode: string): void {
     this.mode = mode;
-    const plan = this.config.spec.modes.plan;
-    if (plan && this.planning && mode !== plan) {
-      this.planning = false;
-      this.policy.planning = false;
-      this.events.push({ type: "session.updated", planMode: false });
-    }
+    if (this.planning && this.config.spec.modes.plan) void this.applyMode().catch(() => undefined);
   }
 
   private onConfigOptions(options: AcpConfigOption[]): void {
@@ -520,11 +516,14 @@ export class AcpSession implements ProviderSession {
 
   /** The user approved the plan: leave plan mode for the session's level, and say so. */
   private async exitPlanMode(): Promise<void> {
-    if (!this.planning) return;
-    this.planning = false;
-    this.policy.planning = false;
-    this.events.push({ type: "session.updated", planMode: false });
-    await this.applyMode().catch(() => undefined);
+    if (this.endPlanning()) await this.applyMode().catch(() => undefined);
+  }
+
+  private endPlanning(): boolean {
+    const was = this.planning;
+    this.planning = this.policy.planning = false;
+    if (was) this.events.push({ type: "session.updated", planMode: false });
+    return was;
   }
 
   /**
@@ -586,6 +585,7 @@ export class AcpSession implements ProviderSession {
         cwd: this.opts.cwd,
         mcpServers: this.mcpServers,
         trustedServers: this.trusted,
+        planApproved: () => this.endPlanning(),
         ...(ext?.permission
           ? { own: (call) => ext.permission?.(req, call, this.host(sessionIdOf(req), mapper)) }
           : {}),

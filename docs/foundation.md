@@ -97,7 +97,7 @@ Agent Rishi itself can read a value while it applies it, and a website keeps wha
   A value that doesn't open, for example one copied onto another item, marks only that item unreadable.
 - **Restoring a backup:** on the same computer, a restored database opens with the keychain's key. On another computer it is `locked`.
 - **Grants** bound role, project, destination (`connection:<id>`, `origin:<scheme://host:port>`, `mcp:<name>`) and end time. A bound left empty means any. `VaultService.use` returns a value only when a grant matches, and records both uses and refusals (`vault_grant_needed`).
-- **Redaction.** Every event goes through the Vault's redactor before the event log stores it. Streamed chunks are checked at their edges too, so a value split across chunks is hidden. Session exports also hide Vault values. Values must be at least 8 characters, so hiding them doesn't blank ordinary words.
+- **Redaction.** Every event goes through the Vault's redactor before the event log stores it. Streamed chunks are checked at their edges too, so a value split across chunks is hidden. Session exports also hide Vault values. A replaced or deleted value stays hidden until the server stops, because a running session may still hold it. Values must be at least 8 characters, so hiding them doesn't blank ordinary words.
 - **API:** `/api/vault` (`status`, `items`, `grants`, `audit`). No route returns a value.
 - **Settings › Vault (F5b):**
   - Add an API key or environment variable; rename it, replace its value, or delete it.

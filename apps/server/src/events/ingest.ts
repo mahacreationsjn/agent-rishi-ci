@@ -1,4 +1,5 @@
 import {
+  type AgentEvent,
   agentEventToNewEvent,
   type NewEvent,
   type RawEventEnvelope,
@@ -15,18 +16,19 @@ import type { EventStore } from "./store";
 
 /**
  * Server events produced by one durable runner event (pure apart from the reader). `recordId`
- * is the runner's `runners` record (omitted for the home runner).
+ * is the runner's `runners` record (omitted for the home runner); `untrusted` for any other.
  */
 export function runnerEventToNewEvents(
   reader: ProjectionReader,
   msg: RunnerEventMessage,
   runnerId: string,
   recordId?: string,
+  untrusted = false,
 ): NewEvent[] {
   const event = msg.event;
   switch (event.kind) {
     case "agent":
-      return [agentEventToNewEvent(event.sessionId, event.event)];
+      return [agentEventToNewEvent(event.sessionId, stamped(event.event, untrusted))];
     case "session.delivery":
       if (!reader.getSession(event.sessionId)) return [];
       return [
@@ -37,7 +39,7 @@ export function runnerEventToNewEvents(
         },
       ];
     case "session.process":
-      return derivedEvents(reduceProcessEvent(reader, event, msg.seq, msg.ts));
+      return derivedEvents(reduceProcessEvent(reader, event, msg.seq, msg.ts, untrusted));
     case "workspace.setup":
       if (!reader.getSession(event.sessionId)) return [];
       return [
@@ -90,6 +92,16 @@ export function runnerEventToNewEvents(
         },
       ];
   }
+}
+
+/**
+ * A turn's end, saying whether its runner is trusted: only the home runner's word counts for what
+ * all sessions share, such as a provider's sign-in item (`reducer/signin.ts`).
+ */
+function stamped(event: AgentEvent, untrustedRunner: boolean): AgentEvent {
+  if (event.type !== "turn.completed" && event.type !== "turn.failed") return event;
+  const { untrustedRunner: _claimed, ...rest } = event;
+  return untrustedRunner ? { ...rest, untrustedRunner } : rest;
 }
 
 /** The session a runner event is about; `null` for runner-level events. */
@@ -188,7 +200,9 @@ export function ingestRunnerEvent(
       refused = source.untrusted
         ? untrustedEventRefusal(reader, msg.event, runnerId, source.ownsPty)
         : null;
-      return refused ? [] : runnerEventToNewEvents(reader, msg, runnerId, source.recordId);
+      return refused
+        ? []
+        : runnerEventToNewEvents(reader, msg, runnerId, source.recordId, source.untrusted);
     },
     (tx) => {
       tx.insert(runnerState)

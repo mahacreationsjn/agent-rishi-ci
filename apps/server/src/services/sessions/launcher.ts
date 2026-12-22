@@ -57,7 +57,7 @@ import { clearDispatched, reconcileOperation, recordDispatched } from "./reconci
 import { clearHostedModel } from "./reconfigure";
 import type { PendingStart, RoutableStart, SessionRepo } from "./repo";
 import { withSetupNote } from "./setup-failure";
-import { seenSetups, settleSetup } from "./setup-gate";
+import { restoredSetup, seenSetups, settleSetup } from "./setup-gate";
 import { tokenSaverNote } from "./token-saver";
 import type { ToolKindsSync } from "./tool-kinds-sync";
 import { setUnanswered, unansweredCode } from "./unanswered-start";
@@ -455,8 +455,7 @@ export class SessionLauncher {
         branch: session.branch ?? undefined,
         baseRef: session.baseBranch ?? project.defaultBranch ?? undefined,
         ...pinnedReviewWorkspace(session),
-        setupCommands: [],
-        seenSetups: seenSetups(project),
+        ...restoredSetup(session, project),
         ...agentSandbox(this.deps.projects, project, runner),
       },
       PREPARE_TIMEOUT_MS,

@@ -20,6 +20,7 @@ export function reduceProcessEvent(
   event: ProcessEvent,
   runnerSeq: number,
   ts: string,
+  untrustedRunner = false,
 ): Mutation[] {
   if (event.state !== "crashed" && event.state !== "exited") return [];
   const d = new Draft(reader);
@@ -62,8 +63,9 @@ export function reduceProcessEvent(
     // One item per run: a session that fails again (a Retry refused at open) updates its open one.
     const open = openRunFailed(d.openInboxForSession(session.id));
     // A factory session refused as signed out: the user gets the provider's one item instead.
-    if (isFactorySigninFailure(session, event.error)) signinFailed(d, session, message, ts);
-    else if (open) d.putInbox(runFailedAgain(open, message, ts));
+    if (!untrustedRunner && isFactorySigninFailure(session, event.error)) {
+      signinFailed(d, session, message, ts);
+    } else if (open) d.putInbox(runFailedAgain(open, message, ts));
     else {
       const id = `inbox:${session.id}:process:${runnerSeq}`;
       d.putInbox(runFailedInbox(session, id, message, session.rootThreadId, ts));

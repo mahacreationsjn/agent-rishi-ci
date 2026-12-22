@@ -15,6 +15,8 @@ export interface AcpApprovalDeps {
   cwd: string;
   mcpServers: readonly string[];
   trustedServers: readonly string[];
+  /** The user approved leaving plan mode; the agent changes its mode itself. */
+  planApproved?: () => void;
   /** The agent's own answer to this request (`AcpExtensions.permission`), if it has one. */
   own?: (call: AcpToolState) => Promise<AcpPermissionResult> | undefined;
 }
@@ -72,6 +74,7 @@ export async function answerPermission(
     },
   });
   if (response.kind === "approval" && response.decision !== "deny") {
+    if (decision.action === "plan") deps.planApproved?.();
     if (response.decision === "allow_session") deps.policy.allowForSession(call);
     return select(req.options, "allow");
   }

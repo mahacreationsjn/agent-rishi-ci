@@ -70,15 +70,25 @@ describe("size check counting (§10.1)", () => {
         { path: "package-lock.json", lines: 9_000 },
       ]),
     );
-    expect(size).toEqual({ lines: 1_200, files: 1, uncounted: 2 });
+    expect(size).toEqual({
+      lines: 1_200,
+      files: 1,
+      uncounted: 2,
+      uncountedLines: expect.any(Number),
+    });
   });
 
   it("falls back to the PR totals without per-file numbers", () => {
-    expect(changeSize(pr(undefined))).toEqual({ lines: 10_797, files: 0, uncounted: 0 });
+    expect(changeSize(pr(undefined))).toEqual({
+      lines: 10_797,
+      files: 0,
+      uncounted: 0,
+      uncountedLines: 0,
+    });
   });
 
   it("treats a null limit as no limit", () => {
-    const size = { lines: 250_000, files: 900, uncounted: 0 };
+    const size = { lines: 250_000, files: 900, uncounted: 0, uncountedLines: 0 };
     const off = { maxChangedLines: null, maxChangedFiles: null };
     expect(overSizeLimit(size, off)).toBe(false);
     expect(sizeLimitText(off)).toBe("no limit");
@@ -86,6 +96,20 @@ describe("size check counting (§10.1)", () => {
     expect(overSizeLimit(size, defaults)).toBe(true);
     expect(sizeLimitText(defaults)).toBe("5,000 lines");
     expect(overSizeLimit({ ...size, lines: 10 }, { ...off, maxChangedFiles: 40 })).toBe(true);
+  });
+});
+
+describe("code under generated-looking names", () => {
+  it("counts in a source folder, and has a limit of its own elsewhere", () => {
+    expect(isUncountedFile("apps/web/src/build/evil.ts")).toBe(false);
+    expect(isUncountedFile("apps/web/build/out.js")).toBe(true);
+    expect(isUncountedFile("src/__snapshots__/a.snap")).toBe(true);
+    const defaults = FactoryTuning.parse({});
+    const hidden = changeSize(pr([{ path: "vendor/x.ts", lines: 20_001 }]));
+    expect(hidden).toMatchObject({ lines: 0, uncountedLines: 20_001 });
+    expect(overSizeLimit(hidden, defaults)).toBe(true);
+    const locked = changeSize(pr([{ path: "pnpm-lock.yaml", lines: 90_000 }]));
+    expect(overSizeLimit(locked, defaults)).toBe(false);
   });
 });
 
