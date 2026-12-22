@@ -58,6 +58,9 @@ export class FakeGithub {
     return issue;
   }
 
+  /** What members and collaborators may do (default `write`); `missing`: GitHub answers 404. */
+  permissions = new Map<string, "admin" | "write" | "read" | "none" | "missing">();
+
   addPr(
     head: string,
     partial: Partial<FakeIssue> = {},
@@ -171,6 +174,11 @@ export class FakeGithub {
         labels: (b.labels as string[] | undefined) ?? [],
       });
       return ok(this.restIssue(issue), 201);
+    }
+    m = rest.match(/^\/collaborators\/([^/]+)\/permission$/);
+    if (method === "GET" && m) {
+      const permission = this.permissions.get(m[1] ?? "") ?? "write";
+      return permission === "missing" ? notFound : ok({ permission });
     }
     m = rest.match(/^\/issues\/(\d+)$/);
     if (m) {

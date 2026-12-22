@@ -30,8 +30,9 @@ export function isTrustedCommenter(c: Commenter, trusted: ReadonlySet<string>): 
 }
 
 /**
- * Who commented on the item's issue and pull request without the project's trust, read from
- * GitHub now; empty for work with neither, or outside a GitHub project. Null when GitHub
+ * Who commented on the item's issue and pull request without the project's trust: read from
+ * GitHub now, and everyone earlier reads found, since an agent may have read a comment that was
+ * deleted after that. Empty for work with neither, or outside a GitHub project. Null when GitHub
  * couldn't be read, so a caller that needs a trusted source knows it has none.
  */
 export async function untrustedCommenters(
@@ -47,14 +48,23 @@ export async function untrustedCommenters(
     const limits = ctx.projects.get(item.projectId).factoryLimits;
     const trusted = trustedLogins(limits, await ctx.github.viewerLogin());
     const found = new Map<string, Set<number>>();
+    const add = (login: string, number: number) =>
+      found.set(login, (found.get(login) ?? new Set()).add(number));
+    for (const { login, on } of ctx.store.item(item.id)?.seenCommenters ?? []) {
+      // Someone the project has come to trust by name since then is no longer a stranger.
+      if (!isTrustedAuthor(login, trusted)) for (const number of on) add(login, number);
+    }
     for (const { number, pr } of targets) {
       for (const c of await ctx.github.commenters(item.projectId, number, { pr })) {
         if (isTrustedCommenter(c, trusted)) continue;
-        const login = `@${c.login ?? "ghost"}`;
-        found.set(login, (found.get(login) ?? new Set()).add(number));
+        add(`@${c.login ?? "ghost"}`, number);
       }
     }
-    return [...found].map(([login, on]) => ({ login, on: [...on] }));
+    const untrusted = [...found].map(([login, on]) => ({ login, on: [...on] }));
+    if (untrusted.length > 0 && ctx.store.item(item.id)) {
+      ctx.store.updateItem(item.id, (i) => ({ ...i, seenCommenters: untrusted }), { touch: false });
+    }
+    return untrusted;
   } catch (error) {
     ctx.log?.(`factory: ${item.id}: reading who commented: ${errorMessage(error)}`);
     return null;

@@ -1,6 +1,13 @@
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type DiskStat, WorkspaceFsError } from "@agent-rishi/providers";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -9,6 +16,7 @@ import {
   type LocalOutgoingOptions,
   localOutgoingFile,
   remoteOutgoingFile,
+  uploadCopy,
 } from "../src/services/outgoing-paths";
 import type { WorkspaceFs } from "../src/services/workspace-fs/workspace-fs";
 import { removeTree } from "./support/remove-tree";
@@ -28,6 +36,25 @@ beforeEach(() => {
 
 afterEach(async () => {
   await removeTree(dir);
+});
+
+describe("uploadCopy", () => {
+  it("gives the browser a copy the agent can't change, and removes day-old ones", () => {
+    const home = join(dir, "home");
+    writeFileSync(join(dir, "wt", "data.csv"), "a,b\n");
+    const copy = uploadCopy(localOutgoingFile("data.csv", opts), home);
+    expect(basename(copy)).toBe("data.csv");
+    expect(isInside(home, copy)).toBe(true);
+    writeFileSync(join(dir, "wt", "data.csv"), "changed");
+    expect(readFileSync(copy, "utf8")).toBe("a,b\n");
+    const later = uploadCopy(
+      localOutgoingFile("data.csv", opts),
+      home,
+      Date.now() + 25 * 3_600_000,
+    );
+    expect(existsSync(copy)).toBe(false);
+    expect(existsSync(later)).toBe(true);
+  });
 });
 
 describe("localOutgoingFile", () => {

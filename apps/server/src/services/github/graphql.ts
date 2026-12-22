@@ -10,6 +10,7 @@ import {
   type ReviewDecision,
 } from "@agent-rishi/contracts";
 import type { GithubClient } from "./client";
+import { confirmedAssociation } from "./write-access";
 
 /** Batched GraphQL reads of pull requests: state, checks, reviews, mergeability, commits. */
 
@@ -138,6 +139,19 @@ ${PR_FIELDS}`;
     }>(query, { owner, repo });
     const viewer = data.viewer?.login || null;
     for (const node of Object.values(data.repository ?? {})) if (node) out.push({ node, viewer });
+  }
+  for (const { node } of out) {
+    for (const review of node.reviews.nodes) {
+      if (!review) continue;
+      const association = authorAssociation(review.authorAssociation);
+      const login = review.author?.login ?? null;
+      review.authorAssociation = await confirmedAssociation(
+        client,
+        { owner, repo },
+        login,
+        association,
+      );
+    }
   }
   return out;
 }

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { closeSync, fstatSync, openSync, readSync, renameSync, rmSync, writeSync } from "node:fs";
+import { closeSync, openSync, readSync, renameSync, rmSync, writeSync } from "node:fs";
 import {
   type RunnerCommand,
   type RunnerCommandOf,
@@ -8,7 +8,7 @@ import {
   TRANSFER_MAX_BYTES,
   WORKSPACE_FS_MAX_FRAME_BYTES,
 } from "@agent-rishi/contracts";
-import { DiskWorkspace, tempPathFor, WorkspaceFsError } from "@agent-rishi/providers";
+import { DiskWorkspace, openRealFile, tempPathFor, WorkspaceFsError } from "@agent-rishi/providers";
 import { CommandError } from "../errors";
 
 /** A transfer idle this long is closed (an uncommitted write discarded). */
@@ -119,9 +119,8 @@ export class WorkspaceFsHost {
     const transferId = randomUUID();
     if (cmd.mode === "read") {
       const { real } = ws.readable(cmd.path);
-      const fd = openSync(real, "r");
       // The size is pinned at open: the file may grow while it is read.
-      const sizeBytes = fstatSync(fd).size;
+      const { fd, sizeBytes } = openRealFile(real);
       this.track(transferId, { mode: "read", fd, sizeBytes, offset: 0 });
       return { transferId, sizeBytes };
     }

@@ -1,14 +1,15 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, relative, resolve } from "node:path";
 import type { GitHubRepo, Session } from "@agent-rishi/contracts";
+import { readRealFile } from "@agent-rishi/providers";
 import { type ArtifactService, MAX_ATTACHMENT_BYTES } from "../artifacts";
 import { badRequest, forbidden, notFound } from "../errors";
 import { realPathOf } from "../files/path-guard";
 import { assertNotSecret } from "../secret-files";
 import { sessionWorkdir } from "../sessions/workdir";
 import { readOutgoingFile } from "../workspace-fs/outgoing";
-import type { WorkspaceFs } from "../workspace-fs/workspace-fs";
+import { type WorkspaceFs, workspaceHttpError } from "../workspace-fs/workspace-fs";
 import type { GithubClient } from "./client";
 import { commitEvidence, type EvidenceFile, evidenceComment, evidenceFileNames } from "./evidence";
 import { commentOnIssue } from "./issues";
@@ -132,8 +133,13 @@ function readLocalEvidence(
   } else {
     throw badRequest("Each file needs a path or an artifactId");
   }
-  if (statSync(file).size > MAX_ATTACHMENT_BYTES) throw badRequest(`${name} is larger than 20 MB`);
-  return { name, bytes: readFileSync(file), caption: source.caption };
+  try {
+    return { name, bytes: readRealFile(file, MAX_ATTACHMENT_BYTES), caption: source.caption };
+  } catch (error) {
+    throw workspaceHttpError(error, {
+      too_large: { code: "bad_request", message: `${name} is larger than 20 MB` },
+    });
+  }
 }
 
 /**

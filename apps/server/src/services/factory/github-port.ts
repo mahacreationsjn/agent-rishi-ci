@@ -24,6 +24,7 @@ import { errorMessage } from "../errors";
 import { EVIDENCE_HEADING } from "../github/evidence";
 import type { GithubService } from "../github/github-service";
 import { authorAssociation } from "../github/graphql";
+import { confirmedAssociation } from "../github/write-access";
 import * as commentOps from "./github-port-comments";
 import * as prOps from "./github-port-prs";
 import * as revertOps from "./github-port-revert";
@@ -202,9 +203,11 @@ export class GithubFactoryPort implements FactoryGithub {
         (await o.rest.issues.get({ owner: repo.owner, repo: repo.repo, issue_number: number }))
           .data,
     );
+    const login = data.user?.login ?? null;
+    const association = authorAssociation(data.author_association);
     return {
-      login: data.user?.login ?? null,
-      association: authorAssociation(data.author_association),
+      login,
+      association: await confirmedAssociation(this.github.client, repo, login, association),
     };
   }
 

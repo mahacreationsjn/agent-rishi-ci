@@ -57,6 +57,7 @@ export {
 } from "./util/locate";
 export { resolveNpm } from "./util/npm";
 export { npmFailure, type RunNpmOptions, runNpm } from "./util/npm-run";
+export { copyRealFile, openRealFile, readRealFile } from "./util/real-file";
 export {
   defaultShell,
   quoteForShell,

@@ -1,5 +1,6 @@
 import type { GithubService } from "../github/github-service";
 import { authorAssociation } from "../github/graphql";
+import { confirmedAssociation } from "../github/write-access";
 import type { Commenter } from "./github-port";
 
 /**
@@ -29,7 +30,7 @@ export async function commenters(
   pr: boolean,
 ): Promise<Commenter[]> {
   const { owner, repo } = github.githubRepo(projectId);
-  return github.client.run(async (o) => {
+  const found = await github.client.run(async (o) => {
     const page = { owner, repo, per_page: 100 } as const;
     const conversation = await o.paginate(o.rest.issues.listComments, {
       ...page,
@@ -42,4 +43,13 @@ export async function commenters(
     ]);
     return [...conversation, ...reviews, ...inline].map(commenter);
   });
+  for (const c of found) {
+    c.association = await confirmedAssociation(
+      github.client,
+      { owner, repo },
+      c.login,
+      c.association,
+    );
+  }
+  return found;
 }

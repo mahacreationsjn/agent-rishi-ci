@@ -81,6 +81,7 @@ const item: FactoryItem = {
   reviewerNote: null,
   review: null,
   lessonsNote: null,
+  seenCommenters: [],
   followUps: [],
   spotCheck: null,
   checks: [{ name: "ci", state: "pass", detail: null, escalate: false, at: ts }],

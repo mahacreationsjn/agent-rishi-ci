@@ -1,5 +1,5 @@
-import { readFileSync, statSync } from "node:fs";
 import { basename, extname } from "node:path";
+import { readRealFile, WorkspaceFsError } from "@agent-rishi/providers";
 import { z } from "zod";
 import { MAX_ATTACHMENT_BYTES } from "../../services/artifacts";
 import { localOutgoingFile } from "../../services/outgoing-paths";
@@ -73,9 +73,13 @@ export const shareToChat = defineTool({
         { realPath: real, paths: [input.path], names: [stored, name] },
         services.paths.home,
       );
-      if (statSync(real).size > MAX_ATTACHMENT_BYTES)
-        throw new ToolError("File is larger than 20 MB");
-      bytes = readFileSync(real);
+      try {
+        bytes = readRealFile(real, MAX_ATTACHMENT_BYTES);
+      } catch (error) {
+        if (error instanceof WorkspaceFsError && error.code === "too_large")
+          throw new ToolError("File is larger than 20 MB");
+        throw error;
+      }
       mediaType =
         input.mediaType ?? MEDIA_TYPES[extname(real).toLowerCase()] ?? "application/octet-stream";
     } else {
