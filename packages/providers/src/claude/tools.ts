@@ -26,6 +26,9 @@ export function isSpecialTool(name: string): boolean {
 }
 
 export const COMMAND_TOOLS = new Set(["Bash", "PowerShell"]);
+/** The shell a command tool runs: the Bash tool is a POSIX shell (Git Bash on Windows). */
+export const shellOf = (tool: string): "posix" | "powershell" =>
+  tool === "PowerShell" ? "powershell" : "posix";
 export const EDIT_TOOLS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
 
 type Input = Record<string, unknown>;
@@ -228,9 +231,7 @@ export function completeToolCall(
 /** Risk of a Claude tool call under the `auto` policy (§11.2). */
 export function assessClaudeTool(name: string, input: Input, ctx: RiskContext): RiskAssessment {
   if (COMMAND_TOOLS.has(name)) {
-    // The Bash tool is a POSIX shell (Git Bash on Windows).
-    const shell = name === "PowerShell" ? "powershell" : "posix";
-    return classifyCommand(str(input, "command") ?? "", { ...ctx, shell });
+    return classifyCommand(str(input, "command") ?? "", { ...ctx, shell: shellOf(name) });
   }
   if (EDIT_TOOLS.has(name)) return classifyWrite(editPath(input, name), ctx);
   if (name === "Read") return classifyRead(str(input, "file_path") ?? "", ctx);

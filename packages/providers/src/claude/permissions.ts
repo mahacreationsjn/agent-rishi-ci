@@ -20,6 +20,7 @@ import {
   editPath,
   PLAN_TOOL,
   QUESTION_TOOL,
+  shellOf,
 } from "./tools";
 
 const FINISH_PLAN = "Finish the plan and present it with ExitPlanMode; once the user approves it";
@@ -135,6 +136,8 @@ export class ClaudePolicy {
       // Agent sessions at `read_only` may run the project's checks; read-only roles may not.
       const reason = readOnlyCommandDenial(str(input, "command") ?? "", {
         allowChecks: !this.readOnly,
+        shell: shellOf(toolName),
+        platform: this.ctx.platform,
       });
       return reason ? `This session is read-only: ${reason}.` : undefined;
     }
@@ -150,7 +153,11 @@ export class ClaudePolicy {
       return `Plan mode: don't edit files yet. ${FINISH_PLAN}, you can implement it.`;
     }
     if (COMMAND_TOOLS.has(toolName)) {
-      const reason = readOnlyCommandDenial(str(input, "command") ?? "", { allowChecks: true });
+      const reason = readOnlyCommandDenial(str(input, "command") ?? "", {
+        allowChecks: true,
+        shell: shellOf(toolName),
+        platform: this.ctx.platform,
+      });
       return reason ? `Plan mode: ${reason}. ${FINISH_PLAN}, you can run it.` : undefined;
     }
     return undefined;

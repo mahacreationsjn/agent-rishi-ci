@@ -199,7 +199,12 @@ export class OpenCodePolicy {
         return { kind: "deny", message: `This session is read-only: ${risk.reason}.` };
       }
       // Agent sessions at `read_only` may run the project's checks; read-only roles may not.
-      const reason = readOnlyCommandDenial(command, { allowChecks: !this.readOnly });
+      const reason = readOnlyCommandDenial(command, {
+        allowChecks: !this.readOnly,
+        shell: this.ctx.shell,
+        platform: this.ctx.platform,
+        dir,
+      });
       return reason ? { kind: "deny", message: `This session is read-only: ${reason}.` } : ALLOW;
     }
     return this.gate(risk, "command");

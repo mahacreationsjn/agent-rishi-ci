@@ -118,7 +118,8 @@ export function unknownWorkdirRisk(
   commands: readonly string[],
   ctx: WorkdirContext,
 ): RiskAssessment {
-  if (onlyReads(commands, ctx)) return SAFE;
+  // A terminal's own shell also fills in `!` from its history, which no text shows.
+  if (onlyReads(commands, ctx) && !commands.some((line) => line.includes("!"))) return SAFE;
   return risky(
     "outside_worktree",
     "Types into a running command, in a folder Agent Rishi can't tell",
@@ -128,7 +129,9 @@ export function unknownWorkdirRisk(
 /** True when every command line given only reads (`./read-only`), and at least one is given. */
 function onlyReads(commands: readonly string[], ctx: WorkdirContext): boolean {
   const lines = commands.filter((c) => c.trim());
-  return lines.length > 0 && lines.every((line) => readsOnly(line, ctx.shell ?? "auto", 0));
+  return (
+    lines.length > 0 && lines.every((line) => readsOnly(line, ctx.shell ?? "auto", ctx.platform, 0))
+  );
 }
 
 /**
@@ -138,8 +141,13 @@ function onlyReads(commands: readonly string[], ctx: WorkdirContext): boolean {
  * nothing in front of it (`BASH_ENV=x`, `PATH=.`, `env`, `sudo`), and only options that run
  * nothing before its script (`plainOptions`), so no file of the folder runs first.
  */
-function readsOnly(line: string, dialect: ShellDialect, depth: number): boolean {
-  if (readOnlyCommandDenial(line) === undefined) return true;
+function readsOnly(
+  line: string,
+  dialect: ShellDialect,
+  platform: NodeJS.Platform | undefined,
+  depth: number,
+): boolean {
+  if (readOnlyCommandDenial(line, { shell: dialect, platform }) === undefined) return true;
   if (depth >= MAX_DEPTH) return false;
   const list = parseShell(line, dialect);
   const cmd = list[0];
@@ -153,7 +161,9 @@ function readsOnly(line: string, dialect: ShellDialect, depth: number): boolean 
   const scripts = inlineScripts(bin, args, cmd);
   return (
     scripts.length > 0 &&
-    scripts.every((s) => !s.dynamic && !s.commands && readsOnly(s.text, s.dialect, depth + 1))
+    scripts.every(
+      (s) => !s.dynamic && !s.commands && readsOnly(s.text, s.dialect, platform, depth + 1),
+    )
   );
 }
 

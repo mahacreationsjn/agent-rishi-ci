@@ -1,5 +1,5 @@
 import { AGENT_RISHI_VERSION } from "@agent-rishi/contracts";
-import { agentEnv } from "../util/agent-env";
+import { agentCliEnv } from "../util/agent-env";
 import { type ResolvedCommand, spawnResolved } from "../util/exec";
 import type { InitializeParams, InitializeResponse } from "./protocol";
 import { CodexRpc, type CodexRpcHandlers } from "./rpc";
@@ -24,7 +24,7 @@ export async function startAppServer(
 ): Promise<{ rpc: CodexRpc; info: InitializeResponse }> {
   const child = spawnResolved(exe, ["app-server"], {
     stdio: ["pipe", "pipe", "pipe"],
-    env: agentEnv(opts.env),
+    env: agentCliEnv(opts.env),
     ...(opts.cwd ? { cwd: opts.cwd } : {}),
   });
   const rpc = new CodexRpc(child, handlers);
