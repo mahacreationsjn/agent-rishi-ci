@@ -242,7 +242,9 @@ export class ProviderAvailability {
    */
   recheck(provider?: string): void {
     for (const [id, backoff] of this.failures) {
-      if (backoff.signin && (provider === undefined || id === provider)) this.clearFailure(id);
+      // A person asked: also a usage limit, whose reset time may have been reported wrong.
+      const theirs = backoff.signin || backoff.reason === "at its usage limit";
+      if (theirs && (provider === undefined || id === provider)) this.clearFailure(id);
     }
     const now = this.deps.now().getTime();
     if (provider === undefined) this.recheckedAllAt = now;

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { WorkspaceFsError } from "@agent-rishi/providers";
 import { z } from "zod";
+import { assertNotSecret } from "../../services/secret-files";
 import { defineTool, ToolError } from "../define";
 
 const MAX_BYTES = 256 * 1024;
@@ -29,6 +30,7 @@ export const teamReadFile = defineTool({
       throw new ToolError("The team worktree is unavailable");
     const { bytes, realPath } = await services.workspaceFs(session).readFile(input.path, MAX_BYTES);
     if (!path.safeParse(realPath).success) throw new ToolError("The resolved path is protected");
+    assertNotSecret({ paths: [input.path, realPath], names: [] }, undefined);
     const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     if (services.vault.knownValues().some((value) => text.includes(value))) {
       throw new ToolError("A Vault value was found in the file");

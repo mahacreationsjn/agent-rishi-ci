@@ -17,7 +17,9 @@ import {
 } from "@agent-rishi/contracts";
 import { parse as parseYaml } from "yaml";
 
-const MAX_ROLE_BYTES = 256 * 1024;
+/** Plenty for a role or a team; the YAML parser's time grows with the square of a file's keys. */
+const MAX_ROLE_BYTES = 32 * 1024;
+const MAX_FILES = 100;
 type FileError = RoleTemplateCatalogResponse["errors"][number];
 type Declaration<T> = { origin: RoleTemplateFileOrigin; template: T };
 
@@ -70,7 +72,13 @@ function readDeclarations<T>(
     }
     return { files, errors };
   }
-  for (const name of names) {
+  if (names.length > MAX_FILES) {
+    errors.push({
+      origin: origin(folders.join("/")),
+      message: `Only the first ${MAX_FILES} of ${names.length} files are read`,
+    });
+  }
+  for (const name of names.slice(0, MAX_FILES)) {
     const file = origin(name);
     try {
       const parsed = parse(parseDocument(readRoleText(join(dir, name))));
@@ -120,8 +128,7 @@ function readRoleText(path: string): string {
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile()) throw new Error("A role template must be a plain file");
-    if (stat.size > MAX_ROLE_BYTES)
-      throw new Error("A role template must be no larger than 256 KB");
+    if (stat.size > MAX_ROLE_BYTES) throw new Error("A role template must be no larger than 32 KB");
     const buffer = Buffer.alloc(Math.min(stat.size + 1, MAX_ROLE_BYTES + 1));
     let size = 0;
     while (size < buffer.length) {

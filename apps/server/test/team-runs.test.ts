@@ -369,6 +369,23 @@ describe("YAML team runs", () => {
     }
     const team = { teamId: "design", runId: run.id, roleId: "reviewer" };
     expect(declaredTeamHolds(db, team, { prices: [], today: usage.today() })[0]?.spentUsd).toBe(2);
+    // A model nothing says the price of would never reach the limit: it holds before it runs.
+    const fresh = service.create(projectId, "design", "Unknown prices");
+    const next = { teamId: "design", runId: fresh.id, roleId: "reviewer" };
+    const holdFor = (model: string, connection = "sign-in:codex") =>
+      declaredTeamHolds(db, next, {
+        prices: [],
+        today: usage.today(),
+        target: {
+          projectId,
+          role: "agent",
+          provider: "codex",
+          connection,
+          sessionId: null,
+          model,
+        } as never,
+      })[0]?.reason;
+    expect(holdFor("no-such-model")).toMatch(/can't count no-such-model, which has no price/);
     usage.addBudget({
       projectId,
       teamId: "design",

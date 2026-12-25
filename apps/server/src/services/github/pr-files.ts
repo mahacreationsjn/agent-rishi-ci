@@ -1,4 +1,5 @@
 import type { GitHubRepo, GithubPrDiffFile, GithubPrFile } from "@agent-rishi/contracts";
+import { conflict } from "../errors";
 import type { GithubClient } from "./client";
 
 /** A PR's changed files with their patches, as read from GitHub. */
@@ -147,7 +148,7 @@ export class PrFilesCache {
       this.entries.set(key, hit);
       return hit;
     }
-    const pending = this.read(repo, number);
+    const pending = this.readAt(repo, number, { ...at, headSha: at.headSha });
     this.entries.set(key, pending);
     pending.catch(() => {
       if (this.entries.get(key) === pending) this.entries.delete(key);
@@ -158,6 +159,21 @@ export class PrFilesCache {
       this.entries.delete(oldest);
     }
     return pending;
+  }
+
+  /**
+   * The files, once the PR is still at that head after they were listed. The listing names no
+   * commit: one read while another head was pushed would be kept as this one's.
+   */
+  private async readAt(
+    repo: GitHubRepo,
+    number: number,
+    at: { headSha: string; baseBranch: string },
+  ): Promise<PrFileList> {
+    const files = await this.read(repo, number);
+    const now = await readPrInfo(this.client, repo, number);
+    if (now.headSha === at.headSha && now.baseBranch === at.baseBranch) return files;
+    throw conflict("The pull request changed while it was read; try again", "pr_moved");
   }
 
   private read(repo: GitHubRepo, number: number): Promise<PrFileList> {

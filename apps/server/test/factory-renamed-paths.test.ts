@@ -42,6 +42,7 @@ function checksFor(opts: {
     body: "Fixes #3\n\n## Test results\n- `pnpm test`: 12 passed",
     headSha: "abc",
     headBranch: "agent-rishi/notes",
+    baseBranch: "main",
     checks: "success",
     failedChecks: [],
     mergeable: "mergeable",
@@ -67,6 +68,7 @@ function checksFor(opts: {
     tuning: FactoryTuning.parse({}),
     largeChange: null,
     areas: { globs: [], topics: [] },
+    base: "main",
     now: new Date().toISOString(),
   });
   const check = (name: string) => r.checks.find((c) => c.name === name);

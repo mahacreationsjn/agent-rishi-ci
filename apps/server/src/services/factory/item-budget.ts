@@ -12,7 +12,7 @@ import { capSpendOf, itemTurns } from "./item-cost";
 import { itemOperationalCapBreach } from "./operational-caps";
 import { markStuck } from "./outcomes";
 import { recoverable } from "./recover";
-import { isBusy } from "./sessions";
+import { isBusy } from "./session-state";
 import { BUILDER_FAILED_REASON } from "./turn-race";
 
 /**

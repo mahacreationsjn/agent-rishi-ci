@@ -160,7 +160,10 @@ export function diffPr(
   }
   const events: NewEvent[] = [];
   const seen = new Set(prev.reviews.map((r) => r.id));
+  // Reviews from before the oldest one known are no news: fewer were read once.
+  const oldest = prev.reviews.map((r) => r.submittedAt ?? "").sort()[0] ?? "";
   for (const review of next.reviews) {
+    if (review.submittedAt && review.submittedAt < oldest) continue;
     if (!seen.has(review.id) && review.state !== "pending") {
       events.push({
         type: "review.submitted",

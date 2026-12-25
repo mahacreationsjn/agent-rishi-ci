@@ -36,6 +36,8 @@ export interface FactoryPr {
   body: string;
   headSha: string | null;
   headBranch: string;
+  /** The branch it merges into. */
+  baseBranch: string;
   /** Combined state of CI on the head commit. */
   checks: ChecksState;
   failedChecks: string[];
@@ -57,7 +59,7 @@ export interface FactoryPr {
    * Absent: `files` is the whole list.
    */
   changedFiles?: number;
-  /** The paths renamed files had before the PR (they count as changed for the merge queue). */
+  /** Other paths it changes: those renamed files had before (they count as changed too). */
   renamedFrom?: string[];
   /**
    * Added + deleted lines per file, when GitHub reports them; `previousPath` is a renamed or
@@ -103,6 +105,8 @@ export interface FactoryGithub {
   openIssues(projectId: string): GithubIssue[];
   /** One issue from the projection (open or closed); null when it was never synced. */
   issue(projectId: string, number: number): GithubIssue | null;
+  /** One issue as it is on GitHub now. */
+  freshIssue(projectId: string, number: number): Promise<Pick<GithubIssue, "title" | "body">>;
   /** A PR as last synced (projection, no API call); null when unknown. */
   prRef(projectId: string, number: number): GitHubPrRef | null;
   /**
@@ -175,25 +179,20 @@ export const VISION_BRANCH = "agent-rishi/vision";
 
 const IMAGE_LINK = /\.(png|jpe?g|gif|webp)\?raw=true/i;
 const TEST_OUTPUT = /<summary>Test output<\/summary>/i;
-const LOGIN_TTL_MS = 10 * 60_000;
 
 /** `FactoryGithub` over the real `GithubService` (Octokit, the PR/issue projections). */
 export class GithubFactoryPort implements FactoryGithub {
-  private login: { value: string | null; at: number } | null = null;
   /** `diffKeyAt`'s fingerprints per head commit. */
-  private readonly diffKeys = new Map<string, string | null>();
+  private readonly diffKeys = new Map<string, prOps.HeadDiff>();
 
   constructor(private readonly github: GithubService) {}
 
   async viewerLogin(): Promise<string | null> {
-    if (this.login && Date.now() - this.login.at < LOGIN_TTL_MS) return this.login.value;
-    const value = await this.github
+    // Kept by the service for as long as the token is the same, and no longer.
+    return this.github
       .connection()
       .then((c) => c.login)
       .catch(() => null);
-    // Remember a failure only briefly, so trust comes back as soon as GitHub does.
-    this.login = { value, at: value ? Date.now() : Date.now() - LOGIN_TTL_MS + 30_000 };
-    return value;
   }
 
   async issueAuthor(projectId: string, number: number): Promise<IssueAuthor> {
@@ -242,7 +241,12 @@ export class GithubFactoryPort implements FactoryGithub {
   }
 
   openIssues(projectId: string): GithubIssue[] {
-    return this.github.data.issues(projectId, "open", 200);
+    // All of them: strangers' issues must not push a trusted one out of the list.
+    return this.github.data.issues(projectId, "open", Number.MAX_SAFE_INTEGER);
+  }
+
+  freshIssue(projectId: string, number: number): Promise<GithubIssue> {
+    return this.github.getIssue(projectId, number);
   }
 
   issue(projectId: string, number: number): GithubIssue | null {
@@ -276,17 +280,22 @@ export class GithubFactoryPort implements FactoryGithub {
   async prDetails(projectId: string, number: number): Promise<FactoryPr> {
     const pr = await this.github.getPrDetails(githubPrId(projectId, number));
     // Read pinned to this read's head commit, so it is that head's (`diffKeyAt`).
-    const diffKey = pr.headSha
+    const diff = pr.headSha
       ? await prOps.diffKeyAt(this.github, projectId, pr.baseBranch, pr.headSha, this.diffKeys)
-      : null;
+      : { key: null, paths: [] };
+    // The listing names no commit: what this head is known to touch counts whatever it said.
+    const listed = new Set(pr.files.map((f) => f.path));
+    const renamedFrom = new Set(pr.files.flatMap((f) => (f.previousPath ? [f.previousPath] : [])));
+    for (const path of diff.paths) if (!listed.has(path)) renamedFrom.add(path);
     return {
-      diffKey,
+      diffKey: diff.key,
       ...(await prOps.prDiffPatches(this.github, projectId, number, pr.files)),
       ref: { number: pr.number, url: pr.url, state: pr.state, title: pr.title },
       title: pr.title,
       body: pr.body,
       headSha: pr.headSha,
       headBranch: pr.headBranch,
+      baseBranch: pr.baseBranch,
       checks: pr.checks.state,
       failedChecks: pr.checks.checks
         .filter((c) => c.conclusion && !["success", "neutral", "skipped"].includes(c.conclusion))
@@ -297,7 +306,7 @@ export class GithubFactoryPort implements FactoryGithub {
       deletions: pr.deletions,
       files: pr.files.map((f) => f.path),
       changedFiles: pr.changedFiles,
-      renamedFrom: pr.files.flatMap((f) => (f.previousPath ? [f.previousPath] : [])),
+      renamedFrom: [...renamedFrom],
       fileLines: pr.files.map((f) => ({
         path: f.path,
         ...(f.previousPath ? { previousPath: f.previousPath } : {}),

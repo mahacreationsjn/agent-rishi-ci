@@ -50,6 +50,8 @@ export interface CheckInputs {
   /** Result of the audit command and project checks (`audit.ts`); null while not run. */
   audit: { ok: boolean; detail: string } | null;
   auditConfigured: boolean;
+  /** One is wanted, and there is no worktree to run it in. */
+  auditImpossible?: boolean;
   /**
    * True once CI had its time to start on this head commit (measured from when the factory
    * first saw the head); before that "no checks" counts as not reported yet.
@@ -73,6 +75,8 @@ export interface CheckInputs {
   investigation?: Investigation | null;
   areas: ProtectedAreas;
   now: string;
+  /** The branch factory pull requests merge into. */
+  base: string;
 }
 
 /** Overall result: merge, wait, fix (or fail), or hand to a human. */
@@ -143,6 +147,20 @@ export function docsOnly(pr: Pick<FactoryPr, "files" | "renamedFrom" | "changedF
   return all.every(isDocFile);
 }
 
+/** Why what a PR touches can't be told, so a person decides; null when it can. */
+function unreadChange(i: CheckInputs): string | null {
+  const { pr, base } = i;
+  if (pr.baseBranch !== base)
+    return `The pull request merges into ${pr.baseBranch}, not ${base}: change its base branch, or merge it yourself`;
+  const total = pr.changedFiles ?? 0;
+  if (total > pr.files.length)
+    return `GitHub lists only ${pr.files.length} of its ${total} files, so what it touches can't be checked`;
+  const [unclear] = i.areas.unclear ?? [];
+  if (unclear)
+    return `The vision protects "${unclear}", which names no path or topic to look for: put paths in backticks, or name a topic in a few words`;
+  return null;
+}
+
 function list(items: string[], max = 5): string {
   return items.length > max
     ? `${items.slice(0, max).join(", ")} and ${items.length - max} more`
@@ -172,7 +190,9 @@ export function evaluateChecks(i: CheckInputs): { checks: MergeCheck[]; outcome:
     areas: i.areas,
   });
   const scope = evaluatePrScopeDeviation({ investigation: i.investigation ?? null }, i.pr);
-  if (hits.paths.length > 0 || hits.topics.length > 0 || scope.hasDeviation) {
+  const unread = unreadChange(i);
+  if (unread) set("protected_paths", "fail", unread, true);
+  else if (hits.paths.length > 0 || hits.topics.length > 0 || scope.hasDeviation) {
     const parts = [
       hits.paths.length ? `paths: ${list(hits.paths.map((h) => h.path))}` : "",
       hits.topics.length ? `topics: ${hits.topics.join(", ")}` : "",
@@ -297,7 +317,14 @@ export function evaluateChecks(i: CheckInputs): { checks: MergeCheck[]; outcome:
     );
 
   const concerns = i.review?.security.concerns ?? [];
-  if (i.auditConfigured && i.audit && !i.audit.ok)
+  if (i.auditImpossible)
+    set(
+      "security",
+      "fail",
+      "The audit can't run: the agent that wrote this is gone, and its worktree with it. Retry the item to build it again, or check it and merge it yourself",
+      true,
+    );
+  else if (i.auditConfigured && i.audit && !i.audit.ok)
     set("security", "fail", `Audit failed: ${i.audit.detail}`);
   else if (concerns.length > 0) set("security", "fail", `Reviewer: ${concerns.join("; ")}`);
   else if (!reviewed && !(i.auditConfigured && !i.audit))

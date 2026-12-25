@@ -7,7 +7,7 @@ import {
 } from "@agent-rishi/contracts";
 import { z } from "zod";
 import { type AnyServerTool, defineTool } from "../../define";
-import { assertMayAdmit, assertMayRetry } from "../pm/issue-trust";
+import { assertMayAdmit, assertMayRetry, assertUserAsked } from "../pm/issue-trust";
 import { factoryReportReproduction, factorySubmitAnalysis, factorySubmitReview } from "./builder";
 import { factoryHoldIssue, factoryReleaseIssue } from "./hold";
 import { factoryFileIssue, factoryPlanRound, factoryReportFindings } from "./scout";
@@ -116,8 +116,17 @@ export const factorySetType = defineTool({
   alwaysLoad: true,
   isAvailable: inFactoryProject,
   input: FactorySetTypeRequest,
-  handler: async (input, { services, projectId }) =>
+  handler: async (input, { services, projectId, sessionId, caller }) =>
     asTool(async () => {
+      const before = services.factory.item(projectId, input.itemId);
+      if (
+        before.type === "feature" &&
+        input.type !== "feature" &&
+        services.factory.approvesSpecs(projectId)
+      ) {
+        const what = "a person approves features' specs here, and another type would skip that";
+        assertUserAsked(services, { caller, sessionId }, what, "factory_set_type");
+      }
       const item = await services.factory.setType(projectId, input, "pm");
       return { itemId: item.id, stage: item.stage, type: item.type };
     }),

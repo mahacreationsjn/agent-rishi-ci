@@ -366,6 +366,11 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     remote: z.string().optional(),
     /** Default: the current branch. */
     branch: z.string().optional(),
+    /**
+     * The repository this push is for, as its https address: a credential goes nowhere else, and
+     * without one the remote has to be that repository. The remote is the agent's to change.
+     */
+    repository: z.string().optional(),
     /** Set the upstream (`-u`). Default true. */
     setUpstream: z.boolean().optional(),
     forceWithLease: z.boolean().optional(),
@@ -551,6 +556,8 @@ export const RunnerCommandResults = {
   "git.checkpoint": z.object({ ref: z.string(), commit: z.string() }),
   "git.status": z.object({
     branch: z.string().nullable(),
+    /** The commit checked out; null before the first one. Absent from an older runner. */
+    head: z.string().nullable().optional(),
     ahead: z.int().nonnegative(),
     behind: z.int().nonnegative(),
     files: z.array(z.object({ path: z.string(), status: z.string() })),

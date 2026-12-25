@@ -41,6 +41,7 @@ const item: FactoryItem = {
   summary: "Users count things",
   source: "discovery",
   area: "features",
+  earlierPrs: [],
   acceptanceCriteria: ["Counter increments"],
   score: 0.8,
   stage: "verifying",
@@ -371,12 +372,14 @@ describe("factory API contracts (§10.1)", () => {
     expect(KillSwitchResponse.parse({ on: true, stoppedSessions: ["s1"] })).toEqual({
       on: true,
       stoppedSessions: ["s1"],
+      notStopped: [],
       draining: false,
       inFlight: 0,
     });
     const res = KillSwitchResponse.parse({
       on: false,
       stoppedSessions: [],
+      notStopped: [],
       draining: true,
       inFlight: 2,
     });

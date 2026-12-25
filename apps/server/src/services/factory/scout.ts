@@ -4,7 +4,6 @@ import {
   type FactoryWip,
   type Project,
   SCOUT_UNAVAILABLE,
-  type ScoutRound,
   type ScoutState,
   type Session,
 } from "@agent-rishi/contracts";
@@ -14,7 +13,7 @@ import { budgetSpend, type FactoryContext, visionOf } from "./context";
 import { heldFollowUps } from "./follow-ups-held";
 import { itemHeld } from "./hold";
 import { awaitingStart } from "./late-start";
-import { budgetExceeded, freeSlots, localDay } from "./policy";
+import { budgetExceeded, freeSlots } from "./policy";
 import {
   LENS_NUDGE,
   lensPrompt,
@@ -32,7 +31,8 @@ import {
   startPlannedLenses,
 } from "./scout-lenses";
 import { keepScoutReports } from "./scout-merge";
-import { isBusy } from "./sessions";
+import { defaultBranch, holdRound, releaseRound, roundRunMs } from "./scout-round";
+import { isBusy } from "./session-state";
 import { busySlots, claimSlot, SCOUT_SLOT } from "./slots";
 import { ACTIVE_STAGES, WAITING_STAGES } from "./store";
 import { wipOf, wipText } from "./wip";
@@ -94,7 +94,11 @@ function sessionFailed(ctx: FactoryContext, s: Session): boolean {
 export function knownTitles(ctx: FactoryContext, projectId: string): string[] {
   const open = ctx.store.items(projectId, [...WAITING_STAGES, ...ACTIVE_STAGES, "escalated"]);
   const done = ctx.store.items(projectId, ["merged", "rejected", "failed"], { limit: 20 });
-  return [...open, ...done].map((i) => i.title).slice(0, 60);
+  // Only what the project trusts: a stranger's title would be read as instructions.
+  return [...open, ...done]
+    .filter((i) => i.trust === "trusted")
+    .map((i) => i.title)
+    .slice(0, 60);
 }
 
 /** Whether a new round is due (never with `minBacklog` 0: scheduled rounds are off). */
@@ -190,7 +194,7 @@ export function scoutNowFacts(
   ctx: FactoryContext,
   project: Project,
   loop: FactoryLoop,
-  spend = budgetSpend(ctx, project.id, localDay(ctx.now()), project.factoryLimits),
+  spend = budgetSpend(ctx, project.id, project.factoryLimits),
 ): ScoutNowFacts {
   return {
     globalKillSwitch: ctx.settings.get().factory.killSwitch,
@@ -467,30 +471,6 @@ async function advanceRound(
   }
   const released = releaseRound({ ...round, lenses }, now);
   return { ...scout, round: { ...released, phase: "filing", sentAt: at } };
-}
-
-/** Time the round has been running, not counting the time it was held waiting to file. */
-export function roundRunMs(round: ScoutRound, now: Date): number {
-  const held = round.heldSince ? now.getTime() - Date.parse(round.heldSince) : 0;
-  return now.getTime() - Date.parse(round.startedAt) - round.heldMs - held;
-}
-
-/** The round waits to file, at the WIP limit or for an agent (from now, unless it already was). */
-function holdRound(round: ScoutRound, now: Date): ScoutRound {
-  return round.heldSince ? round : { ...round, heldSince: now.toISOString() };
-}
-
-/** The hold is over: its time is added to the round's held time. */
-function releaseRound(round: ScoutRound, now: Date): ScoutRound {
-  if (!round.heldSince) return round;
-  const held = Math.max(0, now.getTime() - Date.parse(round.heldSince));
-  return { ...round, heldSince: null, heldMs: round.heldMs + held };
-}
-
-export function defaultBranch(project: Project): string {
-  return project.kind === "github"
-    ? project.github.defaultBranch
-    : (project.defaultBranch ?? "main");
 }
 
 /** An area reviewer's brief for this round, in this project. */

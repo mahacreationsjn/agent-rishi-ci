@@ -6,7 +6,7 @@ import { startIntegrator } from "./integrator";
 import { prGone } from "./pr-gone";
 import { ciKickPrompt } from "./prompts-integration";
 import { repairSlot, usablePrAgent } from "./rebase";
-import { isBusy } from "./sessions";
+import { isBusy } from "./session-state";
 
 /**
  * Starting CI again (§10.1, infrastructure failures). An item that failed because CI never

@@ -7,16 +7,8 @@ import {
 import type { FactoryContext } from "./context";
 import { type ClashGroup, clashGroups, clashLabel, sharedClashGroup } from "./fast-merge";
 import { mayMerge } from "./policy";
-import {
-  act,
-  isRebasing,
-  isRetesting,
-  isUpdating,
-  mergeQueue,
-  note,
-  type Pass,
-  UPDATE_NOTE,
-} from "./queue";
+import { act, isRebasing, isRetesting, isUpdating, mergeQueue, type Pass } from "./queue";
+import { note, UPDATE_NOTE } from "./queue-note";
 import { baseBranchOf } from "./rebase";
 
 /**
@@ -112,7 +104,7 @@ export async function advanceQueue(
       ahead.push({ item, groups });
       continue;
     }
-    let step = await act(ctx, project, loop, item, pass);
+    let step = await act(ctx, project, loop, ctx.store.item(item.id) ?? item, pass);
     // The merge before it moved the default branch: GitHub needs a moment to work this one out.
     while (step.did === "unsettled" && pass.merges > 0 && pass.waits > 0) {
       pass.waits--;

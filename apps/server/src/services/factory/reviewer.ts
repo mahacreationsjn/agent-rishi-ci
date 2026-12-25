@@ -28,9 +28,10 @@ import {
   recheckWhy,
   withoutRecheckRequest,
 } from "./recheck";
-import { CLEAN_REVIEW, environmentStrikes, replaceBlockedReviewer } from "./review-environment";
+import { environmentStrikes, replaceBlockedReviewer } from "./review-environment";
+import { reviewHead } from "./review-head";
 import { pickReviewer, type ReviewerChoice, type ReviewerWait } from "./reviewer-choice";
-import { isBusy } from "./sessions";
+import { isBusy } from "./session-state";
 import { claimSlot, reviewTier } from "./slots";
 import { formatStaticQualitySection } from "./static-quality";
 import { mayAutoMerge } from "./trust";
@@ -46,22 +47,6 @@ const ENDED = new Set(["idle", "interrupted", "completed", "failed", "stopped"])
 
 /** Times a reviewer session that died is replaced before the item fails (infrastructure). */
 const MAX_REVIEWER_RESTARTS = 3;
-
-/** Isolated PR head worktree when cleanReview/CLEAN_REVIEW/replacement applies; null to share builder worktree. */
-function reviewHead(
-  ctx: FactoryContext,
-  project: Project,
-  item: FactoryItem,
-  pr: FactoryPr,
-  cleanReview = true,
-): { headSha: string; baseBranch: string } | null | undefined {
-  if ((cleanReview || item.nudges[CLEAN_REVIEW] || item.reviewerSessionId) && pr.headSha) {
-    return { headSha: pr.headSha, baseBranch: baseBranchOf(project) };
-  }
-  const builder = item.builderSessionId ? ctx.repo.find(item.builderSessionId)?.session : undefined;
-  if (builder?.worktreePath && !builder.worktreeRemovedAt) return null;
-  return pr.headSha ? { headSha: pr.headSha, baseBranch: baseBranchOf(project) } : undefined;
-}
 
 /**
  * Where the item's next review runs: the settings' reviewer among the providers available now
@@ -113,7 +98,7 @@ async function startReviewer(
 > {
   const choice = chooseReviewer(ctx, loop, item);
   if (choice.wait) return { waiting: choice.note };
-  const head = reviewHead(ctx, project, item, pr, loop.tuning.cleanReview);
+  const head = await reviewHead(ctx, project, item, pr, loop.tuning.cleanReview);
   if (head === undefined)
     return { waiting: "Waiting for the pull request head SHA before starting review" };
   const res = await ctx.sessions.startReviewer(

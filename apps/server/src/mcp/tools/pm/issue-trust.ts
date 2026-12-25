@@ -195,6 +195,19 @@ export function assertMayAdmit(services: AppServices, caller: Caller): void {
   );
 }
 
+/** Refuse what only a person decides (`what`), unless the user asked for it in this turn. */
+export function assertUserAsked(
+  services: AppServices,
+  caller: Caller,
+  what: string,
+  tool: string,
+): void {
+  if (userAskedThisTurn(services, caller)) return;
+  throw new ToolError(
+    `Not done: ${what}, and this turn wasn't started by the user's own message. If it matters, ${raise(services, caller)}. Don't call ${tool} for it again in this turn.`,
+  );
+}
+
 /**
  * Refuse `factory_retry_item` on work from an untrusted author (let in by a person) unless the
  * user asked for it in this turn: running it again is the same call as letting it in. Work from

@@ -7,7 +7,6 @@ import {
   type FactoryLesson,
   type FactoryLoop,
   FactoryTuning,
-  LEGACY_SIZE_LIMITS,
   pipelineStep,
   ScoutState,
 } from "@agent-rishi/contracts";
@@ -23,6 +22,7 @@ import type { EventStore } from "../../events/store";
 import { ItemReads } from "./item-reads";
 import { localDay } from "./policy";
 import { keepScoutReports } from "./scout-merge";
+import { ITEM_DEFAULTS, upgradeLoop, withItemDefaults } from "./store-upgrade";
 
 /** A new item: the identifying fields, plus anything else to set. */
 export type NewFactoryItem = Pick<
@@ -330,6 +330,7 @@ export class FactoryStore {
     const now = new Date().toISOString();
     const item: FactoryItem = {
       ...ITEM_DEFAULTS,
+      trust: "trusted",
       area: null,
       acceptanceCriteria: [],
       score: null,
@@ -352,6 +353,7 @@ export class FactoryStore {
       mergedAt: null,
       finishedAt: null,
       ...draft,
+      earlierPrs: [],
       id: randomUUID(),
       stepSince: now,
       createdAt: now,
@@ -382,7 +384,11 @@ export class FactoryStore {
     // A change that changes nothing writes nothing, not even the sessions it would track (an
     // item from before `sessionIds` gets them with its next real change).
     if (JSON.stringify(proposed) === JSON.stringify(current)) return current;
-    const changed = { ...proposed, sessionIds: trackedSessions(proposed, current) };
+    const changed = {
+      ...proposed,
+      sessionIds: trackedSessions(proposed, current),
+      earlierPrs: earlierPrs(proposed, current),
+    };
     const now = new Date().toISOString();
     const stepped =
       pipelineStep(changed) === pipelineStep(current) ? changed : { ...changed, stepSince: now };
@@ -444,37 +450,6 @@ export class FactoryStore {
   }
 }
 
-/** Fields items saved before 0.6 lack (the projection keeps the JSON as it was written). */
-const ITEM_DEFAULTS = {
-  type: null,
-  classification: null,
-  trust: "trusted",
-  author: null,
-  admittedBy: null,
-  investigation: null,
-  specApproval: null,
-  nudges: {},
-  seenCommenters: [],
-  largeChange: null,
-  sessionsArchivedAt: null,
-  earlierSessionIds: [],
-  sessionIds: [],
-  itemBudgetSince: null,
-  failureKind: null,
-  rebuiltFrom: null,
-  stepSince: null,
-  mergePath: null,
-  followUps: [],
-  spotCheck: null,
-  lessonsNote: null,
-  stop: null,
-} satisfies Partial<FactoryItem>;
-
-/** An item as read from the projection, with the fields newer versions added. */
-export function withItemDefaults(item: FactoryItem): FactoryItem {
-  return { ...ITEM_DEFAULTS, ...item };
-}
-
 /**
  * `sessionIds` after a write: what it held, plus the builder, reviewer and earlier sessions of
  * the item before and after the change, so a session a change clears from those fields (a
@@ -490,52 +465,17 @@ function trackedSessions(next: FactoryItem, before?: FactoryItem): string[] {
   return [...ids];
 }
 
+/** The pull requests the item had before this change's, whichever step replaced them. */
+function earlierPrs(next: FactoryItem, before: FactoryItem): number[] {
+  const replaced = before.pr && before.pr.number !== next.pr?.number ? [before.pr.number] : [];
+  const all = new Set([...before.earlierPrs, ...replaced]);
+  if (next.pr) all.delete(next.pr.number);
+  return [...all];
+}
+
 /** Same loop apart from the stamps a save sets; key order and `undefined` fields don't count. */
 function sameLoop(a: FactoryLoop, b: FactoryLoop): boolean {
   const content = ({ lastTickAt: _tick, updatedAt: _saved, ...rest }: FactoryLoop) =>
     JSON.parse(JSON.stringify(rest)) as unknown;
   return isDeepStrictEqual(content(a), content(b));
-}
-
-const TUNING_DEFAULTS = FactoryTuning.parse({});
-
-/** A loop as read from the projection: newer tuning knobs and the scout filled in. */
-export function upgradeLoop(loop: FactoryLoop): FactoryLoop {
-  return upgradeSizeLimits({
-    ...loop,
-    discovery: loop.discovery ?? [],
-    fastMergeHold: loop.fastMergeHold ?? null,
-    scout: ScoutState.parse(loop.scout ?? {}),
-    tuning: { ...TUNING_DEFAULTS, ...loop.tuning },
-    // Loops saved before drains existed have none.
-    drain: loop.drain ? { ...loop.drain, deadline: loop.drain.deadline ?? null } : null,
-    // Loops saved before the sweep of failed sessions (#411) haven't run it.
-    failedSessionsSweptAt: loop.failedSessionsSweptAt ?? null,
-    // Loops saved before holds (#593) have none.
-    holds: loop.holds ?? [],
-  });
-}
-
-/**
- * Loops saved before 0.4.4 carry the old default size limits (800 lines, 40 files, counting
- * lockfiles and generated files), which blocked ordinary scaffolds. Untouched old defaults
- * become the current defaults; limits someone chose are kept.
- */
-export function upgradeSizeLimits(loop: FactoryLoop): FactoryLoop {
-  const t = loop.tuning;
-  if (
-    t.maxChangedLines !== LEGACY_SIZE_LIMITS.maxChangedLines ||
-    t.maxChangedFiles !== LEGACY_SIZE_LIMITS.maxChangedFiles
-  ) {
-    return loop;
-  }
-  const defaults = FactoryTuning.parse({});
-  return {
-    ...loop,
-    tuning: {
-      ...t,
-      maxChangedLines: defaults.maxChangedLines,
-      maxChangedFiles: defaults.maxChangedFiles,
-    },
-  };
 }

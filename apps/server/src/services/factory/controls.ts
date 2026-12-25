@@ -53,6 +53,9 @@ export async function stopWork(ctx: FactoryContext, projectId: string): Promise<
   return stopped;
 }
 
+/** What a loop is once it isn't stopped any more: a pause outlasts the stop, until its own end. */
+export const restingState = (loop: FactoryLoop) => (loop.pausedReason ? "paused" : "idle");
+
 /** A stopped loop: the scout's round closed and any drain over. */
 export function stoppedLoop(loop: FactoryLoop): FactoryLoop {
   const { pendingManualRoundAt: _pending, ...scout } = loop.scout;

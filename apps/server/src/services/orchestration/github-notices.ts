@@ -162,7 +162,7 @@ export function deriveGithubNotices(
         if (!review) break;
         const trusted = isTrustedReviewEvent(
           { review, viewer },
-          trustedAuthors?.(pr.projectId) ?? [],
+          trustedAuthors?.(pr.projectId, { named: true }) ?? [],
         );
         out.push({
           // An outsider's review never wakes the PM; it shows up in the next digest.

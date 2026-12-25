@@ -50,6 +50,7 @@ function renderHeader(f: FactoryStatus) {
   const killSwitch = vi.fn(async () => ({
     on: false,
     stoppedSessions: [],
+    notStopped: [],
     draining: true,
     inFlight: 2,
   }));

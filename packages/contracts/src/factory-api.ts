@@ -120,6 +120,27 @@ export function truncateReviewSummary(summary: string): string {
   return `${kept.trimEnd()} ${REVIEW_SUMMARY_TRUNCATED}`;
 }
 
+/** What a stored verdict's lists and notes hold at most (each later change stores them again). */
+const VERDICT_ENTRIES = 60;
+const VERDICT_TEXT_MAX = 2_000;
+
+/** The verdict with its lists and notes cut to what is stored. Blocking concerns stay blocking. */
+export function boundVerdict<T extends ReviewVerdict>(verdict: T): T {
+  const cut = (text: string) =>
+    text.length > VERDICT_TEXT_MAX ? `${text.slice(0, VERDICT_TEXT_MAX - 1)}…` : text;
+  const noted = <N extends { note?: string | undefined }>(entry: N): N =>
+    entry.note === undefined ? entry : { ...entry, note: cut(entry.note) };
+  return {
+    ...verdict,
+    criteria: verdict.criteria
+      .slice(0, VERDICT_ENTRIES)
+      .map((c) => noted({ ...c, criterion: cut(c.criterion) })),
+    vision: noted(verdict.vision),
+    tests: noted(verdict.tests),
+    security: { concerns: verdict.security.concerns.slice(0, VERDICT_ENTRIES).map(cut) },
+  };
+}
+
 /** The independent reviewer's structured verdict (`factory_submit_review`), as stored. */
 export const ReviewVerdict = z.object({
   verdict: z.enum(["approve", "request_changes", "reject"]),
@@ -212,6 +233,8 @@ export const FactoryItem = z.object({
   /** Priority, 0..1 (higher first); null for issues, which queue in order of arrival. */
   score: z.number().min(0).max(1).nullable(),
   stage: FactoryItemStage,
+  /** Pull requests it had before its current one, each replaced by later work. */
+  earlierPrs: z.array(z.int().positive()).default([]),
   /** The pipeline (bug, feature, docs); null until classified. */
   type: WorkType.nullable().default(null),
   classification: Classification.nullable().default(null),
@@ -619,45 +642,6 @@ export const FactoryDecisionRequest = z.object({
 });
 export type FactoryDecisionRequest = z.infer<typeof FactoryDecisionRequest>;
 
-// ---------------------------------------------------------------- vision
-
-/** Protected areas parsed from the vision: path globs and topics that always need a human. */
-export const ProtectedAreas = z.object({
-  globs: z.array(z.string()),
-  topics: z.array(z.string()),
-});
-export type ProtectedAreas = z.infer<typeof ProtectedAreas>;
-
-export const ParsedVision = z.object({
-  goals: z.array(z.string()),
-  users: z.array(z.string()),
-  principles: z.array(z.string()),
-  outOfScope: z.array(z.string()),
-  qualityBar: z.array(z.string()),
-  protectedAreas: ProtectedAreas,
-});
-export type ParsedVision = z.infer<typeof ParsedVision>;
-
-/** `GET /api/projects/:id/vision`: the template when the file does not exist yet. */
-export const VisionResponse = z.object({
-  path: z.string(),
-  exists: z.boolean(),
-  contents: z.string(),
-  parsed: ParsedVision,
-  /**
-   * After a save in a GitHub project: the pull request (`agent-rishi/vision`) that commits the
-   * vision, so agents' worktrees (cut from the default branch) get it once it merges.
-   */
-  pr: GitHubPrRef.nullable().optional(),
-  /** Why the vision could not be committed to GitHub (it is still saved locally). */
-  shareError: z.string().nullable().optional(),
-});
-export type VisionResponse = z.infer<typeof VisionResponse>;
-
-/** `PUT /api/projects/:id/vision`. */
-export const PutVisionRequest = z.object({ contents: z.string().min(1).max(200_000) });
-export type PutVisionRequest = z.infer<typeof PutVisionRequest>;
-
 // ---------------------------------------------------------------- HTTP shapes
 
 /**
@@ -740,6 +724,8 @@ export const KillSwitchResponse = z.object({
   on: z.boolean(),
   /** Sessions stopped by turning the switch on (the scout's while a drain begins). */
   stoppedSessions: z.array(Id),
+  /** Sessions the stop didn't reach, so their agents may still work; it is tried again. */
+  notStopped: z.array(Id).default([]),
   /** A drain is running: the work in flight finishes, then the loop stops. */
   draining: z.boolean().default(false),
   /** Items of the drain still in flight. */

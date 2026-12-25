@@ -18,6 +18,7 @@ import {
   spotCheckShare,
 } from "@agent-rishi/contracts";
 import { conflict, errorMessage, notFound } from "../errors";
+import { markOrigin } from "../github/issues";
 import { type FactoryContext, raiseInbox } from "./context";
 import { FACTORY_LABEL } from "./intake";
 import { localDay } from "./policy";
@@ -270,7 +271,7 @@ async function fileIssue(
   const title = cut(`Spot-check: ${item.title}`, 200);
   const created = await ctx.github.createIssue(project.id, {
     title,
-    body: issueBody(item, check),
+    body: markOrigin(issueBody(item, check), item.trust),
     labels: [FACTORY_LABEL, FOLLOW_UP_LABEL],
   });
   const issue: GitHubIssueRef = { ...created, title: created.title ?? title };

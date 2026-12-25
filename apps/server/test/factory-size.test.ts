@@ -7,7 +7,7 @@ import {
   overSizeLimit,
   sizeLimitText,
 } from "../src/services/factory/size";
-import { upgradeSizeLimits } from "../src/services/factory/store";
+import { upgradeSizeLimits } from "../src/services/factory/store-upgrade";
 
 const pr = (fileLines: Array<{ path: string; lines: number }> | undefined): FactoryPr => ({
   ref: { number: 3, url: "https://github.com/acme/app/pull/3", state: "open" },
@@ -15,6 +15,7 @@ const pr = (fileLines: Array<{ path: string; lines: number }> | undefined): Fact
   body: "",
   headSha: "abc",
   headBranch: "agent-rishi/scaffold",
+  baseBranch: "main",
   checks: "success",
   failedChecks: [],
   mergeable: "mergeable",

@@ -4,13 +4,10 @@ import {
   type FactoryItem,
   type FactoryLoop,
 } from "@agent-rishi/contracts";
-import { errorMessage } from "../errors";
 import { type FactoryContext, factoryNotice, pauseLoop, raiseInbox } from "./context";
 import { escalatedInboxId } from "./merge";
 import { shouldPause } from "./policy";
 import { isDarkFactory, raiseStuck, recordStuckDecision } from "./stuck";
-
-const AUDIT_TIMEOUT_MS = 5 * 60_000;
 
 /**
  * Mark an item failed and count it; pauses the loop after too many failures in a row. `kind`
@@ -149,30 +146,4 @@ export function markStuck(
   const next = failItem(ctx, loop, item, reason, { kind: "stuck", notify: false });
   raiseStuck(ctx, ctx.store.item(item.id) ?? item, reason, action);
   return next;
-}
-
-/** Run the project's audit command (security/dependency scan) in the builder's worktree. */
-export async function runAudit(
-  ctx: FactoryContext,
-  command: string,
-  cwd: string,
-): Promise<{ ok: boolean; detail: string }> {
-  const [cmd, ...args] = command.split(/\s+/).filter(Boolean);
-  if (!cmd) return { ok: true, detail: "no audit command" };
-  try {
-    const res = await ctx.exec(cmd, args, { cwd, timeoutMs: AUDIT_TIMEOUT_MS });
-    if (res.notFound) return { ok: false, detail: `${cmd} is not installed` };
-    if (res.timedOut) return { ok: false, detail: "the audit timed out" };
-    const tail = `${res.stdout}\n${res.stderr}`
-      .trim()
-      .split(/\r?\n/)
-      .slice(-3)
-      .join(" ")
-      .slice(0, 300);
-    return res.code === 0
-      ? { ok: true, detail: `\`${command}\` passed` }
-      : { ok: false, detail: tail || `exit ${res.code}` };
-  } catch (error) {
-    return { ok: false, detail: errorMessage(error) };
-  }
 }

@@ -120,7 +120,13 @@ describe("finish current work, then stop (#286)", () => {
     const queued = backlogItem("Add a dark theme");
 
     const res = await drain();
-    expect(res).toEqual({ on: false, stoppedSessions: [], draining: true, inFlight: 2 });
+    expect(res).toEqual({
+      on: false,
+      stoppedSessions: [],
+      notStopped: [],
+      draining: true,
+      inFlight: 2,
+    });
     expect(await status()).toMatchObject({
       loopState: "draining",
       killSwitch: false,
@@ -229,7 +235,13 @@ describe("finish current work, then stop (#286)", () => {
   it("stops at once with nothing in flight, and falls back to Stop now past its time limit", async () => {
     env = createFactoryEnv();
     await enable();
-    expect(await drain()).toEqual({ on: true, stoppedSessions: [], draining: false, inFlight: 0 });
+    expect(await drain()).toEqual({
+      on: true,
+      stoppedSessions: [],
+      notStopped: [],
+      draining: false,
+      inFlight: 0,
+    });
     expect(project().killSwitch).toBe(true);
     expect(stoppedNotices().map((n) => n.title)).toEqual([
       "Factory stopped after finishing 0 items",

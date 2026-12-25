@@ -333,7 +333,16 @@ describe("who a review comes from", () => {
         return { factoryLimits: { trustedAuthors: ["Ana"] } } as unknown as Project;
       },
     };
-    const authors = projectTrustedAuthors(projects);
+    let login: string | null = "me";
+    const authors = projectTrustedAuthors(
+      projects,
+      { knownLogin: () => login },
+      { viewerLogin: async () => login },
+    );
+    // The account Agent Rishi uses, for as long as it is the one in use; reviews name it themselves.
+    expect(authors("p1")).toEqual(["Ana", "me"]);
+    expect(authors("p1", { named: true })).toEqual(["Ana"]);
+    login = null;
     expect(authors("p1")).toEqual(["Ana"]);
     expect(authors("p-gone")).toEqual([]);
     const review = { author: "@ANA", authorAssociation: "none" as const };

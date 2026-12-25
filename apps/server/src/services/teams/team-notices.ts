@@ -10,6 +10,37 @@ import { teamRole } from "./team-state";
 
 const MODEL_PREFIX = "team-model-wait:";
 
+/** What people read first in a report, before its evidence. */
+const FIRST_FIELDS = ["summary", "disagreements", "verdict", "plan"];
+const MAX_REPORT = 12_000;
+
+/**
+ * The reports an owner gate lets through: each step's latest one, the newest first, so a plan is
+ * there beside its review. What doesn't fit is named, never dropped in silence.
+ */
+function gateReports(run: TeamRun): string {
+  const latest = new Map(run.reports.map((r) => [`${r.stepId}:${r.roleId}`, r]));
+  const order = (key: string) => {
+    const at = FIRST_FIELDS.indexOf(key);
+    return at === -1 ? FIRST_FIELDS.length : at;
+  };
+  return [...latest.values()]
+    .sort((a, b) => b.recordedAt.localeCompare(a.recordedAt))
+    .map((report) => {
+      const role = run.roles.find(({ id }) => id === report.roleId)?.name ?? report.roleId;
+      const text = Object.entries(report.fields)
+        .sort(([a], [b]) => order(a) - order(b))
+        .map(([key, value]) => `${key}: ${value}`)
+        .join("\n");
+      const cut =
+        text.length > MAX_REPORT
+          ? `${text.slice(0, MAX_REPORT)}…\n(Cut: ${text.length - MAX_REPORT} more characters. Read the whole report in the project's Planning tab before you decide.)`
+          : text;
+      return `\nReport of ${role} (${report.stepId}):\n${cut}`;
+    })
+    .join("\n");
+}
+
 export function teamGateEvents(inbox: InboxService, run: TeamRun): NewEvent[] {
   const gate = inbox.find(teamApprovalInboxId(run.id));
   const budget = inbox.find(`team-budget:${run.id}`);
@@ -32,13 +63,7 @@ export function teamGateEvents(inbox: InboxService, run: TeamRun): NewEvent[] {
     }
   } else if (run.status === "awaiting_approval" && step?.kind === "owner_approval" && run.gateId) {
     if (gate?.status !== "open" || gate.requestId !== run.gateId) {
-      const last = run.reports.at(-1);
-      const details = last
-        ? Object.entries(last.fields)
-            .map(([key, value]) => `${key}: ${value}`)
-            .join("\n")
-            .slice(0, 4_000)
-        : "";
+      const details = gateReports(run);
       const item = {
         ...notice(
           teamApprovalInboxId(run.id),

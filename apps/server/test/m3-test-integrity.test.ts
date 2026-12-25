@@ -25,6 +25,7 @@ function prWithTestPatches(
     body: "Fixes #9\n\n## Test results\n- `pnpm test`: 10 passed",
     headSha: "deadbeef",
     headBranch: "agent-rishi/fix",
+    baseBranch: "main",
     checks: "success",
     failedChecks: [],
     mergeable: "mergeable",
@@ -77,6 +78,7 @@ describe("M3 Test Integrity & Reproduction Evidence Gates", () => {
       tuning: FactoryTuning.parse({}),
       largeChange: null,
       areas: { globs: [], topics: [] },
+      base: "main",
       now: new Date().toISOString(),
     });
 

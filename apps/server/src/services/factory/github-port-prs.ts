@@ -119,8 +119,28 @@ export async function mainSince(
   };
 }
 
+/** What a head commit changes: its fingerprint, and paths it touches (the first 300 files'). */
+export interface HeadDiff {
+  key: string | null;
+  paths: string[];
+}
+
 /** Fingerprints kept per port (a commit's own change never changes, so they never go stale). */
 const DIFF_KEYS_KEPT = 64;
+
+/** The git mode of every file of a commit; null when GitHub cuts the list short. */
+async function modesAt(
+  github: GithubService,
+  projectId: string,
+  sha: string,
+): Promise<Map<string, string> | null> {
+  const { owner, repo } = github.githubRepo(projectId);
+  const { tree, truncated } = await github.client.run(
+    async (o) => (await o.rest.git.getTree({ owner, repo, tree_sha: sha, recursive: "1" })).data,
+  );
+  if (truncated) return null;
+  return new Map(tree.flatMap((e) => (e.path && e.mode ? [[e.path, e.mode] as const] : [])));
+}
 
 /**
  * The fingerprint of what the PR at `headSha` itself changes (`prDiffKey`, §10.1 Review). It is
@@ -128,16 +148,16 @@ const DIFF_KEYS_KEPT = 64;
  * against its merge base, provably that head's, never a newer one's that came between two
  * reads (the PR's file listing names no commit). Kept in `cache` per head. Null when it can't be
  * told: GitHub doesn't know the commit (404, 422), lists 300 files or more, or sends a file
- * with neither a patch nor a blob sha; any other error is thrown, so the verify step reads the
- * PR again later.
+ * with neither a patch nor a blob sha, or the commit's tree is too large to list; any other error is
+ * thrown, so the verify step reads the PR again later.
  */
 export async function diffKeyAt(
   github: GithubService,
   projectId: string,
   baseBranch: string,
   headSha: string,
-  cache: Map<string, string | null>,
-): Promise<string | null> {
+  cache: Map<string, HeadDiff>,
+): Promise<HeadDiff> {
   const { owner, repo } = github.githubRepo(projectId);
   const key = `${owner}/${repo}@${headSha}:${baseBranch}`;
   const hit = cache.get(key);
@@ -164,7 +184,7 @@ export async function diffKeyAt(
   } catch (error) {
     const code = error instanceof ServiceError ? error.code : null;
     if (code !== "github_not_found" && code !== "github_validation") throw error;
-    return null;
+    return { key: null, paths: [] };
   }
   const files = listed.map((f) => ({
     path: f.filename,
@@ -173,7 +193,15 @@ export async function diffKeyAt(
     patch: f.patch ?? null,
     sha: f.sha ?? null,
   }));
-  const value = listed.length >= COMPARE_FILE_LIMIT ? null : prDiffKey(files, files.length);
+  const modes =
+    listed.length < COMPARE_FILE_LIMIT ? await modesAt(github, projectId, headSha) : null;
+  const withModes = files.map((f) => ({ ...f, mode: modes?.get(f.path) ?? null }));
+  // Every file but a removed one has a mode, unless the tree wasn't listed whole.
+  const known = modes && withModes.every((f) => f.mode !== null || f.status === "removed");
+  const value = {
+    key: known ? prDiffKey(withModes, withModes.length) : null,
+    paths: files.flatMap((f) => (f.previousPath ? [f.path, f.previousPath] : [f.path])),
+  };
   cache.set(key, value);
   while (cache.size > DIFF_KEYS_KEPT) {
     const oldest = cache.keys().next().value;

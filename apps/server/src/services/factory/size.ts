@@ -70,10 +70,16 @@ function isDrizzleSnapshot(dirs: string[], name: string): boolean {
   );
 }
 
+const baseName = (path: string) => (path.replace(/\\/g, "/").split("/").at(-1) ?? "").toLowerCase();
+
 /** True for a package manager's lockfile, in any folder: the known names, and any `*.lock`. */
 export function isLockfile(path: string): boolean {
-  const name = (path.replace(/\\/g, "/").split("/").at(-1) ?? "").toLowerCase();
-  return LOCKFILES.has(name) || name.endsWith(".lock");
+  return isKnownLockfile(path) || baseName(path).endsWith(".lock");
+}
+
+/** By its full name: anyone can call a file `something.lock`. */
+function isKnownLockfile(path: string): boolean {
+  return LOCKFILES.has(baseName(path));
 }
 
 /** True for files the size check doesn't count (lockfiles, generated or vendored files). */
@@ -96,17 +102,18 @@ export interface ChangeSize {
   files: number;
   /** Files left out of the count. */
   uncounted: number;
-  /** Lines in those files, without the lockfiles'. */
+  /** Lines in those files, without those of lockfiles with a known name. */
   uncountedLines: number;
 }
 
 /** Lines and files the size check counts for a PR. */
 export function changeSize(pr: FactoryPr): ChangeSize {
-  if (!pr.fileLines) {
-    // No per-file numbers: count everything.
+  const total = Math.max(pr.changedFiles ?? 0, pr.files.length);
+  if (!pr.fileLines || pr.fileLines.length < total) {
+    // No per-file numbers, or not of every file (GitHub lists 3,000): count everything.
     return {
       lines: pr.additions + pr.deletions,
-      files: pr.files.length,
+      files: total,
       uncounted: 0,
       uncountedLines: 0,
     };
@@ -117,7 +124,7 @@ export function changeSize(pr: FactoryPr): ChangeSize {
   for (const f of pr.fileLines) {
     // A file moved out of counted code still counts, wherever it went (`vendor/`, `dist/`).
     if (isUncountedFile(f.path) && (!f.previousPath || isUncountedFile(f.previousPath))) {
-      if (!isLockfile(f.path)) uncountedLines += f.lines;
+      if (!isKnownLockfile(f.path)) uncountedLines += f.lines;
       continue;
     }
     lines += f.lines;

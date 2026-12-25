@@ -7,7 +7,7 @@ import {
 } from "../sessions/outbox-holds";
 import type { FactoryContext } from "./context";
 import { builderResume } from "./prompts";
-import { isBusy } from "./sessions";
+import { isBusy } from "./session-state";
 import { claimSlot } from "./slots";
 
 /**

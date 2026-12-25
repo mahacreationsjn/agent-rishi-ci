@@ -3,10 +3,12 @@ import {
   type GitHubRepo,
   GithubPr,
   githubPrId,
+  type MergePrRequest,
+  type MergePrResponse,
   type Session,
 } from "@agent-rishi/contracts";
 import type { EventStore } from "../../events/store";
-import { badRequest, conflict, notFound } from "../errors";
+import { badRequest, conflict, errorMessage, notFound } from "../errors";
 import { type GitBroker, githubCloneUrl } from "../git-broker";
 import { type RunnerDeps, type RunnerPort, runnerForSession, toServiceError } from "../runner-port";
 import { ownBranch } from "../sessions/own-branch";
@@ -82,12 +84,14 @@ async function pushBranch(
   session: Session,
   cwd: string,
   branch: string,
+  repository: string,
   credential: GitCredential | undefined,
 ): Promise<void> {
   const push = {
     name: "git.push",
     cwd,
     branch,
+    repository,
     setUpstream: true,
     ...(credential ? { credential } : {}),
   } as const;
@@ -115,9 +119,10 @@ export async function createPullRequest(
   if (!branch)
     throw conflict("This session has no branch to open a pull request from", "no_branch");
   const base = input.base ?? session.baseBranch ?? repo.defaultBranch;
-  if (branch === base) {
+  // Whatever `base` the agent gave: its branch must never be one others build on.
+  if ([base, repo.defaultBranch, session.baseBranch].includes(branch)) {
     throw conflict(
-      `The session works on ${base} itself; a pull request needs its own branch`,
+      `The session works on ${branch} itself; a pull request needs its own branch`,
       "same_branch",
     );
   }
@@ -138,8 +143,9 @@ export async function createPullRequest(
       ).commit;
     }
     // A runner in a sandbox gets the token for this push only (§9.2); others use their own git.
-    const credential = await deps.git?.credentialFor(runner, githubCloneUrl(repo.owner, repo.repo));
-    await pushBranch(runner, session, cwd, branch, credential);
+    const repository = githubCloneUrl(repo.owner, repo.repo);
+    const credential = await deps.git?.credentialFor(runner, repository);
+    await pushBranch(runner, session, cwd, branch, repository, credential);
   } catch (error) {
     throw toServiceError(error);
   }
@@ -213,4 +219,47 @@ export async function refreshPr(
   const events = diffPr(prev, next, { viewer: fetched.viewer });
   if (events.length > 0) deps.events.append(events);
   return deps.store.pr(projectId, number) ?? { ...next, id: githubPrId(projectId, number) };
+}
+
+/** Refuse a pull request from an agent that may not change anything, or not yet. */
+export function assertMayPublish(session: Session): void {
+  if (session.role !== "agent") return;
+  if (session.autonomy === "read_only") {
+    throw conflict(
+      "This session has read-only permissions: it cannot commit, push or open a pull request",
+      "read_only",
+    );
+  }
+  if (session.planMode) {
+    throw conflict(
+      "This session is planning: it can't commit, push or open a pull request until its plan is approved",
+      "planning",
+    );
+  }
+}
+
+/** Merge a PR and read it again, so the projection has it. */
+export async function mergePr(
+  deps: PullRequestDeps,
+  projectId: string,
+  repo: GitHubRepo,
+  number: number,
+  req: MergePrRequest,
+  log?: (message: string) => void,
+): Promise<MergePrResponse> {
+  const res = await deps.client.run((octokit) =>
+    octokit.rest.pulls.merge({
+      owner: repo.owner,
+      repo: repo.repo,
+      pull_number: number,
+      merge_method: req.method,
+      ...(req.sha ? { sha: req.sha } : {}),
+      ...(req.commitTitle ? { commit_title: req.commitTitle } : {}),
+      ...(req.commitMessage ? { commit_message: req.commitMessage } : {}),
+    }),
+  );
+  await refreshPr(deps, projectId, repo, number).catch((error: unknown) =>
+    log?.(`github: refresh after merge: ${errorMessage(error)}`),
+  );
+  return { merged: res.data.merged, sha: res.data.sha ?? null };
 }

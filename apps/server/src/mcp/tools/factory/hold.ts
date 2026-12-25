@@ -4,6 +4,7 @@ import {
   FactoryReleaseRequest,
 } from "@agent-rishi/contracts";
 import { defineTool } from "../../define";
+import { assertUserAsked } from "../pm/issue-trust";
 import { asTool, inFactoryProject } from "./shared";
 
 /** The PM's hold on factory work (§10.1, Held work): keep an issue out of the loop, or let it back. */
@@ -30,6 +31,12 @@ export const factoryReleaseIssue = defineTool({
   alwaysLoad: true,
   isAvailable: inFactoryProject,
   input: FactoryReleaseRequest,
-  handler: async (input, { services, projectId }) =>
-    asTool(() => services.factory.release(projectId, input, "pm")),
+  handler: async (input, { services, projectId, sessionId, caller }) =>
+    asTool(async () => {
+      if (!(await services.factory.pmMayRelease(projectId, input.issueNumber))) {
+        const what = "that hold isn't the project manager's own, or the issue is a stranger's";
+        assertUserAsked(services, { caller, sessionId }, what, "factory_release_issue");
+      }
+      return services.factory.release(projectId, input, "pm");
+    }),
 });

@@ -107,7 +107,7 @@ function ApprovalForm({ run, revision }: { run: PlanningRun; revision: string | 
       {action !== "cancel" && (
         <label htmlFor={`${id}-amount`} className="space-y-1 text-xs">
           <span>
-            {action === "approve" ? "Approved cap (USD)" : "Budget target (USD, optional)"}
+            {action === "approve" ? "Cap on the estimate (USD)" : "Budget target (USD, optional)"}
           </span>
           <Input
             id={`${id}-amount`}

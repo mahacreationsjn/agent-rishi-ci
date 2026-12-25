@@ -37,6 +37,7 @@ function pr(files: string[]): FactoryPr {
     body: "Fixes #3\n\n## Test results\n- `pnpm test`: 12 passed",
     headSha: "abc",
     headBranch: "agent-rishi/tidy",
+    baseBranch: "main",
     checks: "success",
     failedChecks: [],
     mergeable: "mergeable",
@@ -71,6 +72,7 @@ function checksFor(files: string[]) {
     tuning: FactoryTuning.parse({}),
     largeChange: null,
     areas: { globs: [], topics: [] },
+    base: "main",
     now: new Date().toISOString(),
   });
 }

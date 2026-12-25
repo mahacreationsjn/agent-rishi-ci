@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import {
   type FactoryDigest,
   type FactoryItem,
@@ -70,6 +71,21 @@ describe("factory pipelines with the Fake provider (§10.1)", () => {
   };
 
   let scout = "";
+
+  /** The builder's pull request, at the commit its worktree really has. */
+  const openPr = (opts: Parameters<typeof gh.openPr>[0]) => {
+    const pr = gh.openPr(opts);
+    const cwd = h.server.services.sessionRepo.get(opts.sessionId as string).cwd;
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+        cwd,
+        encoding: "utf8",
+      }).trim();
+    git("add", "-A");
+    git("commit", "-q", "--allow-empty", "-m", "work");
+    pr.headSha = git("rev-parse", "HEAD");
+    return pr;
+  };
 
   beforeAll(async () => {
     h = await startHarness(
@@ -193,7 +209,7 @@ describe("factory pipelines with the Fake provider (§10.1)", () => {
     expect(gh.comments.some((c) => c.body.includes("reproduced"))).toBe(true);
     expect(pipelineStep(item(itemId))).toBe("implement");
 
-    gh.openPr({
+    openPr({
       sessionId: builder,
       title: item(itemId).title,
       files: ["src/save.ts", "test/save.test.ts"],
@@ -250,7 +266,7 @@ describe("factory pipelines with the Fake provider (§10.1)", () => {
       builder,
     );
     expect(analysis.next).toMatch(/Implement feature/);
-    gh.openPr({
+    openPr({
       sessionId: builder,
       title: "Add dark mode",
       files: ["src/theme.ts", "test/theme.test.ts"],
@@ -282,7 +298,7 @@ describe("factory pipelines with the Fake provider (§10.1)", () => {
       },
       builder,
     );
-    gh.openPr({
+    openPr({
       sessionId: builder,
       title: "Reset button crashes",
       files: ["src/reset.ts", "test/reset.test.ts"],
@@ -316,7 +332,7 @@ describe("factory pipelines with the Fake provider (§10.1)", () => {
       (await h.api("GET", `/projects/${h.projectId}/factory`)).body,
     ).consecutiveFailures;
     // 6,000 lines of code over the 5,000 default; the 9,000 lockfile lines don't count.
-    gh.openPr({
+    openPr({
       sessionId: builder,
       title: "Scaffold the app",
       files: ["src/app.ts", "test/app.test.ts", "package-lock.json"],

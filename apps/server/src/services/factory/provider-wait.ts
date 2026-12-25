@@ -2,7 +2,7 @@ import type { FactoryItem, Project } from "@agent-rishi/contracts";
 import { untilText } from "./availability";
 import { type FactoryContext, factoryNotice } from "./context";
 import { prAgent } from "./rebase";
-import { neverRanTurn } from "./sessions";
+import { neverRanTurn } from "./session-state";
 
 /**
  * Work waiting on a provider (§10.1, Provider availability): an item that failed for a reason

@@ -74,11 +74,11 @@ export type DigestLesson = z.infer<typeof DigestLesson>;
  * exclamation mark dropped, lowercased.
  */
 export function lessonKey(text: string): string {
-  return text
-    .trim()
-    .replace(/\s+/g, " ")
-    .replace(/[.!\s]+$/, "")
-    .toLowerCase();
+  const whole = text.trim().replace(/\s+/g, " ");
+  // From the end: a pattern would start over at every "!" of a long run.
+  let end = whole.length;
+  while (end > 0 && ".! ".includes(whole[end - 1] as string)) end -= 1;
+  return whole.slice(0, end).toLowerCase();
 }
 
 /** A lesson cut to `LESSON_MAX`, ended with "…". */

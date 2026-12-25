@@ -176,7 +176,10 @@ export class PrFeedbackService {
     for (const event of events) {
       if (!PR_EVENTS.has(event.type)) continue;
       const { pr } = event.payload as { pr: GithubPr };
-      const feedback = prFeedbackFor(event, this.deps.trustedAuthors?.(pr.projectId));
+      const feedback = prFeedbackFor(
+        event,
+        this.deps.trustedAuthors?.(pr.projectId, { named: true }),
+      );
       if (feedback.length === 0) continue;
       const found = pr.sessionId ? this.deps.repo.find(pr.sessionId) : undefined;
       if (!found || !receivesPrFeedback(found.session)) continue;

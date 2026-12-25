@@ -14,6 +14,7 @@ import {
   sameFollowUpTitle,
 } from "@agent-rishi/contracts";
 import { badRequest, conflict } from "../errors";
+import { markOrigin } from "../github/issues";
 import { TYPE_LABEL } from "./classify";
 import type { FactoryContext } from "./context";
 import { heldFollowUps, linkHeldFollowUps } from "./follow-ups-held";
@@ -42,6 +43,12 @@ function scoutRound(
   const loop = ctx.store.loopOrNew(session.projectId, ctx.now());
   if (loop.scout.sessionId !== session.id) {
     throw badRequest("Only the project's factory scout can do this", "not_the_scout");
+  }
+  if (ctx.projects.get(session.projectId).autonomyMode !== "dark_factory") {
+    throw conflict(
+      "This project is no longer a dark factory. End your turn.",
+      "not_a_dark_factory",
+    );
   }
   // A drain takes on no new work: no review areas, no findings, no issues; end your turn.
   if (loop.drain) throw conflict(`${DRAINING_TEXT} End your turn.`, FACTORY_DRAINING);
@@ -297,20 +304,24 @@ export async function fileIssue(
   const covered = heldFollowUps(ctx, projectId).filter(
     (h) => req.findingIds?.includes(h.id) || sameFollowUpTitle(h.title, req.title),
   );
+  const trusted = covered.every((h) => ctx.store.item(h.itemId)?.trust === "trusted");
   const prs = [...new Set(covered.flatMap((h) => (h.pr ? [`#${h.pr.number}`] : [])))];
   const issue = await ctx.github.createIssue(projectId, {
     title: req.title,
-    body: [
-      req.summary,
-      "",
-      "## Acceptance criteria",
-      ...req.acceptanceCriteria.map((c) => `- [ ] ${c}`),
-      "",
-      ...(covered.length > 0
-        ? [`Covers review follow-ups${prs.length ? ` of ${prs.join(", ")}` : ""}.`, ""]
-        : []),
-      `_Filed by the Agent Rishi dark factory's scout (${req.type}, ${req.priority} priority)._`,
-    ].join("\n"),
+    body: markOrigin(
+      [
+        req.summary,
+        "",
+        "## Acceptance criteria",
+        ...req.acceptanceCriteria.map((c) => `- [ ] ${c}`),
+        "",
+        ...(covered.length > 0
+          ? [`Covers review follow-ups${prs.length ? ` of ${prs.join(", ")}` : ""}.`, ""]
+          : []),
+        `_Filed by the Agent Rishi dark factory's scout (${req.type}, ${req.priority} priority)._`,
+      ].join("\n"),
+      trusted ? "trusted" : "admitted",
+    ),
     labels: [FACTORY_LABEL, TYPE_LABEL[req.type], ...(covered.length > 0 ? [FOLLOW_UP_LABEL] : [])],
   });
   linkHeldFollowUps(ctx, covered, { ...issue, title: issue.title ?? req.title });
@@ -321,6 +332,7 @@ export async function fileIssue(
     title: req.title,
     summary: req.summary,
     source: "discovery",
+    trust: trusted ? "trusted" : "admitted",
     area: areas[0] ?? null,
     acceptanceCriteria: req.acceptanceCriteria,
     stage: "backlog",

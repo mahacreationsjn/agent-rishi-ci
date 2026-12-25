@@ -1,8 +1,10 @@
-import type {
-  FactoryItem,
-  FactoryItemSource,
-  FactoryLimits,
-  ProtectedAreas,
+import {
+  type CapSpend,
+  type FactoryItem,
+  type FactoryItemSource,
+  type FactoryLimits,
+  type ProtectedAreas,
+  unpricedReason,
 } from "@agent-rishi/contracts";
 import { matchingGlobs } from "./globs";
 import { isTestFile } from "./test-files";
@@ -23,10 +25,7 @@ export function localDay(at: Date = new Date()): string {
 }
 
 /** Why the daily budget is used up, or null when there is budget left. */
-export function budgetExceeded(
-  spend: { usd: number; tokens: number },
-  limits: FactoryLimits,
-): string | null {
+export function budgetExceeded(spend: CapSpend, limits: FactoryLimits): string | null {
   const { usd, tokens } = limits.dailyBudget;
   if (usd !== undefined && spend.usd >= usd) {
     return `daily budget reached ($${spend.usd.toFixed(2)} of $${usd.toFixed(2)})`;
@@ -34,7 +33,8 @@ export function budgetExceeded(
   if (tokens !== undefined && spend.tokens >= tokens) {
     return `daily token budget reached (${spend.tokens} of ${tokens})`;
   }
-  return null;
+  const unpriced = usd !== undefined ? unpricedReason(spend, { tokens }) : null;
+  return unpriced && `daily budget: ${unpriced}`;
 }
 
 /** True when limits carry a daily budget (required for the software and dark factory). */
@@ -108,7 +108,7 @@ const DOCS_FOLDER = /(^|\/)docs?\//i;
 const KNOWN_DOC =
   /(^|\/)(README|CHANGELOG|CHANGES|HISTORY|NEWS|CONTRIBUTING|CODE_OF_CONDUCT|SECURITY|SUPPORT|AUTHORS|CONTRIBUTORS|ROADMAP|MAINTAINERS|GOVERNANCE)(\.[\w-]+)?\.(md|txt|rst)$/i;
 const NOT_DOCS =
-  /(^|\/)(requirements|constraints)([-._][^/]*)?\.txt$|(^|\/)requirements\/[^/]+\.txt$|(^|\/)CMakeLists\.txt$|(^|\/)(CLAUDE|AGENTS?|GEMINI|CONVENTIONS|COPILOT-INSTRUCTIONS)(\.[\w-]+)?\.md$|(^|\/)\.[^/]+\//i;
+  /(^|\/)(requirements|constraints)([-._][^/]*)?\.txt$|(^|\/)requirements\/[^/]+\.txt$|(^|\/)CMakeLists\.txt$|(^|\/)(CLAUDE|AGENTS?|GEMINI|SKILL|CONVENTIONS|COPILOT-INSTRUCTIONS)(\.[\w-]+)?\.md$|(^|\/)\.[^/]+\//i;
 /**
  * License files: `LICENSE`, `LICENCE`, `UNLICENSE`, `COPYING` and `NOTICE` at any depth, bare,
  * with a variant (`LICENSE-MIT`, `COPYING.LESSER`) or as prose (`LICENSE.md`, `NOTICE.txt`),
@@ -134,8 +134,8 @@ export const isNonCodeFile = (path: string) => NON_CODE.test(path) || isLicenseF
 
 /**
  * Documentation, the only files the docs pipeline merges without the independent review:
- * prose (`md`, `txt`, `rst`) and raster images (`png`, `jpg`, `gif`, `webp`, `ico`), in any
- * folder. MDX, SVG, config, manifests, lock files, workflows, tests (fixtures too), agent
+ * prose (`md` and `txt` in a docs folder or by a known name, `rst`) and raster images (`png`,
+ * `jpg`, `gif`, `webp`, `ico`). MDX, SVG, config, manifests, lock files, workflows, tests (fixtures too), agent
  * instructions, license files and code are never documentation.
  */
 export function isDocFile(path: string): boolean {
@@ -143,10 +143,12 @@ export function isDocFile(path: string): boolean {
   return (
     DOC_FILE.test(normalized) &&
     !NOT_DOCS.test(normalized) &&
-    // Tools read `.txt` lists (`packages.txt`, `runtime.txt`) and agents a root `.md` of any name
-    // (`CONVENTIONS.md`): only known names, and the files of a docs folder, are prose.
-    (!/\.txt$/i.test(normalized) || DOCS_FOLDER.test(normalized) || KNOWN_DOC.test(normalized)) &&
-    (normalized.includes("/") || !/\.md$/i.test(normalized) || KNOWN_DOC.test(normalized)) &&
+    // Tools read `.txt` lists (`packages.txt`, `runtime.txt`), and agents and programs read `.md`
+    // files (`CONVENTIONS.md`, `skills/x/SKILL.md`, `prompts/system.md`): only known names, and the
+    // files of a docs folder, are prose.
+    (!/\.(txt|md)$/i.test(normalized) ||
+      DOCS_FOLDER.test(normalized) ||
+      KNOWN_DOC.test(normalized)) &&
     !isTestFile(normalized) &&
     !isLicenseFile(normalized)
   );

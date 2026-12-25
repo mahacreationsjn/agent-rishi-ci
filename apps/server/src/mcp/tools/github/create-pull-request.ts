@@ -3,12 +3,13 @@ import type { AppServices } from "../../../services/container";
 import { defineTool, type ToolAvailabilityContext } from "../../define";
 import { inGithubProject } from "./available";
 
-/** Listed in GitHub projects, except to sessions with read-only permissions (§11.2). */
+/** Listed in GitHub projects, except to sessions that may not write: read-only, or planning (§11.2). */
 function available(services: AppServices, caller?: ToolAvailabilityContext): boolean {
   if (!inGithubProject(services, caller)) return false;
   if (!caller?.sessionId) return true;
   try {
-    return services.sessions.detail(caller.sessionId).session.autonomy !== "read_only";
+    const { session } = services.sessions.detail(caller.sessionId);
+    return session.autonomy !== "read_only" && !session.planMode;
   } catch {
     return true;
   }

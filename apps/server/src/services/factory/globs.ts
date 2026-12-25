@@ -1,44 +1,38 @@
+import { compileGlob, type Glob, globMatches } from "@agent-rishi/contracts";
+
 /**
- * Small glob matcher for protected paths (§10.1): `**` matches any number of path segments,
- * `*` anything but `/`, `?` one character. Paths use forward slashes and are relative to the
- * repo root. A pattern without a slash matches the base name anywhere (`LICENSE`, `*.pem`).
- * Matching ignores case: on Windows and macOS `.AGENT_RISHI/x` and `.agent-rishi/x` are the same file
- * once checked out, so a protected path can't be reached by changing its case.
+ * Globs for protected paths (§10.1), over the matcher in contracts (`glob.ts`). Paths are relative
+ * to the repo root. A pattern without a slash matches the base name anywhere (`LICENSE`, `*.pem`),
+ * and one that names a folder covers everything below it (`src/payments`). Matching ignores case:
+ * on Windows and macOS `.AGENT_RISHI/x` and `.agent-rishi/x` are the same file once checked out, so a
+ * protected path can't be reached by changing its case. A pattern that can't be read matches
+ * everything: these patterns hold merges back.
  */
 
-const cache = new Map<string, RegExp>();
+const cache = new Map<string, Glob>();
+const CACHED = 2_000;
 
-function toRegExp(pattern: string): RegExp {
-  const cached = cache.get(pattern);
-  if (cached) return cached;
-  let p = pattern.trim().replace(/\\/g, "/").replace(/^\.\//, "");
-  if (!p.includes("/")) p = `**/${p}`;
+function compiled(pattern: string): Glob {
+  const known = cache.get(pattern);
+  if (known !== undefined) return known;
+  let p = pattern
+    .trim()
+    .toLowerCase()
+    .replace(/\\/g, "/")
+    .replace(/^(\.?\/)+/, "");
+  if (!p.replace(/\/+$/, "").includes("/")) p = `**/${p}`;
   if (p.endsWith("/")) p = `${p}**`;
-  let out = "";
-  for (let i = 0; i < p.length; i++) {
-    const c = p.charAt(i);
-    if (c === "*" && p.charAt(i + 1) === "*") {
-      // `**/` = zero or more directories; a trailing `**` = everything below.
-      if (p.charAt(i + 2) === "/") {
-        out += "(?:[^/]+/)*";
-        i += 2;
-      } else {
-        out += ".*";
-        i += 1;
-      }
-    } else if (c === "*") out += "[^/]*";
-    else if (c === "?") out += "[^/]";
-    else out += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
-  }
-  const re = new RegExp(`^${out}$`, "i");
-  cache.set(pattern, re);
-  return re;
+  const glob = compileGlob(p);
+  if (cache.size >= CACHED) cache.clear();
+  cache.set(pattern, glob);
+  return glob;
 }
 
 /** True when `path` matches `pattern`. */
 export function matchesGlob(path: string, pattern: string): boolean {
-  const normalized = path.replace(/\\/g, "/").replace(/^\.\//, "");
-  return toRegExp(pattern).test(normalized);
+  if (!pattern.trim()) return false;
+  const normalized = path.toLowerCase().replace(/\\/g, "/").replace(/^\.\//, "");
+  return globMatches(normalized, compiled(pattern)) !== false;
 }
 
 /** The patterns `path` matches. */

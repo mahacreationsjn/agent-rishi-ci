@@ -255,7 +255,7 @@ export class SessionRepo {
     });
   }
 
-  list(query: ListSessionsQuery = {}): Session[] {
+  list(query: ListSessionsQuery = {}, limit = 1000): Session[] {
     const conditions: SQL[] = [];
     if (query.projectId) conditions.push(eq(sessions.projectId, query.projectId));
     if (query.status?.length) conditions.push(inArray(sessions.status, query.status));
@@ -267,7 +267,7 @@ export class SessionRepo {
       .from(sessions)
       .where(and(...conditions))
       .orderBy(desc(sessions.createdAt))
-      .limit(1000)
+      .limit(limit)
       .all()
       .map(rowToSession);
   }

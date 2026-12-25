@@ -55,6 +55,8 @@ export const PlanningRun = z.strictObject({
       approvedAt: Timestamp,
     })
     .nullable(),
+  /** The repository its card named when it asked for the approval. */
+  askedRepository: z.string().nullable().optional(),
   approvedRepository: z.string().nullable(),
   /** Local handoff and its pending or saved path. Null selects GitHub; older runs may omit it. */
   workspaceOutput: z

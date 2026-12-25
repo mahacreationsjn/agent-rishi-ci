@@ -1,5 +1,6 @@
 import type {
   BillingMode,
+  CapSpend,
   CheckResult,
   FactoryItem,
   FactoryLimits,
@@ -13,6 +14,7 @@ import type {
   Session,
 } from "@agent-rishi/contracts";
 import type { SettingsStore } from "../../settings-store";
+import { errorMessage } from "../errors";
 import type { Exec } from "../exec";
 import type { InboxService } from "../inbox-service";
 import type { ChatMemory } from "../memory/chat-memory";
@@ -24,6 +26,7 @@ import type { FactoryGithub } from "./github-port";
 import type { LedgerTurn } from "./item-cost";
 import type { MainCiReads } from "./main-ci";
 import type { PrFiles } from "./overlap";
+import { localDay } from "./policy";
 import type { FactorySessions } from "./sessions";
 import type { SlotBoard } from "./slots";
 import type { FactoryStore } from "./store";
@@ -37,11 +40,9 @@ export interface FactoryContext {
   projects: ProjectService;
   repo: SessionRepo;
   usage: {
-    spendSince(
-      day: string,
-      projectId?: string,
-      sessionIds?: ReadonlySet<string>,
-    ): { usd: number; tokens: number };
+    spendSince(day: string, projectId?: string, sessionIds?: ReadonlySet<string>): CapSpend;
+    /** The day it is in the timezone the ledger counts days in. */
+    today?(): string;
     /** Latest rate-limit window of every provider: a `limited` one makes it unavailable. */
     rateLimitWindows?(): RateLimitReading[];
     /** Priced ledger turns of these sessions, all time, for item costs (`item-cost.ts`). */
@@ -58,6 +59,8 @@ export interface FactoryContext {
   exec: Exec;
   /** Run one of a session's project checks in its worktree (§9); throws when it can't run. */
   runCheck: (session: Session, check: ProjectCheck) => Promise<CheckResult>;
+  /** What is checked out in a session's worktree, and what differs from it; throws when unknown. */
+  worktreeAt: (session: Session) => Promise<{ head: string | null; changed: string[] }>;
   /** One call to the utility model (the "Identify type" step); null when none answered. */
   complete: (job: string, system: string, prompt: string) => Promise<string | null>;
   /**
@@ -99,17 +102,22 @@ export function baseBranchOf(project: Project): string {
     : (project.defaultBranch ?? "main");
 }
 
-/** The vision text and its parsed form ("" and empty when the file is missing). */
+/**
+ * The vision text and its parsed form ("" and the template's when the file is missing). `error`
+ * says why it couldn't be read: then what it protects isn't known, and nothing may merge.
+ */
 export function visionOf(project: Project): {
   text: string;
   parsed: ParsedVision;
   exists: boolean;
+  error: string | null;
 } {
   try {
     const v = readVision(project);
-    return { text: v.exists ? v.contents : "", parsed: v.parsed, exists: v.exists };
-  } catch {
+    return { text: v.exists ? v.contents : "", parsed: v.parsed, exists: v.exists, error: null };
+  } catch (error) {
     return {
+      error: errorMessage(error),
       text: "",
       exists: false,
       parsed: {
@@ -247,15 +255,17 @@ export function pauseLoop(
 }
 
 /**
- * Spend since `day` that counts against the project's daily factory budget: the factory's own
- * sessions (`budgetScope: "factory"`, the default) or the whole project (`"project"`).
+ * Today's spend (the ledger's day, whatever the server's timezone) that counts against the
+ * project's daily factory budget: the factory's own sessions (`budgetScope: "factory"`, the
+ * default) or the whole project (`"project"`).
  */
 export function budgetSpend(
-  ctx: Pick<FactoryContext, "usage" | "sessions">,
+  ctx: Pick<FactoryContext, "usage" | "sessions" | "now">,
   projectId: string,
-  day: string,
   limits: FactoryLimits,
-): { usd: number; tokens: number } {
+  /** Since an earlier day, for the digest of a day that ended. */
+  day = ctx.usage.today?.() ?? localDay(ctx.now()),
+): CapSpend {
   if (limits.budgetScope === "project") return ctx.usage.spendSince(day, projectId);
   const ids = new Set(ctx.sessions.list(projectId).map((s) => s.id));
   return ctx.usage.spendSince(day, projectId, ids);

@@ -29,6 +29,18 @@ export function isTrustedCommenter(c: Commenter, trusted: ReadonlySet<string>): 
   return hasWriteAccess(c.association) || isTrustedAuthor(c.login, trusted);
 }
 
+/** The pull requests the item's work replaced: a rebuild's brief sends its builder there. */
+function replacedPrs(
+  item: Partial<Pick<FactoryItem, "earlierPrs" | "rebuiltFrom" | "nudges">>,
+): number[] {
+  const superseded = Object.keys(item.nudges ?? {}).flatMap((key) => {
+    const number = Number(/^supersede_(\d+)$/.exec(key)?.[1]);
+    return number > 0 ? [number] : [];
+  });
+  const rebuilt = item.rebuiltFrom ? [item.rebuiltFrom.number] : [];
+  return [...(item.earlierPrs ?? []), ...rebuilt, ...superseded];
+}
+
 /**
  * Who commented on the item's issue and pull request without the project's trust: read from
  * GitHub now, and everyone earlier reads found, since an agent may have read a comment that was
@@ -37,11 +49,15 @@ export function isTrustedCommenter(c: Commenter, trusted: ReadonlySet<string>): 
  */
 export async function untrustedCommenters(
   ctx: FactoryContext,
-  item: Pick<FactoryItem, "id" | "projectId" | "issue" | "pr">,
+  item: Pick<FactoryItem, "id" | "projectId" | "issue" | "pr"> &
+    Partial<Pick<FactoryItem, "earlierPrs" | "rebuiltFrom" | "nudges">>,
 ): Promise<UntrustedCommenter[] | null> {
   const targets = [
     ...(item.issue ? [{ number: item.issue.number, pr: false }] : []),
-    ...(item.pr ? [{ number: item.pr.number, pr: true }] : []),
+    ...[...new Set([...(item.pr ? [item.pr.number] : []), ...replacedPrs(item)])].map((number) => ({
+      number,
+      pr: true,
+    })),
   ];
   if (targets.length === 0 || !ctx.github.isGithubProject(item.projectId)) return [];
   try {

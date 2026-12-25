@@ -10,7 +10,7 @@ import { providerFailure, providerWide } from "./provider-failure";
 import { rebuild } from "./rebuild";
 import { owedRecheck, recheckOf, settleRecheck } from "./recheck";
 import { revertBlocked } from "./revert-blocked";
-import { isBusy, neverRanTurn } from "./sessions";
+import { isBusy, neverRanTurn } from "./session-state";
 import { claimSlot } from "./slots";
 import { FINISHED_STAGES } from "./store";
 

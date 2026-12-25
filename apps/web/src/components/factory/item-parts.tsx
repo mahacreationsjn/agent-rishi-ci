@@ -120,6 +120,27 @@ export function CheckRow({ check }: { check: MergeCheck }) {
   );
 }
 
+/** What an analysis declares its change may touch: the merge checks hold the pull request to it. */
+function ScopeList({ inv }: { inv: NonNullable<FactoryItem["investigation"]> }) {
+  if (inv.kind !== "analysis") return null;
+  const rows = [
+    ["Affected modules", inv.affectedModules],
+    ["Dependencies", inv.dependencies?.length === 0 ? ["none"] : inv.dependencies],
+    ["Out of scope", inv.outOfScopeFiles],
+    ["Regression risks", inv.regressionRisks],
+  ] as const;
+  return (
+    <dl className="mt-3 space-y-1 border-t border-border pt-3 text-2xs" data-testid="spec-scope">
+      {rows.map(([label, entries]) => (
+        <div key={label} className="flex gap-2">
+          <dt className="shrink-0 text-muted-foreground">{label}</dt>
+          <dd>{entries?.length ? entries.join(", ") : "not declared"}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 /** The first step's result: the bug's reproduction or the feature's analysis. */
 export function InvestigationCard({ item }: { item: FactoryItem }) {
   const inv = item.investigation;
@@ -146,6 +167,7 @@ export function InvestigationCard({ item }: { item: FactoryItem }) {
             <Markdown>{inv.details}</Markdown>
           </div>
         )}
+        <ScopeList inv={inv} />
       </div>
     </section>
   );
@@ -161,9 +183,18 @@ export function ItemActions({ item, projectId }: { item: FactoryItem; projectId:
   };
   const fail = (title: string) => (e: Error) => toast.error(title, { description: e.message });
   const admit = useMutation({
-    mutationFn: () => client.factory.admit(projectId, { itemId: item.id }),
+    // The text on this page is what is let in: refused when the issue says something else by now.
+    mutationFn: () =>
+      client.factory.admit(projectId, {
+        itemId: item.id,
+        seen: { title: item.title, summary: item.summary },
+      }),
     onSuccess: done("Let in: a person merges the result"),
-    onError: fail("Couldn't let it in"),
+    onError: (e: Error) => {
+      fail("Couldn't let it in")(e);
+      // It may have been refused because the text changed: show what it says now.
+      void queryClient.invalidateQueries({ queryKey: factoryKeys.all });
+    },
   });
   const setType = useMutation({
     mutationFn: (type: WorkType) => client.factory.setType(projectId, { itemId: item.id, type }),

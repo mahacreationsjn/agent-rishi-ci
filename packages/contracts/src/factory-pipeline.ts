@@ -420,6 +420,8 @@ export type ScoutStatus = z.infer<typeof ScoutStatus>;
 /** Let an ignored issue from an untrusted author in (it is never merged automatically). */
 export const FactoryAdmitRequest = z.object({
   itemId: Id,
+  /** The text the person read when they let it in; refused when it is another one by now. */
+  seen: z.object({ title: z.string(), summary: z.string() }).optional(),
   /** Skip classification with a type you chose. */
   type: WorkType.optional(),
 });

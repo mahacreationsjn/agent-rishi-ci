@@ -25,7 +25,7 @@ const SECTIONS: { key: keyof Omit<ParsedVision, "protectedAreas">; label: string
 
 /** What the server will read from the draft: sections and the protected areas. */
 function VisionPreview({ parsed, extraPaths }: { parsed: ParsedVision; extraPaths: string[] }) {
-  const { globs, topics } = parsed.protectedAreas;
+  const { globs, topics, unclear = [] } = parsed.protectedAreas;
   return (
     <div className="space-y-5" data-testid="vision-preview">
       <div>
@@ -65,6 +65,19 @@ function VisionPreview({ parsed, extraPaths }: { parsed: ParsedVision; extraPath
           ))}
           {globs.length === 0 && <span className="text-2xs text-status-waiting">No paths</span>}
         </div>
+        {unclear.length > 0 && (
+          <div className="mt-2 text-2xs text-status-failed" data-testid="protected-unclear">
+            <p>
+              Agent Rishi can't tell what these protect, so nothing merges by itself while they are
+              here. Put paths in backticks, or name a topic in a few words:
+            </p>
+            <ul className="mt-1 list-disc pl-4">
+              {unclear.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          </div>
+        )}
         {topics.length > 0 && (
           <div className="mt-2 flex flex-wrap gap-1" data-testid="protected-topics">
             {topics.map((t) => (

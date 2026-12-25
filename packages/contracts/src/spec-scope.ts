@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { compileGlob, globMatches } from "./glob";
 
 /**
  * Structured scope metadata carried on a factory analysis report (`FactoryAnalysisReport`) and
@@ -22,7 +23,14 @@ export const SpecScopeFields = z.object({
     .optional()
     .describe("Workflows, invariants, or edge cases that could regress from this change"),
   outOfScopeFiles: z
-    .array(z.string().trim().min(1).max(250))
+    .array(
+      z
+        .string()
+        .trim()
+        .min(1)
+        .max(250)
+        .refine((p) => compileGlob(p) !== null, "Too many alternatives: name fewer per pattern"),
+    )
     .max(30)
     .optional()
     .describe("Repo-relative paths, directories, or globs that must not be modified by this PR"),
@@ -98,36 +106,24 @@ export function normalizeScopePath(raw: string): string {
     .replace(/\/+$/, "");
 }
 
-function escapeRegex(text: string): string {
-  return text.replace(/[.+^${}()|[\]\\]/g, "\\$&");
-}
-
-function globToRegex(pattern: string): RegExp {
-  const parts = pattern.split(/(\*\*\/|\/\*\*|\*\*|\*)/g);
-  const body = parts
-    .map((part) => {
-      if (part === "**/") return "(?:.+/)?";
-      if (part === "/**") return "(?:/.*)?";
-      if (part === "**") return ".*";
-      if (part === "*") return "[^/]*";
-      return escapeRegex(part);
-    })
-    .join("");
-  return new RegExp(`^${body}$`);
-}
-
 /**
- * Matches a normalized repo-relative file path against a normalized scope pattern. Plain directory
- * names (e.g. `apps/desktop` or `apps/desktop/`) match exact files or anything beneath them.
+ * Matches a normalized repo-relative file path against a normalized scope pattern (`glob.ts`).
+ * Plain directory names (e.g. `apps/desktop` or `apps/desktop/`) match exact files or anything
+ * beneath them. A pattern that can't be read (too many alternatives) is no match.
  */
 export function matchesScopePattern(filePath: string, rawPattern: string): boolean {
   const file = normalizeScopePath(filePath);
   const pattern = normalizeScopePath(rawPattern);
   if (!file || !pattern) return false;
-  if (!pattern.includes("*")) {
-    return file === pattern || file.startsWith(`${pattern}/`);
-  }
-  return globToRegex(pattern).test(file);
+  return globMatches(file, compileGlob(pattern)) === true;
+}
+
+/**
+ * Whether a file must stay untouched: like `matchesScopePattern`, but in any case, as Windows and
+ * macOS see paths, and a pattern that can't be read covers every file.
+ */
+function isOutOfScope(file: string, pattern: string): boolean {
+  return globMatches(file.toLowerCase(), compileGlob(pattern.toLowerCase())) !== false;
 }
 
 function isDependencyManifest(normalizedPath: string): boolean {
@@ -154,7 +150,7 @@ export function evaluateScopeDeviation(input: EvaluateScopeDeviationInput): Scop
     const file = normalizeScopePath(rawFile);
     if (!file) continue;
 
-    if (outOfScope.some((pattern) => matchesScopePattern(file, pattern)) && !seenOut.has(file)) {
+    if (outOfScope.some((pattern) => isOutOfScope(file, pattern)) && !seenOut.has(file)) {
       seenOut.add(file);
       outOfScopeHits.push(file);
     }

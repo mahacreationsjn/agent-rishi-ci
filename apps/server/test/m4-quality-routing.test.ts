@@ -39,6 +39,7 @@ function makeItem(patch: Partial<FactoryItem> = {}): FactoryItem {
     stage: "backlog",
     type: "feature",
     classification: null,
+    earlierPrs: [],
     trust: "trusted",
     author: null,
     admittedBy: null,

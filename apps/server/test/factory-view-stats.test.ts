@@ -22,6 +22,7 @@ const base: FactoryItem = {
   stage: "merged",
   type: "feature",
   classification: null,
+  earlierPrs: [],
   trust: "trusted",
   author: null,
   admittedBy: null,

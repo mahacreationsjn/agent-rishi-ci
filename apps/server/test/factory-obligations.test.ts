@@ -146,6 +146,17 @@ describe("a retried item's PRs", () => {
       });
     }
 
+    env.factory.data.updateItem(id, (i) => ({
+      ...i,
+      investigation: {
+        kind: "analysis",
+        outcome: "implement",
+        summary: "As before",
+        details: null,
+        testPath: null,
+        at: i.createdAt,
+      },
+    }));
     const { pr: third } = await openPr(id, "pending");
     await tick();
     expect(item(id).pr?.number).toBe(third.ref.number);

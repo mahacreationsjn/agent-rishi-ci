@@ -9,13 +9,17 @@ import { addAll, STAY_OUT } from "./nested";
 export function parseStatus(out: Buffer | string): RunnerCommandResult<"git.status"> {
   const fields = splitNul(out);
   let branch: string | null = null;
+  let commit: string | null = null;
   let ahead = 0;
   let behind = 0;
   const files: Array<{ path: string; status: string }> = [];
   const xy = (code: string) => code.replace(/\./g, " ");
   for (let i = 0; i < fields.length; i++) {
     const line = fields[i] ?? "";
-    if (line.startsWith("# branch.head ")) {
+    if (line.startsWith("# branch.oid ")) {
+      const oid = line.slice("# branch.oid ".length);
+      commit = oid === "(initial)" ? null : oid;
+    } else if (line.startsWith("# branch.head ")) {
       const head = line.slice("# branch.head ".length);
       branch = head === "(detached)" ? null : head;
     } else if (line.startsWith("# branch.ab ")) {
@@ -36,7 +40,7 @@ export function parseStatus(out: Buffer | string): RunnerCommandResult<"git.stat
       files.push({ status: "??", path: line.slice(2) });
     }
   }
-  return { branch, ahead, behind, files };
+  return { branch, head: commit, ahead, behind, files };
 }
 
 export async function status(cwd: string): Promise<RunnerCommandResult<"git.status">> {

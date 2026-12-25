@@ -33,6 +33,8 @@ export interface GithubEnv {
   artifacts: ArtifactService;
   inbox: InboxService;
   secrets: MemorySecretStore;
+  /** Values the Vault holds. */
+  vaultValues: string[];
   /** Tokens `gh auth token` prints, in order (the last one repeats). */
   ghTokens: string[];
   /** Runner commands received. */
@@ -69,6 +71,7 @@ export function createGithubEnv(opts: GithubEnvOptions = {}): GithubEnv {
   const gh = new FakeGithub();
   const env = {
     ghTokens: ["tok-1"],
+    vaultValues: [],
     runnerCalls: [],
     dirtyFiles: [],
     pushRejection: null,
@@ -182,8 +185,9 @@ export function createGithubEnv(opts: GithubEnvOptions = {}): GithubEnv {
     inbox,
     exec,
     secrets,
-    // The data directory holds `artifacts/` like a real home, and is the sessions' worktree.
-    home: dir,
+    // The sessions' worktree holds the data directory, as a project around it would.
+    home: join(dir, "home"),
+    knownValues: () => env.vaultValues,
     fetch: gh.fetch,
     baseUrl: "https://api.github.test",
   });

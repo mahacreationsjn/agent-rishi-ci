@@ -1,4 +1,5 @@
 import {
+  checksPassed,
   type FactoryItem,
   type FactoryLoop,
   isFactoryMode,
@@ -13,6 +14,7 @@ import type { FactoryPr, MainSince } from "./github-port";
 import { waitsForMain } from "./inherited-ci";
 import { autoMerge, githubRefused, type MergeFailed, prDecidedOutside } from "./merge";
 import { markStuck } from "./outcomes";
+import { note, SETTLING_NOTE } from "./queue-note";
 import {
   baseBranchOf,
   QUEUE_UPDATED,
@@ -22,6 +24,7 @@ import {
   trackedHead,
   UPDATE,
 } from "./rebase";
+import { assertRunning } from "./stopped";
 import { mayAutoMerge } from "./trust";
 
 /**
@@ -117,16 +120,6 @@ export function isRetesting(item: FactoryItem): boolean {
   return item.checks.some((c) => c.name === "ci" && c.state === "pending");
 }
 
-export function note(ctx: FactoryContext, item: FactoryItem, text: string): void {
-  ctx.store.updateItem(item.id, (i) => ({ ...i, note: text }));
-}
-
-/** The note of a ready PR while GitHub works out whether it still merges cleanly. */
-const SETTLING_NOTE = "Every check passed; waiting for GitHub to work out the merge";
-
-/** Notes the queue writes on a PR it brings up to date (they stand until the new head comes). */
-export const UPDATE_NOTE = /^(Re-testing against|Updating it with) /;
-
 /** What one step did with a queued PR. */
 export interface Step {
   /**
@@ -163,6 +156,7 @@ export async function act(
 ): Promise<Step> {
   const nothing: Step = { did: "nothing", loop };
   if (!item.pr) return nothing;
+  assertRunning(ctx, project.id);
   let pr: FactoryPr;
   try {
     pr = await ctx.github.prDetails(project.id, item.pr.number);
@@ -174,8 +168,16 @@ export async function act(
     prDecidedOutside(ctx, item, pr.ref);
     return nothing;
   }
+  // As it is now: the reviewer may have taken its verdict back since the pass began.
+  item = ctx.store.item(item.id) ?? item;
+  if (item.stage !== "verifying" || !checksPassed(item)) return nothing;
   const sha = pr.headSha;
   if (!sha || sha !== trackedHead(item)) return nothing;
+  // A late check or a re-run can turn red after the checks passed, and a PR can be retargeted:
+  // the verify step judges both again.
+  if (pr.baseBranch !== baseBranchOf(project)) return nothing;
+  if (pr.checks === "failure" || pr.checks === "pending") return nothing;
+  if (pr.checks === "none" && loop.tuning.requireCi) return nothing;
   if (pr.mergeable === "unknown") {
     note(ctx, item, SETTLING_NOTE);
     return { did: "unsettled", loop };

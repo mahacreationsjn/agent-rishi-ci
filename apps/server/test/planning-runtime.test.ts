@@ -294,6 +294,44 @@ describe("Planning Team runtime", () => {
     expect(latest(service.get(run.id), "issues")?.report.pendingTasks).toEqual([]);
   }, 15_000);
 
+  it("shows all that approval publishes and where, and asks again when the project moved", async () => {
+    const github = fakeGithub();
+    const service = attach(fakeModels().port, github.port);
+    const run = service.create("p", { goal: "Plan work" });
+    await expect.poll(() => status(service, run.id), waitFor).toBe("awaiting_approval");
+    const card = () => server.services.inbox.get(planningApprovalInboxId(run.id));
+    await expect.poll(() => card().status, waitFor).toBe("open");
+    const plan = latest(service.get(run.id), "plan")?.report;
+    for (const task of plan?.tasks ?? []) {
+      expect(card().body).toContain(task.description);
+      for (const criterion of task.acceptanceCriteria) expect(card().body).toContain(criterion);
+    }
+    expect(card().body).toContain("test/example");
+
+    const { store, projects } = server.services;
+    const before = projects.get("p");
+    const project = Project.parse({
+      ...before,
+      github: {
+        owner: "someone",
+        repo: "else",
+        remoteUrl: "https://github.com/someone/else.git",
+        defaultBranch: "main",
+      },
+    });
+    store.append([{ type: "project.updated", sessionId: null, payload: { project } }]);
+    const approve = {
+      action: "approve",
+      planVersion: 1,
+      estimateVersion: 1,
+      approvedCapUsd: 8,
+    } as const;
+    expect(() => service.approve(run.id, approve)).toThrow(/now uses someone\/else/);
+    expect(github.createIssue).not.toHaveBeenCalled();
+    expect(status(service, run.id)).toBe("awaiting_approval");
+    expect(service.get(run.id).askedRepository).toBe("someone/else");
+  }, 15_000);
+
   it("retains a plain workspace handoff across approval and restart without calling GitHub", async () => {
     const githubProject = server.services.projects.get("p");
     usePlainWorkspace();

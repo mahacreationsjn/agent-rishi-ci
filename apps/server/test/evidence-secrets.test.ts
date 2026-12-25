@@ -81,12 +81,15 @@ function saveArtifact(sessionId: string, name: string, bytes = Buffer.from(SECRE
   });
 }
 
+/** Agent Rishi's data folder, here inside the sessions' worktree. */
+const data = (dir = env.dir) => join(dir, "home");
+
 /** `share_to_chat`'s handler, with the services it reads before storing anything. */
 function share(sessionId: string, input: { path: string; name?: string }) {
   const services = {
     sessionRepo: env.repo,
     artifacts: env.artifacts,
-    paths: { home: env.dir },
+    paths: { home: data() },
   } as unknown as AppServices;
   return shareToChat.handler(input, { services, sessionId } as never);
 }
@@ -113,8 +116,8 @@ describe("attach_evidence refuses secrets", () => {
     ["an SSH key copied into temp", (_dir: string, temp: string) => [temp, "id_rsa"]],
     ["a .pem in temp", (_dir: string, temp: string) => [temp, "server.pem"]],
     [".npmrc in temp", (_dir: string, temp: string) => [temp, ".npmrc"]],
-    ["Agent Rishi's install token", (dir: string) => [dir, "install-token"]],
-    ["the runner lock", (dir: string) => [dir, "runner", "runner.json"]],
+    ["Agent Rishi's install token", (dir: string) => [data(dir), "install-token"]],
+    ["the runner lock", (dir: string) => [data(dir), "runner", "runner.json"]],
   ])("refuses to publish %s", async (_label, where) => {
     const temp = mkdtempSync(join(tmpdir(), "agent-rishi-evidence-"));
     try {
@@ -278,11 +281,40 @@ describe("attach_evidence refuses secrets", () => {
   });
 });
 
+it("attaches nothing else from Agent Rishi's data folder either, though the worktree is around it", async () => {
+  mkdirSync(data(), { recursive: true });
+  const file = join(data(), "agent-rishi.db");
+  writeFileSync(file, "every session's transcript");
+  const session = issueSession();
+  await expect(
+    env.service.attachEvidence(session.id, { files: [{ path: file }] }),
+  ).rejects.toMatchObject({ status: 403, code: "path_outside_root" });
+  nothingPublished();
+});
+
+it("sends no text or file with a Vault value to GitHub", async () => {
+  env.vaultValues.push("vault-value-123");
+  const session = issueSession();
+  const refusal = { status: 400, code: "vault_value" };
+  const file = join(env.dir, "log.txt");
+  writeFileSync(file, "token vault-value-123");
+  for (const input of [{ summary: "it is vault-value-123" }, { files: [{ path: file }] }]) {
+    await expect(env.service.attachEvidence(session.id, input)).rejects.toMatchObject(refusal);
+  }
+  const body = "vault-value-123";
+  await expect(env.service.commentOnIssue(P, 1, body)).rejects.toMatchObject(refusal);
+  await expect(env.service.createIssue(P, { title: "x", body, labels: [] })).rejects.toMatchObject(
+    refusal,
+  );
+  nothingPublished();
+});
+
 describe("copies Agent Rishi keeps of a damaged credential file", () => {
   // #170: a malformed remote-access.json is kept as `remote-access.json.invalid-<timestamp>`,
   // with the password and session-token hashes still in it.
   function remoteAccessBackup(): string {
-    const file = join(env.dir, "remote-access.json");
+    mkdirSync(data(), { recursive: true });
+    const file = join(data(), "remote-access.json");
     writeFileSync(file, '{"enabled":true,"password":{"hash":"scrypt$secret-hash"');
     let copy: string | undefined;
     new RemoteAccessStore(
@@ -359,7 +391,7 @@ describe("copies Agent Rishi keeps of a damaged credential file", () => {
     const temp = mkdtempSync(join(tmpdir(), "agent-rishi-alias-"));
     try {
       const alias = join(temp, "data");
-      symlinkSync(env.dir, alias, "junction");
+      symlinkSync(data(), alias, "junction");
       const aliased = join(alias, basename(copy));
       const session = issueSession();
       await expect(
@@ -375,7 +407,7 @@ describe("copies Agent Rishi keeps of a damaged credential file", () => {
   });
 
   it.each(AGENT_RISHI_CREDENTIAL_FILES)("refuses a copy of %s", async (name) => {
-    const copy = join(env.dir, `${name}${INVALID_COPY_SUFFIX}42`);
+    const copy = join(data(), `${name}${INVALID_COPY_SUFFIX}42`);
     mkdirSync(dirname(copy), { recursive: true });
     writeFileSync(copy, SECRET);
     const session = issueSession();

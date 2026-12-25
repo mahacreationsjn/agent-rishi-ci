@@ -4,7 +4,8 @@ import { startWentUnanswered, unansweredStartAt } from "../sessions/unanswered-s
 import { untilText } from "./availability";
 import type { FactoryContext } from "./context";
 import { recheckOf } from "./recheck";
-import { isBusy, REVIEW_WORK_KEY_PREFIX } from "./sessions";
+import { isBusy } from "./session-state";
+import { REVIEW_WORK_KEY_PREFIX } from "./sessions";
 import { ACTIVE_STAGES, OWNED_STAGES, WAITING_STAGES } from "./store";
 import { BUILDER_FAILED_REASON } from "./turn-race";
 

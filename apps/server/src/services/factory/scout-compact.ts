@@ -1,6 +1,6 @@
 import type { Session, Usage } from "@agent-rishi/contracts";
 import type { FactoryContext } from "./context";
-import { isBusy } from "./sessions";
+import { isBusy } from "./session-state";
 
 /**
  * Compaction between scout rounds (§10.1). The scout and its area reviewers are long-lived
