@@ -9,14 +9,13 @@ import {
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type DiskStat, WorkspaceFsError } from "@agent-rishi/providers";
+import { type DiskStat, uploadCopy, WorkspaceFsError } from "@agent-rishi/providers";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { isInside } from "../src/services/files/path-guard";
 import {
   type LocalOutgoingOptions,
   localOutgoingFile,
   remoteOutgoingFile,
-  uploadCopy,
 } from "../src/services/outgoing-paths";
 import type { WorkspaceFs } from "../src/services/workspace-fs/workspace-fs";
 import { removeTree } from "./support/remove-tree";

@@ -201,6 +201,13 @@ export class RemoteAccessStore {
     return session;
   }
 
+  /** Whether a token's session is still live; unlike `verifySession`, nobody was seen. */
+  sessionLives(token: string | undefined): boolean {
+    if (!token) return false;
+    const hash = sha256(token);
+    return this.liveSessions().some((s) => s.tokenHash === hash);
+  }
+
   /** Unexpired sessions, oldest first. */
   liveSessions(): RemoteSessionRecord[] {
     const now = this.now();

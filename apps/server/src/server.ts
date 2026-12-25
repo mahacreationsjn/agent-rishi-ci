@@ -29,6 +29,7 @@ import { NetworkAccess } from "./network/access";
 import type { InterfaceMap } from "./network/addresses";
 import { HttpListener } from "./network/listener";
 import { LocalSessions } from "./network/local-sessions";
+import { SessionSockets } from "./network/session-sockets";
 import { RemoteAccessStore } from "./network/store";
 import { ensureHome, type HomePaths } from "./paths";
 import { BROWSER_LOOPBACK_ONLY_PATHS, mountBrowserSockets } from "./realtime/browser-routes";
@@ -399,6 +400,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
   });
   const sessionCookie = () => `agent_rishi_session_${port}`;
   const browsers = new LocalSessions(paths.browserSessions, opts.token, () => port);
+  const sessionSockets = new SessionSockets();
   const allowedOrigins = () => {
     const own = [...network.ownHosts()].map((h) => `http://${h}:${port}`);
     return own.length === 0 ? baseOrigins : new Set([...baseOrigins, ...own]);
@@ -422,14 +424,16 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
         port: () => port,
         sessionCookieName: sessionCookie,
         verifySession: (token) => network.store.verifySession(token),
+        sessionLives: (token) => network.store.sessionLives(token),
       },
+      sockets: sessionSockets,
     }),
   );
   const api = createApi({
     services,
     runnerStatus,
     startedAt,
-    network: { network, sessionCookie, browsers, token: opts.token },
+    network: { network, sessionCookie, browsers, token: opts.token, sockets: sessionSockets },
     log,
     shutdown: ({ stopRunner }) => {
       opts.onShutdownStart?.();
@@ -563,6 +567,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
       await runners.close({ stopHome: closeOpts.stopRunner });
       hub.close();
       wss.close();
+      sessionSockets.stop();
       await listener.close();
       if ("closeAllConnections" in httpServer) httpServer.closeAllConnections();
       await dailyBackups.stop();

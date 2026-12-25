@@ -6,6 +6,7 @@ import type { NetworkStatus } from "@agent-rishi/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { type RunningServer, startServer } from "../src";
+import { pageHeaders } from "./support/network-app";
 import { removeTree } from "./support/remove-tree";
 
 /**
@@ -131,13 +132,16 @@ describe("network access on a real server", () => {
     });
     expect(signIn.status).toBe(200);
     const cookie = (signIn.headers.get("set-cookie") ?? "").split(";")[0] as string;
-    expect((await fetch(`${remote}/api/snapshot`, { headers: { cookie } })).status).toBe(200);
-    expect((await fetch(`${remote}/mcp`, { method: "POST", headers: { cookie } })).status).toBe(
-      404,
-    );
+    expect(
+      (await fetch(`${remote}/api/snapshot`, { headers: pageHeaders(cookie, TOKEN) })).status,
+    ).toBe(200);
+    expect(
+      (await fetch(`${remote}/mcp`, { method: "POST", headers: pageHeaders(cookie, TOKEN) }))
+        .status,
+    ).toBe(404);
 
     const ws = new WebSocket(`ws://${lanAddress}:${port}/ws`, {
-      headers: { cookie, origin: remote },
+      headers: { ...pageHeaders(cookie, TOKEN), origin: remote },
     });
     await new Promise((resolve, reject) => {
       ws.once("open", resolve);
@@ -148,7 +152,9 @@ describe("network access on a real server", () => {
     // Signing everyone out closes the remote socket; the cookie no longer works.
     await api("/api/network/devices", { method: "DELETE" });
     await closed;
-    expect((await fetch(`${remote}/api/snapshot`, { headers: { cookie } })).status).toBe(401);
+    expect(
+      (await fetch(`${remote}/api/snapshot`, { headers: pageHeaders(cookie, TOKEN) })).status,
+    ).toBe(401);
 
     // Off: nothing answers on the LAN address any more.
     await api("/api/network", { method: "PUT", body: JSON.stringify({ enabled: false }) });
@@ -320,7 +326,9 @@ describe("network access on a real server", () => {
       expect(signIn.status).toBe(200);
       expect(signIn.setCookie.join()).toMatch(/Secure/);
       const cookie = (signIn.setCookie[0] ?? "").split(";")[0] as string;
-      const ws = new WebSocket(url, { headers: { host: HOST, origin: ORIGIN, cookie } });
+      const ws = new WebSocket(url, {
+        headers: { host: HOST, origin: ORIGIN, ...pageHeaders(cookie, TOKEN) },
+      });
       await new Promise((resolve, reject) => {
         ws.once("open", resolve);
         ws.once("error", reject);

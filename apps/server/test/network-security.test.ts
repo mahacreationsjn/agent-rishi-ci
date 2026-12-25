@@ -18,6 +18,7 @@ import {
   network,
   PHONE,
   PORT,
+  pageHeaders,
   phone,
   signIn,
   statusOf,
@@ -60,7 +61,7 @@ describe("Host and Origin checks", () => {
     for (const host of [`${LAN}:${PORT}`, `${TAILSCALE}:${PORT}`]) {
       const ok = await phone("/api/snapshot", {
         host,
-        headers: { cookie, host, origin: `http://${host}` },
+        headers: { ...pageHeaders(cookie), host, origin: `http://${host}` },
       });
       expect(ok.status, host).toBe(200);
     }
@@ -78,7 +79,7 @@ describe("Host and Origin checks", () => {
       [{ origin: `https://${LAN}:${PORT}` }, "Forbidden origin"],
     ];
     for (const [headers, message] of cases) {
-      const res = await phone("/api/snapshot", { headers: { cookie, ...headers } });
+      const res = await phone("/api/snapshot", { headers: { ...pageHeaders(cookie), ...headers } });
       expect(res.status, JSON.stringify(headers)).toBe(403);
       expect(await res.text()).toBe(message);
     }
@@ -103,7 +104,7 @@ describe("remote requests", () => {
     const attempts: Record<string, string>[] = [
       {},
       auth,
-      { cookie: `agent_rishi_token_${PORT}=${browsers.create()}` },
+      pageHeaders(`agent_rishi_token_${PORT}=${browsers.create()}`),
       { "x-forwarded-for": "127.0.0.1", "x-real-ip": "127.0.0.1", forwarded: "for=127.0.0.1" },
       { "x-forwarded-host": `127.0.0.1:${PORT}`, "x-forwarded-proto": "https", ...auth },
     ];
@@ -131,7 +132,7 @@ describe("remote requests", () => {
   it("never reach /mcp, with or without a session or an agent token", async () => {
     const cookie = cookieOf(await signIn());
     for (const method of ["GET", "POST"]) {
-      for (const headers of [{}, { cookie }, { authorization: "Bearer cdm_anything" }]) {
+      for (const headers of [{}, pageHeaders(cookie), { authorization: "Bearer cdm_anything" }]) {
         const res = await phone("/mcp", { method, headers });
         expect(res.status).toBe(404);
       }
@@ -144,18 +145,18 @@ describe("remote requests", () => {
     const cookie = cookieOf(await signIn());
     const off = await phone("/api/network", {
       method: "PUT",
-      headers: { cookie, "content-type": "application/json" },
+      headers: { ...pageHeaders(cookie), "content-type": "application/json" },
       body: JSON.stringify({ enabled: false }),
     });
     expect(off.status).toBe(403);
     const pw = await phone("/api/network/password", {
       ...json({ generate: true }),
-      headers: { cookie, "content-type": "application/json" },
+      headers: { ...pageHeaders(cookie), "content-type": "application/json" },
     });
     expect(pw.status).toBe(403);
     expect(network.enabled).toBe(true);
     // Reading the status is fine, and says the caller is remote.
-    const status = await phone("/api/network", { headers: { cookie } });
+    const status = await phone("/api/network", { headers: pageHeaders(cookie) });
     expect(await status.json()).toMatchObject({ enabled: true, remote: true });
   });
 });
@@ -175,13 +176,13 @@ describe("sign-in and sessions", () => {
     expect(maxAge).toBeGreaterThan(89 * 86400);
     expect(maxAge).toBeLessThanOrEqual(90 * 86400);
     const cookie = cookieOf(res);
-    expect((await phone("/api/snapshot", { headers: { cookie } })).status).toBe(200);
-    expect((await phone("/ws", { headers: { cookie } })).status).toBe(200);
+    expect((await phone("/api/snapshot", { headers: pageHeaders(cookie) })).status).toBe(200);
+    expect((await phone("/ws", { headers: pageHeaders(cookie) })).status).toBe(200);
     const status = await statusOf(await local("/api/network", { headers: auth }));
     expect(status.devices).toHaveLength(1);
     expect(status.devices[0]).toMatchObject({ label: "Mozilla/5.0 (iPhone)", address: PHONE });
     // The device sees itself marked as current.
-    const mine = await statusOf(await phone("/api/network", { headers: { cookie } }));
+    const mine = await statusOf(await phone("/api/network", { headers: pageHeaders(cookie) }));
     expect(mine.devices[0]?.current).toBe(true);
   });
 
@@ -200,16 +201,16 @@ describe("sign-in and sessions", () => {
   it("signs out one device, all devices, and on password change", async () => {
     const a = cookieOf(await signIn());
     const b = cookieOf(await signIn(GOOD, "192.168.1.31"));
-    const out = await phone("/api/auth/sign-out", { method: "POST", headers: { cookie: a } });
+    const out = await phone("/api/auth/sign-out", { method: "POST", headers: pageHeaders(a) });
     expect(out.status).toBe(200);
-    expect((await phone("/api/snapshot", { headers: { cookie: a } })).status).toBe(401);
-    expect((await phone("/api/snapshot", { headers: { cookie: b } })).status).toBe(200);
+    expect((await phone("/api/snapshot", { headers: pageHeaders(a) })).status).toBe(401);
+    expect((await phone("/api/snapshot", { headers: pageHeaders(b) })).status).toBe(200);
 
     const status = await statusOf(await local("/api/network", { headers: auth }));
     const id = status.devices[0]?.id as string;
     const del = await local(`/api/network/devices/${id}`, { method: "DELETE", headers: auth });
     expect(del.status).toBe(200);
-    expect((await phone("/api/snapshot", { headers: { cookie: b } })).status).toBe(401);
+    expect((await phone("/api/snapshot", { headers: pageHeaders(b) })).status).toBe(401);
     expect(
       (await local("/api/network/devices/nope", { method: "DELETE", headers: auth })).status,
     ).toBe(404);
@@ -219,7 +220,7 @@ describe("sign-in and sessions", () => {
     const all = await local("/api/network/devices", { method: "DELETE", headers: auth });
     expect(all.status).toBe(200);
     for (const cookie of [c, d]) {
-      expect((await phone("/api/snapshot", { headers: { cookie } })).status).toBe(401);
+      expect((await phone("/api/snapshot", { headers: pageHeaders(cookie) })).status).toBe(401);
     }
 
     const e = cookieOf(await signIn());
@@ -229,7 +230,7 @@ describe("sign-in and sessions", () => {
     });
     expect(change.status).toBe(200);
     expect(((await change.json()) as SetNetworkPasswordResponse).generated).toBeNull();
-    expect((await phone("/api/snapshot", { headers: { cookie: e } })).status).toBe(401);
+    expect((await phone("/api/snapshot", { headers: pageHeaders(e) })).status).toBe(401);
     expect(listener.dropped).toBeGreaterThan(dropped);
   });
 

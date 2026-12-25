@@ -1,6 +1,8 @@
 import type { UsageDimension, UsageQuery } from "@agent-rishi/contracts";
+import { useMutation } from "@tanstack/react-query";
 import { ChartColumnBig, Download, Info, X } from "lucide-react";
 import { useState } from "react";
+import { toast } from "sonner";
 import { EmptyState } from "@/components/common/bits";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -15,6 +17,7 @@ import { presetRange, RangePicker, type UsageRange } from "@/components/usage/ra
 import { RateLimitMeters } from "@/components/usage/rate-limits";
 import { TopSessionsTable } from "@/components/usage/top-sessions";
 import { UnpricedNote, UsageTotals } from "@/components/usage/totals";
+import { saveBlob } from "@/lib/download";
 import { useSnapshotData } from "@/lib/queries";
 import { PageHeader } from "../page-header";
 import { SpendCard } from "./spend-card";
@@ -100,6 +103,11 @@ export function ReportsPage({ projectId }: { projectId?: string }) {
   const drilled = useUsageReport(drillQuery);
   const limits = useRateLimits();
   const data = report.data;
+  const exportCsv = useMutation({
+    mutationFn: async (q: UsageQuery) =>
+      saveBlob(`agent-rishi-usage-${q.from}-to-${q.to}.csv`, await api.csv(q)),
+    onError: (e) => toast.error("Couldn't export the usage", { description: e.message }),
+  });
 
   const pick = (key: string) => {
     const series = data?.series[dimension].find((s) => s.key === key);
@@ -122,10 +130,14 @@ export function ReportsPage({ projectId }: { projectId?: string }) {
         actions={
           <>
             <PricesDialog />
-            <Button variant="outline" size="sm" className="h-8 gap-1.5 text-xs" asChild>
-              <a href={api.csvUrl(query)} download>
-                <Download className="size-3.5" /> Export CSV
-              </a>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 gap-1.5 text-xs"
+              disabled={exportCsv.isPending}
+              onClick={() => exportCsv.mutate(query)}
+            >
+              <Download className="size-3.5" /> Export CSV
             </Button>
           </>
         }

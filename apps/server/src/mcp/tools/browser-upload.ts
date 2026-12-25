@@ -1,6 +1,7 @@
 import { MAX_UPLOAD_FILES } from "@agent-rishi/contracts";
+import { uploadCopy } from "@agent-rishi/providers";
 import { z } from "zod";
-import { localOutgoingFile, remoteOutgoingFile, uploadCopy } from "../../services/outgoing-paths";
+import { localOutgoingFile, remoteOutgoingFile } from "../../services/outgoing-paths";
 import { remoteWorkspaceFs } from "../../services/workspace-fs/workspace-fs";
 import { defineTool } from "../define";
 import { ref, tabId } from "./browser";
@@ -10,9 +11,8 @@ import { withDialogNote } from "./browser-dialog";
  * `browser_upload` (§12.2, computer use step 2): set files on a file input, or answer the file
  * chooser a button or drop zone opens. A page can send what it is given anywhere, so the files
  * follow the rule for every file that leaves Agent Rishi (`../../services/outgoing-paths`): only
- * from the session's own folders, never a secrets file. This computer's browser gets a
- * copy of the checked file, so what the agent changes after the check is never uploaded; another
- * runner gets the checked real path.
+ * from the session's own folders, never a secrets file. The browser gets a copy of the checked
+ * file, so what the agent changes after the check is never uploaded; another runner makes it.
  */
 
 /** A path's file name, whichever machine's separators it uses. */
@@ -60,6 +60,7 @@ export const browserUpload = defineTool({
       sessionId,
       ref: input.ref,
       paths,
+      ...(remote ? { root: remote.root } : {}),
       tabId: input.tabId,
     });
     const files = `${paths.length} file${paths.length === 1 ? "" : "s"} (${paths.map(fileName).join(", ")})`;

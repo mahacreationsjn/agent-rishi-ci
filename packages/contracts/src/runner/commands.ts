@@ -412,9 +412,13 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     index: CheckpointIndex,
     paths: z.array(z.string()).optional(),
   }),
-  /** Listening localhost ports of processes started by this runner, plus `probe`d ports. */
+  /**
+   * Listening localhost ports of processes started by this runner, plus `probe`d ports; with
+   * `cwd`, only those of processes that run in that folder.
+   */
   z.object({
     name: z.literal("ports.list"),
+    cwd: z.string().optional(),
     probe: z.array(z.int().min(1).max(65535)).optional(),
   }),
   /**

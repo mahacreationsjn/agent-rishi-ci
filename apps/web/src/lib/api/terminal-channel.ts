@@ -1,4 +1,9 @@
-import { TERMINAL_CONTROL_PREFIX, TerminalServerMessage } from "@agent-rishi/contracts";
+import {
+  pageSocketProtocols,
+  TERMINAL_CONTROL_PREFIX,
+  TerminalServerMessage,
+} from "@agent-rishi/contracts";
+import { pageKey } from "@/lib/page-key";
 import type { OpenTerminalOptions, TerminalChannel, TerminalEvent } from "./types";
 
 /**
@@ -12,7 +17,7 @@ export function openTerminalSocket(baseUrl: string, opts: OpenTerminalOptions): 
   if (opts.ptyId) params.set("ptyId", opts.ptyId);
   else if (opts.command) params.set("command", opts.command);
   if (opts.ephemeral) params.set("ephemeral", "1");
-  const ws = new WebSocket(`${baseUrl}/ws/pty?${params}`);
+  const ws = new WebSocket(`${baseUrl}/ws/pty?${params}`, pageSocketProtocols(pageKey()));
   const dataListeners = new Set<(d: string) => void>();
   const eventListeners = new Set<(e: TerminalEvent) => void>();
   const pending: string[] = [];

@@ -47,7 +47,9 @@ function desktop(link: BrowserHostLink, answer: "attach" | "fail" | "silent" = "
 }
 
 /** The browser service over a fake runner that records what it was asked. */
-function service(opts: { open?: boolean; settings?: Partial<Settings["desktop"]> } = {}) {
+function service(
+  opts: { open?: boolean; settings?: Partial<Settings["desktop"]>; remote?: boolean } = {},
+) {
   const requests: Array<Record<string, unknown>> = [];
   let open = opts.open ?? false;
   const runner = {
@@ -64,10 +66,13 @@ function service(opts: { open?: boolean; settings?: Partial<Settings["desktop"]>
       if (command.name === "browser.handoff" && command.sessionId === "broken") {
         throw new Error("runner refused");
       }
+      if (command.name === "ports.list") return { ports: [] };
       return {};
     },
+    ...(opts.remote ? { remote: () => ({}) } : {}),
   } as unknown as RunnerPort;
-  const repo = { get: () => ({}), find: () => ({}) } as unknown as SessionRepo;
+  const session = { cwd: "/project", worktreePath: "/wt/s1" };
+  const repo = { get: () => session, find: () => session } as unknown as SessionRepo;
   const settings = defaultSettings();
   settings.desktop = { ...settings.desktop, ...opts.settings };
   const browser = new BrowserService({ runner, repo, settings: () => settings });
@@ -98,6 +103,22 @@ describe("engine choice when a session's browser opens", () => {
 
     const noApp = service();
     expect((await noApp.browser.open("s1", undefined, { native: true })).engine).toBe("runner");
+  });
+
+  // The relay and its secret open the app's views to whoever holds them.
+  it("never gives the app's relay to a runner on another machine or in a container", async () => {
+    const away = service({ remote: true });
+    const app = desktop(away.browser.host);
+    await tick();
+    expect((await away.browser.open("s1", undefined, { native: true })).engine).toBe("runner");
+    expect(away.opens()[0]?.relay).toBeUndefined();
+    expect(app.sent.filter((m) => m.type === "attach")).toHaveLength(0);
+  });
+
+  it("shows an agent the dev servers of its own folder only", async () => {
+    const { browser, requests } = service();
+    await browser.sessionDevServers("s1");
+    expect(requests).toEqual([{ name: "ports.list", cwd: "/wt/s1" }]);
   });
 
   it("respects the setting, keeps an open browser's engine and falls back when the app fails", async () => {

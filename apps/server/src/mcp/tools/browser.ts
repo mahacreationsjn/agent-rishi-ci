@@ -29,7 +29,7 @@ function tabLine(tabs: BrowserTab[]): string {
 export const browserNavigate = defineTool({
   name: "browser_navigate",
   description:
-    "Open a URL in your session's browser (the same browser the user sees in Agent Rishi's browser panel). Opens the browser on first use. Bare host:port gets http://. Follow with browser_snapshot to read the page.",
+    "Open a web page in your session's browser (the same browser the user sees in Agent Rishi's browser panel). Opens the browser on first use. Bare host:port gets http://. file:// is refused: serve the folder on localhost instead. Follow with browser_snapshot to read the page.",
   roles: ["agent"],
   scope: "session",
   input: z.object({ url: z.string().min(1).max(8_000), tabId }),
@@ -214,7 +214,7 @@ export const browserEvaluate = defineTool({
 export const browserOpenDevServer = defineTool({
   name: "browser_open_dev_server",
   description:
-    "Open a local dev server (http://localhost:<port>) in a new tab of your browser. Without a port, Agent Rishi looks for dev servers you started and opens the only one, or lists them.",
+    "Open a local dev server (http://localhost:<port>) in a new tab of your browser. Without a port, Agent Rishi looks for dev servers running in your working directory and opens the only one, or lists them.",
   roles: ["agent"],
   scope: "session",
   input: z.object({
@@ -224,7 +224,7 @@ export const browserOpenDevServer = defineTool({
   handler: async (input, { services, sessionId }) => {
     let port = input.port;
     if (port === undefined) {
-      const servers = await services.browser.devServers();
+      const servers = await services.browser.sessionDevServers(sessionId);
       if (servers.length === 0) {
         throw new ToolError("No dev server found. Start one, then pass its port.");
       }

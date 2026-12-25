@@ -6,11 +6,14 @@ import {
   type SetNetworkPasswordResponse,
   type SignInError,
   SignInRequest,
+  type SignInResponse,
 } from "@agent-rishi/contracts";
 import { type Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { NetworkAccess } from "../network/access";
 import type { LocalSessions } from "../network/local-sessions";
+import { pageKeyFor, showsPageKey } from "../network/page-keys";
+import type { SessionSockets } from "../network/session-sockets";
 import { PasswordRuleError, TrustedOriginError } from "../network/store";
 import { isRemoteRequest, peerAddress, proxyClientOf, trustedOriginOf } from "../security";
 import { badRequest, forbidden, notFound } from "../services/errors";
@@ -22,8 +25,10 @@ export interface NetworkRouteContext {
   sessionCookie: () => string;
   /** This computer's signed-in browsers. */
   browsers: LocalSessions;
-  /** The install token, which exports leave out. */
+  /** The install token, which exports leave out and page keys are made with. */
   token: string;
+  /** The browser sessions' open sockets, closed when one signs out. */
+  sockets: SessionSockets;
 }
 
 /** Session id of a remote caller, from its cookie. */
@@ -107,8 +112,10 @@ export function authRoutes(ctx: NetworkRouteContext) {
       const body: AuthStatus = {
         remote,
         signedIn: remote
-          ? remoteSessionId(c, ctx) !== null
-          : ctx.browsers.verify(getCookie(c, ctx.browsers.cookieName())),
+          ? remoteSessionId(c, ctx) !== null &&
+            showsPageKey(c, ctx.token, getCookie(c, ctx.sessionCookie()))
+          : ctx.browsers.verify(getCookie(c, ctx.browsers.cookieName())) &&
+            showsPageKey(c, ctx.token, getCookie(c, ctx.browsers.cookieName())),
         networkEnabled: network.enabled,
       };
       return c.json(body);
@@ -181,17 +188,20 @@ export function authRoutes(ctx: NetworkRouteContext) {
         path: "/",
         maxAge: Math.floor((Date.parse(session.expiresAt) - Date.now()) / 1000),
       });
-      return c.json({ ok: true as const });
+      const body: SignInResponse = { ok: true, pageKey: pageKeyFor(ctx.token, token) };
+      return c.json(body);
     })
     .post("/sign-out", (c) => {
       if (!isRemoteRequest(c)) {
         const name = ctx.browsers.cookieName();
         ctx.browsers.revoke(getCookie(c, name));
+        ctx.sockets.closeEnded();
         deleteCookie(c, name, { path: "/" });
         return c.json({ ok: true as const });
       }
       const id = remoteSessionId(c, ctx);
       if (id) network.store.revoke(id);
+      ctx.sockets.closeEnded();
       deleteCookie(c, ctx.sessionCookie(), { path: "/" });
       return c.json({ ok: true as const });
     });

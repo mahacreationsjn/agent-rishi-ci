@@ -291,11 +291,15 @@ export type AddTrustedOriginRequest = z.infer<typeof AddTrustedOriginRequest>;
 export const SignInRequest = z.object({ password: z.string().max(PASSWORD_MAX_LENGTH) });
 export type SignInRequest = z.infer<typeof SignInRequest>;
 
+/** A sign-in that worked: the key the page keeps and shows next to its cookie. */
+export const SignInResponse = z.object({ ok: z.literal(true), pageKey: z.string() });
+export type SignInResponse = z.infer<typeof SignInResponse>;
+
 /** `GET /api/auth/status`: what the sign-in page needs to know (public). */
 export const AuthStatus = z.object({
   /** The caller is not on this machine. */
   remote: z.boolean(),
-  /** The caller has a valid session (remote) or install-token cookie (local). */
+  /** The caller has a live session: its cookie and the page key that goes with it. */
   signedIn: z.boolean(),
   networkEnabled: z.boolean(),
 });

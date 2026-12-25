@@ -59,9 +59,26 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   ]).finally(() => clearTimeout(timer));
 }
 
+/** Most tabs a session's browser holds: a page can open windows in a loop. */
+export const MAX_TABS = 50;
+/** A page busy in a script or behind a dialog doesn't say its title: don't wait for it. */
+const TITLE_TIMEOUT_MS = 2_000;
+
+/** The site a URL is of; its own for one without an origin (`data:`). */
+function siteOf(url: string): string {
+  try {
+    const { origin } = new URL(url);
+    return origin === "null" ? url : origin;
+  } catch {
+    return url;
+  }
+}
+
 interface TabState {
   tabId: string;
   page: Page;
+  /** The site its title was read on. */
+  site: string;
   cdp?: Promise<CDPSession>;
   /** Settles once the session's viewport is emulated on the tab. */
   sized: Promise<void>;
@@ -122,7 +139,9 @@ export class BrowserSession {
     void this.screencast.setFrameSize(frame, this.viewport);
     // Pages opened by the page itself (popups, target=_blank) become tabs too.
     this.context.on("page", (page) => {
-      if (!this.byPage.has(page)) this.register(page, false);
+      if (this.byPage.has(page)) return;
+      if (this.tabs.size >= MAX_TABS) void page.close().catch(() => undefined);
+      else this.register(page, false);
     });
     // A relay announces the views the app already has (the runner reconnected).
     for (const page of this.context.pages()) if (!this.byPage.has(page)) this.register(page, true);
@@ -153,6 +172,9 @@ export class BrowserSession {
   /** Open a new tab (optionally at `url`) and make it active. */
   async openTab(url?: string): Promise<BrowserTab> {
     this.assertOpen();
+    if (this.tabs.size >= MAX_TABS) {
+      throw new CommandError("too_many_tabs", `${MAX_TABS} tabs are open; close one first`);
+    }
     const page = await this.context.newPage();
     const state = this.byPage.get(page) ?? this.register(page, true);
     await this.activate(state.tabId);
@@ -296,7 +318,12 @@ export class BrowserSession {
 
   private register(page: Page, quiet: boolean): TabState {
     const tabId = `t${this.nextTab++}`;
-    const state: TabState = { tabId, page, sized: Promise.resolve() };
+    const state: TabState = {
+      tabId,
+      page,
+      site: siteOf(page.url()),
+      sized: Promise.resolve(),
+    };
     this.tabs.set(tabId, state);
     this.byPage.set(page, state);
     this.logs.attach(page, tabId);
@@ -344,7 +371,17 @@ export class BrowserSession {
   private async refreshTitle(page: Page): Promise<void> {
     const state = this.byPage.get(page);
     if (!state || page.isClosed()) return;
-    this.titles.set(state.tabId, await page.title().catch(() => ""));
+    // First where the tab is now, without the last site's title: a dialog that the new page opens
+    // is shown at once, and must not pass for the last site's.
+    const site = siteOf(page.url());
+    if (site !== state.site) {
+      state.site = site;
+      this.titles.delete(state.tabId);
+    }
+    this.publishTabs();
+    const title = await withTimeout(page.title(), TITLE_TIMEOUT_MS).catch(() => undefined);
+    if (title === undefined || page.isClosed() || siteOf(page.url()) !== site) return;
+    this.titles.set(state.tabId, title);
     this.publishTabs();
   }
 

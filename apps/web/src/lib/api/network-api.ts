@@ -5,7 +5,9 @@ import {
   passwordProblem,
   SetNetworkPasswordResponse,
   SignInError,
+  SignInResponse,
 } from "@agent-rishi/contracts";
+import { pageKeyHeaders, savePageKey } from "@/lib/page-key";
 import { ApiRequestError, type Fetcher } from "./http";
 
 /** Network access (§15.1): the switch, the password and signed-in devices. */
@@ -62,7 +64,10 @@ export function httpAuthApi(origin: string): AuthApi {
   const base = `${origin}/api/auth`;
   return {
     async status() {
-      const res = await fetch(`${base}/status`, { credentials: "include" });
+      const res = await fetch(`${base}/status`, {
+        credentials: "include",
+        headers: pageKeyHeaders(),
+      });
       return AuthStatus.parse(await res.json());
     },
     async signIn(password) {
@@ -77,7 +82,10 @@ export function httpAuthApi(origin: string): AuthApi {
       } catch {
         throw new SignInFailure("network", "Can't reach Agent Rishi. Is the computer awake?", null);
       }
-      if (res.ok) return;
+      if (res.ok) {
+        savePageKey(SignInResponse.parse(await res.json()).pageKey);
+        return;
+      }
       const body = SignInError.safeParse(await res.json().catch(() => null));
       if (body.success) {
         const { code, message, retryAfterSec } = body.data.error;
@@ -87,6 +95,7 @@ export function httpAuthApi(origin: string): AuthApi {
     },
     async signOut() {
       await fetch(`${base}/sign-out`, { method: "POST", credentials: "include" });
+      savePageKey(null);
     },
   };
 }

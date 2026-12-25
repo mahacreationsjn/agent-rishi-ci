@@ -1,4 +1,9 @@
-import { type BrowserClientMessage, BrowserServerMessage } from "@agent-rishi/contracts";
+import {
+  type BrowserClientMessage,
+  BrowserServerMessage,
+  pageSocketProtocols,
+} from "@agent-rishi/contracts";
+import { pageKey } from "@/lib/page-key";
 import type { BrowserChannel, BrowserChannelOptions, BrowserConnection } from "./feature-apis";
 
 const RECONNECT_MS = [500, 1_000, 2_000, 4_000];
@@ -42,7 +47,7 @@ export function openBrowserSocket(
   };
 
   const connect = () => {
-    const socket = new WebSocket(url);
+    const socket = new WebSocket(url, pageSocketProtocols(pageKey()));
     ws = socket;
     socket.onopen = () => {
       attempt = 0;

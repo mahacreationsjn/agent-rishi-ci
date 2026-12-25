@@ -11,8 +11,16 @@ import type {
   Settings,
 } from "@agent-rishi/contracts";
 import { errorMessage, ServiceError } from "../errors";
-import { type RunnerDeps, runnerErrorCode, runnerForSession, toServiceError } from "../runner-port";
+import {
+  isRemoteRunner,
+  type RunnerDeps,
+  type RunnerPort,
+  runnerErrorCode,
+  runnerForSession,
+  toServiceError,
+} from "../runner-port";
 import type { SessionRepo } from "../sessions/repo";
+import { sessionWorkdir } from "../sessions/workdir";
 import { AgentActivity } from "./agent-activity";
 import { BrowserHostLink } from "./browser-host";
 
@@ -157,10 +165,22 @@ export class BrowserService {
   }
 
   /** Local dev servers the home runner can see (its own descendants plus probed ports). */
-  async devServers(probe?: number[]): Promise<DevServer[]> {
+  devServers(probe?: number[]): Promise<DevServer[]> {
+    return this.ports(this.deps.runner, { name: "ports.list", probe });
+  }
+
+  /** The dev servers that run in one session's folder, on its own runner: what its agent may see. */
+  sessionDevServers(sessionId: string): Promise<DevServer[]> {
+    const cwd = sessionWorkdir(this.deps.repo.get(sessionId));
+    return this.ports(runnerForSession(this.deps, sessionId), { name: "ports.list", cwd });
+  }
+
+  private async ports(
+    runner: RunnerPort,
+    command: RunnerCommandOf<"ports.list">,
+  ): Promise<DevServer[]> {
     try {
-      const { ports } = await this.deps.runner.request({ name: "ports.list", probe }, 20_000);
-      return ports;
+      return (await runner.request(command, 20_000)).ports;
     } catch (error) {
       throw toServiceError(error);
     }
@@ -172,6 +192,8 @@ export class BrowserService {
    */
   private async nativeRelay(sessionId: string): Promise<BrowserRelayEndpoint | undefined> {
     if (!this.host.available) return undefined;
+    // The views are on this computer, and so is their relay's secret: no other runner gets it.
+    if (isRemoteRunner(runnerForSession(this.deps, sessionId))) return undefined;
     if (this.deps.settings && !this.deps.settings().desktop.nativeBrowser) return undefined;
     if ((await this.tabs(sessionId)).open) return undefined;
     try {

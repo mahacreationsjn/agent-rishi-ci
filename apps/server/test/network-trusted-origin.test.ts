@@ -18,6 +18,7 @@ import {
   network,
   PHONE,
   PORT,
+  pageHeaders,
   phone,
   signIn,
   statusOf,
@@ -58,8 +59,8 @@ describe("trusted origin through a proxy on this machine", () => {
     expect(((await res.json()) as { error: { code: string } }).error.code).toBe("sign_in_required");
     const cookie = cookieOf(await proxiedSignIn());
     expect(cookie).toMatch(/^agent_rishi_session_/);
-    expect((await proxied("/api/snapshot", { headers: { cookie } })).status).toBe(200);
-    expect((await proxied("/ws", { headers: { cookie } })).status).toBe(200);
+    expect((await proxied("/api/snapshot", { headers: pageHeaders(cookie) })).status).toBe(200);
+    expect((await proxied("/ws", { headers: pageHeaders(cookie) })).status).toBe(200);
   });
 
   it("serves the UI shell and sign-in status to a signed-out device", async () => {
@@ -73,7 +74,7 @@ describe("trusted origin through a proxy on this machine", () => {
     expect(
       (
         await proxied("/api/snapshot", {
-          headers: { cookie: `agent_rishi_token_${PORT}=${browsers.create()}` },
+          headers: pageHeaders(`agent_rishi_token_${PORT}=${browsers.create()}`),
         })
       ).status,
     ).toBe(401);
@@ -87,14 +88,14 @@ describe("trusted origin through a proxy on this machine", () => {
   it("answers 404 for /mcp and the browser relay, even with a session", async () => {
     const cookie = cookieOf(await proxiedSignIn());
     for (const path of ["/mcp", "/api/browser/relay"]) {
-      expect((await proxied(path, { headers: { cookie } })).status).toBe(404);
+      expect((await proxied(path, { headers: pageHeaders(cookie) })).status).toBe(404);
       expect((await proxied(path, { headers: auth })).status).toBe(404);
     }
   });
 
   it("can't change network access, trusted origins or the password", async () => {
     const cookie = cookieOf(await proxiedSignIn());
-    const headers = { cookie, "content-type": "application/json" };
+    const headers = { ...pageHeaders(cookie), "content-type": "application/json" };
     const attempts: [string, string, unknown][] = [
       ["PUT", "/api/network", { enabled: false }],
       ["PUT", "/api/network", { loopbackOnly: true }],
@@ -116,7 +117,7 @@ describe("trusted origin through a proxy on this machine", () => {
     expect(network.store.trustedOrigins).toEqual([ORIGIN]);
     expect(network.enabled).toBe(true);
     // A device may see them.
-    const seen = await statusOf(await proxied("/api/network", { headers: { cookie } }));
+    const seen = await statusOf(await proxied("/api/network", { headers: pageHeaders(cookie) }));
     expect(seen.trustedOrigins).toEqual([ORIGIN]);
     expect(seen.remote).toBe(true);
   });

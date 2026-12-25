@@ -74,6 +74,7 @@ export {
   type RegistryPathReader,
   refreshProcessPath,
 } from "./util/system-path";
+export { uploadCopy } from "./util/upload-copy";
 export {
   assertWorkspaceReadable,
   assertWorkspaceWritable,

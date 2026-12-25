@@ -1,9 +1,12 @@
-import { isIP } from "node:net";
+import { isIP, type Socket } from "node:net";
+import { PAGE_KEY_FRAGMENT } from "@agent-rishi/contracts";
 import type { Context, MiddlewareHandler } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
 import { isLoopbackAddress, normalizeAddress } from "./network/addresses";
 import { proxiedSockets } from "./network/listener";
 import type { LocalSessions } from "./network/local-sessions";
+import { pageKeyFor, showsPageKey } from "./network/page-keys";
+import type { SessionSockets } from "./network/session-sockets";
 import { tokensEqual } from "./token";
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
@@ -40,6 +43,8 @@ export interface RemoteAuth {
   sessionCookieName(): string;
   /** The live session for a token, if any. */
   verifySession(token: string | undefined): { id: string } | undefined;
+  /** Whether a token's session is still live, without counting as having seen it. */
+  sessionLives(token: string | undefined): boolean;
 }
 
 export interface SecurityOptions {
@@ -55,6 +60,8 @@ export interface SecurityOptions {
   loopbackOnlyPaths?: ReadonlySet<string>;
   /** Network access; omitted means loopback only. */
   remote?: RemoteAuth;
+  /** Told of every socket a browser session opens, to close it when that session ends. */
+  sockets?: SessionSockets;
 }
 
 /** Hostname part of a Host header (`127.0.0.1:4317` -> `127.0.0.1`, `[::1]:80` -> `[::1]`). */
@@ -166,6 +173,29 @@ function isShellRequest(c: Context): boolean {
 }
 
 /**
+ * The one thing a session's cookie opens without the page key: a stored artifact, which the page
+ * loads as an image or a download, where it can't add a header.
+ */
+function isArtifactLoad(c: Context): boolean {
+  return (
+    (c.req.method === "GET" || c.req.method === "HEAD") &&
+    /^\/api\/artifacts\/[^/]+$/.test(c.req.path)
+  );
+}
+
+/** Whether a live session's cookie is enough for this request, or came with its page key. */
+function mayUse(c: Context, opts: SecurityOptions, session: string | undefined): boolean {
+  return isShellRequest(c) || isArtifactLoad(c) || showsPageKey(c, opts.token, session);
+}
+
+/** Remember an opening WebSocket with the session it belongs to. */
+function trackSocket(c: Context, opts: SecurityOptions, live: () => boolean): void {
+  if (c.req.header("upgrade")?.toLowerCase() !== "websocket") return;
+  const env = c.env as { incoming?: { socket?: Socket } } | undefined;
+  if (env?.incoming?.socket) opts.sockets?.add(env.incoming.socket, live);
+}
+
+/**
  * Request checks (§15, §15.1):
  * 1. `Host` must be a loopback name, or, with network access on, one of this machine's own
  *    LAN/VPN addresses on the server port (blocks DNS rebinding).
@@ -173,12 +203,13 @@ function isShellRequest(c: Context): boolean {
  *    ports on the same host, which count as same-site for cookies, and `null`).
  * 3. Loopback peers need the install token via `Authorization: Bearer` or `?token=` (exchanged
  *    for a browser session's HttpOnly cookie and stripped from the URL with a redirect), or that
- *    cookie, which never holds the install token itself.
+ *    cookie, which never holds the install token itself. Browsers show a cookie to every port
+ *    of a host, so it counts only with the page key, which Agent Rishi's own page alone has.
  * 3b. A request whose `Host` is a trusted origin's (a reverse proxy on this machine, §15.1)
  *    is remote even from a loopback peer, with its own `Origin` rule, and only while network
  *    access is on. A loopback request carrying a proxy's forwarding headers for any other
  *    `Host` is refused, so a proxy's client can't name a loopback host and pass as local.
- * 4. Remote peers need a remote session cookie (from the password sign-in); the install token
+ * 4. Remote peers need a remote session cookie (from the password sign-in) and its page key; the install token
  *    is never accepted from them, and loopback-only paths answer 404.
  */
 export function securityMiddleware(opts: SecurityOptions): MiddlewareHandler {
@@ -231,8 +262,10 @@ export function securityMiddleware(opts: SecurityOptions): MiddlewareHandler {
     if (queryToken !== undefined) {
       if (!tokensEqual(queryToken, opts.token)) return c.text("Invalid token", 401);
       const name = opts.browsers.cookieName();
-      if (!opts.browsers.verify(getCookie(c, name))) {
-        setCookie(c, name, opts.browsers.create(), {
+      let session = getCookie(c, name);
+      if (!session || !opts.browsers.verify(session)) {
+        session = opts.browsers.create();
+        setCookie(c, name, session, {
           httpOnly: true,
           sameSite: "Strict",
           path: "/",
@@ -241,17 +274,19 @@ export function securityMiddleware(opts: SecurityOptions): MiddlewareHandler {
       if (c.req.method === "GET" && !c.req.path.startsWith("/api/") && c.req.path !== "/ws") {
         const url = new URL(c.req.url);
         url.searchParams.delete("token");
-        return c.redirect(`${url.pathname}${url.search}${url.hash}`, 302);
+        // The page takes its key out of the fragment, which no server is ever sent.
+        const key = new URLSearchParams({ [PAGE_KEY_FRAGMENT]: pageKeyFor(opts.token, session) });
+        return c.redirect(`${url.pathname}${url.search}#${key}`, 302);
       }
       return next();
     }
 
     const auth = c.req.header("authorization");
     const bearer = auth?.toLowerCase().startsWith("bearer ") ? auth.slice(7).trim() : undefined;
-    if (
-      tokensEqual(bearer, opts.token) ||
-      opts.browsers.verify(getCookie(c, opts.browsers.cookieName()))
-    ) {
+    if (tokensEqual(bearer, opts.token)) return next();
+    const session = getCookie(c, opts.browsers.cookieName());
+    if (opts.browsers.verify(session) && mayUse(c, opts, session)) {
+      trackSocket(c, opts, () => opts.browsers.verify(session));
       return next();
     }
 
@@ -274,8 +309,10 @@ async function remoteGate(
     await next();
     return;
   }
-  const session = opts.remote?.verifySession(getCookie(c, opts.remote.sessionCookieName()));
-  if (session) {
+  const remote = opts.remote;
+  const token = remote ? getCookie(c, remote.sessionCookieName()) : undefined;
+  if (remote?.verifySession(token) && mayUse(c, opts, token)) {
+    trackSocket(c, opts, () => remote.enabled() && remote.sessionLives(token));
     await next();
     return;
   }
