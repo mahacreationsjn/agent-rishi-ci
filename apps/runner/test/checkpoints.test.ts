@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync, utimesSync } from "node:fs";
+import { existsSync, readFileSync, statSync, symlinkSync, utimesSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -37,6 +37,26 @@ function userState(dir: string) {
 
 // Each test runs several git commands; on loaded Windows runners that alone can take over 5 s.
 describe("turn checkpoints", () => {
+  it.skipIf(process.platform === "win32")(
+    "never deletes through a link the agent made",
+    async () => {
+      const outside = tempDir("agent-rishi-outside-");
+      repos.push(outside);
+      write(outside, "keep", "mine\n");
+      const dir = repo();
+      await createCheckpoint(dir, "s1", 0);
+      // git keeps an entry it was told to skip, also under an ignored link.
+      write(dir, ".gitignore", "link\n");
+      symlinkSync(outside, join(dir, "link"));
+      const blob = sh(dir, "rev-parse", "HEAD:README.md");
+      sh(dir, "update-index", "--add", "--cacheinfo", `100644,${blob},link/keep`);
+      sh(dir, "update-index", "--skip-worktree", "link/keep");
+      const { deleted } = await restoreFiles(dir, "s1", { index: 0 });
+      expect(readFileSync(join(outside, "keep"), "utf8")).toBe("mine\n");
+      expect(deleted).toEqual([".gitignore"]);
+    },
+  );
+
   it("snapshots tracked, untracked, deleted and binary files but not ignored ones", async () => {
     const dir = repo({
       "README.md": "# demo\n",
@@ -70,7 +90,7 @@ describe("turn checkpoints", () => {
       ].sort(),
     );
 
-    const { diff, files } = await diffCheckpoints(dir, "s1", 0, 1);
+    const { diff, files } = await diffCheckpoints(dir, "s1", { index: 0 }, { index: 1 });
     expect(files).toEqual(
       expect.arrayContaining([
         { path: "src/keep.ts", status: "modified", additions: 1, deletions: 1, binary: false },
@@ -89,7 +109,7 @@ describe("turn checkpoints", () => {
     await createCheckpoint(dir, "s1", 0);
     await import("node:fs/promises").then((fs) => fs.rm(join(dir, "b.txt")));
     const cp1 = await createCheckpoint(dir, "s1", 1, "t1");
-    const { files } = await diffCheckpoints(dir, "s1", 0, 1);
+    const { files } = await diffCheckpoints(dir, "s1", { index: 0 }, { index: 1 });
     expect(files).toEqual([
       { path: "b.txt", status: "deleted", additions: 0, deletions: 1, binary: false },
     ]);
@@ -107,9 +127,9 @@ describe("turn checkpoints", () => {
     const dir = repo();
     await createCheckpoint(dir, "s1", 0);
     write(dir, "later.txt", "x\n");
-    const { files } = await diffCheckpoints(dir, "s1", 0);
+    const { files } = await diffCheckpoints(dir, "s1", { index: 0 });
     expect(files.map((f) => f.path)).toEqual(["later.txt"]);
-    await expect(diffCheckpoints(dir, "s1", 7)).rejects.toMatchObject({
+    await expect(diffCheckpoints(dir, "s1", { index: 7 })).rejects.toMatchObject({
       code: "unknown_checkpoint",
     });
   });
@@ -127,7 +147,7 @@ describe("turn checkpoints", () => {
     write(dir, "created.txt", "new\n");
     write(dir, "keep.log", "ignored stays\n");
 
-    const result = await restoreFiles(dir, "s1", 0);
+    const result = await restoreFiles(dir, "s1", { index: 0 });
     expect(result.restored.sort()).toEqual(["a.txt", "b.txt", "img.bin"]);
     expect(result.deleted).toEqual(["created.txt"]);
     expect(readFileSync(join(dir, "a.txt"), "utf8")).toBe("a\n");
@@ -146,7 +166,7 @@ describe("turn checkpoints", () => {
     write(dir, "dir/b.txt", "B\n");
     write(dir, "dir/c.txt", "C\n");
     write(dir, "dir/new.txt", "N\n");
-    const result = await restoreFiles(dir, "s1", 0, ["dir"]);
+    const result = await restoreFiles(dir, "s1", { index: 0 }, ["dir"]);
     expect(result.restored.sort()).toEqual(["dir/b.txt", "dir/c.txt"]);
     expect(result.deleted).toEqual(["dir/new.txt"]);
     expect(readFileSync(join(dir, "a.txt"), "utf8")).toBe("A\n");
@@ -186,7 +206,7 @@ describe("turn checkpoints", () => {
     await import("node:fs/promises").then((fs) => fs.chmod(join(dir, "run.sh"), 0o755));
     await createCheckpoint(dir, "s1", 0);
     await import("node:fs/promises").then((fs) => fs.rm(join(dir, "run.sh")));
-    await restoreFiles(dir, "s1", 0);
+    await restoreFiles(dir, "s1", { index: 0 });
     expect(statSync(join(dir, "run.sh")).mode & 0o111).not.toBe(0);
   });
 });

@@ -5,6 +5,7 @@ import { CommandError } from "../errors";
 import { childEnv } from "../process/env";
 import { killTree } from "../process/tree";
 import { credentialArgs, credentialEnv, scrubCredential } from "./credentials";
+import { guard, subcommand } from "./untrusted";
 
 export interface GitOptions {
   /** Extra environment (e.g. `GIT_INDEX_FILE`). */
@@ -17,6 +18,10 @@ export interface GitOptions {
   okCodes?: number[];
   /** A brokered credential for this git process only (`./credentials`). */
   credential?: GitCredential;
+  /** Run the repository's hooks, as the user's own git would. Never with a credential. */
+  hooks?: boolean;
+  /** The repository is one inside an agent's worktree: obey none of its settings (`./untrusted`). */
+  untrusted?: boolean;
 }
 
 export interface GitResult {
@@ -46,11 +51,25 @@ const NOT_A_REPO = /^fatal: not a git repository/m;
  * no editor, stable output. Throws `CommandError("git_failed")` with stderr for unexpected
  * exit codes, `not_a_repo` when `cwd` isn't in a git repository, and `cwd_missing` when `cwd`
  * doesn't exist. A brokered `credential` is never in an error message.
+ *
+ * An agent can write the repository, so no program its settings name runs unless asked for: no
+ * file monitor, and hooks only with `hooks`, never next to a credential, whose process they would
+ * share, and never where a sandboxed agent worked (`./untrusted`).
  */
-export function git(cwd: string, args: string[], opts: GitOptions = {}): Promise<GitResult> {
-  if (!existsSync(cwd)) return Promise.reject(cwdMissing(cwd));
+export async function git(cwd: string, args: string[], opts: GitOptions = {}): Promise<GitResult> {
+  if (!existsSync(cwd)) throw cwdMissing(cwd);
+  const { marked, env } = await guard(cwd, args, opts.untrusted === true, async (list) =>
+    (await run(cwd, list, {})).stdout.toString("utf8"),
+  );
+  const hooks = opts.hooks === true && !marked && !opts.credential;
+  const off = ["-c", "core.fsmonitor=false", ...(hooks ? [] : ["-c", "core.hooksPath=/dev/null"])];
+  return run(cwd, [...off, ...args], { ...opts, env: { ...env, ...opts.env } });
+}
+
+function run(cwd: string, args: string[], opts: GitOptions): Promise<GitResult> {
   const scrub = (text: string) => scrubCredential(text, opts.credential);
   const auth = opts.credential ? credentialArgs(opts.credential) : [];
+  const name = subcommand(args);
   return new Promise((resolve, reject) => {
     const child = spawn("git", ["-c", "core.quotepath=off", ...auth, ...args], {
       cwd,
@@ -86,15 +105,12 @@ export function git(cwd: string, args: string[], opts: GitOptions = {}): Promise
       const stderr = scrub(Buffer.concat(err).toString("utf8").trim());
       const exit = code ?? -1;
       if (timedOut) {
-        reject(new CommandError("git_timeout", `git ${args[0]} timed out`));
+        reject(new CommandError("git_timeout", `git ${name} timed out`));
       } else if (exit === 128 && NOT_A_REPO.test(stderr)) {
         reject(notARepo(cwd));
       } else if (!(opts.okCodes ?? [0]).includes(exit)) {
         reject(
-          new CommandError(
-            "git_failed",
-            `git ${args[0]} failed (${exit}): ${stderr || "no output"}`,
-          ),
+          new CommandError("git_failed", `git ${name} failed (${exit}): ${stderr || "no output"}`),
         );
       } else {
         resolve({ stdout: Buffer.concat(out), stderr, code: exit });
@@ -111,9 +127,9 @@ export async function gitText(cwd: string, args: string[], opts?: GitOptions): P
 }
 
 /** `git ...` returning true on exit 0, false on any failure. */
-export async function gitOk(cwd: string, args: string[]): Promise<boolean> {
+export async function gitOk(cwd: string, args: string[], opts?: GitOptions): Promise<boolean> {
   try {
-    await git(cwd, args);
+    await git(cwd, args, opts);
     return true;
   } catch {
     return false;

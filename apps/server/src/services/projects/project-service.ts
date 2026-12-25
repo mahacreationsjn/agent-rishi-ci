@@ -15,6 +15,7 @@ import {
   sortProjects,
   type UpdateProjectRequest,
 } from "@agent-rishi/contracts";
+import { hasGitFolder } from "@agent-rishi/providers";
 import { and, count, eq, inArray, max } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { rowToProject } from "../../db/rows";
@@ -330,7 +331,7 @@ export class ProjectService {
   private reconcile(project: Project, detected: ProjectDetection, now: string): Reconciled {
     return reconcileProject(project, detected, {
       now,
-      gitDirPresent: existsSync(join(project.path, ".git")),
+      gitDirPresent: hasGitFolder(project.path),
       ownCheckout: !detected.gitRoot || sameRealPath(detected.gitRoot, project.path),
     });
   }

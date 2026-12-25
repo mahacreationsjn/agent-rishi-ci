@@ -1,8 +1,10 @@
 import { lstat, realpath } from "node:fs/promises";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import type { RunnerCommandOf, RunnerCommandResult } from "@agent-rishi/contracts";
 import { CommandError } from "../errors";
+import { deleteBranch } from "../git/clean";
 import { git, gitText } from "../git/exec";
+import { nestedRepositories, STAY_OUT } from "../git/nested";
 import { isInside } from "../util/paths";
 import { discardFolder, isManagedWorktreePath } from "./trash";
 
@@ -69,10 +71,18 @@ export async function worktreeState(repo: string, path: string): Promise<Worktre
   return { state: dotGit.isFile() && registered ? "registered" : "foreign", ...info };
 }
 
-/** Whether a registered worktree has uncommitted changes (ignored files don't count). */
-async function isDirty(path: string): Promise<boolean> {
-  const status = await git(path, ["status", "--porcelain"]);
-  return status.stdout.toString("utf8").trim() !== "";
+/**
+ * Whether a registered worktree has uncommitted changes (ignored files don't count), those in the
+ * repositories inside it included. Each is looked at by itself, with none of its own settings: git
+ * would obey them (`../git/nested.ts`). One that can't be read that way counts as changed.
+ */
+async function isDirty(path: string, untrusted = false): Promise<boolean> {
+  const status = await git(path, ["status", "--porcelain", STAY_OUT], { untrusted });
+  if (status.stdout.toString("utf8").trim() !== "") return true;
+  for (const nested of await nestedRepositories(path, { untrusted })) {
+    if (await isDirty(join(path, nested), true).catch(() => true)) return true;
+  }
+  return false;
 }
 
 /**
@@ -143,8 +153,6 @@ export async function removeWorkspace(
     // leftover folder is an orphan the next attempt deletes.
     await pruneWorktrees(cmd.repoPath);
   }
-  if (cmd.deleteBranch) {
-    await git(cmd.repoPath, ["branch", "-D", cmd.deleteBranch]).catch(() => undefined);
-  }
+  if (cmd.deleteBranch) await deleteBranch(cmd.repoPath, cmd.deleteBranch);
   return { removed: true, ...(discardedChanges ? { discardedChanges } : {}) };
 }

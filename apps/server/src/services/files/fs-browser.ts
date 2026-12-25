@@ -2,6 +2,7 @@ import { type Dirent, existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, parse, resolve } from "node:path";
 import type { FsListResponse } from "@agent-rishi/contracts";
+import { hasGitFolder } from "@agent-rishi/providers";
 import { badRequest, forbidden, notFound } from "../errors";
 
 const MAX_ENTRIES = 2000;
@@ -57,7 +58,7 @@ export function listDirectories(
     const hidden =
       d.name.startsWith(".") || d.name === "$RECYCLE.BIN" || d.name === "System Volume Information";
     if (hidden && !opts.showHidden) continue;
-    entries.push({ name: d.name, path: full, hidden, isGitRepo: existsSync(join(full, ".git")) });
+    entries.push({ name: d.name, path: full, hidden, isGitRepo: hasGitFolder(full) });
     if (entries.length >= MAX_ENTRIES) break;
   }
   entries.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));

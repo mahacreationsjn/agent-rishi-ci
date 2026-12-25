@@ -69,7 +69,9 @@ async function resolveBase(
   let fetched = false;
   const hasOrigin = await gitOk(repo, ["remote", "get-url", "origin"]);
   if (cmd.fetch && hasOrigin) {
-    fetched = await git(repo, ["fetch", "--prune", "origin"], { timeoutMs: 120_000 }).then(
+    fetched = await git(repo, ["fetch", "--prune", "--no-recurse-submodules", "origin"], {
+      timeoutMs: 120_000,
+    }).then(
       () => true,
       () => false,
     );
@@ -143,9 +145,13 @@ async function createWorktree(
   if (cmd.detachedCommit) {
     const commit = `${cmd.detachedCommit}^{commit}`;
     if (cmd.fetch && !(await gitOk(repo, ["cat-file", "-e", commit]))) {
-      await git(repo, ["fetch", "--no-tags", "origin", cmd.detachedCommit], {
-        timeoutMs: 120_000,
-      }).catch(() => undefined);
+      await git(
+        repo,
+        ["fetch", "--no-tags", "--no-recurse-submodules", "origin", cmd.detachedCommit],
+        {
+          timeoutMs: 120_000,
+        },
+      ).catch(() => undefined);
     }
     if (!(await gitOk(repo, ["cat-file", "-e", commit]))) {
       throw new CommandError(
@@ -155,16 +161,21 @@ async function createWorktree(
     }
     await git(repo, ["worktree", "add", "--detach", path, cmd.detachedCommit], {
       timeoutMs: 10 * 60_000,
+      hooks: true,
     });
     return { cwd: path, branch: null, created: true };
   }
   if (cmd.branch && (await branchExists(repo, cmd.branch))) {
-    await git(repo, ["worktree", "add", path, cmd.branch], { timeoutMs: 10 * 60_000 });
+    await git(repo, ["worktree", "add", path, cmd.branch], {
+      timeoutMs: 10 * 60_000,
+      hooks: true,
+    });
     return { cwd: path, branch: cmd.branch, created: true };
   }
   const branch = cmd.branch ?? (await uniqueBranch(repo, `agent-rishi/${short}`));
   await git(repo, ["worktree", "add", "--no-track", "-b", branch, path, base], {
     timeoutMs: 10 * 60_000,
+    hooks: true,
   });
   return { cwd: path, branch, created: true, newBranch: true };
 }
@@ -182,7 +193,7 @@ async function restoreForkStart(
   const from = cmd.restoreCheckpoint;
   if (!from) return;
   try {
-    await restoreFiles(target.cwd, from.sessionId, from.index);
+    await restoreFiles(target.cwd, from.sessionId, from);
   } catch (error) {
     const undo = {
       name: "workspace.remove" as const,

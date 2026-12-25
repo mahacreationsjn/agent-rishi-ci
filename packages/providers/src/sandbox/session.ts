@@ -3,7 +3,7 @@ import type { SessionOptions } from "@agent-rishi/contracts";
 import { ProviderSessionError } from "../adapter";
 import { guardPluginDir } from "../opencode/plugin";
 import type { ResolvedCommand } from "../util/exec";
-import { isHidden, type SandboxSpec, sandboxMounts } from "./mounts";
+import { isHidden, type Mount, type SandboxSpec, sandboxMounts } from "./mounts";
 
 /**
  * The sandbox a session's agent runs in (`SessionOptions.sandbox`, §11.2), or undefined when it
@@ -44,7 +44,13 @@ export function withSandbox(
   const sandbox = sandboxSpec(provider, opts);
   if (!sandbox) return command;
   const program = command.kind === "node-script" ? command.script : command.path;
-  if (isHidden(sandboxMounts(sandbox), program)) {
+  let mounts: Mount[];
+  try {
+    mounts = sandboxMounts(sandbox);
+  } catch (error) {
+    throw new ProviderSessionError("sandbox_unsupported", (error as Error).message, "setup");
+  }
+  if (isHidden(mounts, program)) {
     throw new ProviderSessionError(
       "sandbox_unsupported",
       `${program} is in a folder that is hidden in the agent sandbox. Install it in your Linux home (on WSL, not on the Windows side), or turn the sandbox off for the project in Settings.`,

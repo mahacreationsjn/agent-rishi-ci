@@ -79,12 +79,15 @@ describe("path guard", () => {
 describe("folder picker", () => {
   it("lists directories only, hides dot folders, marks git repos", () => {
     mkdirSync(join(dir, "app", ".git"), { recursive: true });
+    // An empty folder of that name is no repository, for git as well.
+    writeFileSync(join(dir, "app", ".git", "HEAD"), "ref: refs/heads/main\n");
+    mkdirSync(join(dir, "plain", ".git"), { recursive: true });
     mkdirSync(join(dir, "Beta"));
     mkdirSync(join(dir, ".hidden"));
     writeFileSync(join(dir, "file.txt"), "x");
     const listing = listDirectories(dir, { home: dir });
-    expect(listing.entries.map((e) => e.name)).toEqual(["app", "Beta"]);
-    expect(listing.entries[0]?.isGitRepo).toBe(true);
+    expect(listing.entries.map((e) => e.name)).toEqual(["app", "Beta", "plain"]);
+    expect(listing.entries.map((e) => e.isGitRepo)).toEqual([true, false, false]);
     expect(listing.parent).not.toBeNull();
     expect(listDirectories(dir, { showHidden: true }).entries.map((e) => e.name)).toContain(
       ".hidden",

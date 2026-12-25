@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { Id, Timestamp } from "./common";
 import { MessageSender, UserInput } from "./input";
-import { CheckpointIndex, PtyId } from "./runner/commands";
+import { CheckpointIndex } from "./runner/checkpoint";
+import { PtyId } from "./runner/commands";
 import { SessionReview } from "./session-review";
 import { BudgetHold } from "./usage";
 

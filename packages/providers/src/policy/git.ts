@@ -48,6 +48,12 @@ export function classifyGit(
   }
   const raw = words.map(unabbreviated);
   const rest = raw.map((a) => a.toLowerCase());
+  if (
+    /^(update-ref|symbolic-ref|fetch|pull|push)$/.test(sub ?? "") &&
+    rest.some(namesCheckpoints)
+  ) {
+    return risky("git_destructive", "Changes Agent Rishi's own checkpoints");
+  }
   if (sub === "push" || sub === "send-pack" || sub === "http-push") {
     if (settings.some((s) => forcesPush(...splitSetting(s)))) {
       return risky("git_destructive", "Force-pushes or mirrors, set in git's configuration");
@@ -80,6 +86,9 @@ export function classifyGit(
   }
   return SAFE;
 }
+
+/** The refs a session's code is compared with and restored from, which worktrees share. */
+const namesCheckpoints = (arg: string) => arg.includes("refs/agent-rishi/");
 
 /** `name=value` of a `-c` setting; a bare name is set to true. */
 function splitSetting(setting: string): [string, string] {
