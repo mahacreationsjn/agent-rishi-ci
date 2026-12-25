@@ -9,7 +9,7 @@ import { errorMessage } from "../errors";
 import { needsFreshSession, type ScoutAgent } from "./agent-choice";
 import type { FactoryContext } from "./context";
 import { wakeForRound } from "./scout-compact";
-import { isBusy } from "./sessions";
+import { isBusy } from "./session-state";
 import { claimSlot, SCOUT_SLOT } from "./slots";
 
 /**

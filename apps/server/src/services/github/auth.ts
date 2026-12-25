@@ -8,7 +8,11 @@ export interface GithubToken {
   source: GithubTokenSource;
 }
 
+/** How long a token is used before `gh` is asked again: it may have signed out or switched. */
+const MAX_AGE_MS = 5 * 60_000;
+
 export interface GithubAuthDeps {
+  maxAgeMs?: number;
   exec: Exec;
   secrets: SecretStore;
   /** How long a missing token is remembered before `gh` is asked again (default 30 s). */
@@ -19,10 +23,14 @@ export interface GithubAuthDeps {
 /**
  * The GitHub token (§9, §14): `gh auth token` read at runtime, else a token the user stored in
  * the OS keychain (`github.token`). Cached in memory; `invalidate()` after a 401 makes the next
- * call ask again, so a re-login with `gh` is picked up without a restart.
+ * call ask again, and so does its age, so a re-login or sign-out with `gh` is picked up without a
+ * restart.
  */
 export class GithubAuth {
   private cached: GithubToken | null = null;
+  private cachedAt = 0;
+  /** Counts the times the token was forgotten: a lookup from before one says nothing now. */
+  private round = 0;
   private missAt = 0;
   private pending: Promise<GithubToken | null> | null = null;
   private reason: string | null = null;
@@ -31,19 +39,33 @@ export class GithubAuth {
 
   /** The current token, or null when GitHub is not connected. */
   async token(): Promise<GithubToken | null> {
-    if (this.cached) return this.cached;
-    const now = this.deps.now?.() ?? Date.now();
+    const now = this.now();
+    if (this.cached && now - this.cachedAt < (this.deps.maxAgeMs ?? MAX_AGE_MS)) return this.cached;
     if (this.missAt && now - this.missAt < (this.deps.missRetryMs ?? 30_000)) return null;
-    this.pending ??= this.resolve().finally(() => {
-      this.pending = null;
-    });
+    if (!this.pending) {
+      const pending = this.resolve().finally(() => {
+        if (this.pending === pending) this.pending = null;
+      });
+      this.pending = pending;
+    }
     return this.pending;
+  }
+
+  /** Whether `value` is the token in use, as far as is known without looking it up. */
+  isCurrent(value: string): boolean {
+    return this.cached?.value === value;
+  }
+
+  private now(): number {
+    return this.deps.now?.() ?? Date.now();
   }
 
   /** Forget the cached token (after a 401); `rejected` is the token that failed. */
   invalidate(rejected?: GithubToken): void {
     if (!rejected || this.cached?.value === rejected.value) this.cached = null;
     this.missAt = 0;
+    this.pending = null;
+    this.round++;
   }
 
   /** Why the last lookup found no token, for the "not connected" state. */
@@ -52,14 +74,19 @@ export class GithubAuth {
   }
 
   private async resolve(): Promise<GithubToken | null> {
+    const round = this.round;
     const fromGh = await this.fromGh();
     const token = fromGh ?? (await this.fromKeychain());
+    // Forgotten meanwhile (the owner removed or replaced it): look again.
+    if (round !== this.round) return this.token();
+    this.cached = null;
     if (token) {
+      this.cachedAt = this.now();
       this.cached = token;
       this.missAt = 0;
       this.reason = null;
     } else {
-      this.missAt = this.deps.now?.() ?? Date.now();
+      this.missAt = this.now();
     }
     return token;
   }

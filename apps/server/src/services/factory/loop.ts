@@ -6,38 +6,36 @@ import {
   type Project,
 } from "@agent-rishi/contracts";
 import { errorMessage } from "../errors";
-import { chooseAgent } from "./agent-choice";
+import { reviseAfterReverts } from "./after-revert";
+import { assignAgents } from "./assign";
 import { archiveFinished, sweepFailedSessions } from "./cleanup";
-import { closedIssueOf, settleClosedIssues } from "./closed-issues";
-import { budgetSpend, type FactoryContext, visionOf } from "./context";
-import { resolveBuilderWanted } from "./cost-routing";
+import { settleClosedIssues } from "./closed-issues";
+import { budgetSpend, type FactoryContext } from "./context";
+import { restingState, stoppedLoop } from "./controls";
 import { advanceDrain } from "./drain";
 import { fileDueFollowUps } from "./follow-ups";
 import { pruneHeldFollowups } from "./held-followups";
-import { itemHeld, settleHolds } from "./hold";
+import { settleHolds } from "./hold";
 import { classifyPending, intakeFailedChecks, intakeIssues } from "./intake";
 import { enforceItemBudgets } from "./item-budget";
 import { settleLateStarts } from "./late-start";
-import { briefLessons } from "./lessons";
-import { openPrFiles, scheduleOrder } from "./overlap";
 import { advanceOwned } from "./owned";
-import { budgetExceeded, localDay, mayBuild, queueOrder } from "./policy";
+import { budgetExceeded, localDay } from "./policy";
 import { advanceBuilding, advanceWatching, inMergeOrder } from "./progress";
 import { advanceQueue } from "./queue-pass";
 import { closeReplacedPrs } from "./rebuild";
 import { recoverInfraFailures } from "./recover";
-import { resumeWhenGreen, reviseAfterReverts } from "./revert";
+import { resumeWhenGreen } from "./revert";
 import { startQueuedReverts } from "./revert-start";
 import { advanceScout } from "./scout";
-import { claimSlot } from "./slots";
 import { settleSpecInbox } from "./spec-approval";
 import { closeEarlyPrs } from "./spec-early-pr";
 import { settleSpotCheckInbox } from "./spot-checks";
+import { settleMovedRepo, settleTrust } from "./standing";
+import { assertRunning, FactoryStopped, isStopped } from "./stopped";
 import { OWNED_STAGES } from "./store";
-import { mayAutoMerge } from "./trust";
 import { recoverTurnRaceFailures } from "./turn-race";
 import { advanceVerifying } from "./verify";
-import { finishesOpenWork, unopenedBuilds, wipOf, wipText } from "./wip";
 
 export { FACTORY_LABEL } from "./intake";
 
@@ -64,16 +62,33 @@ export async function runTick(
   projectId: string,
   hooks: TickHooks,
 ): Promise<FactoryLoop> {
+  try {
+    return await tick(ctx, projectId, hooks);
+  } catch (error) {
+    if (!(error instanceof FactoryStopped)) throw error;
+    // A kill switch went on meanwhile: whatever the tick had in hand, the loop is stopped.
+    const now = ctx.now();
+    return save(ctx, stoppedLoop(ctx.store.loopOrNew(projectId, now)), now);
+  }
+}
+
+async function tick(
+  ctx: FactoryContext,
+  projectId: string,
+  hooks: TickHooks,
+): Promise<FactoryLoop> {
   const project = ctx.projects.get(projectId);
   const now = ctx.now();
   let loop = ctx.store.loopOrNew(projectId, now);
-  const killed = project.killSwitch || ctx.settings.get().factory.killSwitch;
   if (!isFactoryMode(project.autonomyMode) || project.archivedAt) {
     if (loop.state !== "idle" && loop.state !== "stopped") loop = { ...loop, state: "idle" };
     return save(ctx, { ...loop, drain: null }, now);
   }
-  if (killed) return save(ctx, { ...loop, state: "stopped", drain: null }, now);
-  if (loop.state === "stopped") loop = { ...loop, state: "idle" };
+  if (isStopped(ctx, projectId)) {
+    await ctx.sessions.stopRest(projectId);
+    return save(ctx, { ...loop, state: "stopped", drain: null }, now);
+  }
+  if (loop.state === "stopped") loop = { ...loop, state: restingState(loop) };
 
   // Day rollover: digest for the day that ended, fresh counters; a budget pause ends.
   const today = localDay(now);
@@ -97,6 +112,8 @@ export async function runTick(
   // Failed items whose issue was closed on GitHub have nothing left to decide: they settle
   // first, so none of them is put back or waits on a person.
   settleClosedIssues(ctx, project);
+  await settleMovedRepo(ctx, project);
+  await settleTrust(ctx, project);
   // Records of holds whose label is gone (or whose issue closed) are dropped (`hold.ts`).
   loop = settleHolds(ctx, projectId, loop);
   // Sessions that started after their runner left the start unanswered are adopted by the work
@@ -123,6 +140,7 @@ export async function runTick(
   // queue merges every PR that is ready (`queue-pass.ts`), and the PRs of failed and escalated
   // items, which wait for a person, are kept free of conflicts.
   for (const stage of ["watching", "building", "verifying", ...OWNED_STAGES] as const) {
+    assertRunning(ctx, projectId);
     const inStage = ctx.store.items(projectId, [stage]);
     for (const item of stage === "watching" ? inMergeOrder(inStage) : inStage) {
       loop = await step(ctx, item, loop, () => {
@@ -134,6 +152,7 @@ export async function runTick(
     }
     if (stage === "verifying") loop = await advanceQueue(ctx, project, loop);
   }
+  assertRunning(ctx, projectId);
   // A regression pause with no revert on its way any more ends once CI on the default branch is
   // green again, whatever fixed it (`revert.ts`).
   loop = await resumeWhenGreen(ctx, project, loop);
@@ -170,7 +189,7 @@ export async function runTick(
   }
 
   if (loop.state !== "paused") {
-    const spend = budgetSpend(ctx, projectId, today, project.factoryLimits);
+    const spend = budgetSpend(ctx, projectId, project.factoryLimits);
     const over = budgetExceeded(spend, project.factoryLimits);
     if (over) loop = { ...loop, state: "paused", pausedReason: over };
   }
@@ -179,6 +198,7 @@ export async function runTick(
   // While draining nothing new is taken on: no intake, no classification, no scout, and only
   // the drain's own items may claim an agent (a fresh builder after its builder was lost, or a
   // rebuild). The slot order (`slots.ts`) is the same; nothing else is in it.
+  assertRunning(ctx, projectId);
   const drained = loop.drain ? new Set(loop.drain.itemIds) : undefined;
   if (!drained) {
     loop = await intakeIssues(ctx, project, loop);
@@ -197,6 +217,7 @@ export async function runTick(
   if (project.autonomyMode === "dark_factory" && !drained) {
     loop = await advanceScout(ctx, project, loop);
   }
+  assertRunning(ctx, projectId);
   return save(ctx, { ...loop, state: deriveState(ctx, projectId, loop) }, now);
 }
 
@@ -207,9 +228,11 @@ async function step(
   loop: FactoryLoop,
   run: () => Promise<FactoryLoop>,
 ): Promise<FactoryLoop> {
+  assertRunning(ctx, item.projectId);
   try {
     return await run();
   } catch (error) {
+    if (error instanceof FactoryStopped) throw error;
     ctx.log?.(`factory: ${item.id}: ${errorMessage(error)}`);
     ctx.store.updateItem(item.id, (i) => ({ ...i, note: `Loop error: ${errorMessage(error)}` }));
     return loop;
@@ -234,140 +257,4 @@ function deriveState(ctx: FactoryContext, projectId: string, loop: FactoryLoop):
   if (active.some((i) => i.stage === "building")) return "building";
   if (loop.scout.round) return "discovering";
   return "idle";
-}
-
-/** Notes the scheduler writes on queued items (replaced or cleared as things change). */
-const HOLD_NOTE = /^(Waiting: finishing open work|Deferred: likely overlaps)/;
-
-/** Say why a queued item waits (`note`), or clear such a note once it no longer holds (null). */
-function scheduleNote(ctx: FactoryContext, itemId: string, note: string | null): void {
-  ctx.store.updateItem(
-    itemId,
-    (i) => {
-      if (note) return { ...i, note };
-      return i.note && HOLD_NOTE.test(i.note) ? { ...i, note: null } : i;
-    },
-    { touch: false },
-  );
-}
-
-/** While auto-merge is on: merges today plus work in flight stay under the daily merge cap. */
-function underMergeCap(
-  ctx: FactoryContext,
-  project: Project,
-  loop: FactoryLoop,
-  item: FactoryItem,
-) {
-  if (!mayAutoMerge(item, project.factoryLimits)) return true;
-  const inFlight = ctx.store
-    .items(project.id, ["building", "verifying"])
-    .filter((i) => mayAutoMerge(i, project.factoryLimits)).length;
-  return mayBuild(loop.mergesToday, inFlight, project.factoryLimits);
-}
-
-/**
- * The orchestrator of the swarm: give queued items to free agents, within the agent limit (new
- * builds come after reviews, fixes and rebases, `slots.ts`), the work-in-progress limit
- * (`wip.ts`) and, while auto-merge is on, the daily merge cap. Items that clearly overlap an open
- * PR wait behind those that don't (`overlap.ts`). An item whose issue was closed meanwhile stops.
- * Every build that will open a PR takes room under the work-in-progress limit, those started
- * earlier and those this tick starts, so the limit is never overshot. While draining, `only` the
- * drain's items are considered; the rest of the queue is left as it is. Queued reverts aren't
- * builds: they start first, on their own (`revert-start.ts`).
- */
-async function assignAgents(
-  ctx: FactoryContext,
-  project: Project,
-  loop: FactoryLoop,
-  only?: ReadonlySet<string>,
-) {
-  const wip = wipOf(ctx, project, loop);
-  let building = unopenedBuilds(ctx, project.id);
-  const queued = ctx.store
-    .items(project.id, ["backlog"])
-    // A held item stays parked until its issue is released (`hold.ts`).
-    .filter((i) => i.source !== "revert" && (!only || only.has(i.id)) && !itemHeld(ctx, i));
-  const queue = scheduleOrder(queued.sort(queueOrder), openPrFiles(ctx, project));
-  const vision = visionOf(project).text;
-  let full = false;
-  for (const { item, overlap } of queue) {
-    if (closedIssueOf(ctx, project.id, item)) {
-      ctx.store.updateItem(item.id, (i) => ({
-        ...i,
-        stage: "rejected",
-        reason: "The issue was closed on GitHub",
-        finishedAt: ctx.now().toISOString(),
-      }));
-      continue;
-    }
-    const takesRoom = !finishesOpenWork(ctx, item);
-    if (takesRoom && wip.openPrs + building >= wip.limit) {
-      scheduleNote(ctx, item.id, `Waiting: ${wipText(wip, building).replace(/^F/, "f")}`);
-      continue;
-    }
-    if (!full && underMergeCap(ctx, project, loop, item)) {
-      if (claimSlot(ctx, project, "build", `build:${item.id}`, { ordered: true })) {
-        const started = await startBuilder(ctx, project, item, vision, loop);
-        if (started && takesRoom) building++;
-        continue;
-      }
-      full = true;
-    }
-    const deferred =
-      overlap && `Deferred: likely overlaps open PR #${overlap.pr} (${overlap.path})`;
-    scheduleNote(ctx, item.id, deferred || null);
-  }
-}
-
-/**
- * Start a builder for a queued item; true when the item is building. Docs items build on the
- * docs builder's provider and model when one is chosen, the rest on the builder's
- * (`agent-choice.ts`); an unavailable provider is skipped, and with none available it waits.
- */
-async function startBuilder(
-  ctx: FactoryContext,
-  project: Project,
-  item: FactoryItem,
-  vision: string,
-  loop: FactoryLoop,
-): Promise<boolean> {
-  const wanted = await resolveBuilderWanted(ctx, project, item, loop.tuning);
-  const choice = chooseAgent(ctx, project, wanted, "build");
-  if ("waiting" in choice) {
-    ctx.store.updateItem(item.id, (i) => ({ ...i, note: choice.waiting }));
-    return false;
-  }
-  const { provider, model } = choice;
-  try {
-    const lessons = await briefLessons(ctx, item, "builder");
-    const res = await ctx.sessions.startBuilder(item, vision, provider, model, lessons);
-    if (res.status === "conflict") {
-      const other = res.existing.map((w) => w.workKey).join(", ");
-      ctx.store.updateItem(item.id, (i) => ({
-        ...i,
-        note: `Waiting: overlaps running work (${other})`,
-      }));
-      return false;
-    }
-    if (res.status === "queued" && res.heldBy?.length) {
-      scheduleNote(ctx, item.id, res.heldBy[0]?.reason ?? "Held by Usage");
-      return false;
-    }
-    if (res.status !== "started" && res.status !== "queued") return false;
-    const session = ctx.repo.find(res.sessionId)?.session;
-    ctx.store.updateItem(item.id, (i) => ({
-      ...i,
-      stage: "building",
-      builderSessionId: res.sessionId,
-      builderProvider: session?.provider ?? (provider === "auto" ? null : provider),
-      note: null,
-    }));
-    return true;
-  } catch (error) {
-    ctx.store.updateItem(item.id, (i) => ({
-      ...i,
-      note: `Build not started: ${errorMessage(error)}`,
-    }));
-    return false;
-  }
 }

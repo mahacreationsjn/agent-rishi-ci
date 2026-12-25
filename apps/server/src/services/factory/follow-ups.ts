@@ -7,6 +7,8 @@ import {
   type Project,
 } from "@agent-rishi/contracts";
 import { badRequest, errorMessage } from "../errors";
+import { markOrigin } from "../github/issues";
+import { untrustedCommenters } from "./comment-trust";
 import type { FactoryContext } from "./context";
 import {
   type FollowUpPass,
@@ -89,7 +91,7 @@ async function fileOne(
     openIssueFor(ctx, project.id, f.title, trusted, filed) ??
     (await ctx.github.createIssue(project.id, {
       title: f.title,
-      body: issueBody(item, f),
+      body: markOrigin(issueBody(item, f), item.trust),
       labels: [FACTORY_LABEL, FOLLOW_UP_LABEL],
     }));
   filed.push({ ...issue, title: issue.title ?? f.title });
@@ -118,7 +120,10 @@ export async function fileDueFollowUps(
   for (const item of ctx.store.itemsWithFollowUpsDue(project.id)) {
     const since = Date.parse(item.nudges[FOLLOW_UPS_DUE] ?? "");
     let failed = false;
-    if (dark) {
+    // A reviewer reads what strangers write on the work: what it found there, a person files.
+    const strangers = dark && item.trust === "trusted" ? await untrustedCommenters(ctx, item) : [];
+    if (strangers === null) failed = true;
+    else if (dark && item.trust === "trusted" && strangers.length === 0) {
       for (const [index, f] of item.followUps.entries()) {
         if (f.issue || f.heldAt || f.dropped) continue;
         const current = ctx.store.item(item.id) ?? item;

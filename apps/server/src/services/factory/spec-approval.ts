@@ -11,7 +11,8 @@ import { conflict, errorMessage, notFound } from "../errors";
 import { type FactoryContext, raiseInbox } from "./context";
 import { implementStep } from "./prompts";
 import { specRevisionStep } from "./prompts-spec";
-import { isBusy } from "./sessions";
+import { formatSpecScopeMarkdown } from "./scope-check";
+import { isBusy } from "./session-state";
 import { claimSlot } from "./slots";
 import { builderOpenPr, holdEarlyPr } from "./spec-early-pr";
 import { buildsAhead, finishesOpenWork, wipOf, wipText } from "./wip";
@@ -41,6 +42,19 @@ export function specGateOn(project: Project, loop: FactoryLoop): boolean {
   );
 }
 
+/**
+ * Whether a feature is being built without the spec a person has to approve: its builder went
+ * straight to the pull request. (One analysed while approval was off goes on.)
+ */
+export function specOwed(ctx: FactoryContext, item: FactoryItem): boolean {
+  if (item.type !== "feature" || item.source === "revert" || item.investigation) return false;
+  const project = ctx.projects.get(item.projectId);
+  return (
+    item.specApproval?.state !== "approved" &&
+    specGateOn(project, ctx.store.loopOrNew(item.projectId, ctx.now()))
+  );
+}
+
 /** Whether the item's spec waits for a person's decision. */
 export function specPending(item: FactoryItem): boolean {
   return item.specApproval?.state === "pending";
@@ -56,7 +70,14 @@ export function assertSpecAllowsPr(ctx: FactoryContext, session: Session): void 
   const item = ctx.store
     .items(session.projectId, ["building", "failed"])
     .find((i) => i.builderSessionId === session.id);
-  if (!item || !specHeld(item)) return;
+  if (!item) return;
+  if (specOwed(ctx, item)) {
+    throw conflict(
+      "Specs wait for a person's approval in this project, and yours isn't submitted yet: call `factory_submit_analysis` first. A pull request is opened only after they approve it.",
+      "spec_not_approved",
+    );
+  }
+  if (!specHeld(item)) return;
   throw conflict(
     specPending(item)
       ? "Your spec waits for a person's approval: a pull request is opened only after they approve it. End your turn now; Agent Rishi sends you the next step once they decide."
@@ -82,6 +103,13 @@ function specText(item: FactoryItem): string {
     "",
     "Acceptance criteria:",
     ...item.acceptanceCriteria.map((c) => `- ${c}`),
+    // Approving puts these in force: they decide which changes go through without a person.
+    "",
+    "Scope:",
+    formatSpecScopeMarkdown(inv) || "Nothing declared.",
+    ...(inv?.dependencies === undefined
+      ? ["**Dependencies**: not declared, so changes to them don't stop the merge"]
+      : []),
   ]
     .join("\n")
     .trim();

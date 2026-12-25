@@ -23,7 +23,7 @@ import { localDay, queueOrder } from "./policy";
 import { ownedPr, pullRequests } from "./pr-status";
 import { recoverable } from "./recover";
 import { scoutNowBlocker, scoutNowFacts } from "./scout";
-import { isBusy } from "./sessions";
+import { isBusy } from "./session-state";
 import { spotCheckStatus } from "./spot-checks";
 import { factoryStats, viewRecentItems, viewWindow } from "./stats";
 import { endedByStop } from "./stops";
@@ -122,7 +122,7 @@ export async function buildStatus(ctx: FactoryContext, projectId: string): Promi
     ...new Map([...waiting, ...active, ...done, ...viewRecent].map((i) => [i.id, i])).values(),
   ]);
   const toWork = (i: FactoryItem) => workItem(i, owned(i), costs.get(i.id) ?? null);
-  const spend = budgetSpend(ctx, projectId, localDay(ctx.now()), project.factoryLimits);
+  const spend = budgetSpend(ctx, projectId, project.factoryLimits);
   const globalKill = ctx.settings.get().factory.killSwitch;
   const githubLogin = isFactoryMode(project.autonomyMode)
     ? await ctx.github.viewerLogin().catch(() => null)

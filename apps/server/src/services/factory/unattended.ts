@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import type {
   FactoryDecisionRequest,
   Item,
@@ -8,7 +8,7 @@ import type {
   RespondRequest,
   Session,
 } from "@agent-rishi/contracts";
-import { badRequest, errorMessage } from "../errors";
+import { badRequest, conflict, errorMessage } from "../errors";
 import { type FactoryContext, raiseInbox } from "./context";
 import { isFactorySession } from "./sessions";
 
@@ -103,6 +103,9 @@ export async function answerProviderQuestion(
   }
 }
 
+/** The most decisions one session has open in the inbox: more would bury the ones that matter. */
+const MAX_OPEN_DECISIONS = 20;
+
 /**
  * `factory_record_decision`: put a factory decision in front of the user (the inbox and the
  * daily digest). Also used for the PM's size allowances.
@@ -115,7 +118,21 @@ export function recordDecision(
   if (!by.projectId) {
     throw badRequest("Only a project's sessions record factory decisions", "no_project");
   }
-  const id = `${DECISION_INBOX_PREFIX}${randomUUID()}`;
+  // The same question asked again refreshes its item, and a session has only so many open.
+  const asked = createHash("sha256")
+    .update(JSON.stringify([by.projectId, by.sessionId, oneLine(req.question, 500).toLowerCase()]))
+    .digest("hex")
+    .slice(0, 32);
+  const id = `${DECISION_INBOX_PREFIX}${asked}`;
+  const open = ctx.inbox
+    .list({ projectId: by.projectId })
+    .filter((i) => i.id.startsWith(DECISION_INBOX_PREFIX) && i.sessionId === by.sessionId);
+  if (open.length >= MAX_OPEN_DECISIONS && !open.some((i) => i.id === id)) {
+    throw conflict(
+      `You have ${open.length} decisions waiting for the user already. Carry on without recording this one, and mention it in your last message.`,
+      "too_many_decisions",
+    );
+  }
   raiseInbox(ctx, {
     id,
     kind: "message",

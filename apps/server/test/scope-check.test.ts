@@ -35,6 +35,7 @@ function makePr(files: string[]): FactoryPr {
     body: "Fixes #4\n\n## Test results\n- `pnpm test`: 5 passed",
     headSha: "deadbeef",
     headBranch: "agent-rishi/scoped",
+    baseBranch: "main",
     checks: "success",
     failedChecks: [],
     mergeable: "mergeable",
@@ -94,6 +95,7 @@ describe("M2 spec scope & Decision 2", () => {
       tuning: FactoryTuning.parse({}),
       largeChange: null,
       areas: { globs: [], topics: [] },
+      base: "main",
       now: new Date().toISOString(),
       investigation: {
         kind: "analysis" as const,

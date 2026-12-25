@@ -124,6 +124,12 @@ export async function advanceVerifying(
   if (item.stage !== "verifying") return loop;
 
   const vision = visionOf(project);
+  if (vision.error) {
+    leaveQueue(ctx, item);
+    const note = `Waiting: what the vision protects can't be read (${vision.error})`;
+    ctx.store.updateItem(item.id, (i) => ({ ...i, note }));
+    return loop;
+  }
   const now = ctx.now();
   const conflicting = pr.mergeable === "conflicting";
   const builder = item.builderSessionId ? ctx.repo.find(item.builderSessionId)?.session : undefined;
@@ -157,6 +163,7 @@ export async function advanceVerifying(
     testOutput: evidence.testOutput,
     audit: audit.result,
     auditConfigured: audit.configured,
+    auditImpossible: audit.noWorktree ?? false,
     ciTimedOut: !kicking && now.getTime() - Date.parse(head.since) > ctx.ciGraceMs,
     ciInherited,
     limits: project.factoryLimits,
@@ -164,6 +171,7 @@ export async function advanceVerifying(
     largeChange: item.largeChange ?? null,
     revert: item.source === "revert",
     investigation: item.investigation,
+    base: baseBranchOf(project),
     areas: withVisionFile(vision.parsed.protectedAreas, project.visionPath),
     now: now.toISOString(),
   });

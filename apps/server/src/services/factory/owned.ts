@@ -23,7 +23,7 @@ import {
   resumeReview,
   stoppedNote,
 } from "./rereview";
-import { isBusy } from "./sessions";
+import { isBusy } from "./session-state";
 import { endedByStop } from "./stops";
 
 /**

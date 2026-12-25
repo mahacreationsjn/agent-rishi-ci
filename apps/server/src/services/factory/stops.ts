@@ -8,7 +8,7 @@ import {
 import type { FactoryContext } from "./context";
 import { closeInboxFor } from "./merge";
 import { failItem } from "./outcomes";
-import { isBusy } from "./sessions";
+import { isBusy } from "./session-state";
 
 /** The steps that end an item as a stop made on purpose (`progress.ts`, `verify.ts`). */
 const STOPPABLE: FactoryItemStage[] = ["building", "verifying"];

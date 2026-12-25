@@ -39,27 +39,27 @@ export function isTrustedReviewEvent(
   );
 }
 
-/** A project's trusted authors (`factoryLimits.trustedAuthors`). */
-export type TrustedAuthors = (projectId: string) => readonly string[];
+/**
+ * A project's trusted authors (`factoryLimits.trustedAuthors`). `named` leaves out the account Agent
+ * Rishi uses, for events that say themselves which one they were read with.
+ */
+export type TrustedAuthors = (projectId: string, opts?: { named?: boolean }) => readonly string[];
 
 /**
  * `TrustedAuthors` over the projects, with the account that owns the repository (an organization
  * writes nothing itself) and the one Agent Rishi uses; a project that is gone has none.
  *
- * `viewer` is read in the background: until the first answer nobody counts as that account.
+ * `github` gives that account as known now, for the token in use now: until it has been read, and
+ * from the moment the token changes, nobody counts as it. `port` has it read in the background.
  */
 export function projectTrustedAuthors(
   projects: { get(id: string): Project },
-  viewer: () => Promise<string | null> = async () => null,
+  github: { knownLogin(): string | null },
+  port: { viewerLogin(): Promise<unknown> },
 ): TrustedAuthors {
-  let login: string | null = null;
-  return (projectId) => {
-    void viewer().then(
-      (value) => {
-        login = value;
-      },
-      () => {},
-    );
+  return (projectId, opts) => {
+    const login = opts?.named ? null : github.knownLogin();
+    if (!opts?.named && !login) void port.viewerLogin().catch(() => undefined);
     try {
       const project = projects.get(projectId);
       const owner = project.kind === "github" ? [project.github.owner] : [];

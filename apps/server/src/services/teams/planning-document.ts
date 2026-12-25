@@ -27,7 +27,7 @@ function documentMarkdown({ approval, plan, estimate }: ApprovedInputs): Buffer 
     "# Approved plan",
     plan.goal,
     `Plan v${approval.planVersion} · Estimate v${approval.estimateVersion} · Approved ${approval.approvedAt}`,
-    `Estimated USD ${low}–${high}. Approved cap USD ${approval.approvedCapUsd}.`,
+    `Estimated USD ${low}–${high}. Approved cap USD ${approval.approvedCapUsd} (a limit on the estimate; what the work spends counts against the budgets in Usage).`,
     ...section("In scope", plan.inScope),
     ...section("Out of scope", plan.outOfScope),
     ...section("Risks", plan.risks),

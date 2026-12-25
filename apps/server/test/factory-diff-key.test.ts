@@ -11,12 +11,13 @@ import { APPROVE } from "./support/factory-steps";
 /**
  * The fingerprint of what a PR itself changes (#322): an approval carries over to a new head
  * only when it is the same, so it must not move when main only shifts the PR's hunks, and must
- * move on any change to the PR's own lines.
+ * move on any change to the PR's own lines, or when they land in another function.
  */
 
 const file = (patch: string | null, extra: Partial<PatchedFile> = {}): PatchedFile => ({
   path: "src/fetch.ts",
   status: "modified",
+  mode: "100644",
   patch,
   ...extra,
 });
@@ -32,13 +33,23 @@ const PATCH = [
 ].join("\n");
 
 describe("prDiffKey", () => {
-  it("stays the same when only the hunks' positions moved, in any file order", () => {
-    const moved = PATCH.replace(
-      "@@ -10,6 +10,7 @@ export function get(url) {",
-      "@@ -42,6 +43,7 @@",
-    );
+  it("stays the same when only the line numbers moved, in any file order", () => {
+    const moved = PATCH.replace("@@ -10,6 +10,7 @@", "@@ -42,6 +43,7 @@");
     const other = file("@@ -1 +1 @@\n-a\n+b", { path: "src/a.ts" });
-    expect(prDiffKey([file(PATCH), other], 2)).toBe(prDiffKey([other, file(moved)], 2));
+    const key = prDiffKey([file(PATCH), other], 2);
+    expect(prDiffKey([other, file(moved)], 2)).toBe(key);
+    // The same edit, among the same lines, in another function.
+    const elsewhere = moved.replace("get(url)", "getUnchecked(url)");
+    expect(prDiffKey([other, file(elsewhere)], 2)).not.toBe(key);
+  });
+
+  it("changes with text that only looks like a hunk header, and with a file's mode", () => {
+    const line = (text: string) => file(`@@ -1 +1,2 @@\n a\n+x\u2028@@ -1 +1 @@ ${text}`);
+    expect(prDiffKey([line("safe")], 1)).not.toBe(prDiffKey([line("evil")], 1));
+    const key = prDiffKey([file(PATCH)], 1);
+    for (const mode of ["100755", "120000"]) {
+      expect(prDiffKey([file(PATCH, { mode })], 1)).not.toBe(key);
+    }
   });
 
   it("changes with the PR's own lines, the lines around them, a status or a rename", () => {
@@ -69,12 +80,11 @@ const SNAPSHOT_PATH = "apps/server/drizzle/20261115071050_turn_kind/snapshot.jso
 describe("prDiffKey with a file GitHub sends no patch for", () => {
   const snapshot = (sha: string | null) =>
     file(null, { path: SNAPSHOT_PATH, status: "added", sha });
-  const moved = PATCH.replace("@@ -10,6 +10,7 @@ export function get(url) {", "@@ -42,6 +43,7 @@");
 
   it("tells an added one by its blob: the same key before and after an update-branch", () => {
     const before = prDiffKey([file(PATCH), snapshot(blob("a"))], 2);
     expect(before).toMatch(/^[0-9a-f]{24}$/);
-    expect(prDiffKey([snapshot(blob("a")), file(moved)], 2)).toBe(before);
+    expect(prDiffKey([snapshot(blob("a")), file(PATCH)], 2)).toBe(before);
   });
 
   it("changes the key when its content (blob) changes", () => {
@@ -120,7 +130,12 @@ const AT_B: CompareFile[] = [
 ];
 const keyOf = (files: CompareFile[]) =>
   prDiffKey(
-    files.map((f) => ({ path: f.filename, status: f.status, patch: f.patch ?? null })),
+    files.map((f) => ({
+      path: f.filename,
+      status: f.status,
+      patch: f.patch ?? null,
+      mode: "100644",
+    })),
     files.length,
   );
 
@@ -154,6 +169,14 @@ function racingGithub(filesAt: Record<string, CompareFile[] | Error>, headSha = 
       run: async (fn: (octokit: unknown) => Promise<unknown>) =>
         fn({
           rest: {
+            git: {
+              getTree: async ({ tree_sha }: { tree_sha: string }) => {
+                const at = filesAt[tree_sha];
+                const files = Array.isArray(at) ? at : [];
+                const tree = files.map((f) => ({ path: f.filename, mode: "100644" }));
+                return { data: { tree, truncated: false } };
+              },
+            },
             repos: {
               compareCommitsWithBasehead: async ({ basehead }: { basehead: string }) => {
                 compares.push(basehead);

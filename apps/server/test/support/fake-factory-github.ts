@@ -164,6 +164,12 @@ export class FakeFactoryGithub implements FactoryGithub {
     return issue;
   }
 
+  async freshIssue(projectId: string, number: number) {
+    const found = this.issue(projectId, number);
+    if (!found) throw new Error(`no issue #${number}`);
+    return found;
+  }
+
   issue(_projectId: string, number: number): GithubIssue | null {
     return this.issues.find((i) => i.number === number) ?? null;
   }
@@ -267,6 +273,7 @@ export class FakeFactoryGithub implements FactoryGithub {
       // What the PR itself changes: kept by update-branch and rebases, changed by a push.
       diffKey: `diff${number}`,
       headBranch: `agent-rishi/pr-${number}`,
+      baseBranch: "main",
       checks: opts.checks ?? "success",
       failedChecks: opts.checks === "failure" ? ["test"] : [],
       mergeable: opts.mergeable ?? "mergeable",

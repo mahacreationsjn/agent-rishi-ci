@@ -101,6 +101,21 @@ export function isUnattendedIssue(body: string | null | undefined): boolean {
   return body?.includes(UNATTENDED_ISSUE_MARKER) ?? false;
 }
 
+/**
+ * Hidden marker on an issue Agent Rishi files about work a person let in from someone the project
+ * doesn't trust: its text comes from that work, so what is built from it isn't trusted either.
+ */
+const FROM_UNTRUSTED_MARKER = "<!-- agent-rishi:from-untrusted -->";
+
+/** `body` with that marker, when the work it is about isn't `trusted`. */
+export function markOrigin(body: string, trust: "trusted" | "untrusted" | "admitted"): string {
+  return trust === "trusted" ? body : `${body}\n${FROM_UNTRUSTED_MARKER}`;
+}
+
+export function isFromUntrusted(body: string | null | undefined): boolean {
+  return body?.includes(FROM_UNTRUSTED_MARKER) ?? false;
+}
+
 /** Comment on an issue or a PR conversation (PRs are issues for comments). */
 /**
  * Hidden marker on every comment Agent Rishi posts, so the sync can tell them apart from people's
@@ -199,4 +214,33 @@ export async function triageIssue(
     commentUrl: comment?.url ?? null,
     closed: issue.state === "closed",
   };
+}
+
+/** The first issue `login` opened whose last line is `marker`: anyone can copy it into their own. */
+export function findOwnIssue(
+  client: GithubClient,
+  repo: GitHubRepo,
+  login: string,
+  marker: string,
+): Promise<Pick<GithubIssue, "number" | "url"> | null> {
+  return client.run(async (octokit) => {
+    for await (const { data } of octokit.paginate.iterator(octokit.rest.issues.listForRepo, {
+      owner: repo.owner,
+      repo: repo.repo,
+      state: "all",
+      creator: login,
+      sort: "created",
+      direction: "asc",
+      per_page: 100,
+    })) {
+      const issue = data.find(
+        (entry) =>
+          !entry.pull_request &&
+          entry.user?.login?.toLowerCase() === login.toLowerCase() &&
+          entry.body?.trimEnd().split("\n").at(-1) === marker,
+      );
+      if (issue) return { number: issue.number, url: issue.html_url };
+    }
+    return null;
+  });
 }

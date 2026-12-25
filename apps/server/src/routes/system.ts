@@ -152,6 +152,7 @@ export function secretRoutes(s: AppServices) {
       }
       if (key === "telegram.botToken") s.telegram.disconnect();
       await s.secrets.set(key, value);
+      if (key === "github.token") s.github.auth.invalidate();
       if (key === "telegram.botToken") s.telegram.disconnect();
       s.images.invalidate();
       s.video.wake();
@@ -161,6 +162,7 @@ export function secretRoutes(s: AppServices) {
       const key = keyParam(c.req.param("key"));
       if (key === "telegram.botToken") s.telegram.disconnect();
       await s.secrets.delete(key);
+      if (key === "github.token") s.github.auth.invalidate();
       if (key === "telegram.botToken") s.telegram.disconnect();
       s.images.invalidate();
       s.video.wake();

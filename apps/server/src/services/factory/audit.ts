@@ -3,7 +3,6 @@ import { errorMessage } from "../errors";
 import { seenDiff } from "./approval";
 import type { FactoryContext } from "./context";
 import type { FactoryPr } from "./github-port";
-import { runAudit } from "./outcomes";
 import { trackedHead, UPDATE, worktreeSettled } from "./rebase";
 
 /**
@@ -15,6 +14,8 @@ export interface AuditResult {
   ok: boolean;
   detail: string;
 }
+
+const AUDIT_TIMEOUT_SEC = 5 * 60;
 
 /** The end of a failing check's output, for the builder it goes back to. */
 const OUTPUT_TAIL = 600;
@@ -35,7 +36,8 @@ function checksFor(tuning: FactoryTuning, builder: Session | undefined): Project
  * Whether the item's merge needs an audit, and its result for the PR's head: null while it
  * hasn't run. It runs in the builder's settled worktree: not once cleanup removed it, not while
  * the builder is mid-turn, and not on a head a rebase is about to replace. Until then it is
- * pending (still required before a merge), never skipped.
+ * pending (still required before a merge), never skipped. Without a worktree at all it can't run:
+ * then a person decides (`noWorktree`).
  */
 export async function auditOf(
   ctx: FactoryContext,
@@ -43,21 +45,24 @@ export async function auditOf(
   pr: FactoryPr,
   tuning: FactoryTuning,
   builder: Session | undefined,
-): Promise<{ configured: boolean; result: AuditResult | null }> {
-  const checks = checksFor(tuning, builder);
-  const worktree = builder?.worktreePath;
-  if (!builder || !worktree || (!tuning.auditCommand && checks.length === 0)) {
-    return { configured: false, result: null };
+): Promise<{ configured: boolean; result: AuditResult | null; noWorktree?: boolean }> {
+  const wanted = Boolean(tuning.auditCommand || tuning.projectChecks);
+  if (!builder?.worktreePath) {
+    // A revert puts back code that was audited. Anything else needs its audit, and can't have it.
+    const needed = wanted && item.source !== "revert";
+    return { configured: needed, result: null, noWorktree: needed };
   }
+  // Like the project's checks, the audit runs what the builder wrote: by the runner, in the
+  // project's sandbox.
+  const command = tuning.auditCommand;
+  const audit = command ? [{ command, timeoutSec: AUDIT_TIMEOUT_SEC }] : [];
+  const checks = [...audit, ...checksFor(tuning, builder)];
+  if (checks.length === 0) return { configured: false, result: null };
   const key = keyOf(item, pr.headSha);
   carryOver(item, pr, key);
   const due = !results.has(key) && !running.has(key);
   if (due && worktreeSettled(builder) && pr.mergeable !== "conflicting") {
-    const audit = tuning.auditCommand
-      ? await runAudit(ctx, tuning.auditCommand, worktree)
-      : { ok: true, detail: "" };
-    if (!audit.ok || checks.length === 0) results.set(key, audit);
-    else startChecks(ctx, key, builder, checks, audit.detail);
+    startChecks(ctx, key, builder, checks, pr.headSha, command ?? null);
   }
   return { configured: true, result: results.get(key) ?? null };
 }
@@ -68,17 +73,19 @@ function startChecks(
   key: string,
   builder: Session,
   checks: ProjectCheck[],
-  audit: string,
+  headSha: string | null,
+  audit: string | null,
 ): void {
   running.add(key);
   const turns = ctx.repo.turnCount(builder.id);
-  void runChecks(ctx, builder, checks)
-    .then((result) => {
-      // The builder worked on while they ran: they say nothing about this head.
-      if (!result || ctx.repo.turnCount(builder.id) !== turns) return;
-      const detail = [audit, result.detail].filter(Boolean).join("; ");
-      results.set(key, { ok: result.ok, detail: result.ok ? detail : result.detail });
-    })
+  void (async () => {
+    const other = await notAt(ctx, builder, headSha);
+    const result = other ?? (await runChecks(ctx, builder, checks, audit));
+    // The builder worked on while they ran: they say nothing about this head.
+    if (!result || ctx.repo.turnCount(builder.id) !== turns) return;
+    // Nor do they when something else moved the worktree meanwhile.
+    results.set(key, (await notAt(ctx, builder, headSha)) ?? result);
+  })()
     .catch((error: unknown) => {
       // The runner went away or is busy with another check: the next tick tries again.
       ctx.log?.(`factory: project checks in ${builder.id}: ${errorMessage(error)}`);
@@ -86,11 +93,36 @@ function startChecks(
     .finally(() => running.delete(key));
 }
 
+/**
+ * Why what is in the builder's worktree isn't the pull request's head, or null when it is exactly
+ * that: checks of other files would be credited to the commit that merges. Throws when the runner
+ * can't say.
+ */
+async function notAt(
+  ctx: FactoryContext,
+  builder: Session,
+  headSha: string | null,
+): Promise<AuditResult | null> {
+  const at = await ctx.worktreeAt(builder);
+  if (!at.head) throw new Error("the runner didn't say which commit the worktree is at");
+  const head = (sha: string | null) => sha?.slice(0, 7) ?? "unknown";
+  if (at.head !== headSha) {
+    const detail = `The audit runs in your worktree, which is at ${head(at.head)}, not at the pull request's head ${head(headSha)}: check that commit out on your branch`;
+    return { ok: false, detail };
+  }
+  if (at.changed.length === 0) return null;
+  const files = at.changed.slice(0, 5).join(", ");
+  const more = at.changed.length > 5 ? ` and ${at.changed.length - 5} more` : "";
+  const detail = `The audit runs in your worktree, which has changes that aren't in the pull request (${files}${more}): commit or remove them`;
+  return { ok: false, detail };
+}
+
 /** The first failure decides; null when a check was cancelled, so nothing is known. */
 async function runChecks(
   ctx: FactoryContext,
   builder: Session,
   checks: ProjectCheck[],
+  audit: string | null,
 ): Promise<AuditResult | null> {
   for (const check of checks) {
     const r = await ctx.runCheck(builder, check);
@@ -100,9 +132,13 @@ async function runChecks(
     const output = (r.output ?? "").trim().slice(-OUTPUT_TAIL);
     return { ok: false, detail: `\`${check.command}\` ${how}${output ? `: ${output}` : ""}` };
   }
+  const own = checks.length - (audit ? 1 : 0);
   return {
     ok: true,
-    detail: `${checks.length} project ${checks.length === 1 ? "check" : "checks"} passed`,
+    detail: [
+      ...(audit ? [`\`${audit}\` passed`] : []),
+      ...(own > 0 ? [`${own} project ${own === 1 ? "check" : "checks"} passed`] : []),
+    ].join("; "),
   };
 }
 

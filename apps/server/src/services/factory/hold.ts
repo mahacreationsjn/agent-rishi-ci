@@ -10,10 +10,13 @@ import {
   type FactoryReleaseRequest,
   type GithubIssue,
   isFactoryMode,
+  type Project,
 } from "@agent-rishi/contracts";
 import { conflict, errorMessage, notFound } from "../errors";
+import { isUnattendedIssue } from "../github/issues";
 import type { FactoryContext } from "./context";
 import { ACTIVE_STAGES, WAITING_STAGES } from "./store";
+import { isTrustedAuthor, trustedLogins } from "./trust";
 
 /**
  * Held work (§10.1): the `factory:hold` label (`FACTORY_HOLD_LABEL`) keeps an issue out of the
@@ -244,4 +247,20 @@ async function comment(
   await ctx.github
     .comment(projectId, number, `**Agent Rishi software factory**: ${what}: ${reason}`)
     .catch((error: unknown) => ctx.log?.(`factory: comment on #${number}: ${errorMessage(error)}`));
+}
+
+/**
+ * Whether the PM may release a hold on its own: one it put there itself, on an issue whose author
+ * the project trusts. Any other is a person's call.
+ */
+export async function pmMayRelease(
+  ctx: FactoryContext,
+  project: Project,
+  issueNumber: number,
+): Promise<boolean> {
+  const { holds } = ctx.store.loopOrNew(project.id, ctx.now());
+  if (holds.find((h) => h.issueNumber === issueNumber)?.by !== "pm") return false;
+  const issue = ctx.github.issue(project.id, issueNumber);
+  const trusted = trustedLogins(project.factoryLimits, await ctx.github.viewerLogin());
+  return isTrustedAuthor(issue?.author ?? null, trusted) && !isUnattendedIssue(issue?.body);
 }

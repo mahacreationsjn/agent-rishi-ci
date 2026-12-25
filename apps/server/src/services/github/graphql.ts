@@ -28,7 +28,7 @@ fragment PrFields on PullRequest {
       ... on StatusContext { context state targetUrl }
     } } } } }
   }
-  reviews(last: 20) { nodes { id author { login } authorAssociation state body submittedAt url } }
+  reviews(last: 100) { pageInfo { hasPreviousPage startCursor } nodes { id author { login } authorAssociation state body submittedAt url } }
   reviewRequests(first: 20) { nodes { requestedReviewer {
     __typename
     ... on User { login }
@@ -91,6 +91,7 @@ export interface GqlPullRequest {
     } | null>;
   } | null;
   reviews: {
+    pageInfo?: { hasPreviousPage: boolean; startCursor: string | null };
     nodes: Array<{
       id: string;
       author: { login: string } | null;
@@ -112,6 +113,38 @@ export interface FetchedPr {
    * it is the credential actually used, after any 401 refresh). Null when GitHub didn't say.
    */
   viewer: string | null;
+}
+
+/** Pages of 100 reviews read back from the newest: more than any pull request people review has. */
+const REVIEW_PAGES = 10;
+
+/**
+ * Put the reviews before the newest 100 in front of them: anyone can review on a public repository,
+ * and enough of them would push a maintainer's out of sight.
+ */
+async function addEarlierReviews(
+  client: GithubClient,
+  repo: { owner: string; repo: string },
+  node: GqlPullRequest,
+): Promise<void> {
+  let page = node.reviews.pageInfo;
+  for (let n = 1; page?.hasPreviousPage && page.startCursor && n < REVIEW_PAGES; n++) {
+    const query = `query($owner: String!, $repo: String!, $number: Int!, $before: String!) {
+  repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
+    reviews(last: 100, before: $before) {
+      pageInfo { hasPreviousPage startCursor }
+      nodes { id author { login } authorAssociation state body submittedAt url }
+    }
+  } }
+}`;
+    const data = await client.graphql<{
+      repository: { pullRequest: Pick<GqlPullRequest, "reviews"> | null } | null;
+    }>(query, { ...repo, number: node.number, before: page.startCursor });
+    const earlier = data.repository?.pullRequest?.reviews;
+    if (!earlier) return;
+    node.reviews.nodes.unshift(...earlier.nodes);
+    page = earlier.pageInfo;
+  }
 }
 
 /** Fetch up to `PR_BATCH_SIZE` PRs per request; missing numbers are left out. */
@@ -141,6 +174,7 @@ ${PR_FIELDS}`;
     for (const node of Object.values(data.repository ?? {})) if (node) out.push({ node, viewer });
   }
   for (const { node } of out) {
+    await addEarlierReviews(client, { owner, repo }, node);
     for (const review of node.reviews.nodes) {
       if (!review) continue;
       const association = authorAssociation(review.authorAssociation);

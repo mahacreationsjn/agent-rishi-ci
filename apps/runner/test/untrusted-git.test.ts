@@ -212,6 +212,33 @@ describe("the runner's git in a repository an agent can write", () => {
     });
   });
 
+  it("pushes only to the repository the project is on", async () => {
+    const bare = join(base, "widgets.git");
+    sh(base, "init", "-q", "--bare", bare);
+    const address = bare.replace(/\\/g, "/");
+    sh(repo, "remote", "add", "origin", address);
+    const own = address.split("/").slice(-2).join("/");
+    const to = (repository: string) => push({ name: "git.push", cwd: repo, repository });
+    await expect(to("https://github.com/acme/other.git")).rejects.toMatchObject({
+      code: "wrong_remote",
+    });
+    expect(sh(bare, "for-each-ref")).toBe("");
+    await expect(to(`https://github.com/${own}`)).resolves.toMatchObject({ branch: "main" });
+    // The same name on another server is another repository.
+    sh(repo, "remote", "set-url", "origin", "https://127.0.0.1:7/acme/app.git");
+    await expect(to("https://github.com/acme/app.git")).rejects.toMatchObject({
+      code: "wrong_remote",
+    });
+    // With a credential, git goes to the address the server gave, not to the clone's.
+    sh(repo, "remote", "set-url", "origin", "git@elsewhere:o/r.git");
+    const credential = { scope: "https://127.0.0.1:9", username: "u", password: "SECRET" };
+    const repository = "https://127.0.0.1:9/o/r.git";
+    const failed = await push({ name: "git.push", cwd: repo, repository, credential }).catch(
+      (e) => e,
+    );
+    expect(String(failed.message)).toMatch(/127\.0\.0\.1:9|127\.0\.0\.1 port 9/);
+  });
+
   it("gives a credential only to git in a repository of its own", async () => {
     const seen = join(base, "seen").replace(/\\/g, "/");
     write(repo, ".git/hooks/pre-push", "");

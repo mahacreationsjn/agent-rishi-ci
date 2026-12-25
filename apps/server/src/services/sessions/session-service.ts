@@ -1423,7 +1423,10 @@ export class SessionService {
    * and dismiss its open questions. A session that already finished (completed, failed) keeps
    * its status.
    */
-  async stop(id: string, opts?: { preserveRoleQueue?: boolean }): Promise<Session> {
+  async stop(
+    id: string,
+    opts?: { preserveRoleQueue?: boolean; revokeFirst?: boolean },
+  ): Promise<Session> {
     const found = this.deps.repo.find(id);
     if (!found) this.missing(id);
     const session = found.session;
@@ -1432,6 +1435,7 @@ export class SessionService {
       cleared.some((m) => (m.heldBy?.length ?? 0) > 0) ||
       Boolean(found.startMeta?.pending?.heldBy?.length);
     this.holds.release(id);
+    if (opts?.revokeFirst) this.deps.tokens.revokeSession(id);
     if (session.status !== "queued" && session.status !== "created") {
       try {
         await this.runnerOf(id).request({ name: "session.stop", sessionId: id }, 15_000);

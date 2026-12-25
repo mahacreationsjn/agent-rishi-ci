@@ -4,14 +4,10 @@ import {
   type MergeCheck,
   stoppedRetry,
 } from "@agent-rishi/contracts";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangle, Check, Clock, GitMerge, Minus, Undo2, UserCheck, X } from "lucide-react";
 import type { ReactNode } from "react";
-import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { useClient } from "@/lib/api";
-import { factoryKeys } from "@/lib/factory";
 import { ago } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { CHECK_HELP, CHECK_LABEL, STAGE_LABEL } from "./meta";
@@ -69,18 +65,6 @@ export function IgnoredColumn({
   projectId: string;
   ignored: FactoryWorkItem[];
 }) {
-  const client = useClient();
-  const queryClient = useQueryClient();
-  const admit = useMutation({
-    mutationFn: (itemId: string) => client.factory.admit(projectId, { itemId }),
-    onSuccess: (item) => {
-      toast.success("Let in", {
-        description: `${item.title} runs through its pipeline; you merge the result.`,
-      });
-      void queryClient.invalidateQueries({ queryKey: factoryKeys.all });
-    },
-    onError: (e: Error) => toast.error("Couldn't let it in", { description: e.message }),
-  });
   return (
     <Column title="Ignored · untrusted authors" count={ignored.length}>
       {ignored.map((w) => (
@@ -102,15 +86,14 @@ export function IgnoredColumn({
               @{w.author ?? "unknown"}
             </span>
           </Link>
-          <Button
-            size="xs"
-            variant="ghost"
-            className="shrink-0"
-            title="Let the factory take this on. A person merges the result."
-            disabled={admit.isPending}
-            onClick={() => admit.mutate(w.id)}
-          >
-            <UserCheck /> Let in
+          <Button asChild size="xs" variant="ghost" className="shrink-0">
+            <Link
+              to="/projects/$projectId/factory/$itemId"
+              params={{ projectId, itemId: w.id }}
+              title="Read what it says first: that text is what the factory works on. A person merges the result."
+            >
+              <UserCheck /> Read and let in
+            </Link>
           </Button>
         </div>
       ))}

@@ -9,9 +9,10 @@ import type {
   TeamStep,
 } from "@agent-rishi/contracts";
 import type { RouteTarget } from "../models/routing";
+import { jsonList, numConfidence, splitItems, validReport } from "./parallel-report";
 import type { SessionPlanningModels } from "./planning-models";
 import { roleSession } from "./team-permissions";
-import { advanceTeamStep, reportInputs, teamPrompt } from "./team-state";
+import { advanceTeamStep, excludedProviders, reportInputs, teamPrompt } from "./team-state";
 
 export interface ParallelValidateDeps {
   models: Pick<SessionPlanningModels, "chooseRole" | "startRole" | "retire" | "observe">;
@@ -83,26 +84,6 @@ export function selectDistinctFamilyModels(
     usedIds.add(match.id);
   }
   return chosen;
-}
-
-function splitItems(raw: unknown): string[] {
-  if (typeof raw !== "string") return [];
-  return raw
-    .split(/\n|;/)
-    .map((s) => s.replace(/^[-*\d.)\s]+/, "").trim())
-    .filter(Boolean);
-}
-
-function numConfidence(raw: unknown): number {
-  if (typeof raw === "number" && Number.isFinite(raw)) {
-    return Math.min(1, Math.max(0, raw > 1 ? raw / 100 : raw));
-  }
-  if (typeof raw === "string") {
-    const parsed = Number.parseFloat(raw);
-    if (Number.isFinite(parsed))
-      return Math.min(1, Math.max(0, parsed > 1 ? parsed / 100 : parsed));
-  }
-  return 0.5;
 }
 
 /**
@@ -237,6 +218,7 @@ export async function driveParallelValidation(
   }
 
   const slots = run.parallel ? [...run.parallel] : initialSlots(step.families);
+  const excluded = excludedProviders(run, step, role);
   let heldCount = 0;
 
   // 1. Observe any running slots first.
@@ -254,18 +236,24 @@ export async function driveParallelValidation(
       continue;
     }
     if (observed.state === "finished") {
-      const fields =
-        typeof observed.report === "object" && observed.report !== null
-          ? (observed.report as ParallelSlotState["report"])
-          : { summary: String(observed.report ?? "") };
-      slots[i] = {
-        ...slot,
-        status: "completed",
-        provider: observed.provider,
-        report: fields,
-        error: null,
-        counted: true,
-      };
+      const report = validReport(role, observed.report);
+      const eligible = !excluded.includes(observed.provider);
+      slots[i] =
+        report && eligible
+          ? {
+              ...slot,
+              status: "completed",
+              provider: observed.provider,
+              report,
+              error: null,
+              counted: true,
+            }
+          : {
+              ...slot,
+              status: "failed",
+              error: eligible ? "invalid_report" : "different_provider_required",
+              counted: true,
+            };
       await deps.models.retire(slot.sessionId);
       continue;
     }
@@ -304,10 +292,10 @@ export async function driveParallelValidation(
         consensus: agg.consensus,
         confidence: agg.confidence,
         confidenceSpread: agg.confidenceSpread,
-        evidence: JSON.stringify(agg.evidence),
-        assumptions: JSON.stringify(agg.assumptions),
-        disagreements: JSON.stringify(agg.disagreements),
-        validators: JSON.stringify(agg.validators),
+        evidence: jsonList(agg.evidence),
+        assumptions: jsonList(agg.assumptions),
+        disagreements: jsonList(agg.disagreements),
+        validators: jsonList(agg.validators),
         summary: `Validated across ${slots.length} families (${agg.consensus}; disagreements: ${agg.disagreements.length})`,
       },
     };
@@ -324,7 +312,12 @@ export async function driveParallelValidation(
 
   // 3. If any slot failed (and none are currently running or pending), pause for retry without touching completed slots.
   const hasRunning = slots.some((s) => s.status === "running");
-  const pendingOrRetry = slots.filter((s) => s.status === "pending" || s.status === "failed");
+  // A failed one starts again only once the run was paused for it and resumed: with others still
+  // running it would otherwise start over at every look, without end.
+  const mayRetry = run.status !== "running";
+  const starts = (s: ParallelSlotState) =>
+    s.status === "pending" || (s.status === "failed" && mayRetry);
+  const pendingOrRetry = slots.filter(starts);
   if (!hasRunning && slots.some((s) => s.status === "failed") && run.status === "running") {
     deps.save({
       ...run,
@@ -343,7 +336,7 @@ export async function driveParallelValidation(
   // 4. Resolve base route target and distinct runtime models for pending/failed slots.
   const selection = deps.models.chooseRole(project, {
     team,
-    excluded: [],
+    excluded,
     model: role.model,
   });
   if (!("target" in selection)) {
@@ -370,7 +363,7 @@ export async function driveParallelValidation(
 
   for (let i = 0; i < slots.length; i++) {
     const slot = slots[i];
-    if (!slot || (slot.status !== "pending" && slot.status !== "failed")) continue;
+    if (!slot || !starts(slot)) continue;
     const pickedModel = familyMap?.get(slot.family)?.id ?? slot.model ?? selection.target.model;
     const sessionId = randomUUID();
     const target: RouteTarget = { ...selection.target, model: pickedModel };

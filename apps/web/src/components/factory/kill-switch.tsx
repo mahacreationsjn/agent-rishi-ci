@@ -78,6 +78,13 @@ function toastResult(res: KillSwitchResponse, global: boolean, mode: KillSwitchM
     toast.warning("Factory stopped", { description: "Nothing was in flight." });
   } else if (res.on) {
     const n = res.stoppedSessions.length;
+    const left = res.notStopped.length;
+    if (left > 0) {
+      toast.error(`${left} factory session${left === 1 ? "" : "s"} didn't stop`, {
+        description:
+          "Their agents may still work. Agent Rishi keeps trying; stop them yourself to be sure.",
+      });
+    }
     toast.warning(global ? "Every factory stopped" : "Factory stopped", {
       description: `${n} factory session${n === 1 ? "" : "s"} halted.`,
     });

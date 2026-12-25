@@ -80,6 +80,7 @@ import { SessionRepo } from "./sessions/repo";
 import { SessionService } from "./sessions/session-service";
 import { ToolKindsSync } from "./sessions/tool-kinds-sync";
 import { UnwatchedApprovals, type UnwatchedApprovalsDeps } from "./sessions/unwatched-approvals";
+import { worktreeReader } from "./sessions/worktree-at";
 import { WorktreeCleanup, type WorktreeCleanupDeps } from "./sessions/worktree-cleanup";
 import { ClaudeSdkService } from "./setup/claude-sdk";
 import { type DetectProviders, runnerProviderDetection } from "./setup/provider-detection";
@@ -88,7 +89,7 @@ import { execLocate, type Locate } from "./setup/tool-lookup";
 import { SessionPlanningModels } from "./teams/planning-models";
 import { PlanningService } from "./teams/planning-service";
 import { RoleTemplateCatalog } from "./teams/role-catalog";
-import { declaredTeamHolds } from "./teams/team-budgets";
+import { teamHoldsReader } from "./teams/team-budgets";
 import { TeamCatalog } from "./teams/team-catalog";
 import { TeamService } from "./teams/team-service";
 import { DesktopUpdateService } from "./updates/desktop";
@@ -511,12 +512,13 @@ export function createServices(opts: ServicesOptions): AppServices {
     secrets: opts.secrets,
     home: opts.paths.home,
     git: gitBroker,
+    knownValues: () => vault.knownValues(),
     ...opts.github,
     log: opts.log,
   });
   // The factory and issue triage share it, so both trust the same issue authors.
   const factoryGithub = opts.factory?.github ?? new GithubFactoryPort(github);
-  const trustedAuthors = projectTrustedAuthors(projects, () => factoryGithub.viewerLogin());
+  const trustedAuthors = projectTrustedAuthors(projects, github, factoryGithub);
   const setup = new SetupService({
     exec,
     settings: opts.settings,
@@ -581,10 +583,9 @@ export function createServices(opts: ServicesOptions): AppServices {
     heldVideoJobs: () => video.held(),
     log: opts.log,
   });
-  const teamLimits = (team: NonNullable<BudgetTarget["team"]>) =>
-    declaredTeamHolds(opts.db, team, { prices: usage.settings().prices, today: usage.today() });
+  const teamLimits = teamHoldsReader(opts.db, usage, connections);
   const budgetGate = (target: BudgetTarget) => [
-    ...(target.team ? teamLimits(target.team) : []),
+    ...(target.team ? teamLimits(target.team, target) : []),
     ...usage.budgetGate(target),
   ];
   const waiting = new WaitingService({
@@ -716,6 +717,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     memory: orchestration.memory,
     exec,
     runCheck: checksLoop.runCheck,
+    worktreeAt: worktreeReader({ runner: opts.runner, runners }),
     github: factoryGithub,
     complete: (job, system, prompt) => utility.complete(job, system, prompt),
     archiveSession: (id) => worktreeCleanup.archive(id),

@@ -1,11 +1,9 @@
-import { existsSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, isAbsolute, relative, resolve } from "node:path";
+import { basename } from "node:path";
 import type { GitHubRepo, Session } from "@agent-rishi/contracts";
 import { readRealFile } from "@agent-rishi/providers";
 import { type ArtifactService, MAX_ATTACHMENT_BYTES } from "../artifacts";
-import { badRequest, forbidden, notFound } from "../errors";
-import { realPathOf } from "../files/path-guard";
+import { badRequest, forbidden } from "../errors";
+import { localOutgoingFile } from "../outgoing-paths";
 import { assertNotSecret } from "../secret-files";
 import { sessionWorkdir } from "../sessions/workdir";
 import { readOutgoingFile } from "../workspace-fs/outgoing";
@@ -42,11 +40,6 @@ export interface AttachEvidenceResult {
 
 export const MAX_EVIDENCE_FILES = 10;
 
-function isInside(root: string, path: string): boolean {
-  const rel = relative(root, path);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
-}
-
 /**
  * Read evidence sources, confined to the session's worktree, the temp folder and its own
  * artifacts (by id, or by the path `browser_screenshot` prints). Secrets files and Agent Rishi's
@@ -65,10 +58,6 @@ export async function readEvidence(
     throw badRequest(`Attach at most ${MAX_EVIDENCE_FILES} files at once`);
   }
   const cwd = sessionWorkdir(session);
-  // A remote session's folder is not on this disk: nothing here is looked up for it.
-  const roots = remote
-    ? []
-    : [cwd, tmpdir(), artifacts.sessionDir(session.id)].flatMap((p) => realPathOf(p) ?? []);
   const files: EvidenceFile[] = [];
   for (const source of sources) {
     if (source.path && !source.artifactId && remote) {
@@ -76,7 +65,7 @@ export async function readEvidence(
       files.push({ name: read.name, bytes: read.bytes, caption: source.caption });
       continue;
     }
-    files.push(readLocalEvidence(session, artifacts, source, roots, cwd, home));
+    files.push(readLocalEvidence(session, artifacts, source, cwd, home));
   }
 
   // The exact names they go out under: `-2` for a repeated name can make one look secret.
@@ -91,7 +80,6 @@ function readLocalEvidence(
   session: Session,
   artifacts: ArtifactService,
   source: EvidenceSource,
-  roots: string[],
   cwd: string,
   home: string | undefined,
 ): EvidenceFile {
@@ -117,15 +105,8 @@ function readLocalEvidence(
       home,
     );
   } else if (source.path) {
-    const absolute = resolve(cwd, source.path);
-    const real = existsSync(absolute) && statSync(absolute).isFile() && realPathOf(absolute);
-    if (!real) throw notFound(`File not found: ${source.path}`, "file_not_found");
-    file = real;
-    if (!roots.some((root) => isInside(root, file))) {
-      throw forbidden(
-        "Only files inside your working directory, the temp folder or your own Agent Rishi artifacts can be attached (or pass an artifactId)",
-      );
-    }
+    const artifactsDir = artifacts.sessionDir(session.id);
+    file = localOutgoingFile(source.path, { cwd, artifactsDir, home, use: "attached" });
     name = source.name ?? basename(file);
     // A stored artifact's file has a generated name; its original name counts too.
     const stored = artifacts.artifactForFile(file)?.name;
@@ -154,6 +135,8 @@ export async function attachEvidence(
   input: AttachEvidenceInput,
   home?: string,
   remote?: WorkspaceFs,
+  /** Throws when a file holds what must not leave (a Vault value). */
+  check: (bytes: Buffer) => void = () => {},
 ): Promise<AttachEvidenceResult> {
   const target =
     input.target ??
@@ -166,6 +149,7 @@ export async function attachEvidence(
     throw badRequest("This session has no pull request or issue yet; pass target", "no_target");
   }
   const files = await readEvidence(session, artifacts, input.files ?? [], home, remote);
+  for (const file of files) check(file.bytes);
   if (files.length === 0 && !input.summary && !input.testOutput) {
     throw badRequest("Pass files, a summary or test output");
   }

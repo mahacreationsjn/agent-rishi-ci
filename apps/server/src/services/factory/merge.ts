@@ -11,6 +11,7 @@ import { type FactoryContext, factoryNotice, raiseInbox } from "./context";
 import { followUpsAtMerge } from "./follow-ups";
 import type { FactoryPr } from "./github-port";
 import { spotCheckAtMerge } from "./spot-checks";
+import { mergeHeld } from "./stopped";
 import { stuckDecisionId, stuckInboxId } from "./stuck";
 
 /**
@@ -216,6 +217,8 @@ export async function autoMerge(
   checks: FactoryItem["checks"],
   how: { path: MergePath; note?: string },
 ): Promise<FactoryLoop | MergeFailed> {
+  const held = mergeHeld(ctx, project.id, current.id, pr.headSha);
+  if (held) return { failed: held, refusal: false, settling: false };
   const title = `${current.title} (#${pr.ref.number})`;
   const res = await ctx.github
     .merge(project.id, pr.ref.number, { sha: pr.headSha, title })

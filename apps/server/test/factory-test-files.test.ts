@@ -30,6 +30,7 @@ function testsCheck(files: string[], renamedFrom?: string[]) {
     body: "Fixes #3\n\n## Test results\n- 12 passed",
     headSha: "abc",
     headBranch: "agent-rishi/order-total",
+    baseBranch: "main",
     checks: "success",
     failedChecks: [],
     mergeable: "mergeable",
@@ -54,6 +55,7 @@ function testsCheck(files: string[], renamedFrom?: string[]) {
     tuning: FactoryTuning.parse({}),
     largeChange: null,
     areas: { globs: [], topics: [] },
+    base: "main",
     now: "2026-11-20T10:00:00.000Z",
   });
   return checks.find((c) => c.name === "tests");

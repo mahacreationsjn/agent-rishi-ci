@@ -7,7 +7,7 @@ import type {
   WorkType,
 } from "@agent-rishi/contracts";
 import { errorMessage } from "../errors";
-import { isUnattendedIssue } from "../github/issues";
+import { isFromUntrusted, isUnattendedIssue } from "../github/issues";
 import { classifyIssue, TYPE_LABEL } from "./classify";
 import type { FactoryContext } from "./context";
 import { issueHeld, itemHeld } from "./hold";
@@ -33,6 +33,9 @@ const NEXT_STEPS: Record<WorkType, string> = {
   feature: "Analyze → Implement → Review → Merge",
   docs: "Implement docs change → Merge",
 };
+
+/** An issue's text as an item keeps it. */
+export const issueSummary = (body: string | null | undefined) => (body ?? "").slice(0, 8_000);
 
 /** A work key for an item without an issue yet. */
 export function candidateWorkKey(title: string): string {
@@ -82,10 +85,11 @@ export async function intakeIssues(
       projectId: project.id,
       workKey: `issue:${issue.number}`,
       title: issue.title,
-      summary: (issue.body ?? "").slice(0, 8_000),
+      summary: issueSummary(issue.body),
       source: "issue",
       stage: ok ? "candidate" : "ignored",
-      trust: ok ? "trusted" : "untrusted",
+      // Written by Agent Rishi from a stranger's work: worked on, but a person merges it.
+      trust: ok ? (isFromUntrusted(issue.body) ? "admitted" : "trusted") : "untrusted",
       author: issue.author,
       issue: { number: issue.number, url: issue.url, title: issue.title },
       reason: ok
@@ -116,7 +120,9 @@ export async function intakeIssues(
       ctx.store.updateItem(item.id, (i) => ({
         ...i,
         stage: "candidate",
-        trust: "trusted",
+        trust: isFromUntrusted(ctx.github.issue(project.id, i.issue?.number ?? 0)?.body)
+          ? ("admitted" as const)
+          : ("trusted" as const),
         reason: null,
         note: `@${i.author} is now a trusted author`,
       }));

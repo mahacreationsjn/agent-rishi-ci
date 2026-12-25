@@ -36,7 +36,7 @@ A Claude Code alias (`fable`, `opus`, `sonnet`, `haiku`) is reported and priced 
 
 OpenCode usually reports each turn's cost itself. OpenCode's free models (`opencode/…-free`) count as zero. When it reports none for a provider it has no prices for, OpenCode model ids such as `anthropic/claude-opus-5-5` and `openai/gpt-5.5` are priced from the Claude and OpenAI rows; other vendors' models are unpriced unless you add a price for the full id under provider `opencode`.
 
-Sarvam also serves open-weight models (DeepSeek, GLM, Kimi and others). Other providers use the same ids at other prices, so those are unpriced until you enter Sarvam's price. A budget with **Stop** on holds a cloud model that has no price, because it couldn't count it: enter its price first. Models on your own computer or private network go on.
+Sarvam also serves open-weight models (DeepSeek, GLM, Kimi and others). Other providers use the same ids at other prices, so those are unpriced until you enter Sarvam's price. A budget with **Stop** on holds a cloud model that has no price, because it couldn't count it: enter its price first. The same goes for the limits a team or a role declares, and for the factory's budgets in USD. Models on your own computer or private network go on.
 
 Cursor bills through your Cursor plan and reports no prices, so its turns show the token counts and context use the CLI reports (when it reports them) and count as **unpriced**. Add a price under provider `cursor` if you want an estimate, or if a budget with Stop on should let them run.
 

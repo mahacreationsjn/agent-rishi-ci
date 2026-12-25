@@ -47,7 +47,6 @@ import { FILE_RESET_NOTICES, reportFileReset } from "../file-reset-notice";
 import {
   addDays,
   dayKey,
-  type LedgerRow,
   msUntilNextMidnight,
   type PricedRow,
   priceRows,
@@ -70,6 +69,7 @@ import {
   liveAllowances,
 } from "./budgets";
 import { answerResolution, endEpisode, episodeKey, keyOf, round } from "./episode-helpers";
+import { toLedgerRow } from "./ledger-row";
 import { BUNDLED_PRICES, findPrice } from "./prices";
 import { buildReport, type ReportNames, toCsv } from "./report";
 import {
@@ -78,7 +78,7 @@ import {
   SpendReservationLedger,
 } from "./spend-reservation";
 import { subagentCosts } from "./subagents";
-import { unpricedHold } from "./unpriced";
+import { ranLocally, unpricedHold } from "./unpriced";
 
 export interface UsageServiceOptions {
   db: Db;
@@ -623,7 +623,7 @@ export class UsageService {
     day: string,
     projectId?: string,
     sessionIds?: ReadonlySet<string>,
-  ): { usd: number; tokens: number } {
+  ): { usd: number; tokens: number; unpriced: number } {
     const rows = this.rows(day, this.today()).filter(
       (r) =>
         r.day >= day &&
@@ -631,17 +631,26 @@ export class UsageService {
         (!sessionIds || sessionIds.has(r.sessionId)),
     );
     const t = totalsOf(rows);
+    const tokensOf = (r: typeof t | PricedRow) =>
+      r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens;
     return {
       usd: t.costUsd,
-      tokens: t.inputTokens + t.outputTokens + t.cacheReadTokens + t.cacheWriteTokens,
+      tokens: tokensOf(t),
+      unpriced: rows.filter(
+        (r) => r.costSource === "unpriced" && tokensOf(r) > 0 && !this.ranLocally(r),
+      ).length,
     };
+  }
+
+  private ranLocally(row: PricedRow): boolean {
+    return ranLocally(row, this.opts.localConnection);
   }
 
   /**
    * Priced ledger turns of these sessions, all time (a factory item's cost): indexed by the
    * ledger's primary key, read in chunks so no query has too many parameters.
    */
-  turnsOf(sessionIds: ReadonlySet<string>): PricedRow[] {
+  turnsOf(sessionIds: ReadonlySet<string>): Array<PricedRow & { local: boolean }> {
     const ids = [...sessionIds];
     const raw: Array<typeof usageLedger.$inferSelect> = [];
     for (let i = 0; i < ids.length; i += SESSION_CHUNK) {
@@ -654,7 +663,8 @@ export class UsageService {
           .all(),
       );
     }
-    return priceRows(raw.map(toLedgerRow), this.settings().prices, this.timezone());
+    const rows = priceRows(raw.map(toLedgerRow), this.settings().prices, this.timezone());
+    return rows.map((row) => ({ ...row, local: this.ranLocally(row) }));
   }
 
   /** How each provider is paid for (login detection), for "API-equivalent" figures. */
@@ -1437,30 +1447,6 @@ export class UsageService {
   private now(): number {
     return this.opts.now?.() ?? Date.now();
   }
-}
-
-function toLedgerRow(r: typeof usageLedger.$inferSelect): LedgerRow {
-  return {
-    sessionId: r.sessionId,
-    turnId: r.turnId,
-    projectId: r.projectId,
-    provider: r.provider,
-    connectionId: r.connectionId,
-    model: r.model,
-    role: r.role,
-    source: r.source,
-    automationId: r.automationId,
-    teamId: r.teamId,
-    teamRunId: r.teamRunId,
-    teamRoleId: r.teamRoleId,
-    inputTokens: r.inputTokens,
-    outputTokens: r.outputTokens,
-    cacheReadTokens: r.cacheReadTokens,
-    cacheWriteTokens: r.cacheWriteTokens,
-    reasoningTokens: r.reasoningTokens,
-    reportedCostUsd: r.reportedCostUsd,
-    ts: r.ts,
-  };
 }
 
 /** Sessions per ledger query of `turnsOf`. */

@@ -323,6 +323,7 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
         ? { type: w.type, confidence: "high", rationale: "From its label", by: "label", at: now() }
         : null,
       admittedBy: null,
+      earlierPrs: [],
       investigation: spec
         ? {
             ...DEMO_ANALYSIS,
@@ -436,7 +437,7 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
         const settings = { ...world.snapshot.settings, factory: { killSwitch: on } };
         world.emitDomain({ type: "settings.updated", sessionId: null, payload: { settings } });
         world.factory.clear();
-        return { on, stoppedSessions: [], draining: false, inFlight: 0 };
+        return { on, stoppedSessions: [], notStopped: [], draining: false, inFlight: 0 };
       }
       const s = status(scope.projectId);
       // A drain: the work in flight finishes first (the mock keeps it draining until resumed).
@@ -451,7 +452,7 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
           loopState: "draining",
           drain: { since: at, inFlight, total: inFlight, deadline },
         });
-        return { on: false, stoppedSessions: [], draining: true, inFlight };
+        return { on: false, stoppedSessions: [], notStopped: [], draining: true, inFlight };
       }
       world.factory.set(scope.projectId, {
         ...s,
@@ -466,7 +467,7 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
           sessionId: null,
           payload: { project: { ...p, killSwitch: on } },
         });
-      return { on, stoppedSessions: [], draining: false, inFlight: 0 };
+      return { on, stoppedSessions: [], notStopped: [], draining: false, inFlight: 0 };
     },
     async resume(id) {
       const s = status(id);

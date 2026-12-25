@@ -4,7 +4,8 @@ import type { SessionRepo } from "../sessions/repo";
 import { turnLine } from "../sessions/turn-line";
 import type { FactoryContext } from "./context";
 import { itemSessionIds, sessionsByWorkKey } from "./item-cost";
-import { isBusy, isFactorySession, LENS_WORK_KEY_PREFIX, SCOUT_WORK_KEY } from "./sessions";
+import { isBusy } from "./session-state";
+import { isFactorySession, LENS_WORK_KEY_PREFIX, SCOUT_WORK_KEY } from "./sessions";
 import { FINISHED_STAGES } from "./store";
 
 /**

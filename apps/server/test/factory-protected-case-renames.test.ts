@@ -31,6 +31,7 @@ function checksFor(files: string[], renamedFrom?: string[]) {
     body: "Fixes #3\n\n## Test results\n- `pnpm test`: 12 passed",
     headSha: "abc",
     headBranch: "agent-rishi/tidy",
+    baseBranch: "main",
     checks: "success",
     failedChecks: [],
     mergeable: "mergeable",
@@ -55,6 +56,7 @@ function checksFor(files: string[], renamedFrom?: string[]) {
     tuning: FactoryTuning.parse({}),
     largeChange: null,
     areas: { globs: ["**/auth/**"], topics: [] },
+    base: "main",
     now: new Date().toISOString(),
   });
   return { outcome: r.outcome, check: r.checks.find((c) => c.name === "protected_paths") };

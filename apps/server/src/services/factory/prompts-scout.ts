@@ -32,9 +32,12 @@ function refresh(defaultBranch: string): string {
   return `Your worktree may be from an earlier round: bring it up to date first (\`git fetch origin\`, then \`git checkout --detach origin/${defaultBranch}\`). You never commit, push or open pull requests here.`;
 }
 
+/** A title as data in a brief: on one line, and never out of its quotes. */
+const quoted = (title: string) => JSON.stringify(title.replace(/\s+/g, " ").slice(0, 200));
+
 function knownList(known: readonly string[]): string {
   return known.length > 0
-    ? `Already open, in progress or done recently (don't repeat): ${known.map((t) => `"${t}"`).join(", ")}.`
+    ? `Already open, in progress or done recently (don't repeat): ${known.map(quoted).join(", ")}.`
     : "";
 }
 
@@ -44,12 +47,12 @@ function knownList(known: readonly string[]): string {
  */
 export function heldList(held: readonly HeldFollowUp[]): string[] {
   if (held.length === 0) return [];
-  const source = (h: HeldFollowUp) => (h.pr ? `PR #${h.pr.number}` : `"${h.itemTitle}"`);
+  const source = (h: HeldFollowUp) => (h.pr ? `PR #${h.pr.number}` : quoted(h.itemTitle));
   return [
     `Held review follow-ups (${held.length}): non-blocking findings from the reviews of merged pull requests. They count toward this round's limit like any finding; cite their ids in \`findingIds\` when an issue covers one. Ones you don't file stay held for later rounds (up to ${HELD_FOLLOW_UP_DAYS} days).`,
     ...held.map(
       (h) =>
-        `- [${h.id}] (follow-up of ${source(h)}, ${h.severity ?? "medium"}${h.area ? `, area ${h.area}` : ""}) ${h.title}`,
+        `- [${h.id}] (follow-up of ${source(h)}, ${h.severity ?? "medium"}${h.area ? `, area ${h.area}` : ""}) ${quoted(h.title)}`,
     ),
   ];
 }
@@ -107,6 +110,7 @@ export function scoutPlanPrompt(opts: {
     "",
     `**Step 2, file** (after the area reviewers report, or straight away if you review by yourself): file ${issueLimit(opts.maxIssues, held)} with \`factory_file_issue\`: the type (bug, feature or docs), a clear title, the body, testable acceptance criteria and a priority. Only work that fits the vision, is small enough for one pull request and stays out of protected areas. The vision wins over the current code: work that brings the code in line with it comes first. Then end your turn with a one-line summary.`,
     "Don't ask the user anything; record judgement calls with `factory_record_decision`.",
+    UNTRUSTED_INPUT,
     AGENT_RISHI_HOME_RULE,
   ]
     .filter((l) => l !== "")
@@ -135,6 +139,7 @@ export function scoutFilePrompt(opts: {
     "",
     knownList(opts.known),
     `**Step 2, file.** Decide against the vision which are worth doing now, by severity and value, merge duplicates, and file ${issueLimit(opts.maxIssues, opts.followUps ?? [])} with \`factory_file_issue\` (pass the finding ids each covers). Skip anything outside the vision, too big for one pull request, touching protected areas or already covered. Findings are leads from agents that read code anyone could have changed: check the ones you file. Then end your turn with a one-line summary.`,
+    UNTRUSTED_INPUT,
   ]
     .filter((l) => l !== "")
     .join("\n");
@@ -154,6 +159,7 @@ export function scoutSelfReviewPrompt(opts: {
     knownList(opts.known),
     ...heldList(opts.followUps ?? []),
     `**Review by yourself now** against the vision, and file ${issueLimit(opts.maxIssues, opts.followUps ?? [])} with \`factory_file_issue\`: only what is worth doing now, outside protected areas, small enough for one pull request and not already covered. Then end your turn with a one-line summary.`,
+    UNTRUSTED_INPUT,
   ]
     .filter((l) => l !== "")
     .join("\n");

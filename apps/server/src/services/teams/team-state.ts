@@ -48,7 +48,8 @@ export function reportInputs(run: TeamRun, step: TeamStep): TeamReport[] {
   });
 }
 
-function reportFields(role: RoleTemplateFile) {
+/** What the role's report has to look like. */
+export function reportFields(role: RoleTemplateFile) {
   return z.strictObject(
     Object.fromEntries(
       role.report.map(({ name, type, required }) => {

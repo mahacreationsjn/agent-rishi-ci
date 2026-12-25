@@ -7,6 +7,7 @@ import {
 } from "@agent-rishi/contracts";
 import { errorMessage } from "../errors";
 import { isTransientRunnerError, isTurnRunningError } from "../sessions/outbox-holds";
+import { ASKED } from "./approval";
 import { CI_KICK_NUDGE } from "./ci-kick";
 import { letGoReviewer } from "./cleanup";
 import type { FactoryContext } from "./context";
@@ -17,8 +18,9 @@ import { backOffRefused, letGoPrAgent, prAgent } from "./rebase";
 import { isRecheckObligation } from "./recheck";
 import { isReReviewRecord } from "./rereview";
 import { CLEAN_REVIEW } from "./review-environment";
-import { isBusy, neverRanTurn } from "./sessions";
+import { isBusy, neverRanTurn } from "./session-state";
 import { claimSlot } from "./slots";
+import { specOwed } from "./spec-approval";
 import { builderOpenPr, isEarlyPrRecord } from "./spec-early-pr";
 import { ownsTurnRaceFailure } from "./turn-race";
 
@@ -76,7 +78,7 @@ function openPr(ctx: FactoryContext, project: Project, item: FactoryItem, builde
     const ref = ctx.github.prRef(project.id, item.pr.number) ?? item.pr;
     return ref.state === "open" || ref.state === "draft" ? ref : null;
   }
-  if (!builder || specHeld(item)) return null;
+  if (!builder || specHeld(item) || specOwed(ctx, item)) return null;
   return builderOpenPr(ctx, project.id, builder);
 }
 
@@ -93,6 +95,9 @@ function freshNudges(nudges: FactoryItem["nudges"], at: string): FactoryItem["nu
       k.startsWith(RECOVERED) ||
       k.startsWith("fix_") ||
       k.startsWith("rebase_") ||
+      // The reviewer, when it stays, still answers for the head it was asked about.
+      k.startsWith(ASKED) ||
+      k === "rereview_pending" ||
       k.startsWith("conflict_from_") ||
       isRecheckObligation(k) ||
       k.startsWith("supersede_") ||

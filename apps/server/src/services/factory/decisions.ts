@@ -13,7 +13,7 @@ import { badRequest, conflict, notFound } from "../errors";
 import { reviewedHead, verdictHead, withVerdictHead } from "./approval";
 import { sessionsToArchive } from "./cleanup";
 import type { FactoryContext } from "./context";
-import { announceType } from "./intake";
+import { announceType, issueSummary } from "./intake";
 import type { KeptLessons } from "./lessons";
 import { closeInboxFor } from "./merge";
 import { ownedPr } from "./pr-status";
@@ -49,6 +49,12 @@ function chosen(
   return { type, confidence: "high", rationale, by, at: ctx.now().toISOString() };
 }
 
+const changed = () =>
+  conflict(
+    "The issue's text changed since it was shown: read it again, then let it in",
+    "issue_changed",
+  );
+
 /**
  * Let an ignored issue from an untrusted author in. It is classified (or takes the type given)
  * and runs through its pipeline like any other, but it is never merged automatically: a person
@@ -63,6 +69,15 @@ export async function admit(
   const item = projectItem(ctx, projectId, req.itemId);
   if (item.stage !== "ignored") {
     throw conflict(`Item ${item.id} is ${item.stage}, not ignored`, "not_ignored");
+  }
+  if (req.seen && (req.seen.title !== item.title || req.seen.summary !== item.summary))
+    throw changed();
+  // Its author can edit the issue until then: what is let in is what it says now.
+  const now = item.issue && (await ctx.github.freshIssue(projectId, item.issue.number));
+  const text = now && { title: now.title, summary: issueSummary(now.body) };
+  if (text && (text.title !== item.title || text.summary !== item.summary)) {
+    ctx.store.updateItem(item.id, (i) => ({ ...i, ...text }));
+    throw changed();
   }
   const who = by === "user" ? "you" : "the PM";
   const classification = req.type

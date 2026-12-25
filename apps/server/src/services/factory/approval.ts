@@ -19,7 +19,7 @@ import { owedRecheck, recheckOf } from "./recheck";
  */
 
 const VERDICT = "verdict_";
-const ASKED = "asked_";
+export const ASKED = "asked_";
 const DIFF = "diff_";
 
 function markOf(nudges: FactoryItem["nudges"], prefix: string): string | null {

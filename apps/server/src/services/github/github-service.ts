@@ -35,14 +35,17 @@ import type { SessionRepo } from "../sessions/repo";
 import { remoteWorkspaceFs } from "../workspace-fs/workspace-fs";
 import { type AttachEvidenceInput, type AttachEvidenceResult, attachEvidence } from "./attach";
 import { GithubAuth } from "./auth";
-import { GithubClient } from "./client";
+import { GithubClient, GithubNotConnectedError } from "./client";
 import { PrFollowUp } from "./follow-up";
 import * as issues from "./issues";
+import { findOwnIssue } from "./issues";
 import { PrFilesCache, readPrInfo, withoutPatch } from "./pr-files";
 import {
+  assertMayPublish,
   type CreatePullRequestInput,
   type CreatePullRequestResult,
   createPullRequest,
+  mergePr,
   refreshPr,
 } from "./pull-requests";
 import { PrReviewInbox } from "./review-inbox";
@@ -60,6 +63,8 @@ export interface GithubServiceDeps extends RunnerDeps {
   secrets: SecretStore;
   /** Agent Rishi's data directory: its credential files are never attached as evidence (§15). */
   home?: string;
+  /** Every readable Vault value: none may go out to GitHub. */
+  knownValues?: () => readonly string[];
   /** Brokers push credentials for runners that don't share this disk (§9.2). */
   git?: GitBroker;
   /** `fetch` for Octokit and the API base URL (tests point them at a fake GitHub). */
@@ -188,6 +193,24 @@ export class GithubService {
 
   // ------------------------------------------------------------ issues (PM tools, UI)
 
+  /** The connected account's login, when it is known for the token in use now. Never waits. */
+  knownLogin(): string | null {
+    return this.login && this.auth.isCurrent(this.login.token) ? this.login.value : null;
+  }
+
+  /**
+   * Refuse text on its way to GitHub that holds a value from the Vault: agents write most of it,
+   * and what is on GitHub can't be taken back.
+   */
+  private assertNoSecrets(...content: (string | Buffer | undefined)[]): void {
+    const values = this.deps.knownValues?.() ?? [];
+    if (!content.some((text) => text && values.some((value) => text.includes(value)))) return;
+    throw badRequest(
+      "Not sent: this contains a value from the Vault. Take it out, then try again.",
+      "vault_value",
+    );
+  }
+
   /** Issues from the projection (synced in the background); `labels` must all match. */
   async listIssues(
     projectId: string,
@@ -209,20 +232,10 @@ export class GithubService {
     marker: string,
   ): Promise<Pick<GithubIssue, "number" | "url"> | null> {
     const repo = this.githubRepo(projectId);
-    return this.client.run(async (octokit) => {
-      for await (const { data } of octokit.paginate.iterator(octokit.rest.issues.listForRepo, {
-        owner: repo.owner,
-        repo: repo.repo,
-        state: "all",
-        per_page: 100,
-      })) {
-        const issue = data.find(
-          (entry) => !entry.pull_request && entry.body?.trimEnd().split("\n").at(-1) === marker,
-        );
-        if (issue) return { number: issue.number, url: issue.html_url };
-      }
-      return null;
-    });
+    // Anyone can copy a marker from a public issue into one of their own.
+    const { login } = await this.connection();
+    if (!login) throw new GithubNotConnectedError();
+    return findOwnIssue(this.client, repo, login, marker);
   }
 
   /** One issue, fresh from GitHub, with its latest comments. */
@@ -230,23 +243,26 @@ export class GithubService {
     return issues.getIssueDetails(this.issueDeps(), projectId, this.githubRepo(projectId), number);
   }
 
-  triageIssue(
+  async triageIssue(
     projectId: string,
     number: number,
     req: TriageIssueRequest,
   ): Promise<TriageIssueResult> {
+    this.assertNoSecrets(req.comment);
     return issues.triageIssue(this.issueDeps(), projectId, this.githubRepo(projectId), number, req);
   }
 
-  createIssue(projectId: string, req: CreateGithubIssueRequest): Promise<GithubIssue> {
+  async createIssue(projectId: string, req: CreateGithubIssueRequest): Promise<GithubIssue> {
+    this.assertNoSecrets(req.title, req.body);
     return issues.createIssue(this.issueDeps(), projectId, this.githubRepo(projectId), req);
   }
 
-  commentOnIssue(
+  async commentOnIssue(
     projectId: string,
     number: number,
     body: string,
   ): Promise<{ id: number; url: string }> {
+    this.assertNoSecrets(body);
     return issues.commentOnIssue(this.issueDeps(), this.githubRepo(projectId), number, body);
   }
 
@@ -306,21 +322,7 @@ export class GithubService {
   async mergePr(prId: string, req: MergePrRequest): Promise<MergePrResponse> {
     const { projectId, number } = this.parsePrId(prId);
     const repo = this.githubRepo(projectId);
-    const res = await this.client.run((octokit) =>
-      octokit.rest.pulls.merge({
-        owner: repo.owner,
-        repo: repo.repo,
-        pull_number: number,
-        merge_method: req.method,
-        ...(req.sha ? { sha: req.sha } : {}),
-        ...(req.commitTitle ? { commit_title: req.commitTitle } : {}),
-        ...(req.commitMessage ? { commit_message: req.commitMessage } : {}),
-      }),
-    );
-    await refreshPr(this.prDeps(), projectId, repo, number).catch((error: unknown) =>
-      this.deps.log?.(`github: refresh after merge: ${errorMessage(error)}`),
-    );
-    return { merged: res.data.merged, sha: res.data.sha ?? null };
+    return mergePr(this.prDeps(), projectId, repo, number, req, this.deps.log);
   }
 
   // ------------------------------------------------------------ agent tools
@@ -331,12 +333,8 @@ export class GithubService {
     input: CreatePullRequestInput,
   ): Promise<CreatePullRequestResult> {
     const session = this.deps.repo.get(sessionId);
-    if (session.role === "agent" && session.autonomy === "read_only") {
-      throw conflict(
-        "This session has read-only permissions: it cannot commit, push or open a pull request",
-        "read_only",
-      );
-    }
+    assertMayPublish(session);
+    this.assertNoSecrets(input.title, input.body, input.commitMessage);
     const repo = this.githubRepo(session.projectId);
     const result = await createPullRequest(this.prDeps(), session, repo, input);
     if (session.projectId) this.sync.soon(session.projectId);
@@ -344,7 +342,12 @@ export class GithubService {
   }
 
   /** `attach_evidence`: files to the evidence branch plus a comment on the PR or issue. */
-  attachEvidence(sessionId: string, input: AttachEvidenceInput): Promise<AttachEvidenceResult> {
+  async attachEvidence(
+    sessionId: string,
+    input: AttachEvidenceInput,
+  ): Promise<AttachEvidenceResult> {
+    const given = (input.files ?? []).flatMap((f) => [f.name, f.caption]);
+    this.assertNoSecrets(input.summary, input.testOutput, ...given);
     const session = this.deps.repo.get(sessionId);
     return attachEvidence(
       this.client,
@@ -354,6 +357,7 @@ export class GithubService {
       input,
       this.deps.home,
       remoteWorkspaceFs(this.deps, session),
+      (bytes) => this.assertNoSecrets(bytes),
     );
   }
 
@@ -365,14 +369,7 @@ export class GithubService {
         ? (this.data.pr(session.projectId, session.pr.number) ?? null)
         : null;
     const local = !session.projectId || this.repoOrNull(session.projectId) === null;
-    const connection: GithubConnection = local
-      ? {
-          connected: false,
-          source: null,
-          login: null,
-          message: "Local-only project: GitHub features are off",
-        }
-      : await this.connection();
+    const connection = local ? localConnection() : await this.connection();
     return { connection, issue: session.issue, pr };
   }
 

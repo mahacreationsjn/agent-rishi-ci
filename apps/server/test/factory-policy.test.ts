@@ -46,6 +46,7 @@ function pr(patch: Partial<FactoryPr> = {}): FactoryPr {
     body: "Fixes #3\n\n## Test results\n- `pnpm test`: 12 passed",
     headSha: "abc",
     headBranch: "agent-rishi/counter",
+    baseBranch: "main",
     checks: "success",
     failedChecks: [],
     mergeable: "mergeable",
@@ -73,6 +74,7 @@ function checks(patch: Partial<Parameters<typeof evaluateChecks>[0]> = {}) {
     tuning: FactoryTuning.parse({}),
     largeChange: null,
     areas: { globs: ["**/auth/**"], topics: ["payments"] },
+    base: "main",
     now: new Date().toISOString(),
     ...patch,
   });

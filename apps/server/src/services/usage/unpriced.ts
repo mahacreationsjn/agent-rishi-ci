@@ -7,6 +7,16 @@ import { findPrice } from "./prices";
 /** OpenCode's names for model servers on this computer: `ollama/qwen3`. */
 const LOCAL_MODEL = /^(ollama|lmstudio|llama\.cpp|llamacpp|local)\//i;
 
+/** Whether a ledger row's model runs on this computer or network, where a token costs nothing. */
+export function ranLocally(
+  row: Pick<PricedRow, "provider" | "model" | "connectionId">,
+  isLocal: (connectionId: string) => boolean = () => false,
+): boolean {
+  if (row.provider === "fake") return true;
+  if (row.connectionId) return isLocal(row.connectionId);
+  return row.provider === "opencode" && LOCAL_MODEL.test(row.model);
+}
+
 /**
  * Whether the spend of a model without a price can be left alone: it runs on this computer or
  * network, or it is OpenCode's own sign-in, which reports what a turn cost (unless this month has
@@ -27,6 +37,17 @@ function needsNoPrice(
     if (same && row.costSource === "unpriced") return false;
   }
   return true;
+}
+
+/** The model of `target` when nothing says what it costs, and it does cost something. */
+export function hasNoPrice(
+  target: BudgetTarget,
+  prices: readonly ModelPrice[],
+  today: string,
+  isLocal: (connectionId: string) => boolean,
+): string | null {
+  if (!unpricedModelHold(target, prices, today)) return null;
+  return needsNoPrice(target, () => [], isLocal) ? null : (target.model ?? null);
 }
 
 /**

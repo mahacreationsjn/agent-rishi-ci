@@ -53,6 +53,15 @@ export function hasItemBudget(limits: Pick<FactoryLimits, "itemBudget">): boolea
 export interface CapSpend {
   usd: number;
   tokens: number;
+  /** Turns of a cloud model without a price: `usd` doesn't have what they cost. */
+  unpriced?: number;
+}
+
+/** Why spend in USD can't be judged: some of it has no price, and no token limit stands in. */
+export function unpricedReason(spend: CapSpend, limit: { tokens?: number | undefined }) {
+  if (!spend.unpriced || limit.tokens !== undefined) return null;
+  const turns = `${spend.unpriced} turn${spend.unpriced === 1 ? "" : "s"}`;
+  return `${turns} of a model without a price can't be counted: add its price under Usage › Prices, or set a token limit`;
 }
 
 /**
@@ -70,7 +79,7 @@ export function itemBudgetReached(
   if (tokens !== undefined && spend.tokens >= tokens) {
     return `${spend.tokens.toLocaleString("en-US")} of ${tokens.toLocaleString("en-US")} tokens`;
   }
-  return null;
+  return usd !== undefined ? unpricedReason(spend, { tokens }) : null;
 }
 
 /**

@@ -270,14 +270,14 @@ describe("factory PRs without CI (merge conflicts, a new head)", () => {
     // The request brought the builder and its worktree back; nothing ran in a missing directory.
     expect(env.repo.get(builder)).toMatchObject({ archivedAt: null, worktreeRemovedAt: null });
     expect(existsSync(worktree)).toBe(true);
-    expect(env.execs).toEqual([]);
+    expect(env.checked).toEqual([]);
     expect(item(id).checks.find((c) => c.name === "security")?.state).toBe("pending");
 
     // The builder rebases and pushes: the audit runs in its restored worktree, then the merge.
     Object.assign(pr, { headSha: "rebased3", mergeable: "mergeable", checks: "success" });
     await env.setStatus(builder, "idle");
     await tick();
-    expect(env.execs).toEqual([{ command: "node", args: ["--version"], cwd: worktree }]);
+    expect(env.checked).toEqual([{ sessionId: builder, command: "node --version" }]);
     review(id);
     await tick();
     expect(item(id).checks.find((c) => c.name === "security")?.detail).toMatch(/Audit clean/);
@@ -294,14 +294,14 @@ describe("factory PRs without CI (merge conflicts, a new head)", () => {
     requireAudit();
 
     await tick();
-    expect(env.execs).toEqual([]);
+    expect(env.checked).toEqual([]);
     expect(item(id).stage).toBe("verifying");
     expect(lastMessageTo(builder)).toMatch(/worktree had been cleaned up/);
     expect(existsSync(worktree)).toBe(true);
     // Once the builder's turn is over, the audit runs in the restored worktree.
     await env.setStatus(builder, "idle");
     await tick();
-    expect(env.execs).toEqual([{ command: "node", args: ["--version"], cwd: worktree }]);
+    expect(env.checked).toEqual([{ sessionId: builder, command: "node --version" }]);
     expect(item(id).stage).toBe("verifying");
   });
 });

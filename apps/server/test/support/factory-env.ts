@@ -83,6 +83,8 @@ export interface FactoryEnv {
   /** Project checks the factory ran, and how each ends (passed unless a test says otherwise). */
   checked: Array<{ sessionId: string; command: string }>;
   onCheck: (command: string) => Promise<Partial<CheckResult>>;
+  /** What an agent's worktree holds, when it isn't exactly its pull request. */
+  worktree?: { head?: string; changed?: string[] };
   notices: NoticeDraft[];
   spend: { usd: number; tokens: number };
   /** Session filters the budget asked spend for (null: the whole project). */
@@ -367,6 +369,11 @@ export function createFactoryEnv(
       runCheck: async (session, { command }) => {
         env.checked.push({ sessionId: session.id, command });
         return { command, status: "passed", exitCode: 0, ...(await env.onCheck(command)) };
+      },
+      // Its worktree holds what its pull request does, unless the test says otherwise.
+      worktreeAt: async (session) => {
+        const pr = [...gh.prs.values()].find((p) => p.sessionId === session.id);
+        return { head: pr?.headSha ?? null, changed: [], ...env.worktree };
       },
       github: gh,
       complete: (_job, system, prompt) => env.model(system, prompt),

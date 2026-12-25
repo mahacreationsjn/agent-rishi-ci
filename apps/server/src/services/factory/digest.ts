@@ -50,7 +50,7 @@ export async function writeDigest(
     needsYou: needsYouItems(ctx, project.id),
     inbox: inbox.list({ projectId: project.id }),
     settled: inbox.list({ projectId: project.id, status: "resolved" }),
-    spend: budgetSpend(ctx, project.id, day, project.factoryLimits),
+    spend: budgetSpend(ctx, project.id, project.factoryLimits, day),
     limits: project.factoryLimits,
     pausedReason: loop.state === "paused" ? loop.pausedReason : null,
     draining: drainLine(ctx, project.id, loop),

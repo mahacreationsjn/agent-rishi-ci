@@ -27,6 +27,8 @@ export interface LedgerTurn {
   cacheWriteTokens: number;
   costUsd: number;
   costSource: CostSource;
+  /** It ran on a model of this computer or network, which costs nothing by the token. */
+  local?: boolean;
 }
 
 const tokensOf = (t: LedgerTurn) =>
@@ -96,12 +98,14 @@ function turnsBySession(
 export function capSpendOf(turns: LedgerTurn[], since: string | null): CapSpend {
   let usd = 0;
   let tokens = 0;
+  let unpriced = 0;
   for (const t of turns) {
     if (since && t.ts < since) continue;
     usd += t.costUsd;
     tokens += tokensOf(t);
+    if (t.costSource === "unpriced" && !t.local && tokensOf(t) > 0) unpriced++;
   }
-  return { usd: round(usd), tokens };
+  return { usd: round(usd), tokens, unpriced };
 }
 
 /** An item's cost over its turns, labelled as the usage reports are. */

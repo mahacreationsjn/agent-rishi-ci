@@ -27,7 +27,7 @@ import {
 } from "./revert-start";
 import { awaitRevertCi, revertStillRed } from "./revert-watch";
 import { claimSlot } from "./slots";
-import { advanceSpec } from "./spec-approval";
+import { advanceSpec, specOwed } from "./spec-approval";
 import { builderOpenPr, holdEarlyPr } from "./spec-early-pr";
 import { REVERTED_AT, revertedAt } from "./stats";
 import { endStopped, stoppedOnPurpose } from "./stops";
@@ -91,7 +91,7 @@ export async function advanceBuilding(
   if (fixAt && Date.parse(s.updatedAt) <= Date.parse(fixAt) && s.status === "idle") return loop;
   const pr = builderOpenPr(ctx, project.id, s);
   // Opened while the spec is being revised: it waits for the approval (`spec-early-pr.ts`).
-  if (pr && specHeld(item)) item = await holdEarlyPr(ctx, item, pr);
+  if (pr && (specHeld(item) || specOwed(ctx, item))) item = await holdEarlyPr(ctx, item, pr);
   else if (pr) {
     const at = ctx.now().toISOString();
     ctx.store.updateItem(item.id, (i) => ({

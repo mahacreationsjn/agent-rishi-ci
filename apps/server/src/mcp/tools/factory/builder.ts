@@ -1,4 +1,5 @@
 import {
+  boundVerdict,
   cleanLessons,
   FactoryAnalysisReport,
   FactoryReproductionReport,
@@ -60,11 +61,11 @@ export const factorySubmitReview = defineTool({
   ),
   input: ReviewVerdictSubmission,
   handler: async (input, { services, sessionId }) => {
-    const verdict = {
+    const verdict = boundVerdict({
       ...input,
       summary: truncateReviewSummary(input.summary),
       lessons: cleanLessons(input.lessons),
-    };
+    });
     const res = await asTool(() =>
       services.factory.submitReview(services.sessionRepo.get(sessionId), verdict),
     );

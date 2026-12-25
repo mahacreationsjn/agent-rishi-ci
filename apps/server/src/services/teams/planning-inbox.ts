@@ -2,6 +2,7 @@ import {
   type InboxItem,
   type NewEvent,
   type PlanningRun,
+  type PlanningTask,
   planningApprovalInboxId,
   planningApprovalRevisionKey,
 } from "@agent-rishi/contracts";
@@ -9,6 +10,15 @@ import type { InboxService } from "../inbox-service";
 import { latest, modelStage, planningReports } from "./planning-state";
 
 const WAIT_PREFIX = "planning-wait:";
+
+function taskLines(task: PlanningTask): string[] {
+  return [
+    `- ${task.title}`,
+    ...task.description.split("\n").map((line) => `  ${line}`),
+    ...task.acceptanceCriteria.map((entry) => `  - Done when: ${entry}`),
+    ...(task.dependencies.length ? [`  - After: ${task.dependencies.join(", ")}`] : []),
+  ];
+}
 
 export function planningApprovalNotice(inbox: InboxService, run: PlanningRun): NewEvent[] {
   const id = planningApprovalInboxId(run.id);
@@ -22,8 +32,16 @@ export function planningApprovalNotice(inbox: InboxService, run: PlanningRun): N
   const body = [
     plan.goal,
     `Plan v${plan.planVersion} · Estimate v${estimate.estimateVersion}`,
-    `Estimated USD ${estimate.estimatedRangeUsd.low}–${estimate.estimatedRangeUsd.high}. Requested cap USD ${estimate.requestedCapUsd}.`,
-    ...plan.tasks.map(({ title }) => `- ${title}`),
+    `Estimated USD ${estimate.estimatedRangeUsd.low}–${estimate.estimatedRangeUsd.high}. Requested cap USD ${estimate.requestedCapUsd}: a limit on the estimate. What the work spends counts against your budgets in Usage.`,
+    // All of it goes out with the approval, so all of it is here.
+    ...(run.workspaceOutput
+      ? []
+      : [
+          `Approval opens these as issues in ${run.askedRepository ?? "the project's GitHub repository"}:`,
+        ]),
+    ...plan.tasks.flatMap(taskLines),
+    ...plan.inScope.map((entry) => `In scope: ${entry}`),
+    ...plan.outOfScope.map((entry) => `Out of scope: ${entry}`),
     ...plan.risks.map((risk) => `Risk: ${risk}`),
     ...estimate.assumptions.map((text) => `Assumption: ${text}`),
     ...(run.workspaceOutput ? ["Approval saves a Markdown plan to the workspace folder."] : []),

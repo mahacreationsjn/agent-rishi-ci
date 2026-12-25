@@ -50,29 +50,31 @@ import type { ProjectService } from "../projects/project-service";
 import type { RunnerPort } from "../runner-port";
 import type { SessionRepo } from "../sessions/repo";
 import type { SessionService } from "../sessions/session-service";
-import { flagAllowList, isAllowListNotice } from "./allow-lists";
 import { ProviderAvailability, type ProviderRunnable } from "./availability";
 import { SessionArchiver } from "./cleanup";
 import type { FactoryContext } from "./context";
-import { assertCanEnter, haltProject } from "./controls";
+import { assertCanEnter, haltProject, restingState } from "./controls";
 import * as decisions from "./decisions";
 import { writeDigest } from "./digest";
 import { advanceDrain, drainInboxId, drainStatus, startDrain } from "./drain";
 import { fileFollowUp } from "./follow-ups";
 import { dismissFollowUp } from "./follow-ups-held";
 import type { FactoryGithub } from "./github-port";
-import { holdIssue, releaseIssue } from "./hold";
+import { holdIssue, pmMayRelease, releaseIssue } from "./hold";
 import { itemCosts } from "./item-cost";
 import { allowLargeChange } from "./large-change";
-import { forgetLesson, keepLessons } from "./lessons";
+import { forgetLesson } from "./lessons";
 import { runTick } from "./loop";
 import { MainCiReads } from "./main-ci";
+import { onFactoryEvents } from "./on-events";
 import { PrFiles } from "./overlap";
 import { reportReproduction, submitAnalysis } from "./pipeline";
 import { localDay } from "./policy";
 import { assertNoMergedPr } from "./pr-gone";
 import { ProviderBackoffStore } from "./provider-backoffs";
+import { recordReview } from "./record-review";
 import { revertsOnResume } from "./revert";
+import { assertReviewedHead } from "./review-head";
 import { buildScorecard } from "./scorecard";
 import { runScoutNow } from "./scout";
 import { fileIssue, planRound, reportFindings } from "./scout-reports";
@@ -84,13 +86,14 @@ import {
   SCOUT_WORK_KEY,
 } from "./sessions";
 import { SlotBoard } from "./slots";
-import { assertSpecAllowsPr, decideSpec } from "./spec-approval";
+import { assertSpecAllowsPr, decideSpec, specGateOn } from "./spec-approval";
 import { decideSpotCheck, fileSpotCheckIssue } from "./spot-checks";
 import { buildStatus } from "./status";
+import { assertRunning, isStopped } from "./stopped";
 import { recordStop } from "./stops";
 import { FactoryStore } from "./store";
-import { answerProviderQuestion, recordDecision, unattendedSession } from "./unattended";
-import { readVision, writeVision } from "./vision";
+import { recordDecision, unattendedSession } from "./unattended";
+import { readVision, saveVision } from "./vision";
 
 export interface FactoryOptions {
   /** Interval of the background tick (default 30 s). */
@@ -118,6 +121,7 @@ export interface FactoryServiceDeps {
   memory?: FactoryContext["memory"];
   exec: Exec;
   runCheck: FactoryContext["runCheck"];
+  worktreeAt: FactoryContext["worktreeAt"];
   github: FactoryGithub;
   /** The utility model, for the "Identify type" step (keywords decide without it). */
   complete?: (job: string, system: string, prompt: string) => Promise<string | null>;
@@ -165,6 +169,7 @@ export class FactoryService {
       store: this.data,
       github: deps.github,
       sessions: new FactorySessions({
+        assertRunning: (projectId) => assertRunning(this.ctx, projectId),
         sessions: deps.sessions,
         repo: deps.repo,
         runner: deps.runner,
@@ -186,6 +191,7 @@ export class FactoryService {
       memory: deps.memory,
       exec: deps.exec,
       runCheck: deps.runCheck,
+      worktreeAt: deps.worktreeAt,
       complete: deps.complete ?? (async () => null),
       archiveSessions: (ids) => this.archiver.push(ids),
       slots: new SlotBoard(),
@@ -328,23 +334,9 @@ export class FactoryService {
     return readVision(this.deps.projects.get(projectId));
   }
 
-  /**
-   * Save the vision in the main checkout (the factory reads it from there), then, in a GitHub
-   * project, commit it through a small PR (`agent-rishi/vision`) so agent worktrees get it too.
-   * A failed commit keeps the local save and reports `shareError`.
-   */
-  async putVision(projectId: string, contents: string): Promise<VisionResponse> {
-    const project = this.deps.projects.get(projectId);
-    const saved = writeVision(project, contents);
-    if (project.kind !== "github" || !this.ctx.github.isGithubProject(projectId)) return saved;
-    try {
-      const path = project.visionPath.replaceAll("\\", "/").replace(/^\.\//, "");
-      const pr = await this.ctx.github.shareVision(projectId, path, saved.contents);
-      return { ...saved, pr, shareError: null };
-    } catch (error) {
-      this.deps.log?.(`factory: committing the vision: ${errorMessage(error)}`);
-      return { ...saved, pr: null, shareError: errorMessage(error) };
-    }
+  /** Save the vision, and commit it in a GitHub project (`saveVision`). */
+  putVision(projectId: string, contents: string): Promise<VisionResponse> {
+    return saveVision(this.ctx, this.deps.projects.get(projectId), contents);
   }
 
   /**
@@ -385,10 +377,12 @@ export class FactoryService {
               state: "idle" as const,
             }
           : {}),
-        ...(!entering
-          ? { state: "idle" as const, drain: null, scout: { ...scout, round: null } }
-          : {}),
+        ...(req.mode !== "dark_factory" ? { scout: { ...scout, round: null } } : {}),
+        ...(!entering ? { state: "idle" as const, drain: null } : {}),
       });
+      if (req.mode !== "dark_factory") {
+        void this.ctx.sessions.stopScouts(projectId).catch(() => undefined);
+      }
     });
     this.soon(projectId);
     return saved.then(() => ({ projectId, mode: req.mode, limits, experimental: entering }));
@@ -421,12 +415,15 @@ export class FactoryService {
   ): Promise<KillSwitchResponse> {
     if (on && opts.mode === "drain") return this.drain(projectId, opts.drainLimitMin);
     this.writeKillSwitch(projectId, on);
-    if (on)
-      return { on, stoppedSessions: await this.halt(projectId), draining: false, inFlight: 0 };
+    if (on) {
+      const stoppedSessions = await this.halt(projectId);
+      const notStopped = this.ctx.sessions.notStopped(projectId);
+      return { on, stoppedSessions, notStopped, draining: false, inFlight: 0 };
+    }
     const drained = this.deps.inbox.find(drainInboxId(projectId));
     if (drained?.status === "open") this.deps.inbox.close(drained, "resolved", { note: "resumed" });
     await this.serialize(projectId, "resume after kill", () => this.resumeAfterKill(projectId));
-    return { on, stoppedSessions: [], draining: false, inFlight: 0 };
+    return { on, stoppedSessions: [], notStopped: [], draining: false, inFlight: 0 };
   }
 
   /**
@@ -448,13 +445,17 @@ export class FactoryService {
     const settings = this.deps.settings.update({ factory: { killSwitch: on } });
     this.deps.store.append([{ type: "settings.updated", sessionId: null, payload: { settings } }]);
     const stoppedSessions: string[] = [];
+    const notStopped: string[] = [];
     for (const p of this.deps.projects.list()) {
       if (on) {
         if (this.data.loop(p.id)?.drain) this.writeKillSwitch(p.id, true);
         stoppedSessions.push(...(await this.halt(p.id)));
-      } else if (!p.killSwitch && this.data.loop(p.id)) this.resumeAfterKill(p.id);
+        notStopped.push(...this.ctx.sessions.notStopped(p.id));
+      } else if (!p.killSwitch && this.data.loop(p.id)) {
+        await this.serialize(p.id, "resume after kill", () => this.resumeAfterKill(p.id));
+      }
     }
-    return { on, stoppedSessions, draining: false, inFlight: 0 };
+    return { on, stoppedSessions, notStopped, draining: false, inFlight: 0 };
   }
 
   /**
@@ -783,6 +784,17 @@ export class FactoryService {
     assertNoMergedPr(this.ctx, s);
   }
 
+  /** Whether a person approves the specs of the project's features. */
+  approvesSpecs(projectId: string): boolean {
+    const loop = this.data.loopOrNew(projectId, this.ctx.now());
+    return specGateOn(this.deps.projects.get(projectId), loop);
+  }
+
+  /** Whether the PM may release this hold without a person (`hold.ts`). */
+  pmMayRelease(projectId: string, issueNumber: number): Promise<boolean> {
+    return pmMayRelease(this.ctx, this.deps.projects.get(projectId), issueNumber);
+  }
+
   /** Whether a session is the dark factory's scout. */
   isScout(sessionId: string): boolean {
     const s = this.deps.repo.find(sessionId)?.session;
@@ -803,19 +815,18 @@ export class FactoryService {
     session: Session,
     verdict: ReviewVerdict,
   ): Promise<Omit<decisions.ReviewOutcome, "forward">> {
-    const { forward, item, ...res } = decisions.submitReview(this.ctx, session, verdict);
-    // A verdict that came after a revise round started: its findings go to the author.
-    if (forward) {
-      this.ctx.sessions
-        .message(forward.sessionId, forward.text, `${item.id}:late-review:${item.attempts}`)
-        .catch((error: unknown) =>
-          this.deps.log?.(`factory: late review to ${forward.sessionId}: ${errorMessage(error)}`),
-        );
-    }
+    const checked = assertReviewedHead(this.ctx, session);
+    if (checked) return checked.then(() => this.recordReview(session, verdict));
+    return this.recordReview(session, verdict);
+  }
+
+  private recordReview(
+    session: Session,
+    verdict: ReviewVerdict,
+  ): Promise<Omit<decisions.ReviewOutcome, "forward">> {
+    const recorded = recordReview(this.ctx, session, verdict);
     if (session.projectId) this.soon(session.projectId);
-    return keepLessons(this.ctx, item, verdict.lessons).then((kept) =>
-      decisions.withKeptLessons(res, kept),
-    );
+    return recorded;
   }
 
   /** `factory_allow_large_change`: the PM lets an item over the size limit merge. */
@@ -837,8 +848,20 @@ export class FactoryService {
 
   // ------------------------------------------------------------ internals
 
-  private halt(projectId: string): Promise<string[]> {
-    return haltProject(this.ctx, projectId);
+  /**
+   * Stop now, without waiting for a tick in flight. That tick ends at its next step
+   * (`stopped.ts`); what it had already begun, such as an agent on its way, is stopped after it.
+   */
+  private async halt(projectId: string): Promise<string[]> {
+    const stopped = await haltProject(this.ctx, projectId);
+    if (this.chains.has(projectId)) {
+      void this.serialize(projectId, "stop after the tick", async () => {
+        if (isStopped(this.ctx, projectId)) await haltProject(this.ctx, projectId);
+      }).catch((error: unknown) =>
+        this.deps.log?.(`factory: stopping ${projectId} again: ${errorMessage(error)}`),
+      );
+    }
+    return stopped;
   }
 
   /**
@@ -865,7 +888,7 @@ export class FactoryService {
       );
     }
     if (project.killSwitch) {
-      return { on: true, stoppedSessions: [], draining: false, inFlight: 0 };
+      return { on: true, stoppedSessions: [], notStopped: [], draining: false, inFlight: 0 };
     }
     const res = await this.serialize(projectId, "drain", async () => {
       const started = await startDrain(this.ctx, projectId, limitMin);
@@ -877,6 +900,7 @@ export class FactoryService {
     return {
       on: !draining,
       stoppedSessions: res.stoppedSessions,
+      notStopped: this.ctx.sessions.notStopped(projectId),
       draining,
       inFlight: drainStatus(this.ctx, projectId, res.loop)?.inFlight ?? 0,
     };
@@ -896,8 +920,7 @@ export class FactoryService {
   private resumeAfterKill(projectId: string): void {
     const loop = this.data.loopOrNew(projectId, this.ctx.now());
     if (loop.state === "stopped" || loop.state === "draining" || loop.drain) {
-      const state = loop.state === "paused" ? "paused" : "idle";
-      this.data.saveLoop({ ...loop, state, drain: null });
+      this.data.saveLoop({ ...loop, state: restingState(loop), drain: null });
     }
     this.soon(projectId);
   }
@@ -907,35 +930,11 @@ export class FactoryService {
   }
 
   private onEvents(events: RawEventEnvelope[]): void {
-    for (const e of events) {
-      if (e.type === "agent.item.started") {
-        if ((e.payload as { item?: { kind?: string } }).item?.kind !== "user_question") continue;
-        // After the current append: answering appends events of its own.
-        setImmediate(
-          () =>
-            void answerProviderQuestion(
-              this.ctx,
-              (id, req) => this.deps.sessions.respond(id, req),
-              e,
-            ),
-        );
-      } else if (isAllowListNotice(e)) {
-        // After the current append: it appends the item's change and an inbox item.
-        setImmediate(() => {
-          try {
-            flagAllowList(this.ctx, e);
-          } catch (error) {
-            this.deps.log?.(`factory: allow-list warning: ${errorMessage(error)}`);
-          }
-        });
-      } else if (e.type === "session.updated") {
-        const { session } = e.payload as { session: Session };
-        if (session.projectId && isFactorySession(session)) this.soon(session.projectId);
-      } else if (e.type.startsWith("pr.")) {
-        const { pr } = e.payload as { pr: { projectId: string } };
-        if (this.inFactoryMode(pr.projectId)) this.soon(pr.projectId);
-      }
-    }
+    onFactoryEvents(this.ctx, events, {
+      respond: (id, req) => this.deps.sessions.respond(id, req),
+      soon: (id) => this.soon(id),
+      inFactoryMode: (id) => this.inFactoryMode(id),
+    });
   }
 
   private inFactoryMode(projectId: string): boolean {

@@ -58,10 +58,20 @@ export function providerFailure(
   const turn = repo.turn(s.id, last);
   if (turn?.status !== "failed" || !turn.error) return null;
   if (turn.error.kind === "usage_limit") {
-    return { reason: "at its usage limit", until: turn.error.retryAt ?? null };
+    return { reason: "at its usage limit", until: plausible(turn.error.retryAt) };
   }
   if (turn.error.kind === "auth") return NOT_SIGNED_IN;
   return null;
+}
+
+/** Longer than any plan's usage window (a week): a reset later than that is a wrong report. */
+const LONGEST_LIMIT_MS = 8 * 24 * 60 * 60_000;
+
+/** A reported reset time, no further away than a usage limit lasts. */
+function plausible(until: string | null | undefined, now = new Date()): string | null {
+  if (!until || Number.isNaN(Date.parse(until))) return null;
+  const latest = now.getTime() + LONGEST_LIMIT_MS;
+  return Date.parse(until) > latest ? new Date(latest).toISOString() : until;
 }
 
 /** How many reviewers of the item failed because of their provider so far. */
@@ -81,9 +91,10 @@ export function skipProvider(
   until: string | null,
   now: Date,
 ): FactoryItem["nudges"] {
+  const known = plausible(until, now);
   const skipUntil =
-    until && Date.parse(until) > now.getTime()
-      ? until
+    known && Date.parse(known) > now.getTime()
+      ? known
       : new Date(now.getTime() + PROVIDER_FAILURE_BACKOFF_MS).toISOString();
   const n = providerRestarts({ nudges } as FactoryItem);
   return {

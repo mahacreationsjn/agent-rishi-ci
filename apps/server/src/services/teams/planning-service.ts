@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import {
-  BUILT_IN_PLANNING_TEAM,
   CreateGithubIssueRequest,
   type PlanningApprovalDecision,
   type PlanningRun,
@@ -28,6 +27,7 @@ import {
 } from "./planning-issues";
 import type { PlanningModels } from "./planning-models";
 import { acceptReport, decideApproval, modelStage, nextAutomaticCycle } from "./planning-state";
+import { failedStep } from "./planning-step";
 
 interface Dependencies {
   home: string;
@@ -149,7 +149,22 @@ export class PlanningService {
       run.workspaceOutput === undefined && project.kind === "local" && !project.isGitRepo
         ? { ...run, workspaceOutput: { path: null } }
         : run;
-    return this.save(decideApproval(pending, decision, this.repository(run.projectId)));
+    const repository = this.repository(run.projectId);
+    // The project moved since the card was shown: it asks again, naming the repository it is now.
+    if (
+      decision.action === "approve" &&
+      !pending.workspaceOutput &&
+      run.askedRepository !== undefined
+    ) {
+      if (repository !== run.askedRepository) {
+        this.save({ ...run, askedRepository: undefined });
+        throw conflict(
+          `This project now uses ${repository ?? "no GitHub repository"}. The approval card names it: read it, then decide again.`,
+          "stale_planning_approval",
+        );
+      }
+    }
+    return this.save(decideApproval(pending, decision, repository));
   }
 
   resume(id: string, { evidence }: z.infer<typeof ResumePlanningRun>): PlanningRun {
@@ -189,6 +204,8 @@ export class PlanningService {
 
   private save(run: PlanningRun): PlanningRun {
     const next = { ...run, updatedAt: new Date().toISOString() };
+    if (next.status !== "awaiting_approval") delete next.askedRepository;
+    else next.askedRepository ??= this.repository(run.projectId);
     this.deps.store.append([
       { type: "planning_run.updated", sessionId: null, payload: { run: next } },
       ...planningApprovalNotice(this.deps.inbox, next),
@@ -316,10 +333,10 @@ export class PlanningService {
         updated = acceptReport(next, observed.report, observed.provider);
       } catch (error) {
         this.deps.log?.(`planning report ${run.id}: ${errorMessage(error)}`);
-        updated = this.failedStep(next, "invalid_planning_report");
+        updated = failedStep(next, "invalid_planning_report");
       }
     } else if (observed.state === "failed") {
-      updated = this.failedStep(next, observed.reason);
+      updated = failedStep(next, observed.reason);
       if (observed.tryOtherModel && updated.reason !== "review_cycle_complete") {
         updated = { ...updated, status: "ready", reason: null };
       }
@@ -328,23 +345,6 @@ export class PlanningService {
     }
     this.save(updated);
     await this.deps.models.retire(sessionId);
-  }
-
-  private failedStep(run: PlanningRun, reason: string): PlanningRun {
-    if (
-      run.stage === "review" &&
-      run.reviewsDispatched >=
-        (run.maxReviewCycles ?? BUILT_IN_PLANNING_TEAM.steps[1].roundsPerCycle)
-    ) {
-      return {
-        ...run,
-        stage: "research",
-        active: null,
-        status: "queued",
-        reason: "review_cycle_complete",
-      };
-    }
-    return { ...run, active: null, status: "queued", reason };
   }
 
   private document(run: PlanningRun, root: string): void {

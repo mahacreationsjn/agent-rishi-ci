@@ -51,6 +51,10 @@ const MAX_NEW_COMMENTS = 10;
  * Differences become domain events, appended (with their projections) in one transaction. The
  * interval adapts: fast while a session's PR is open, slow otherwise, backing off on errors.
  */
+/** Whether `node` is the session's own pull request, not one of that number in another repository. */
+const isPrOf = (s: { pr?: { number: number; url: string } | null }, node: GqlPullRequest) =>
+  s.pr?.number === node.number && s.pr.url.toLowerCase() === node.url.toLowerCase();
+
 export class GithubSync {
   private timer: NodeJS.Timeout | undefined;
   private readonly schedules = new Map<string, Schedule>();
@@ -333,7 +337,7 @@ export class GithubSync {
     if (!pr.sessionId || pr.fromFork) {
       const owner = this.deps.store
         .projectSessions(projectId)
-        .filter((s) => (!pr.fromFork && s.branch === pr.headBranch) || s.pr?.number === node.number)
+        .filter((s) => (!pr.fromFork && s.branch === pr.headBranch) || isPrOf(s, node))
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
       pr.sessionId = owner?.id ?? null;
     }

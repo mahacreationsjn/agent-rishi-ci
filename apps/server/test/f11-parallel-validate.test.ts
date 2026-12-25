@@ -293,4 +293,65 @@ describe("F11.1 Parallel Multi-Model Validation & Aggregator", () => {
     expect(currentRun.reports[0]?.fields.consensus).toBe("mixed");
     expect(JSON.parse(String(currentRun.reports[0]?.fields.disagreements))).toHaveLength(2);
   });
+
+  it("takes only reports of the declared form, from allowed providers, and starts none over meanwhile", async () => {
+    const { project } = makeProjectEnv();
+    let run = baseRun();
+    const started: string[] = [];
+    const seen = new Map<string, TeamModelObservation>();
+    const excluded: Array<readonly string[]> = [];
+    const deps = {
+      models: {
+        chooseRole: (_role: unknown, opts: { excluded: readonly string[] }) => {
+          excluded.push(opts.excluded);
+          return {
+            target: {
+              provider: "opencode" as const,
+              model: "x",
+              connectionId: null,
+              profileId: null,
+            },
+          };
+        },
+        startRole: async (req: { sessionId: string }) => {
+          started.push(req.sessionId);
+          seen.set(req.sessionId, { state: "started" });
+        },
+        observe: (id: string): TeamModelObservation => seen.get(id) ?? { state: "missing" },
+        retire: async () => {},
+      },
+      availableModels: () => catalog,
+      limits: () => [],
+      save: (next: TeamRun) => {
+        run = next;
+        return next;
+      },
+      get: () => run,
+    };
+    const step = definition.steps[0];
+    if (step?.kind !== "parallel_validate") throw new Error("expected parallel_validate");
+    const drive = () =>
+      driveParallelValidation(
+        deps as unknown as Parameters<typeof driveParallelValidation>[0],
+        run,
+        step,
+        validatorRole,
+        project,
+      );
+    await drive();
+    expect(started).toHaveLength(3);
+    // Not what the role declares.
+    seen.set(started[0] as string, {
+      state: "finished",
+      provider: "opencode",
+      report: { stance: 4 },
+    });
+    await drive();
+    expect(run.parallel?.[0]).toMatchObject({ status: "failed", error: "invalid_report" });
+    // It isn't started again at every look while the others run.
+    await drive();
+    await drive();
+    expect(started).toHaveLength(3);
+    expect(excluded.length).toBeGreaterThan(0);
+  });
 });

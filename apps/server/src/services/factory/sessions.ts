@@ -1,5 +1,4 @@
 import {
-  ACTIVE_SESSION_STATUSES,
   type DiscoveryArea,
   type FactoryItem,
   isActiveSession,
@@ -25,6 +24,7 @@ import type {
 } from "./availability";
 import { type BriefLessons, builderPrompt, NO_LESSONS, reviewerPrompt } from "./prompts";
 import { revertPrompt } from "./prompts-revert";
+import { SessionStopper } from "./session-stopper";
 import { FACTORY_STARTER, isFactorySession } from "./starter";
 
 export { FACTORY_STARTER, isFactorySession };
@@ -51,9 +51,6 @@ function on(agent: AgentChoice): Pick<StartSessionRequestInit, "provider" | "mod
   return { provider: agent.provider, ...(agent.model ? { model: agent.model } : {}) };
 }
 
-/** Statuses of sessions the kill switch stops: working ones, and those between turns. */
-const LIVE_STATUSES = new Set([...ACTIVE_SESSION_STATUSES, "idle", "interrupted"]);
-
 /** Work key of the dark factory's scout (one long-lived session per project). */
 export const SCOUT_WORK_KEY = "factory:scout";
 /** Work key prefix of the scout's area reviewers ("lenses": one long-lived session per area). */
@@ -61,36 +58,29 @@ export const LENS_WORK_KEY_PREFIX = "factory:lens:";
 /** Work key prefix of the independent reviewers of factory pull requests. */
 export const REVIEW_WORK_KEY_PREFIX = "factory:review:";
 
-/** Whether a session is busy with a turn (or about to start one). */
-export function isBusy(s: Session): boolean {
-  return isActiveSession(s);
-}
-
-/**
- * Whether the session never ran a turn: its start failed before the provider saw its first input
- * (the runner left `session.start` unanswered, the workspace was never prepared, or the provider
- * refused to open it). A builder's brief is only that input, so such a builder has nothing to
- * carry on and nothing that ties its work to its provider (`recover.ts`, `provider-wait.ts`).
- */
-export function neverRanTurn(repo: Pick<SessionRepo, "turnCount">, s: Session): boolean {
-  return repo.turnCount(s.id) === 0;
-}
-
 export interface FactorySessionsDeps {
   sessions: SessionService;
   repo: SessionRepo;
   runner: RunnerPort;
   availability: ProviderAvailability;
+  /** Throws `FactoryStopped` while a kill switch is on: no agent is started or woken then. */
+  assertRunning?: (projectId: string) => void;
   log?: (message: string) => void;
 }
 
 /** Starts and stops the factory's agent sessions through the normal session service (§8.2). */
 export class FactorySessions {
-  constructor(private readonly deps: FactorySessionsDeps) {}
+  private readonly stopper: SessionStopper;
 
-  /** Factory sessions of a project, newest first. */
+  constructor(private readonly deps: FactorySessionsDeps) {
+    this.stopper = new SessionStopper(deps.sessions, deps.log);
+  }
+
+  /** Factory sessions of a project, newest first. All of them: budgets and Stop count on it. */
   list(projectId: string): Session[] {
-    return this.deps.repo.list({ projectId, role: "agent" }).filter(isFactorySession);
+    return this.deps.repo
+      .list({ projectId, role: "agent" }, Number.MAX_SAFE_INTEGER)
+      .filter(isFactorySession);
   }
 
   /**
@@ -438,6 +428,11 @@ export class FactorySessions {
     intent: string | null = text,
     beforeDispatch?: () => void,
   ): Promise<SendMessageResponse & { awaitingFactoryAdmission?: boolean }> {
+    try {
+      this.assertRunning(sessionId);
+    } catch (error) {
+      return Promise.reject(error);
+    }
     return this.deps.sessions.send(
       sessionId,
       {
@@ -456,6 +451,7 @@ export class FactorySessions {
    */
   async compact(sessionId: string, intent: string): Promise<"compacting" | "held" | "unavailable"> {
     try {
+      this.assertRunning(sessionId);
       const result = await this.deps.sessions.compact(sessionId, intent);
       return result.status;
     } catch (error) {
@@ -517,6 +513,7 @@ export class FactorySessions {
     text: string,
   ): Promise<{ status: "sent" } | { status: "held"; reason: string }> {
     try {
+      this.assertRunning(sessionId);
       const res = await this.deps.sessions.send(
         sessionId,
         { input: brief(text), whenBusy: "reject" },
@@ -532,34 +529,37 @@ export class FactorySessions {
     }
   }
 
-  /** Stop every live factory session of a project (kill switch). Returns the stopped ids. */
-  stopAll(projectId: string): Promise<string[]> {
-    return this.stopWhere(projectId, () => true);
+  private assertRunning(sessionId: string): void {
+    const projectId = this.deps.repo.find(sessionId)?.session.projectId;
+    if (projectId) this.deps.assertRunning?.(projectId);
   }
 
-  /**
-   * Stop the scout and its area reviewers (a drain begins: they only find new work). Returns
-   * the stopped ids.
-   */
-  stopScouts(projectId: string): Promise<string[]> {
-    return this.stopWhere(
+  /** Stop every live factory session of a project (kill switch). Returns the stopped ids. */
+  stopAll(projectId: string): Promise<string[]> {
+    return this.stopper.stop(projectId, this.list(projectId));
+  }
+
+  /** Sessions of the project that the last stop didn't reach, and may still work. */
+  notStopped(projectId: string): string[] {
+    return this.stopper.notStopped(projectId);
+  }
+
+  /** The kill switch is on: try the sessions again that its stop didn't reach. */
+  async stopRest(projectId: string): Promise<void> {
+    const rest = new Set(this.notStopped(projectId));
+    if (rest.size === 0) return;
+    await this.stopper.stop(
       projectId,
-      (s) => s.workKey === SCOUT_WORK_KEY || s.workKey.startsWith(LENS_WORK_KEY_PREFIX),
+      this.list(projectId).filter((s) => rest.has(s.id)),
     );
   }
 
-  private async stopWhere(projectId: string, which: (s: Session) => boolean): Promise<string[]> {
-    const stopped: string[] = [];
-    for (const s of this.list(projectId)) {
-      if (!LIVE_STATUSES.has(s.status) || !which(s)) continue;
-      try {
-        await this.deps.sessions.stop(s.id);
-        stopped.push(s.id);
-      } catch (error) {
-        this.deps.log?.(`factory: stop ${s.id}: ${errorMessage(error)}`);
-      }
-    }
-    return stopped;
+  /** Stop the scout and its area reviewers (a drain begins: they only find new work). */
+  stopScouts(projectId: string): Promise<string[]> {
+    const scouts = this.list(projectId).filter(
+      (s) => s.workKey === SCOUT_WORK_KEY || s.workKey.startsWith(LENS_WORK_KEY_PREFIX),
+    );
+    return this.stopper.stop(projectId, scouts);
   }
 
   /**
@@ -571,6 +571,7 @@ export class FactorySessions {
     req: StartSessionRequestInit,
     attach?: (session: Session) => void,
   ): Promise<StartSessionResponse> {
+    if (req.projectId) this.deps.assertRunning?.(req.projectId);
     let attached = false;
     const result = await this.deps.sessions.start(
       StartSessionRequest.parse({

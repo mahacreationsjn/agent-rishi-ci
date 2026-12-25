@@ -343,13 +343,6 @@ describe("the fast merge policy", () => {
       pr: { mergeState: "blocked" },
       why: /GitHub reports its merge state as blocked/,
     },
-    {
-      case: "more files than GitHub lists",
-      files: ["src/timer.ts"],
-      onMain: ["docs/notes.md"],
-      pr: { changedFiles: 3001 },
-      why: /too many changed files to compare/,
-    },
   ])("re-tests on $case", async ({ files, onMain, pr, why }) => {
     await start();
     const b = await build("Add a timer", 4, files);
