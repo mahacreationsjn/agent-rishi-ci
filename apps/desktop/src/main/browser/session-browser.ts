@@ -48,6 +48,9 @@ export const VIEW_PREFERENCES: WebPreferences = {
   navigateOnDragDrop: false,
 };
 
+/** Tabs one session's pages and agent may have open. */
+const MAX_TABS = 50;
+
 export interface NativeTab {
   view: WebContentsView;
   target: ViewTarget;
@@ -68,6 +71,8 @@ export class SessionBrowser implements RelayHost {
   active: NativeTab | null = null;
   private readonly added = new Set<(target: RelayTarget) => void>();
   private disposed = false;
+  /** Tabs being opened, which count too. */
+  private opening = 0;
 
   constructor(
     readonly sessionId: string,
@@ -81,7 +86,11 @@ export class SessionBrowser implements RelayHost {
   }
 
   get idle(): boolean {
-    return this.tabs.length === 0 && this.relay.connectionCount === 0;
+    return this.tabs.length === 0 && this.opening === 0 && this.relay.connectionCount === 0;
+  }
+
+  private get full(): boolean {
+    return this.tabs.length + this.opening >= MAX_TABS;
   }
 
   targets(): RelayTarget[] {
@@ -94,6 +103,7 @@ export class SessionBrowser implements RelayHost {
   }
 
   async createTarget(url: string): Promise<RelayTarget> {
+    if (this.full) throw new Error(`The session's browser already has ${MAX_TABS} tabs`);
     const tab = await this.openTab({ url });
     return tab.target;
   }
@@ -134,6 +144,19 @@ export class SessionBrowser implements RelayHost {
     popup?: WebContentsView;
     openerId?: string;
   }): Promise<NativeTab> {
+    this.opening++;
+    try {
+      return await this.addTab(opts);
+    } finally {
+      this.opening--;
+    }
+  }
+
+  private async addTab(opts: {
+    url?: string;
+    popup?: WebContentsView;
+    openerId?: string;
+  }): Promise<NativeTab> {
     const win = this.host.window();
     if (!win || win.isDestroyed() || this.disposed)
       throw new Error("The Agent Rishi window is closed");
@@ -144,21 +167,24 @@ export class SessionBrowser implements RelayHost {
     view.setBounds(rect);
     win.contentView.addChildView(view);
     const contents = view.webContents;
+    const target = new ViewTarget(contents, opts.openerId, this.host.log);
+    const tab: NativeTab = { view, target, rect, visible: false };
+    // Before anything loads: a popup's page runs at once, and its opener can already drive it.
+    this.guard(tab);
     // A view that never loaded a page has no renderer, and its debugger would never answer.
     if (!opts.popup) await contents.loadURL("about:blank");
     else if (!contents.getURL() && !contents.isLoading()) {
       await contents.loadURL(opts.url ?? "about:blank").catch(() => undefined);
     }
-    const target = new ViewTarget(contents, opts.openerId, this.host.log);
     try {
       await target.attach();
+      // Closed while the page loaded: this tab must not outlive it.
+      if (this.disposed) throw new Error("The session's browser was closed");
     } catch (error) {
-      win.contentView.removeChildView(view);
-      contents.close();
+      if (!win.isDestroyed()) win.contentView.removeChildView(view);
+      if (!contents.isDestroyed()) contents.close();
       throw error;
     }
-    const tab: NativeTab = { view, target, rect, visible: false };
-    this.guard(tab);
     this.tabs.push(tab);
     this.active ??= tab;
     for (const listener of this.added) listener(target);
@@ -193,7 +219,7 @@ export class SessionBrowser implements RelayHost {
       const { response } = await dialog.showMessageBox(win, {
         type: "question",
         message: "Let this page open another app?",
-        detail: url.slice(0, 200),
+        detail: url,
         buttons: ["Open", "Don't open"],
         defaultId: 1,
         cancelId: 1,
@@ -217,12 +243,18 @@ export class SessionBrowser implements RelayHost {
     contents.on("will-frame-navigate", (event) => refuse(event, event.url, event.isMainFrame));
     contents.on("will-redirect", (event, url) => refuse(event, url));
     contents.on("will-attach-webview", (event) => event.preventDefault());
+    // Web Bluetooth picks the first device it finds unless somebody answers.
+    contents.on("select-bluetooth-device", (event, _devices, choose) => {
+      event.preventDefault();
+      choose("");
+    });
     contents.setWindowOpenHandler(({ url }) => {
-      if (isExternalOnlyUrl(url)) {
-        void this.externalLinks.request(url);
+      // Not told which frame asks, so a link to the mail or phone app isn't followed from here.
+      if (!isAllowedBrowserUrl(url)) return { action: "deny" };
+      if (this.full) {
+        this.host.log(`browser: a page wanted more than ${MAX_TABS} tabs`);
         return { action: "deny" };
       }
-      if (!isAllowedBrowserUrl(url)) return { action: "deny" };
       // Popups become tabs of the same session, keeping `window.opener`.
       return {
         action: "allow",
@@ -241,6 +273,9 @@ export class SessionBrowser implements RelayHost {
       this.removeTab(tab);
     });
     contents.on("before-input-event", (event, input) => {
+      // Shortcuts are the user's, pressed in the view they see. A key the agent presses is the
+      // page's: it must not reload the page, open DevTools or reach Agent Rishi's own window.
+      if (tab.target.typing || !tab.visible || !contents.isFocused()) return;
       const route = routeKey(input, process.platform);
       if (!route) return;
       event.preventDefault();

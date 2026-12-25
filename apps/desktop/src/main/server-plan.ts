@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { HealthResponse, ServerLock } from "@agent-rishi/contracts";
+import { ServerLock } from "@agent-rishi/contracts";
+import { askServer, type ServerAnswer } from "@agent-rishi/providers/lock-proof";
 
 /** Files the desktop app reads in the Agent Rishi home (same layout as the server's `homePaths`). */
 export function homeFiles(home: string) {
@@ -15,24 +16,42 @@ export function homeFiles(home: string) {
 }
 
 /** Either attach to a live server for this home (started by `agent-rishi`), or start our own. */
-export type ServerPlan = { kind: "attach"; lock: ServerLock } | { kind: "start" };
+export type ServerPlan =
+  | { kind: "attach"; lock: ServerLock; token: string }
+  | { kind: "start" }
+  /** The lock's process is there, but what is on its port can't be used (`why`, for the user). */
+  | { kind: "blocked"; why: string };
 
 export interface PlanDeps {
   readLock(file: string): unknown;
   isAlive(pid: number): boolean;
-  /** `/api/health` on that port answers as Agent Rishi. */
-  healthy(port: number): Promise<boolean>;
+  /** The home's install token, null when it has none. */
+  token(home: string): string | null;
+  /** Who answers on that port: the server with this token, or something else (`askServer`). */
+  answer(port: number, token: string): Promise<ServerAnswer>;
 }
 
 /**
  * Decide how to get a server (§17): the same home as `agent-rishi` means the same data, so a
- * server already running for it (lock file, live pid, answering `/api/health`) is reused;
- * otherwise the app starts one. A stale or unreadable lock means start.
+ * server already running for it (lock file, live pid, and it proves that it has the home's install
+ * token) is reused; otherwise the app starts one. A stale or unreadable lock means start. The pid
+ * alone shows nothing: after a crash another program, another user's too, may have it, and the port.
  */
 export async function planServer(home: string, deps: PlanDeps = defaultDeps): Promise<ServerPlan> {
   const lock = liveLock(home, deps);
-  if (!lock) return { kind: "start" };
-  return (await deps.healthy(lock.port)) ? { kind: "attach", lock } : { kind: "start" };
+  const token = lock && deps.token(home);
+  if (!lock || !token) return { kind: "start" };
+  const answer = await deps.answer(lock.port, token);
+  if (answer === "proved") return { kind: "attach", lock, token };
+  if (answer === "gone") return { kind: "start" };
+  const { serverLock } = homeFiles(home);
+  return {
+    kind: "blocked",
+    why:
+      answer === "silent"
+        ? `Agent Rishi's server (process ${lock.pid}) is running but doesn't answer. Try again in a moment, or stop it with \`agent-rishi stop\`. If no Agent Rishi is running, delete ${serverLock}.`
+        : `Something on port ${lock.port} answers but can't prove that it is this computer's Agent Rishi server, so nothing was sent to it. After an update that is the old version, still running: stop it with \`agent-rishi stop\`. If no Agent Rishi is running, delete ${serverLock}.`,
+  };
 }
 
 /**
@@ -43,7 +62,8 @@ export async function planServer(home: string, deps: PlanDeps = defaultDeps): Pr
  */
 export async function mayReconnect(home: string, deps: PlanDeps = defaultDeps): Promise<boolean> {
   const lock = liveLock(home, deps);
-  return lock === null || (await deps.healthy(lock.port));
+  const token = lock && deps.token(home);
+  return !lock || !token || (await deps.answer(lock.port, token)) !== "silent";
 }
 
 /** The home's server lock, when it parses and names a live process. */
@@ -80,16 +100,11 @@ const defaultDeps: PlanDeps = {
     }
   },
   isAlive: isProcessAlive,
-  healthy: (port) => serverHealthy(`http://127.0.0.1:${port}`),
+  token: readToken,
+  answer: (port, token) => askServer(`http://127.0.0.1:${port}`, token),
 };
 
-export async function serverHealthy(url: string): Promise<boolean> {
-  try {
-    const res = await fetch(new URL("/api/health", url), {
-      signal: AbortSignal.timeout(2000),
-    });
-    return res.ok && HealthResponse.safeParse(await res.json()).success;
-  } catch {
-    return false;
-  }
+/** Whether the server with this token answers at `url`, on this computer. */
+export async function serverHealthy(url: string, token: string): Promise<boolean> {
+  return (await askServer(url, token)) === "proved";
 }

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
@@ -9,7 +10,7 @@ import {
   type SkillSwitchRequest,
   type SkillSwitchResponse,
 } from "@agent-rishi/contracts";
-import { badRequest, notFound } from "../errors";
+import { badRequest, conflict, notFound } from "../errors";
 import { listSkills, type ProjectRef } from "./catalog";
 import type { DiscoveredSkill } from "./discovery";
 import { atomicWrite, unifiedDiff } from "./files";
@@ -74,12 +75,20 @@ export class AgentConfigSkills {
   diff(req: SkillSwitchRequest): SkillSwitchDiff {
     const plan = this.plan(req);
     const { before, after, existed } = plan.render();
-    return { ...unifiedDiff(plan.file.file, existed, before, after), scope: plan.scope };
+    const revision = changeOf(plan.file.file, before, after);
+    return { ...unifiedDiff(plan.file.file, existed, before, after), scope: plan.scope, revision };
   }
 
   apply(req: SkillSwitchRequest): SkillSwitchResponse {
     const plan = this.plan(req);
-    const { after, existed, changed } = plan.render();
+    const { before, after, existed, changed } = plan.render();
+    // A skill's own file names it: renamed meanwhile, the switch would be another skill's.
+    if (req.revision !== undefined && req.revision !== changeOf(plan.file.file, before, after)) {
+      throw conflict(
+        "The skill or the settings file changed since the change was shown. Look at it again.",
+        "skill_changed",
+      );
+    }
     if (!changed) return { file: null, backupPath: null, skills: this.list(req.listProjectId) };
     const backupPath = existed ? this.deps.backup(plan.file.file) : null;
     // Check again once the folder exists, right before writing, so a link created since the
@@ -146,7 +155,7 @@ export class AgentConfigSkills {
       throw badRequest(`Agent Rishi does not switch ${req.provider} skills`, "skills_unsupported");
     }
     const project = req.listProjectId ? this.deps.project(req.listProjectId) : null;
-    const { provider, enabled, listProjectId: _, ...locator } = req;
+    const { provider, enabled, listProjectId: _, revision: _seen, ...locator } = req;
     const absolutePath = fold(this.deps.resolve(locator).absolutePath);
     const skill = listSkills(this.deps.home, project).find(
       (s) => s.provider === provider && fold(s.file.absolutePath) === absolutePath,
@@ -175,4 +184,11 @@ export class AgentConfigSkills {
       render: () => renderOverride(target.file, skill.name, value),
     };
   }
+}
+
+/** One change of one file, as a word to compare. */
+function changeOf(file: string, before: string, after: string): string {
+  return createHash("sha256")
+    .update(JSON.stringify([file, before, after]))
+    .digest("hex");
 }

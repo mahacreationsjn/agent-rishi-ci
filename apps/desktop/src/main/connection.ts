@@ -40,17 +40,17 @@ export interface ConnectOptions {
 export async function connect(opts: ConnectOptions): Promise<Connection> {
   const { args, log } = opts;
   const plan = await planServer(args.home);
+  if (plan.kind === "blocked") throw new Error(plan.why);
   if (plan.kind === "attach" && opts.requireOwnServer) {
     throw new Error(
       "A server is already using this home. Stop it before starting the managed desktop app.",
     );
   }
-  const token = plan.kind === "attach" ? readToken(args.home) : null;
-  if (plan.kind === "attach" && token) {
+  if (plan.kind === "attach") {
     log(`server: attaching to pid ${plan.lock.pid} on port ${plan.lock.port}`);
     return {
       url: `http://127.0.0.1:${plan.lock.port}`,
-      token,
+      token: plan.token,
       version: plan.lock.version,
       server: null,
     };

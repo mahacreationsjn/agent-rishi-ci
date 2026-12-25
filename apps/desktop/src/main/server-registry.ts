@@ -9,18 +9,36 @@ import {
   type ServerConnectionStatus,
   UpdateServerConnectionRequest,
 } from "@agent-rishi/contracts";
+import { askServer } from "@agent-rishi/providers/lock-proof";
 import { INSECURE_URL, isSecureServerUrl } from "./server-bridge";
 import { type CredentialStore, SafeStorageCredentialStore } from "./server-credentials";
 
+/** `port`: the one a server on this computer listens on itself, at the other end of a tunnel. */
 export type HealthCheckFn = (
   url: string,
   token: string | null,
+  port?: number,
 ) => Promise<{ ok: boolean; status: ServerConnectionStatus; error: string | null }>;
+
+/** Whether an address is on this computer, where any user's program can answer: http is only here. */
+export const isOnThisComputer = (url: string) => new URL(url).protocol === "http:";
 
 async function defaultHealthCheck(
   url: string,
   token: string | null,
+  port?: number,
 ): Promise<{ ok: boolean; status: ServerConnectionStatus; error: string | null }> {
+  if (token && isOnThisComputer(url)) {
+    // It shows that it knows the credential before it is sent.
+    const answer = await askServer(url, token, { port, timeoutMs: 4000 });
+    if (answer === "gone" || answer === "silent")
+      return { ok: false, status: "unreachable", error: "No Agent Rishi server answers there" };
+    if (answer === "unproven") {
+      const error =
+        "The server there can't prove that it knows the saved credential, so it wasn't sent. The credential is wrong, or that Agent Rishi is older than this one: update it";
+      return { ok: false, status: "auth_failed", error };
+    }
+  }
   try {
     const headers: Record<string, string> = {};
     if (token) headers.Authorization = `Bearer ${token}`;
@@ -284,7 +302,8 @@ export class ServerConnectionRegistryStore {
       const port = existing.wsl?.remotePort ?? 4317;
       result = await this.checkHealth(`http://127.0.0.1:${port}`, this.getCredential(id));
     } else if (tunnelUrl) {
-      result = await this.checkHealth(tunnelUrl, this.getCredential(id));
+      const port = existing.ssh?.remotePort;
+      result = await this.checkHealth(tunnelUrl, this.getCredential(id), port);
     } else {
       result = {
         ok: false,
@@ -293,9 +312,12 @@ export class ServerConnectionRegistryStore {
       };
     }
 
+    // Edited or removed while it was asked: this is about the address it had then.
+    const current = this.get(id);
+    if (!current) return result;
     const now = new Date().toISOString();
     const updated: ServerConnection = {
-      ...existing,
+      ...current,
       status: result.status,
       lastCheckedAt: now,
       lastError: result.error,

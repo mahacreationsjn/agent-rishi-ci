@@ -16,7 +16,7 @@ const digest = [
 
 const render = (input: UserInput) =>
   renderWithClient(
-    <UserMessage item={{ id: "u1", kind: "user_message", status: "completed", input }} />,
+    <UserMessage role item={{ id: "u1", kind: "user_message", status: "completed", input }} />,
   );
 
 /** The card's header, Markdown and that the raw sender line is gone. */

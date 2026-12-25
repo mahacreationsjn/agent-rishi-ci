@@ -26,7 +26,7 @@ Run the command on the target OS. Solo produces NSIS on Windows and AppImage plu
 
 ## Prepare and publish a release
 
-The two editions share the version in the source repo. Configure the public distribution repositories defined in each edition config. The defaults are `sventkrtl/agent-rishi-solo-releases` and `sventkrtl/agent-rishi-enterprise-releases`. Initialize each with a default branch. Set `EDITION_RELEASE_TOKEN` in the source repository's Actions secrets with Contents write access to those distribution repositories. Optional Windows signing uses `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD`.
+The two editions share the version in the source repo. Configure the public distribution repositories defined in each edition config. The defaults are `sventkrtl/agent-rishi-solo-releases` and `sventkrtl/agent-rishi-enterprise-releases`. Initialize each with a default branch. Create an environment named `edition-release` in the source repository (Settings > Environments) with **required reviewers** and deployments limited to the tags `solo-v*` and `enterprise-v*`. Put the secrets there, not in the repository's Actions secrets, which any workflow of any pushed tag can read: `EDITION_RELEASE_TOKEN`, with Contents write access to those distribution repositories, and for optional Windows signing `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD`. A release then waits for a reviewer, and only a commit on `main` is built.
 
 From a clean, current `main`, run one of the following.
 

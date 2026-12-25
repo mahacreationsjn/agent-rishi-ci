@@ -12,11 +12,13 @@ import {
   ToolKindChangeError,
   ToolKindRules,
 } from "@agent-rishi/contracts";
+import { isProofNonce, serverProof } from "@agent-rishi/providers";
 import { inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { rowToAutomation } from "../db/rows";
 import { automations, sessions } from "../db/schema";
+import { isRemoteRequest } from "../security";
 import type { AppServices } from "../services/container";
 import { badRequest, ServiceError } from "../services/errors";
 import { archivedSessionCounts, snapshotSessions } from "../services/sessions/archived";
@@ -75,7 +77,12 @@ export function createApi(ctx: ApiContext) {
     new Hono()
       .onError((error, c) => errorResponse(error, c, ctx.log))
       .get("/health", (c) => {
+        const nonce = c.req.query("nonce") ?? "";
+        const { token, network } = ctx.network;
         const body: HealthResponse = {
+          ...(isProofNonce(nonce) && !isRemoteRequest(c)
+            ? { proof: serverProof(token, network.port, nonce) }
+            : {}),
           ok: true,
           name: "agent-rishi",
           version: AGENT_RISHI_VERSION,

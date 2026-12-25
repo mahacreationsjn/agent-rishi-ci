@@ -8,7 +8,7 @@ import {
   listDbBackups,
   restoreDatabase,
 } from "@agent-rishi/server";
-import { findRunningServer } from "./running";
+import { homeServer } from "./running";
 
 function describe(b: DbBackup): string {
   const mb = (b.bytes / 1024 / 1024).toFixed(1);
@@ -46,7 +46,7 @@ export async function restoreCommand(home: string, name: string | undefined): Pr
     console.log("\nRestore one with: agent-rishi restore <name>   (stop Agent Rishi first)");
     return 0;
   }
-  if (await findRunningServer(paths.serverLock)) {
+  if ((await homeServer(paths)).kind !== "none") {
     console.error("Agent Rishi is running. Stop it first (agent-rishi stop), then restore.");
     return 1;
   }

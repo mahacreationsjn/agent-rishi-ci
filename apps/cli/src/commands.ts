@@ -3,7 +3,6 @@
  * `stop`, `backup`, `restore`, `password` and `network`. `main.ts` loads this module only for them, so
  * `runner-link` never loads the server.
  */
-import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { AGENT_RISHI_VERSION } from "@agent-rishi/contracts";
 import {
@@ -20,7 +19,7 @@ import type { LaunchInfo } from "./launcher";
 import { networkCommand, passwordCommand } from "./network-command";
 import { openBrowser } from "./open-browser";
 import { handOver } from "./restart";
-import { findRunningServer } from "./running";
+import { homeServer, unclearServer } from "./running";
 import { stop } from "./stop";
 import { updateCommand } from "./update-command";
 
@@ -65,8 +64,12 @@ export async function runCommand(args: string[], parsed: ParsedCli): Promise<num
   }
 
   const paths = ensureHome(home);
-  const running = await findRunningServer(paths.serverLock);
-  if (running && !existsSync(paths.token)) {
+  const running = await homeServer(paths);
+  if (running.kind === "unclear") {
+    console.error(unclearServer(running, home));
+    return 1;
+  }
+  if (running.kind === "running" && !running.token) {
     // Someone took the token away to replace it: the server would keep taking the old one.
     console.error(
       "The install token was removed, but the running server still uses the old one. Run `agent-rishi stop`, then start it again: it makes a new token, and every browser signs in again.",
@@ -74,8 +77,8 @@ export async function runCommand(args: string[], parsed: ParsedCli): Promise<num
     return 1;
   }
   const token = ensureInstallToken(paths.token);
-  if (running) {
-    const url = `http://127.0.0.1:${running.port}/?token=${token}`;
+  if (running.kind === "running") {
+    const url = `http://127.0.0.1:${running.lock.port}/?token=${token}`;
     console.log(`Agent Rishi is already running: ${url}`);
     if (!values["no-open"]) openBrowser(url, home);
     return 0;

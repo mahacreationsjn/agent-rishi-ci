@@ -76,7 +76,7 @@ How Agent Rishi treats a request for a trusted address: it counts as coming from
 
 ## Signed-in devices
 
-**Settings › Network access › Signed-in devices** lists each phone or tablet with its browser, address and when it was last seen. **Sign out** removes one; **Sign out all** removes them all. Changing the password signs out every device too. A signed-out device goes back to the sign-in page at once.
+**Settings › Network access › Signed-in devices** lists each phone or tablet with its browser, address and when it was last seen. **Sign out** removes one; **Sign out all** removes them all. Changing the password signs out every device too. A signed-out device goes back to the sign-in page at once, and its browser forgets the drafts and other things Agent Rishi kept there.
 
 ## Security model
 

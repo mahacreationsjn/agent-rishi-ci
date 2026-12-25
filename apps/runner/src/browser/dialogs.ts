@@ -62,7 +62,7 @@ export class DialogKeeper {
   }
 
   /** A dialog opened on `tabId`: hold it until it is answered. */
-  opened(tabId: string, dialog: PageDialog): void {
+  opened(tabId: string, dialog: PageDialog, url?: string): void {
     const raw = dialog.type();
     const type = (TYPES.includes(raw) ? raw : "alert") as BrowserDialogType;
     if (type === "beforeunload" && (this.navigating.get(tabId) ?? 0) > 0) {
@@ -78,6 +78,7 @@ export class DialogKeeper {
       dialogId: `d${randomBytes(4).toString("hex")}`,
       tabId,
       type,
+      ...(url ? { url: url.slice(0, 8_000) } : {}),
       message: cut(dialog.message()),
       ...(type === "prompt" ? { defaultValue: cut(dialog.defaultValue()) } : {}),
     };

@@ -1,4 +1,5 @@
 import type { ProjectStatus, Session, Snapshot, WorkSummary } from "@agent-rishi/contracts";
+import { WAKE_TEXT } from "@agent-rishi/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useClient } from "./api";
 import { isActive } from "./format";
@@ -77,7 +78,6 @@ const STATUS_RE = /^\s*<agent_rishi_status\b[^>]*>[\s\S]*?<\/agent_rishi_status>
 const MEMORY_RE = /^<agent_rishi_memory>[\s\S]*?<\/agent_rishi_memory>\s*/;
 const UPDATES_RE = /^<agent_rishi_updates\b[^>]*>([\s\S]*?)<\/agent_rishi_updates>\s*/;
 const UPDATES_HEAD = "Updates since your last turn:";
-const WAKE_PREFIX = "Automatic wake-up for the updates above.";
 
 /**
  * Split a role-session user message into the injected status, updates and the real text.
@@ -110,7 +110,7 @@ export function foldDigest(raw: string): FoldedMessage {
     memory: memory.trim() || null,
     updates,
     text,
-    wake: text.startsWith(WAKE_PREFIX),
+    wake: text === WAKE_TEXT,
   };
 }
 

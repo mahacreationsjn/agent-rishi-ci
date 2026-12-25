@@ -1,7 +1,7 @@
 import type { GithubPrDetails, GithubPrDiffFile, GithubPrFile } from "@agent-rishi/contracts";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, ExternalLink, FileCode2 } from "lucide-react";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { PatchDiff } from "@/components/on-demand";
 import { Button } from "@/components/ui/button";
@@ -77,6 +77,19 @@ export function PrFiles({
     enabled: open.size > 0,
     staleTime: Number.POSITIVE_INFINITY,
   });
+  // GitHub answers with the head it has: another than the page is at isn't this commit's diff.
+  const other = diff.data !== undefined && diff.data.headSha !== pr.headSha;
+  const queryClient = useQueryClient();
+  const { refetch, dataUpdatedAt } = diff;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: again after each answer that is another's.
+  useEffect(() => {
+    if (!other) return;
+    const timer = setTimeout(() => {
+      void queryClient.invalidateQueries({ queryKey: ["github", "pr", pr.id] });
+      void refetch();
+    }, 5_000);
+    return () => clearTimeout(timer);
+  }, [other, dataUpdatedAt, pr.id, refetch, queryClient]);
   const byPath = useMemo(
     () => new Map((diff.data?.files ?? []).map((f) => [f.path, f])),
     [diff.data],
@@ -93,7 +106,11 @@ export function PrFiles({
               <FileRow file={f} open={isOpen} onToggle={() => onToggle(f.path)} />
               {isOpen && (
                 <div className="border-t border-border">
-                  {diff.isLoading ? (
+                  {other ? (
+                    <DiffNote>
+                      New commits were just pushed. Reading the pull request again…
+                    </DiffNote>
+                  ) : diff.isLoading ? (
                     <Skeleton className="m-2 h-16" />
                   ) : diff.error ? (
                     <p className="px-3 py-2 text-xs text-status-failed">{diff.error.message}</p>

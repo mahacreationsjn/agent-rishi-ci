@@ -227,5 +227,9 @@ describe("M2 spec scope & Decision 2", () => {
     expect(permissionDetails(codingRun)).toContain(
       "Coding task team execution requires Technical Scope & Write Approval",
     );
+    // What the role is told is part of what is approved.
+    expect(permissionDetails(codingRun)).toContain(builderRole.instructions);
+    const long = { ...builderRole, instructions: "x".repeat(5_000) };
+    expect(permissionDetails({ ...codingRun, roles: [long] })).toMatch(/x… \(3000 more characters/);
   });
 });

@@ -2,16 +2,18 @@ import { z } from "zod";
 import { Id } from "./common";
 import {
   BrowserCommandResults,
-  BrowserDialog,
-  BrowserDialogClosed,
-  BrowserDialogId,
   BrowserEngine,
   BrowserFrameMetadata,
   BrowserInput,
   BrowserTab,
-  BrowserTabId,
-  MAX_DIALOG_TEXT,
 } from "./runner/browser";
+import {
+  BrowserDialog,
+  BrowserDialogClosed,
+  BrowserDialogId,
+  MAX_DIALOG_TEXT,
+} from "./runner/browser-dialog";
+import { BrowserTabId } from "./runner/browser-tab-id";
 
 /**
  * Browser panel HTTP and WebSocket shapes (§12.2). Routes live under

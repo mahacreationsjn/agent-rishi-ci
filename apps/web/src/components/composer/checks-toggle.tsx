@@ -94,7 +94,7 @@ export function ChecksToggle({
         <DropdownMenuLabel className="text-2xs">The project's checks</DropdownMenuLabel>
         <ul className="space-y-0.5 px-2 pb-1.5">
           {checks.map((c) => (
-            <li key={c.command} className="truncate font-mono text-[11.5px] text-muted-foreground">
+            <li key={c.command} className="font-mono text-[11.5px] break-all text-muted-foreground">
               {c.command}
             </li>
           ))}

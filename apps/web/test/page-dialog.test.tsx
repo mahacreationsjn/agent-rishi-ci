@@ -47,6 +47,13 @@ describe("page dialog in the browser panel", () => {
     expect(field().value).toBe("draft");
   });
 
+  it("names the page that opened it, never the one its tab was at before", () => {
+    const view = render(layer([{ ...prompt, url: "https://evil.example/x" }]));
+    expect(screen.getByRole("heading").textContent).toBe("evil.example says");
+    view.rerender(layer([{ ...prompt, dialogId: "d00000009" }]));
+    expect(screen.getByRole("heading").textContent).toBe("This page says");
+  });
+
   it("answers the dialog it shows by its id, once, unless the answer could not be sent", async () => {
     const user = userEvent.setup();
     const offline = vi.fn(() => false);

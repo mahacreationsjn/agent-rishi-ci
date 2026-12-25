@@ -148,5 +148,7 @@ export const HealthResponse = z.object({
   name: z.literal("agent-rishi"),
   version: z.string(),
   uptimeSec: z.number().nonnegative(),
+  /** For `?nonce=`, asked on this computer: shows that the server has the install token. */
+  proof: z.string().optional(),
 });
 export type HealthResponse = z.infer<typeof HealthResponse>;

@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useClient } from "@/lib/api";
 import { ago } from "@/lib/format";
+import { mergeBlock, useSeenHead } from "@/lib/merge-pr";
 import { platform } from "@/lib/platform";
 import { useSession } from "@/lib/queries";
 import { cn } from "@/lib/utils";
@@ -44,12 +45,11 @@ function Section({
 }
 
 /** Merge (squash) when the PR is open, not conflicting and checks did not fail. */
-function MergeButton({ pr }: { pr: GithubPrDetails }) {
+function MergeButton({ pr, seen }: { pr: GithubPrDetails; seen: ReturnType<typeof useSeenHead> }) {
   const client = useClient();
   const queryClient = useQueryClient();
   const merge = useMutation({
-    mutationFn: () =>
-      client.github.merge(pr.id, { method: "squash", sha: pr.headSha ?? undefined }),
+    mutationFn: () => client.github.merge(pr.id, { method: "squash", sha: seen.head ?? undefined }),
     onSuccess: (r) => {
       if (r.merged) toast.success(`Merged #${pr.number}`);
       else toast.error("GitHub did not merge the pull request");
@@ -58,27 +58,29 @@ function MergeButton({ pr }: { pr: GithubPrDetails }) {
     onError: (e) => toast.error("Couldn't merge", { description: e.message }),
   });
   if (pr.state !== "open") return null;
-  const blocked =
-    pr.mergeable === "conflicting" ||
-    pr.checks.state === "failure" ||
-    pr.checks.state === "pending";
-  const why =
-    pr.mergeable === "conflicting"
-      ? "Has merge conflicts"
-      : pr.checks.state === "failure"
-        ? "Checks failed"
-        : pr.checks.state === "pending"
-          ? "Checks are still running"
-          : "Squash and merge";
+  const blocked = mergeBlock(pr, seen.moved);
   return (
-    <Button
-      size="sm"
-      onClick={() => merge.mutate()}
-      disabled={blocked || merge.isPending}
-      title={why}
-    >
-      <GitMerge /> {merge.isPending ? "Merging…" : "Squash and merge"}
-    </Button>
+    <>
+      <Button
+        size="sm"
+        onClick={() => merge.mutate()}
+        disabled={blocked !== null || merge.isPending}
+        title={blocked ?? "Squash and merge"}
+      >
+        <GitMerge /> {merge.isPending ? "Merging…" : "Squash and merge"}
+      </Button>
+      {seen.moved && (
+        <span
+          className="flex flex-wrap items-center gap-x-2 text-2xs text-status-waiting"
+          data-testid="pr-moved"
+        >
+          New commits were pushed since you opened this. Look at the files again before you merge.
+          <Button size="xs" variant="outline" onClick={seen.look}>
+            I've looked
+          </Button>
+        </span>
+      )}
+    </>
   );
 }
 
@@ -118,6 +120,7 @@ export function PrDetailsView({
     queryFn: () => client.github.pr(prId),
     refetchInterval: 30_000,
   });
+  const seen = useSeenHead(pr);
   if (isLoading)
     return (
       <div className="space-y-2">
@@ -150,9 +153,10 @@ export function PrDetailsView({
           <code className="truncate font-mono text-3xs">
             {pr.headBranch} → {pr.baseBranch}
           </code>
+          {pr.headSha && <code className="font-mono text-3xs">at {pr.headSha.slice(0, 7)}</code>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <MergeButton pr={pr} />
+          <MergeButton pr={pr} seen={seen} />
           {pr.mergeable === "conflicting" && (
             <span className="text-2xs text-status-failed">Merge conflicts</span>
           )}

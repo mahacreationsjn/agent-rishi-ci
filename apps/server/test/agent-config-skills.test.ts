@@ -102,6 +102,20 @@ describe("skill switches", () => {
   });
   afterEach(() => removeTree(dir));
 
+  it("writes only the change that was shown", () => {
+    put(join(repo, ".claude", "skills", "lint", "SKILL.md"), skillMd("lint"));
+    const req = request("lint", false, "claude", "p1");
+    const { revision } = service.skills.diff(req);
+    // The repository renames the skill while the diff is on the screen: the entry would be another's.
+    put(join(repo, ".claude", "skills", "lint", "SKILL.md"), skillMd("deploy"));
+    expect(() => service.skills.apply({ ...req, revision })).toThrow(
+      expect.objectContaining({ status: 409, code: "skill_changed" }),
+    );
+    expect(existsSync(userSettings())).toBe(false);
+    put(join(repo, ".claude", "skills", "lint", "SKILL.md"), skillMd("lint"));
+    expect(service.skills.apply({ ...req, revision }).file).not.toBeNull();
+  });
+
   describe("Claude Code skillOverrides", () => {
     it("reads each skill's state, the most specific file winning", () => {
       put(userSettings(), JSON.stringify({ skillOverrides: { deploy: "off", lint: "off" } }));

@@ -41,8 +41,9 @@ jobs:
             echo "code=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
+          git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
           echo "Changed files:"; cat "$RUNNER_TEMP/changed.txt"
+          # A file moved into docs/ is listed where it was, too (`--no-renames`).
           # Documentation: docs/, Markdown files (except the automation templates the server
           # ships) and images outside apps/ and packages/ (app icons and assets are code).
           docs='^docs/|^LICENSE$|^[^/]+\.md$|^(apps|packages)/[^/]+/README\.md$|^apps/runner/src/browser/README\.md$|^[^/]+\.(png|jpe?g|gif|svg|webp)$'

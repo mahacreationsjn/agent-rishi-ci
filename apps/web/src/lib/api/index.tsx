@@ -1,4 +1,5 @@
 import { createContext, type ReactNode, useContext } from "react";
+import { forgetDraftsOnSignOut } from "@/lib/forget-drafts";
 import { useConnectionStore } from "@/stores/connection";
 import type { AgentRishiClient } from "./client";
 import { createHttpClient } from "./http-client";
@@ -19,6 +20,7 @@ export const serverOrigin: string =
   import.meta.env.VITE_AGENT_RISHI_SERVER ?? window.location.origin;
 
 export function createClient(): AgentRishiClient {
+  forgetDraftsOnSignOut();
   if (isMockMode) return createMockClient({ ambient: true });
   return createHttpClient(serverOrigin, {
     onUnauthorized: (code) =>

@@ -15,6 +15,7 @@ export class ViewTarget implements RelayTarget {
   private readonly events = new Set<EventListener>();
   private readonly goneListeners = new Set<() => void>();
   private readonly pending = new Set<(error: Error) => void>();
+  private keys = 0;
 
   constructor(
     readonly contents: WebContents,
@@ -49,6 +50,11 @@ export class ViewTarget implements RelayTarget {
     return this.isGone || this.contents.isDestroyed();
   }
 
+  /** An agent's key press is on its way into the page. */
+  get typing(): boolean {
+    return this.keys > 0;
+  }
+
   url(): string {
     return this.gone ? "" : this.contents.getURL();
   }
@@ -59,13 +65,18 @@ export class ViewTarget implements RelayTarget {
 
   send(method: string, params: Json | undefined, childSessionId?: string): Promise<unknown> {
     if (this.gone) return Promise.reject(new Error("Target closed"));
+    const key = method.startsWith("Input.");
+    if (key) this.keys++;
     return new Promise((resolve, reject) => {
       const abort = (error: Error) => reject(error);
       this.pending.add(abort);
       this.contents.debugger
         .sendCommand(method, params, childSessionId)
         .then(resolve, reject)
-        .finally(() => this.pending.delete(abort));
+        .finally(() => {
+          this.pending.delete(abort);
+          if (key) this.keys--;
+        });
     });
   }
 

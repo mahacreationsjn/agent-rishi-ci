@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { Id } from "../common";
-import { BrowserActionResult, BrowserElementRef, BrowserTabId } from "./browser";
+import { BrowserActionResult, BrowserElementRef } from "./browser";
+import { BrowserTabId } from "./browser-tab-id";
 
 /**
  * Agent form controls the snapshot refs and screenshots can't reach (§12.2 computer use, step 2):

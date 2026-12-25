@@ -5,6 +5,7 @@ import type {
   BrowserTab,
   BrowserTabsResponse,
   DevServer,
+  RawEventEnvelope,
   RunnerCommandName,
   RunnerCommandOf,
   RunnerCommandResult,
@@ -71,6 +72,22 @@ export class BrowserService {
 
   constructor(private readonly deps: BrowserServiceDeps) {
     this.host = new BrowserHostLink({ handoff: (s) => this.handoff(s), log: deps.log });
+  }
+
+  /** Close a session's browser, in the app too: the runner may have forgotten one it opened. */
+  async close(sessionId: string): Promise<void> {
+    this.host.detach(sessionId);
+    await this.command({ name: "browser.close", sessionId });
+  }
+
+  /** A session that stopped or was archived has no browser any more, whatever its runner says. */
+  onEvents(events: readonly RawEventEnvelope[]): void {
+    for (const e of events) {
+      if (e.type !== "session.updated" || !e.sessionId || !this.host.available) continue;
+      const session = this.deps.repo.find(e.sessionId)?.session;
+      if (session && (session.status === "stopped" || session.archivedAt))
+        this.host.detach(session.id);
+    }
   }
 
   /** A `browser.*` command an agent tool sends: like `command`, and marks the agent acting. */
@@ -212,7 +229,10 @@ export class BrowserService {
     await Promise.all(
       sessions.map(async ({ sessionId, tabs, cookies }) => {
         try {
-          if (!this.deps.repo.find(sessionId)) throw new Error("no such session");
+          const session = this.deps.repo.find(sessionId)?.session;
+          if (!session) throw new Error("no such session");
+          // Ended while the app was open: its tabs and sign-ins go nowhere.
+          if (session.status === "stopped" || session.archivedAt) return;
           await runnerForSession(this.deps, sessionId).request(
             { name: "browser.handoff", sessionId, tabs, cookies },
             BROWSER_TIMEOUT_MS,

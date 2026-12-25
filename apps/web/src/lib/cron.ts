@@ -49,7 +49,10 @@ function describeDays(field: string): string | null {
  */
 export function describeCron(expression: string): string {
   const parts = expression.trim().split(/\s+/);
-  if (parts.length === 6) parts.shift(); // Seconds field.
+  // The first of six fields is the second: other than on a full minute it is part of what it says.
+  if (parts.length === 6 && !/^0+$/.test(parts.shift() ?? "")) {
+    return `Custom schedule, to the second (${expression.trim()})`;
+  }
   if (parts.length !== 5) return "Custom schedule";
   const [min = "", hour = "", dom = "", month = "", dow = ""] = parts;
   const everyMin = /^\*\/(\d+)$/.exec(min);

@@ -57,6 +57,12 @@ export function BrowserToolbar({
   const tab = browser.activeTab;
   const [url, setUrl] = useState(tab?.url ?? "");
   const editing = useRef(false);
+  const shown = useRef(tab?.url);
+  shown.current = tab?.url;
+  /** Whatever was typed and not opened goes: the bar says where the tab is. */
+  const settle = () => {
+    if (!editing.current) setUrl(shown.current ?? "");
+  };
 
   useEffect(() => {
     if (!editing.current) setUrl(tab?.url ?? "");
@@ -71,9 +77,11 @@ export function BrowserToolbar({
     editing.current = false;
     const target = url.trim();
     if (!target) return;
-    void browser.run("Navigation failed", () =>
-      client.browser.navigate(sessionId, target, tab?.tabId),
-    );
+    void Promise.resolve(
+      browser.run("Navigation failed", () =>
+        client.browser.navigate(sessionId, target, tab?.tabId),
+      ),
+    ).finally(settle);
   };
   const setSize = (id: string) => {
     if (id === "fit" || VIEWPORTS.some((v) => v.id === id)) onViewportMode(id as ViewportMode);
@@ -121,7 +129,10 @@ export function BrowserToolbar({
           editing.current = true;
           e.currentTarget.select();
         }}
-        onBlur={() => (editing.current = false)}
+        onBlur={() => {
+          editing.current = false;
+          settle();
+        }}
         onChange={(e) => setUrl(e.target.value)}
         aria-label="Address"
         placeholder="Enter a URL or localhost:5173"

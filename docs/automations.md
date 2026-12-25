@@ -46,6 +46,8 @@ Choose **Starts off** or **Starts on** in the header, then **Save**, or **Save a
 
 **Later.** The automation's page is the same editor plus its schedule, **Run now**, pause and skip, and recent runs. **Duplicate** makes an editable copy (off), **Export** shares it, and the bin icon deletes it (its past runs and sessions stay).
 
+**What you switch on.** Each row shows the level its sessions run at, also when that is the project's default. For an automation from a file, the PM or an import, and for one that runs at Full or above the project's default, the switch and **Run now** in a list first show its level, trigger, agent and whole prompt, and ask. An import's preview shows the same, with the guards that differ from the usual ones.
+
 **Files are read-only here.** Automations defined in a `.md` file (see [The file format](#the-file-format)) show a **From file** badge and are edited in the file; **Duplicate to edit** makes a copy you can change in Agent Rishi.
 
 **From the PM.** Ask your PM ("run the linter every night and tell me what fails") and it can create the automation with `create_automation`, or change one with `update_automation`, using the same validation. PM-created automations start off and say **Created by the PM**, so you can check the prompt and permissions before switching them on.

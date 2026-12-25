@@ -15,6 +15,7 @@ export {
 export { HttpMcpUpstream, handleMcpRequest, type McpUpstream } from "./mcp/proxy";
 export { listPorts } from "./ports";
 export { ProcessSupervisor } from "./process/supervisor";
+export { processTable } from "./process/table";
 export { isAlive, killTree, listDescendants } from "./process/tree";
 export { Scrollback } from "./pty/scrollback";
 export { TerminalHost } from "./pty/terminal-host";

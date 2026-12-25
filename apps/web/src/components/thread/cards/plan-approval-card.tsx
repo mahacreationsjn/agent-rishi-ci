@@ -1,4 +1,4 @@
-import type { ItemOf } from "@agent-rishi/contracts";
+import { type ItemOf, NO_PLAN_REASON } from "@agent-rishi/contracts";
 import { useMutation } from "@tanstack/react-query";
 import { Check, ClipboardCheck, ClipboardList, PencilLine } from "lucide-react";
 import { useState } from "react";
@@ -79,10 +79,18 @@ export function PlanApprovalCard({
             planning and say what to change.
           </p>
         )}
-        {compact && plan && (
-          <div className="max-h-48 overflow-y-auto rounded-lg border border-border bg-surface px-3 py-2 scroll-thin">
-            <Markdown>{plan}</Markdown>
-          </div>
+        {item.reason === NO_PLAN_REASON ? (
+          <p className="text-[13px] text-status-waiting" data-testid="no-plan">
+            The agent sent no plan with this. Keep it planning to get one, or read what it wrote in
+            the conversation first.
+          </p>
+        ) : (
+          compact &&
+          plan && (
+            <div className="max-h-48 overflow-y-auto rounded-lg border border-border bg-surface px-3 py-2 scroll-thin">
+              <Markdown>{plan}</Markdown>
+            </div>
+          )
         )}
         {feedback !== null && (
           <Textarea

@@ -137,7 +137,7 @@ it.each([
     Reflect.apply(retry.click, undefined, []);
     await vi.waitFor(() => expect(open.mock.calls.length + load.mock.calls.length).toBe(1));
 
-    expect(serverHealthy).toHaveBeenCalledWith(attached.url);
+    expect(serverHealthy).toHaveBeenCalledWith(attached.url, attached.token);
     expect(state.conn).toBe(reconnects ? undefined : attached);
     expect(open).toHaveBeenCalledTimes(reconnects ? 1 : 0);
     expect(load).toHaveBeenCalledTimes(reconnects ? 0 : 1);

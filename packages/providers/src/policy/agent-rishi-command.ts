@@ -62,6 +62,10 @@ export function agentRishiCommand(
     const access = agentRishiAccess(item, feeds ? given : forReading(given));
     if (access) return credentialsRisk(`Reads ${AGENT_RISHI_WHAT[access]}: ${item}`);
   }
+  if (runsAgentRishi(bin, args))
+    return credentialsRisk(
+      "Runs Agent Rishi's own program, which shows the install token and changes how it is reached",
+    );
   if (CD.has(bin)) return undefined;
   // Where `env -C dir` or `sudo -D dir` runs it.
   const ctx = chdir.reduce((at, dir) => moveTo(dir, at), given);
@@ -79,4 +83,32 @@ export function agentRishiCommand(
   if (listed) return credentialsRisk(`Lists Agent Rishi's own home: ${listed}`);
   const below = reachesHomeThroughFolder(bin, args, home, feeds, paths);
   return below ? credentialsRisk(`Reaches Agent Rishi's own home from ${below}`) : undefined;
+}
+
+/** What starts a package's program by its name, with the word that says so. */
+const RUNNERS: Record<string, string[] | undefined> = {
+  npx: [],
+  pnpx: [],
+  bunx: [],
+  npm: ["exec", "x"],
+  pnpm: ["dlx", "exec"],
+  yarn: ["dlx", "exec"],
+  bun: ["x"],
+};
+const OWN_PROGRAM = /^agent-rishi(?:@.*)?$/i;
+/** All it does with these is print about itself. */
+const HARMLESS = new Set(["--version", "-v", "--help", "-h"]);
+
+/** Whether this starts the `agent-rishi` command line, itself or through a package runner. */
+function runsAgentRishi(bin: string, args: string[]): boolean {
+  let rest = args;
+  if (!OWN_PROGRAM.test(bin)) {
+    const verbs = Object.hasOwn(RUNNERS, bin) ? RUNNERS[bin] : undefined;
+    if (!verbs) return false;
+    const words = args.filter((a) => !a.startsWith("-"));
+    if (verbs.length > 0 && !verbs.includes(words.shift() ?? "")) return false;
+    if (!OWN_PROGRAM.test(words[0] ?? "")) return false;
+    rest = args.slice(args.indexOf(words[0] as string) + 1);
+  }
+  return !(rest.length === 1 && HARMLESS.has(rest[0] as string));
 }

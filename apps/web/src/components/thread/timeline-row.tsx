@@ -1,7 +1,9 @@
+import type { ItemOf } from "@agent-rishi/contracts";
 import { CircleSlash, OctagonX } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTurnCostText } from "@/components/usage/session-cost";
 import { duration, plural } from "@/lib/format";
+import { useSession } from "@/lib/queries";
 import { checkRunOf } from "@/lib/transcript/checks";
 import type { TimelineRow as Row } from "@/lib/transcript/timeline";
 import { ApprovalCard } from "./cards/approval-card";
@@ -79,6 +81,18 @@ function TurnFooter({
   );
 }
 
+/** A user message; a role session's hold the blocks Agent Rishi puts before them. */
+function SessionUserMessage({
+  item,
+  sessionId,
+}: {
+  item: ItemOf<"user_message">;
+  sessionId: string;
+}) {
+  const role = useSession(sessionId)?.role;
+  return <UserMessage item={item} role={role === "pm" || role === "orchestrator"} />;
+}
+
 /** Render one timeline row; `focusItemId` is the search hit it was opened for, if any. */
 export function TimelineRowView({
   row,
@@ -94,7 +108,7 @@ export function TimelineRowView({
 }) {
   switch (row.type) {
     case "user":
-      return <UserMessage item={row.item} />;
+      return <SessionUserMessage item={row.item} sessionId={sessionId} />;
     case "assistant":
       return <AssistantMessage item={row.item} streaming={row.streaming} />;
     case "work":

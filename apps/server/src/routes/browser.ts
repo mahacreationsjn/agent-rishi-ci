@@ -24,7 +24,7 @@ export function sessionBrowserRoutes(s: AppServices) {
       return c.json(await b.open(c.req.param("id"), url, { native }));
     })
     .post("/:id/browser/close", async (c) => {
-      await b.command({ name: "browser.close", sessionId: c.req.param("id") });
+      await b.close(c.req.param("id"));
       return c.json({ ok: true as const });
     })
     .get("/:id/browser/tabs", async (c) => c.json(await b.tabs(c.req.param("id"))))

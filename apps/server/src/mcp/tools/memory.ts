@@ -6,8 +6,9 @@ import { projectFor } from "./shared/helpers";
 
 /**
  * The memory tools (§8.5). What the user asked to remember is followed in every later
- * conversation, so only a turn the user started can write or erase it: text from an issue, a
- * notice or another agent never gets there.
+ * conversation, so only a turn the user started can write or erase it: a turn that an issue, a
+ * notice or another agent started never does. Within the user's own turn it is the model's
+ * instructions that keep it from saving what it read; the call shows in the chat.
  */
 
 function assertUserAsked(ctx: ServerToolContext): void {

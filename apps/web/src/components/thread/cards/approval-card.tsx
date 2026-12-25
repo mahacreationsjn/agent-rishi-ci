@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useClient } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { visibleText } from "@/lib/visible-text";
 import { PlanApprovalCard } from "./plan-approval-card";
 
 const actionLabel: Record<ItemOf<"approval_request">["action"], string> = {
@@ -43,17 +44,15 @@ export function ApprovalCard({
   if (item.action === "plan") {
     return <PlanApprovalCard item={item} sessionId={sessionId} compact={compact} plan={plan} />;
   }
-  return <ActionApprovalCard item={item} sessionId={sessionId} compact={compact} />;
+  return <ActionApprovalCard item={item} sessionId={sessionId} />;
 }
 
 function ActionApprovalCard({
   item,
   sessionId,
-  compact,
 }: {
   item: ItemOf<"approval_request">;
   sessionId: string;
-  compact: boolean;
 }) {
   const client = useClient();
   const pending = item.status === "in_progress";
@@ -81,7 +80,18 @@ function ActionApprovalCard({
   }
 
   const busy = decide.isPending || decide.isSuccess;
-  const args = toolArguments(item);
+  // Everything the answer covers is on the card, in the Inbox too, with each character visible.
+  let odd = false;
+  const see = (text: string) => {
+    const shown = visibleText(text);
+    odd ||= shown.odd;
+    return shown.text;
+  };
+  const title = see(item.title);
+  const command = item.command && see(item.command);
+  const paths = item.paths?.map(see).join(" · ");
+  const args = see(restOfInput(item) ?? "");
+  const cwd = item.cwd && see(item.cwd);
   return (
     <div className="overflow-hidden rounded-xl border border-status-waiting/30 bg-card shadow-[0_0_0_4px] shadow-status-waiting/[0.06] animate-rise">
       <div className="flex items-center gap-2 border-b border-status-waiting/15 bg-status-waiting/[0.07] px-3.5 py-2">
@@ -104,38 +114,39 @@ function ActionApprovalCard({
         )}
       </div>
       <div className="space-y-2.5 px-3.5 py-3 wrap-break-word">
-        <p className="text-[14px] font-medium">{item.title}</p>
-        {item.actionKind && compact && (
-          // The reason says so in full; a compact card (the Inbox) leaves it out.
-          <p className="text-[13px] font-medium text-status-failed">
-            Only you can approve this, one call at a time.
+        <p className="text-[14px] font-medium">{title}</p>
+        {odd && (
+          <p className="text-[13px] font-medium text-status-failed" data-testid="unseen-characters">
+            This holds invisible characters, written out below as \u{"{…}"}. Ordinary commands have
+            none.
           </p>
         )}
-        {item.reason && !compact && (
+        {item.reason && (
           <p className="text-[13px] leading-relaxed text-muted-foreground">{item.reason}</p>
         )}
-        {item.command && (
-          <pre className="overflow-x-auto rounded-lg border border-border bg-surface px-3 py-2 font-mono text-[12px] text-foreground/90 scroll-thin">
+        {command && (
+          <pre className="max-h-60 overflow-auto rounded-lg border border-border bg-surface px-3 py-2 font-mono text-[12px] text-foreground/90 scroll-thin">
             <span className="text-primary select-none">$ </span>
-            {item.command}
+            {command}
           </pre>
         )}
-        {item.paths && item.paths.length > 0 && (
-          <div className="font-mono text-2xs text-muted-foreground">{item.paths.join(" · ")}</div>
-        )}
+        {paths && <div className="font-mono text-2xs text-muted-foreground">{paths}</div>}
         {item.url && (
           // Only web links reach a card (the contract checks); the user opens it themselves.
           <a
             href={item.url}
             target="_blank"
             rel="noopener noreferrer"
-            className="block truncate font-mono text-[12px] text-primary underline-offset-2 hover:underline"
+            className="block max-h-24 overflow-y-auto break-all font-mono text-[12px] text-primary underline-offset-2 hover:underline"
           >
             {item.url}
           </a>
         )}
-        {!compact && args && (
-          <pre className="max-h-40 overflow-auto rounded-lg border border-border bg-surface px-3 py-2 font-mono text-[12px] text-foreground/90 scroll-thin">
+        {args && (
+          <pre
+            data-testid="approval-input"
+            className="max-h-40 overflow-auto rounded-lg border border-border bg-surface px-3 py-2 font-mono text-[12px] text-foreground/90 scroll-thin"
+          >
             {args}
           </pre>
         )}
@@ -166,9 +177,9 @@ function ActionApprovalCard({
               Deny
             </Button>
           )}
-          {!compact && item.cwd && (
-            <span className="ml-auto truncate font-mono text-3xs text-subtle-foreground">
-              {item.cwd}
+          {cwd && (
+            <span className="ml-auto font-mono text-3xs break-all text-subtle-foreground">
+              in {cwd}
             </span>
           )}
         </div>
@@ -177,10 +188,17 @@ function ActionApprovalCard({
   );
 }
 
-/** The arguments of a tool approval (an MCP tool, say), when it has any. */
-function toolArguments(item: ItemOf<"approval_request">): string | undefined {
+/**
+ * What the request holds besides what the card shows already: an MCP tool's arguments, the folders
+ * and hosts of a permission request, the text of an edit. Undefined when that is nothing.
+ */
+function restOfInput(item: ItemOf<"approval_request">): string | undefined {
   const input = item.toolInput;
-  if (item.action !== "tool" || input === undefined || input === null) return undefined;
-  if (typeof input === "object" && Object.keys(input).length === 0) return undefined;
-  return JSON.stringify(input, null, 2);
+  if (input === undefined || input === null) return undefined;
+  if (typeof input !== "object" || Array.isArray(input)) return JSON.stringify(input, null, 2);
+  const shown = new Set([item.command, item.url, item.cwd, ...(item.paths ?? [])]);
+  const rest = Object.entries(input).filter(
+    ([, value]) => value !== null && !(typeof value === "string" && shown.has(value)),
+  );
+  return rest.length > 0 ? JSON.stringify(Object.fromEntries(rest), null, 2) : undefined;
 }

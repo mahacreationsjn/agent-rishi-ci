@@ -112,6 +112,7 @@ describe("page dialogs (fake page)", () => {
       dialogId: expect.stringMatching(/^d[0-9a-f]{8}$/),
       tabId: "t1",
       type: "confirm",
+      url: "http://localhost:5173/items",
       message: "Delete this item?",
     };
     expect(dialog.dismiss).not.toHaveBeenCalled();
@@ -173,6 +174,7 @@ describe("page dialogs (fake page)", () => {
         dialogId: openId(),
         tabId: "t1",
         type: "prompt",
+        url: "http://localhost:5173/items",
         message: "New name?",
         defaultValue: "draft",
       },
@@ -232,7 +234,13 @@ describe("page dialogs (fake page)", () => {
     const held = context.page.open("beforeunload", "");
     expect(held.accept).not.toHaveBeenCalled();
     expect(session.dialogs.list()).toEqual([
-      { dialogId: openId(), tabId: "t1", type: "beforeunload", message: "" },
+      {
+        dialogId: openId(),
+        tabId: "t1",
+        type: "beforeunload",
+        url: "http://localhost:5173/items",
+        message: "",
+      },
     ]);
   });
 

@@ -13,11 +13,14 @@ export function PermissionsField({
   onChange,
   disabled,
   readOnlySupported = true,
+  inherited = false,
 }: {
   value: AutonomyLevel;
   onChange: (v: AutonomyLevel) => void;
   disabled?: boolean;
   readOnlySupported?: boolean;
+  /** None is set: `value` is the default it runs at now. */
+  inherited?: boolean;
 }) {
   return (
     <div className="space-y-2">
@@ -52,6 +55,11 @@ export function PermissionsField({
           );
         })}
       </fieldset>
+      {inherited && (
+        <p className="text-2xs text-muted-foreground" data-testid="level-inherited">
+          None is set, so it runs at each project's default level: {AUTONOMY[value].label} here now.
+        </p>
+      )}
       {value === "full" && (
         <p className="flex items-start gap-1.5 text-2xs text-status-waiting">
           <AlertTriangle className="mt-px size-3.5 shrink-0" />

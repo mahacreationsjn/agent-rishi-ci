@@ -13,9 +13,12 @@ export async function loadAfterReady(
   }
 }
 
-export async function waitForServer(url: string, isCurrent: () => boolean): Promise<void> {
+export async function waitForServer(
+  server: { url: string; token: string },
+  isCurrent: () => boolean,
+): Promise<void> {
   for (let attempt = 0; attempt < 4 && isCurrent(); attempt++) {
-    if (await serverHealthy(url)) return;
+    if (await serverHealthy(server.url, server.token)) return;
     await delay(250);
   }
   throw new Error("The server did not become ready");

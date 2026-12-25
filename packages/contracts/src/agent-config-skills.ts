@@ -66,6 +66,8 @@ export const SkillSwitchRequest = AgentConfigLocator.extend({
   provider: AgentConfigProvider,
   enabled: z.boolean(),
   listProjectId: Id.optional(),
+  /** The diff the user said yes to: refused (409 `skill_changed`) when it would be another now. */
+  revision: z.string().max(100).optional(),
 });
 export type SkillSwitchRequest = z.infer<typeof SkillSwitchRequest>;
 
@@ -73,6 +75,8 @@ export type SkillSwitchRequest = z.infer<typeof SkillSwitchRequest>;
 export const SkillSwitchDiff = AgentConfigDiff.extend({
   /** `user`: applies in every project; `project`: shared with the repository; `local`: you, here. */
   scope: AgentConfigScope,
+  /** Stands for exactly this change; sent back with the switch (`SkillSwitchRequest.revision`). */
+  revision: z.string().optional(),
 });
 export type SkillSwitchDiff = z.infer<typeof SkillSwitchDiff>;
 

@@ -137,7 +137,7 @@ export function ScheduleCard({
       <div className="flex flex-wrap gap-1.5 border-t border-border pt-3">
         <Button
           size="sm"
-          onClick={() => actions.run.mutate({ id: a.id, name: a.name })}
+          onClick={() => actions.run.mutate({ id: a.id, name: a.name, revision: item.revision })}
           disabled={actions.run.isPending || a.action.type === "triage"}
         >
           <Play /> Run now

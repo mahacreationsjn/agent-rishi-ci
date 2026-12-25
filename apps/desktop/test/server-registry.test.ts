@@ -105,6 +105,15 @@ describe("ServerConnectionRegistryStore", () => {
     expect(res1.ok).toBe(true);
     expect(res1.status).toBe("connected");
     expect(checkHealth).toHaveBeenCalledWith("https://10.0.0.2:4317", "tok-123");
+    expect(() =>
+      store.add({
+        name: "A name, not an address",
+        kind: "http",
+        url: "http://127.0.0.1.example.com:4317",
+        terminalShell: "auto",
+        credential: "tok",
+      }),
+    ).toThrow(/https/);
 
     const res2 = await store.test(remote.id);
     expect(res2.ok).toBe(false);

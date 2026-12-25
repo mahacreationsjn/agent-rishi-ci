@@ -1,6 +1,6 @@
 import { ChevronRight, Workflow } from "lucide-react";
 import { useState } from "react";
-import { useAutomationActions } from "@/components/automations/use-automation-actions";
+import { useAutomationListActions } from "@/components/automations/use-list-actions";
 import { StatusDot } from "@/components/common/status-dot";
 import { Switch } from "@/components/ui/switch";
 import { stateIn, switchValue, useAutomations } from "@/lib/automations";
@@ -14,11 +14,12 @@ import { childRow, grandchildGroup, NavRow } from "./nav-row";
 export function ProjectAutomations({ projectId }: { projectId: string }) {
   const [open, setOpen] = useState(false);
   const { data } = useAutomations(projectId);
-  const actions = useAutomationActions(projectId);
+  const actions = useAutomationListActions(projectId);
   const items = data?.automations ?? [];
   const on = items.filter((i) => stateIn(i, projectId)?.enabled).length;
   return (
     <>
+      {actions.dialog}
       <div className="relative flex items-center">
         <NavRow
           href={`/projects/${projectId}/automations`}
@@ -64,7 +65,7 @@ export function ProjectAutomations({ projectId }: { projectId: string }) {
                 <Switch
                   size="sm"
                   checked={switchValue(item, projectId)}
-                  onCheckedChange={(enabled) => actions.toggle.mutate({ item, enabled })}
+                  onCheckedChange={(enabled) => actions.switchTo(item, enabled)}
                   aria-label={`Enable ${item.automation.name}`}
                 />
               </div>

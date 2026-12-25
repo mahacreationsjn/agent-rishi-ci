@@ -55,14 +55,14 @@ export const RunnerCapabilities = z.object({
 export type RunnerCapabilities = z.infer<typeof RunnerCapabilities>;
 
 const Ping = z.object({ type: z.literal("ping"), id: z.string().max(100) });
-const Pong = z.object({ type: z.literal("pong"), id: z.string() });
+const Pong = z.object({ type: z.literal("pong"), id: z.string().max(100) });
 
 // ---------------------------------------------------------------- server -> runner
 
 export const ServerHello = z.object({
   type: z.literal("hello"),
   protocolVersion: z.int().positive(),
-  serverVersion: z.string(),
+  serverVersion: z.string().max(100),
 });
 
 export const ServerResume = z.object({
@@ -97,10 +97,10 @@ export const RunnerWelcome = z.object({
   type: z.literal("welcome"),
   protocolVersion: z.int().positive(),
   /** Stable id persisted in `<home>/runner/`; survives runner restarts. */
-  runnerId: z.string().min(1),
+  runnerId: z.string().min(1).max(200),
   /** Ephemeral id of this runner process instance; changes on every restart (§8, F10b). */
-  instanceId: z.string().min(1).optional(),
-  runnerVersion: z.string(),
+  instanceId: z.string().min(1).max(200).optional(),
+  runnerVersion: z.string().max(100),
   pid: z.int().positive(),
   startedAt: Timestamp,
   capabilities: RunnerCapabilities,
@@ -126,8 +126,8 @@ export type RunnerWelcome = z.infer<typeof RunnerWelcome>;
 export const RunnerReject = z.object({
   type: z.literal("reject"),
   reason: z.enum(["protocol_mismatch", "busy", "shutting_down"]),
-  message: z.string(),
-  supportedProtocolVersions: z.array(z.int().positive()).optional(),
+  message: z.string().max(10_000),
+  supportedProtocolVersions: z.array(z.int().positive()).max(100).optional(),
 });
 
 export const RunnerResult = z.discriminatedUnion("ok", [
@@ -189,7 +189,7 @@ export const RunnerLock = z.object({
   token: z.string().min(16),
   version: z.string(),
   protocolVersion: z.int().positive(),
-  runnerId: z.string().min(1),
+  runnerId: z.string().min(1).max(200),
   startedAt: Timestamp,
   providers: z.array(ProviderId).default([]),
 });

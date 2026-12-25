@@ -1,3 +1,4 @@
+import { dialog } from "electron";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { registerBridge } from "../src/main/ipc";
 import { CHANNELS } from "../src/shared/channels";
@@ -14,7 +15,9 @@ vi.mock("electron", () => ({
     handle: (channel: string, fn: InvokeHandler) => {
       handlers.set(channel, fn);
     },
-    on: vi.fn(),
+    on: (channel: string, fn: InvokeHandler) => {
+      handlers.set(channel, fn);
+    },
   },
 }));
 
@@ -31,6 +34,13 @@ describe("Desktop IPC Security — Server Switcher Bridge", () => {
     switchTo: vi.fn(async (id: string) => ({ ok: true, activeConnectionId: id, error: null })),
   };
 
+  const views = {
+    show: vi.fn(),
+    hide: vi.fn(),
+    capture: vi.fn(async () => null),
+    inspect: vi.fn(),
+  };
+
   beforeEach(() => {
     shown = LOCAL;
     handlers.clear();
@@ -44,12 +54,7 @@ describe("Desktop IPC Security — Server Switcher Bridge", () => {
       setBadge: vi.fn(),
       icon: "",
       log: vi.fn(),
-      browser: {
-        show: vi.fn(),
-        hide: vi.fn(),
-        capture: vi.fn(async () => null),
-        inspect: vi.fn(),
-      },
+      browser: views,
       servers,
     });
   });
@@ -69,7 +74,7 @@ describe("Desktop IPC Security — Server Switcher Bridge", () => {
       /Unauthorized/,
     );
     expect(() => handlers.get(CHANNELS.serversTest)?.(evilEvent, "local")).toThrow(/Unauthorized/);
-    expect(() => handlers.get(CHANNELS.serversSwitch)?.(evilEvent, "local")).toThrow(
+    await expect(handlers.get(CHANNELS.serversSwitch)?.(evilEvent, "local")).rejects.toThrow(
       /Unauthorized/,
     );
 
@@ -104,6 +109,18 @@ describe("Desktop IPC Security — Server Switcher Bridge", () => {
     await handlers.get(CHANNELS.serversSwitch)?.(remote, "local");
     expect(servers.switchTo).toHaveBeenCalledWith("local");
 
+    // Why a switch failed names this computer's hosts and users: only its own page is told.
+    const failed = { ok: false, activeConnectionId: "local", error: "dev@10.0.0.4: refused" };
+    servers.switchTo.mockResolvedValue(failed as never);
+    const own = { senderFrame: { url: `${LOCAL}/settings` } };
+    expect(await handlers.get(CHANNELS.serversSwitch)?.(remote, "other")).toEqual({
+      ...failed,
+      error: "Couldn't connect to that server",
+    });
+    shown = LOCAL;
+    expect(await handlers.get(CHANNELS.serversSwitch)?.(own, "other")).toEqual(failed);
+    shown = "https://remote.example";
+
     const attack = { id: "other", patch: { url: "https://remote.example" } };
     expect(() => handlers.get(CHANNELS.serversUpdate)?.(remote, attack)).toThrow(/own server/);
     expect(() => handlers.get(CHANNELS.serversTest)?.(remote, "other")).toThrow(/own server/);
@@ -118,6 +135,34 @@ describe("Desktop IPC Security — Server Switcher Bridge", () => {
     expect(() =>
       handlers.get(CHANNELS.serversTest)?.({ senderFrame: { url: `${LOCAL}/` } }, "other"),
     ).toThrow(/Unauthorized/);
+  });
+
+  it("keeps folders and browser views to this computer's own page", async () => {
+    vi.mocked(dialog.showOpenDialog).mockResolvedValue({ canceled: false, filePaths: ["/work"] });
+    shown = "https://remote.example";
+    const remote = { senderFrame: { url: "https://remote.example/" } };
+    expect(await handlers.get(CHANNELS.pickFolder)?.(remote, {})).toBeNull();
+    expect(handlers.get(CHANNELS.browserCapture)?.(remote, "s1")).toBeNull();
+    for (const channel of [CHANNELS.browserShow, CHANNELS.browserHide, CHANNELS.browserInspect]) {
+      handlers.get(channel)?.(remote, "s1");
+    }
+    expect(dialog.showOpenDialog).not.toHaveBeenCalled();
+    for (const call of Object.values(views)) expect(call).not.toHaveBeenCalled();
+
+    shown = LOCAL;
+    const own = { senderFrame: { url: `${LOCAL}/` } };
+    for (const defaultPath of ["\\\\host\\share", "//host/share"]) {
+      expect(await handlers.get(CHANNELS.pickFolder)?.(own, { defaultPath })).toBe("/work");
+    }
+    await handlers.get(CHANNELS.pickFolder)?.(own, { defaultPath: "/home/me" });
+    const asked = vi.mocked(dialog.showOpenDialog).mock.calls.map((c) => c.at(-1) as object);
+    expect(asked.map((o) => (o as { defaultPath?: string }).defaultPath)).toEqual([
+      undefined,
+      undefined,
+      "/home/me",
+    ]);
+    handlers.get(CHANNELS.browserInspect)?.(own, "s1");
+    expect(views.inspect).toHaveBeenCalledWith("s1");
   });
 
   it("accepts valid servers:* IPC calls from trusted server origin and rejects malformed payloads", async () => {

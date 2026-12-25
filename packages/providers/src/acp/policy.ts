@@ -3,6 +3,7 @@ import {
   type ApprovalAction,
   type AutonomyLevel,
   kindReason,
+  NO_PLAN_REASON,
   type SessionOptions,
   type ToolKindRule,
   toolKindOf,
@@ -192,7 +193,7 @@ export class AcpPolicy {
         return {
           kind: "ask",
           action: "plan",
-          reason: "The agent asks to leave plan mode and start",
+          reason: NO_PLAN_REASON,
         };
       }
       return this.unknown("other", "The agent asks to change its mode");

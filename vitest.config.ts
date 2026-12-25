@@ -239,6 +239,10 @@ async function idleShare(ms: number): Promise<number> {
  * `VITEST_MAX_WORKERS` (which Vitest reads for every project) or `--maxWorkers` still wins.
  */
 async function capWorkersWhenBusy(): Promise<void> {
+  // Vitest reads this file again for each project written out below, and refuses projects whose
+  // worker counts differ: the first reading decides.
+  if (process.env.AGENT_RISHI_TEST_WORKERS_DECIDED) return;
+  process.env.AGENT_RISHI_TEST_WORKERS_DECIDED = "1";
   if (process.env.VITEST_MAX_WORKERS) return;
   if (process.argv.some((arg) => arg.startsWith("--maxWorkers"))) return;
   const idle = await idleShare(300);

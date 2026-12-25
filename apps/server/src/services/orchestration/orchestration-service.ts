@@ -12,6 +12,7 @@ import {
   type RoleMessageResponse,
   type Session,
   type UserInput,
+  WAKE_TEXT,
 } from "@agent-rishi/contracts";
 import { isValidTimezone, machineTimezone } from "../automations/cron";
 import { errorMessage, ServiceError } from "../errors";
@@ -56,7 +57,7 @@ import {
 import { Reminders } from "./reminders";
 import { RoleLimitSwitch, roleRouting } from "./role-limit-switch";
 import { type OrchestrationRole, RoleSessions } from "./role-sessions";
-import { ASK_ENDING, relayed, WAKE_TEXT } from "./turn-text";
+import { ASK_ENDING, relayed } from "./turn-text";
 import { type WakeResult, WakeScheduler } from "./wake-scheduler";
 
 /**

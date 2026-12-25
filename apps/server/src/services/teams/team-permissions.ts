@@ -25,6 +25,14 @@ export function roleSession(run: TeamRun, role: RoleTemplateFile): TeamSession {
   };
 }
 
+/** Most of a role's instructions the approval quotes; the file has the rest. */
+const QUOTED = 2_000;
+const shortened = (text: string) =>
+  text.length > QUOTED
+    ? `${text.slice(0, QUOTED)}… (${text.length - QUOTED} more characters in the role's file)`
+    : text;
+
+/** What the approval covers: each role's rights and keys, and what it is told to do with them. */
 export function permissionDetails(run: TeamRun): string {
   const roles = run.roles.filter((role) => needsTeamPermissions([role]));
   const hasCodingRole = roles.some((role) => role.rights.includes("write-code"));
@@ -34,6 +42,7 @@ export function permissionDetails(run: TeamRun): string {
         `${role.name} (${role.id})`,
         ...role.rights.filter((right) => right !== "read-repository").map((right) => `  ${right}`),
         ...role.vaultGrants.map((item) => `  Vault item ${item}`),
+        `  Told: ${shortened(role.instructions)}`,
       ].join("\n"),
     )
     .join("\n\n");

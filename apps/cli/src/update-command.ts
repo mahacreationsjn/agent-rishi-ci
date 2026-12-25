@@ -1,16 +1,16 @@
 import { AGENT_RISHI_VERSION, isNewerVersion, UpdateStatus } from "@agent-rishi/contracts";
 import {
   applyRollback,
-  ensureInstallToken,
   fetchLatestVersion,
   homePaths,
   installAppVersion,
   pruneInstalled,
+  selfUpdateOn,
   updateRegistry,
   writePointer,
 } from "@agent-rishi/server";
 import type { LaunchInfo } from "./launcher";
-import { findRunningServer } from "./running";
+import { homeServer, unclearServer } from "./running";
 
 const FROM_SOURCE =
   "Agent Rishi updates from its git repository: `git pull`, `pnpm install` and `pnpm build`, then restart it.";
@@ -25,13 +25,19 @@ export async function updateCommand(
   opts: { rollback: boolean; launch: LaunchInfo },
 ): Promise<number> {
   // Agent Rishi has no npm package or release feed of its own: it updates from git.
-  if (opts.launch.source === "source" || process.env.AGENT_RISHI_UPDATE_CHECK !== "1") {
+  if (opts.launch.source === "source" || !selfUpdateOn()) {
     console.error(FROM_SOURCE);
     return 1;
   }
   const paths = homePaths(home);
-  const running = await findRunningServer(paths.serverLock);
-  if (running) return viaServer(running.port, ensureInstallToken(paths.token), opts.rollback);
+  const running = await homeServer(paths);
+  if (running.kind === "unclear" || (running.kind === "running" && !running.token)) {
+    const lost = "The running server's install token was removed. Run `agent-rishi stop` first.";
+    console.error(running.kind === "unclear" ? unclearServer(running, home) : lost);
+    return 1;
+  }
+  if (running.kind === "running")
+    return viaServer(running.lock.port, running.token as string, opts.rollback);
 
   if (opts.rollback) {
     const result = applyRollback(home, opts.launch.binVersion);

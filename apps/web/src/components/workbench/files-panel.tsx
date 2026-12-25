@@ -1,7 +1,7 @@
 import { File as FileView } from "@pierre/diffs/react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, File, Files, Folder, FolderOpen } from "lucide-react";
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { EmptyState } from "@/components/common/bits";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useClient } from "@/lib/api";
@@ -82,6 +82,13 @@ function TreeNode({
   );
 }
 
+/** Said where what is shown isn't all there is. */
+const CutNote = ({ id, children }: { id: string; children: ReactNode }) => (
+  <p className="px-2 py-1 text-2xs text-status-waiting" data-testid={id}>
+    {children}
+  </p>
+);
+
 /** The session folder's file tree (worktree or in place) plus a highlighted viewer (§12.3). */
 export function FilesPanel({ sessionId }: { sessionId: string }) {
   const client = useClient();
@@ -119,9 +126,22 @@ export function FilesPanel({ sessionId }: { sessionId: string }) {
             ))}
           </div>
         ) : (
-          tree.map((n) => (
-            <TreeNode key={n.path} node={n} depth={0} selected={selected} onSelect={setSelected} />
-          ))
+          <>
+            {list.data?.truncated && (
+              <CutNote id="files-cut">
+                Too many files to list: this shows the first {list.data.entries.length}.
+              </CutNote>
+            )}
+            {tree.map((n) => (
+              <TreeNode
+                key={n.path}
+                node={n}
+                depth={0}
+                selected={selected}
+                onSelect={setSelected}
+              />
+            ))}
+          </>
         )}
       </div>
       <div className="min-h-0 flex-1 overflow-auto scroll-thin">
@@ -138,14 +158,22 @@ export function FilesPanel({ sessionId }: { sessionId: string }) {
             {file.data.path} isn't shown as text.
           </EmptyState>
         ) : file.data ? (
-          <FileView
-            file={{ name: file.data.path, contents: file.data.content }}
-            options={{
-              ...diffTheme(theme),
-              overflow: "scroll",
-              stickyHeader: true,
-            }}
-          />
+          <>
+            {file.data.truncated && (
+              <CutNote id="file-cut">
+                Only the start of this file: it has{" "}
+                {(file.data.sizeBytes / (1024 * 1024)).toFixed(1)} MB.
+              </CutNote>
+            )}
+            <FileView
+              file={{ name: file.data.path, contents: file.data.content }}
+              options={{
+                ...diffTheme(theme),
+                overflow: "scroll",
+                stickyHeader: true,
+              }}
+            />
+          </>
         ) : (
           <div className="space-y-2 p-3">
             {[0, 1, 2, 3, 4].map((i) => (

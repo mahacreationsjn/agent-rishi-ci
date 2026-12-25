@@ -11,6 +11,7 @@ import { formatBudgetHolds } from "@/lib/held-text";
 import {
   useEarlierTurns,
   useProjectArchived,
+  useSession,
   useSessionLookup,
   useSnapshotData,
   useTranscript,
@@ -18,6 +19,8 @@ import {
 import { checksRunning, subagentsWorking } from "@/lib/transcript/checks";
 import { activeTurn } from "@/lib/transcript/reducer";
 import { latestFollowups } from "@/lib/transcript/timeline";
+import { cn } from "@/lib/utils";
+import { visibleText } from "@/lib/visible-text";
 import { useComposerStore } from "@/stores/composer";
 import { useNewSessionStore } from "@/stores/new-session";
 import { FirstMessage } from "./first-message";
@@ -37,7 +40,10 @@ function FollowupChips({
   suggestions: FollowupSuggestion[];
 }) {
   const client = useClient();
-  const sendOnClick = useSnapshotData((s) => s.settings.followups.sendOnClick, false);
+  // Sent as the user's own words, so only where the chip shows all of them, and never to a PM or
+  // the orchestrator: what the user says to those lets work in that nobody else may start.
+  const agent = useSession(sessionId)?.role === "agent";
+  const sendOnClick = useSnapshotData((s) => s.settings.followups.sendOnClick, false) && agent;
   const setText = useComposerStore((s) => s.setText);
   const focus = useComposerStore((s) => s.focus);
   const send = useMutation({
@@ -58,9 +64,14 @@ function FollowupChips({
               focus();
             }
           }}
-          className="h-7 max-w-64 truncate rounded-full border border-border bg-card/70 px-3 text-xs text-muted-foreground shadow-xs transition-colors hover:border-primary/40 hover:bg-primary/[0.06] hover:text-foreground"
+          className={cn(
+            sendOnClick
+              ? "max-w-full rounded-2xl py-1 text-left wrap-break-word"
+              : "h-7 max-w-64 truncate rounded-full",
+            "border border-border bg-card/70 px-3 text-xs text-muted-foreground shadow-xs transition-colors hover:border-primary/40 hover:bg-primary/[0.06] hover:text-foreground",
+          )}
         >
-          {s.label ?? s.prompt}
+          {sendOnClick ? visibleText(s.prompt).text : (s.label ?? s.prompt)}
         </button>
       ))}
     </div>

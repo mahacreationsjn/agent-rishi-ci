@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import type { ItemOf, RuntimeResponse, UserQuestion } from "@agent-rishi/contracts";
+import { NO_PLAN_REASON } from "@agent-rishi/contracts";
 import type { AcpExtensionHost, AcpExtensions } from "../acp/extensions";
 import { type Todo, todoStatus } from "../acp/mapper";
 import { agentTypeOf } from "../acp/subagent-updates";
@@ -258,7 +259,7 @@ async function createPlan(params: Params, host: AcpExtensionHost): Promise<unkno
     requestId,
     action: "plan",
     title: name ? `Implement the plan: ${shorten(name, 80)}` : "Implement the plan",
-    reason: "The agent finished planning",
+    reason: text ? "The agent finished planning" : NO_PLAN_REASON,
     toolName: "create_plan",
     toolCallItemId: planId,
     options: ["allow_once", "deny"],

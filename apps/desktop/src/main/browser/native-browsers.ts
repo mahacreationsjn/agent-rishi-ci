@@ -82,6 +82,13 @@ export class NativeBrowsers {
     return { url: `ws://127.0.0.1:${port}/cdp/${sessionId}`, secret: browser.secret };
   }
 
+  /** The session's browser is over: close its views, and forget its sign-ins and storage. */
+  detach(sessionId: string): void {
+    const browser = this.sessions.get(sessionId);
+    if (browser && !this.closed) this.free(sessionId, browser);
+    this.layout();
+  }
+
   /** Show the session's active tab over the panel (and hide every other view). */
   show(sessionId: string, bounds: NativeBrowserBounds): void {
     this.shown = { sessionId, bounds };
@@ -179,15 +186,17 @@ export class NativeBrowsers {
 
   private changed(sessionId: string): void {
     const browser = this.sessions.get(sessionId);
-    if (browser?.idle && !this.closed) {
-      // Nothing open and nobody connected: free the partition like a closed runner context.
-      browser.dispose();
-      this.sessions.delete(sessionId);
-      void sessionPartition(sessionId, { downloads: this.opts.downloads, log: this.opts.log })
-        .clearStorageData()
-        .catch(() => undefined);
-      this.opts.log(`browser: freed native views of session ${sessionId}`);
-    }
+    // Nothing open and nobody connected: free the partition like a closed runner context.
+    if (browser?.idle && !this.closed) this.free(sessionId, browser);
     this.layout();
+  }
+
+  private free(sessionId: string, browser: SessionBrowser): void {
+    this.sessions.delete(sessionId);
+    browser.dispose();
+    void sessionPartition(sessionId, { downloads: this.opts.downloads, log: this.opts.log })
+      .clearStorageData()
+      .catch(() => undefined);
+    this.opts.log(`browser: freed native views of session ${sessionId}`);
   }
 }

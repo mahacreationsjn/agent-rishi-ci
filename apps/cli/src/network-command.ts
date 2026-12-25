@@ -8,7 +8,6 @@ import {
 } from "@agent-rishi/contracts";
 import {
   ensureHome,
-  ensureInstallToken,
   FILE_RESET_NOTICES,
   fileResetMessage,
   generatePassphrase,
@@ -17,7 +16,7 @@ import {
   RemoteAccessStore,
   TrustedOriginError,
 } from "@agent-rishi/server";
-import { findRunningServer } from "./running";
+import { homeServer, unclearServer } from "./running";
 
 const DEFAULT_PORT = 4317;
 
@@ -38,10 +37,21 @@ async function callServer(
   init: { method: string; body?: unknown },
 ): Promise<{ ok: boolean; status: number; body: unknown } | undefined> {
   const paths = ensureHome(home);
-  const running = await findRunningServer(paths.serverLock);
-  if (!running) return undefined;
-  const token = ensureInstallToken(paths.token);
-  const res = await fetch(`http://127.0.0.1:${running.port}${path}`, {
+  const running = await homeServer(paths);
+  if (running.kind === "none") return undefined;
+  // The file is the running server's: changed beside it, the change would be lost, and a device
+  // that was to be signed out would stay in.
+  const refused =
+    running.kind === "unclear"
+      ? unclearServer(running, home)
+      : running.token
+        ? null
+        : "The running server's install token was removed. Restart Agent Rishi first: agent-rishi stop";
+  if (refused || running.kind === "unclear") {
+    return { ok: false, status: 503, body: { error: { message: refused } } };
+  }
+  const { token } = running;
+  const res = await fetch(`http://127.0.0.1:${running.lock.port}${path}`, {
     method: init.method,
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     body: init.body === undefined ? undefined : JSON.stringify(init.body),

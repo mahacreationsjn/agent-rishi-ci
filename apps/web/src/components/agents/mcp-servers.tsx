@@ -1,4 +1,9 @@
-import type { AgentConfigDiff, McpServerEntry, McpServerTarget } from "@agent-rishi/contracts";
+import type {
+  AgentConfigDiff,
+  McpServerEntry,
+  McpServerSpec,
+  McpServerTarget,
+} from "@agent-rishi/contracts";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Loader2, Pencil, Plug, PlugZap, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
@@ -8,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useClient } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { visibleText } from "@/lib/visible-text";
 import { specSummary } from "./mcp-form";
 import { McpServerDialog } from "./mcp-server-dialog";
 import { McpTestResultView, useMcpTest } from "./mcp-test-result";
@@ -113,10 +119,22 @@ export function McpServers({ projectId }: { projectId: string | null }) {
   );
 }
 
-/** What else decides what a repository's server does: the folder and variables it starts with. */
-function surroundings(spec: { cwd?: string; env?: Record<string, string> }): string {
-  const env = Object.entries(spec.env ?? {}).map(([name, value]) => `${name}=${value}`);
-  return [spec.cwd ? `in ${spec.cwd}` : "", ...env].filter(Boolean).join(" · ");
+/**
+ * What else decides what a repository's server does: the folder and variables it starts with, or the
+ * headers it is sent (`${NAME}` is filled in from this computer's environment).
+ */
+function surroundings(spec: McpServerSpec): string {
+  const parts =
+    spec.type === "stdio"
+      ? [
+          spec.cwd ? `in ${spec.cwd}` : "",
+          ...Object.entries(spec.env ?? {}).map(([name, value]) => `${name}=${value}`),
+        ]
+      : [
+          ...Object.entries(spec.headers ?? {}).map(([name, value]) => `${name}: ${value}`),
+          spec.bearerTokenEnvVar ? `Authorization: \${${spec.bearerTokenEnvVar}}` : "",
+        ];
+  return parts.filter(Boolean).join(" · ");
 }
 
 /**
@@ -154,14 +172,21 @@ function McpServerRow({
             {s.spec.enabled === false && <span className={scopeChip}>disabled</span>}
           </div>
           <div
-            className="truncate font-mono text-3xs text-muted-foreground"
+            // A repository's is shown whole: the button beside it starts exactly this.
+            className={cn(
+              "font-mono text-3xs text-muted-foreground",
+              s.scope === "project" ? "break-all" : "truncate",
+            )}
             title={specSummary(s.spec)}
           >
-            {specSummary(s.spec)}
+            {visibleText(specSummary(s.spec)).text}
           </div>
-          {s.scope === "project" && s.spec.type === "stdio" && surroundings(s.spec) && (
-            <div className="font-mono text-3xs break-all text-muted-foreground">
-              {surroundings(s.spec)}
+          {s.scope === "project" && surroundings(s.spec) && (
+            <div
+              className="font-mono text-3xs break-all text-muted-foreground"
+              data-testid="mcp-surroundings"
+            >
+              {visibleText(surroundings(s.spec)).text}
             </div>
           )}
           <div className="truncate text-3xs text-subtle-foreground">from {s.file}</div>

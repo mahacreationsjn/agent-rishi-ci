@@ -136,13 +136,58 @@ export function sha256sums(dir, files) {
 export function preflightProblems(state) {
   const problems = [];
   if (state.branch !== "main") problems.push(`on branch "${state.branch}", not main`);
-  if (state.dirty) problems.push("the working tree has uncommitted changes");
+  if (state.dirty) problems.push(DIRTY);
   if (state.behind > 0) problems.push(`main is ${state.behind} commit(s) behind origin/main`);
   if (state.ahead > 0) problems.push(`main has ${state.ahead} unpushed commit(s)`);
   if (state.tagExists) problems.push(`tag ${state.tag} already exists`);
   if (!state.ghSignedIn) problems.push("`gh` is not signed in (run `gh auth login`)");
   if (state.nsisProblem) problems.push(state.nsisProblem);
   return problems;
+}
+
+const DIRTY = "the working tree has uncommitted changes";
+
+/** What changed since `checked` (the commit the release was checked at). Empty when nothing did. */
+export function movedProblems(checked, now) {
+  const problems = [];
+  if (now.head !== checked) problems.push(`HEAD moved from ${checked} to ${now.head}`);
+  if (now.dirty) problems.push(DIRTY);
+  return problems;
+}
+
+/** Why installers built from this tree aren't those of the release `tag`. Empty when they are. */
+export function uploadProblems({ tag, head, tagged, dirty }) {
+  const problems = [];
+  if (!tagged) problems.push(`origin has no tag ${tag}`);
+  else if (head !== tagged) problems.push(`HEAD is ${head}, not ${tag} (${tagged})`);
+  if (dirty) problems.push(DIRTY);
+  return problems;
+}
+
+const treeState = () => ({
+  head: git("rev-parse", "HEAD"),
+  dirty: git("status", "--porcelain") !== "",
+});
+
+/** Stop when the tree isn't what was checked any more: a release is built from nothing else. */
+function assertUnmoved(checked, when) {
+  const problems = movedProblems(checked, treeState());
+  if (problems.length)
+    throw new Error(
+      `The tree changed ${when}, so nothing was released:\n  - ${problems.join("\n  - ")}`,
+    );
+}
+
+/** The commit `tag` names on origin; empty without one. */
+function taggedCommit(tag) {
+  const ref = `refs/tags/${tag}`;
+  const refs = new Map(
+    git("ls-remote", "origin", ref, `${ref}^{}`)
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => line.split("\t").reverse()),
+  );
+  return refs.get(`${ref}^{}`) ?? refs.get(ref) ?? "";
 }
 
 function git(...args) {
@@ -321,9 +366,15 @@ async function main(argv) {
     if (version !== current) {
       throw new Error(`check out ${opts.uploadOnly} first (this tree is ${current})`);
     }
+    const tag = opts.uploadOnly;
+    const wrong = uploadProblems({ tag, tagged: taggedCommit(tag), ...treeState() });
+    if (wrong.length)
+      throw new Error(`Can't add installers to ${tag}:\n  - ${wrong.join("\n  - ")}`);
     const problem = await nsisProblem();
     if (problem) throw new Error(problem);
+    const built = git("rev-parse", "HEAD");
     const files = buildInstallers(version);
+    assertUnmoved(built, "during the build");
     run("gh", [
       "release",
       "upload",
@@ -355,6 +406,7 @@ async function main(argv) {
       throw new Error(`${repository} needs a public feed and a default branch`);
     }
   }
+  const before = git("rev-parse", "HEAD");
   if (!opts.skipVerify) run("pnpm", ["verify"]);
 
   if (opts.dryRun) {
@@ -376,7 +428,7 @@ async function main(argv) {
     return;
   }
 
-  const before = git("rev-parse", "HEAD");
+  assertUnmoved(before, "during the checks");
   commitRelease(version, bumpRepository(ROOT, opts.bump, today()));
   if (edition) {
     pushEditionRelease(before, tag, edition.name, version);
@@ -386,10 +438,13 @@ async function main(argv) {
     return;
   }
   let files;
+  const released = git("rev-parse", "HEAD");
   try {
     files = buildInstallers(version);
+    assertUnmoved(released, "during the build");
   } catch (error) {
-    git("reset", "--hard", "--quiet", before);
+    // Undoes the release commit; refused where somebody's changes since would be lost.
+    git("reset", "--keep", before);
     throw new Error(
       `${error instanceof Error ? error.message : error}\nThe release commit was undone.`,
     );

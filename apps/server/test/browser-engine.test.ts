@@ -72,7 +72,10 @@ function service(
     ...(opts.remote ? { remote: () => ({}) } : {}),
   } as unknown as RunnerPort;
   const session = { cwd: "/project", worktreePath: "/wt/s1" };
-  const repo = { get: () => session, find: () => session } as unknown as SessionRepo;
+  const find = (id: string) => ({
+    session: { ...session, status: id === "ended" ? "stopped" : "running" },
+  });
+  const repo = { get: () => session, find } as unknown as SessionRepo;
   const settings = defaultSettings();
   settings.desktop = { ...settings.desktop, ...opts.settings };
   const browser = new BrowserService({ runner, repo, settings: () => settings });
@@ -183,6 +186,7 @@ describe("the desktop app's host link", () => {
       sessions: [
         { sessionId: "s1", tabs, cookies },
         { sessionId: "broken", tabs, cookies: [] },
+        { sessionId: "ended", tabs, cookies },
       ],
     });
     for (let i = 0; i < 20 && !app.sent.some((m) => m.type === "handoff.done"); i++) await tick();
@@ -191,6 +195,8 @@ describe("the desktop app's host link", () => {
       id: "h1",
       failed: ["broken"],
     });
+    // One that ended meanwhile: its sign-ins go nowhere.
+    expect(requests.some((r) => r.sessionId === "ended")).toBe(false);
     expect(requests.find((r) => r.name === "browser.handoff")).toEqual({
       name: "browser.handoff",
       sessionId: "s1",

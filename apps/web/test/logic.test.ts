@@ -226,6 +226,9 @@ describe("formatting", () => {
     expect(describeCron("0 4 1 * *")).toBe("Monthly on the 1st at 04:00");
     expect(describeCron("0 4 1,15 * *")).toBe("Monthly on the 1st and 15th at 04:00");
     expect(describeCron("0 4 1 1 *")).toBe("Custom schedule");
+    expect(describeCron("0 0 3 * * *")).toBe("Every day at 03:00");
+    expect(describeCron("* 0 3 * * *")).toBe("Custom schedule, to the second (* 0 3 * * *)");
+    expect(describeCron("* * * * * *")).toContain("to the second");
   });
   it("validates cron expressions and previews the next runs", () => {
     expect(cronError("0 3 * * 1")).toBeNull();

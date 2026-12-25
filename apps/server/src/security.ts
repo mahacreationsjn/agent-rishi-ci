@@ -47,6 +47,8 @@ export interface RemoteAuth {
 }
 
 export interface SecurityOptions {
+  /** A browser came in with the launch URL: what handed it over isn't needed any more. */
+  onLaunched?: () => void;
   /** The per-install token. */
   token: string;
   /** This computer's signed-in browsers: what the cookie is checked against. */
@@ -272,6 +274,7 @@ export function securityMiddleware(opts: SecurityOptions): MiddlewareHandler {
         });
       }
       if (c.req.method === "GET" && !c.req.path.startsWith("/api/") && c.req.path !== "/ws") {
+        opts.onLaunched?.();
         const url = new URL(c.req.url);
         url.searchParams.delete("token");
         // The page takes its key out of the fragment, which no server is ever sent.

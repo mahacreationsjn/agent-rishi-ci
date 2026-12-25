@@ -1,5 +1,5 @@
 // Writes runtime-lock.json: the npm lockfile `package.mjs` installs the packaged app's runtime
-// dependencies from. Run it (`pnpm --filter @agent-rishi/desktop lock-runtime`) after changing one
+// dependencies from, and the runner image's copy of it. Run it (`pnpm --filter @agent-rishi/desktop lock-runtime`) after changing one
 // of them; test/runtime-lock.test.ts fails while the file doesn't match pnpm-lock.yaml.
 //
 // npm resolves the versions pnpm installed here, so the app ships what was tested.
@@ -40,7 +40,9 @@ try {
   // versions already in the lockfile.
   lock(dependencies);
   copyFileSync(join(dir, "package-lock.json"), join(root, "runtime-lock.json"));
-  console.log("Wrote apps/desktop/runtime-lock.json");
+  // The runner's Docker image installs the same dependencies (`apps/cli/docker`).
+  copyFileSync(join(dir, "package-lock.json"), join(root, "../cli/docker/package-lock.json"));
+  console.log("Wrote apps/desktop/runtime-lock.json and apps/cli/docker/package-lock.json");
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

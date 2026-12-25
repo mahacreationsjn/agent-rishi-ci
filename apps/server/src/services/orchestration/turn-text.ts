@@ -1,9 +1,6 @@
-import type { UserInput } from "@agent-rishi/contracts";
+import { type UserInput, WAKE_TEXT } from "@agent-rishi/contracts";
 
 /** The fixed words Agent Rishi puts around a role session's turns (§8.2). */
-
-export const WAKE_TEXT =
-  "Automatic wake-up for the updates above. Act on anything that needs it; otherwise reply in one short line.";
 
 /** The end of an `ask_pm` question. */
 export const ASK_ENDING =

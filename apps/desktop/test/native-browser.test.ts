@@ -364,6 +364,10 @@ describe("relay connections", () => {
   it("refuse anything else", () => {
     expect(acceptRelayRequest(req({ url: "/cdp/s2" }), lookup)).toBeNull();
     expect(acceptRelayRequest(req({ url: "/json/version" }), lookup)).toBeNull();
+    // Not a path at all: refused like the rest, never an error that ends the app.
+    for (const url of ["//", "/cdp/s1/../s1", "http://[", ""]) {
+      expect(acceptRelayRequest(req({ url }), lookup)).toBeNull();
+    }
     expect(
       acceptRelayRequest(req({ headers: { [BROWSER_RELAY_SECRET_HEADER]: "wrong" } }), lookup),
     ).toBeNull();

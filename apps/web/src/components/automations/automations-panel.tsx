@@ -11,7 +11,7 @@ import { useSnapshotData } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { AutomationRow } from "./automation-row";
 import { RunConflictCard } from "./run-conflict";
-import { useAutomationActions } from "./use-automation-actions";
+import { useAutomationListActions } from "./use-list-actions";
 
 /** The global switch, this project's switch and a reload of automation files. */
 export function AutomationSwitches({ projectId }: { projectId: string }) {
@@ -82,7 +82,7 @@ export function AutomationsPanel({
   const client = useClient();
   const queryClient = useQueryClient();
   const { data, isLoading } = useAutomations(projectId);
-  const actions = useAutomationActions(projectId);
+  const actions = useAutomationListActions(projectId);
   const starter = useMutation({
     mutationFn: () => client.automations.starterSet(projectId, false),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: automationKeys.all }),
@@ -96,6 +96,7 @@ export function AutomationsPanel({
 
   return (
     <div className="space-y-3">
+      {actions.dialog}
       {!compact && <AutomationSwitches projectId={projectId} />}
       {data?.errors.map((e) => (
         <div

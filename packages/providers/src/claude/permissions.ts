@@ -272,6 +272,13 @@ export class ClaudePolicy {
     }
   }
 
+  /** What "Always allow" would cover when that is more than the call itself (`key`); for the card. */
+  sessionNote(toolName: string): string | undefined {
+    if (this.kindOf(toolName) || COMMAND_TOOLS.has(toolName) || EDIT_TOOLS.has(toolName))
+      return undefined;
+    return `Always allow covers every later ${toolName} call`;
+  }
+
   /** The exact call, in the directory its relative paths resolve from. */
   private credentialKey(toolName: string, input: Record<string, unknown>, dir?: string): string {
     return `${toolName}\n${dir ?? this.ctx.cwd}\n${JSON.stringify(input)}`;

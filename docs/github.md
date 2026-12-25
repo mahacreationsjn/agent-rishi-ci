@@ -49,7 +49,7 @@ Every session records its issue, branch, PR and commits.
 
 ## Reviewing and merging
 
-When a session's PR is open, out of draft and its checks have passed (or it has none), a **PR review** item appears in your inbox. Review it in the Issue / PR tab and use **Squash and merge** (squash is the default), or merge on GitHub. Merging or closing the PR resolves the inbox item.
+When a session's PR is open, out of draft and its checks have passed (or it has none), a **PR review** item appears in your inbox. Review it in the Issue / PR tab and use **Squash and merge** (squash is the default), or merge on GitHub. Merging or closing the PR resolves the inbox item. Agent Rishi merges the commit you were looking at: when new commits arrive while the page or the inbox item is open, the button waits until you say you've looked at them, and it stays off while checks run or after one failed. The changed files show no diff of another commit than the page's.
 
 When a session's PR is merged, Agent Rishi:
 

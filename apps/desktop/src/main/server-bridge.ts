@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import type { ServerConnectionRegistry } from "@agent-rishi/contracts";
 import type { BridgeHost } from "./ipc";
 import type { ServerConnectionRegistryStore } from "./server-registry";
@@ -15,7 +16,8 @@ export function isSecureServerUrl(raw: string): boolean {
     if (url.protocol === "https:") return true;
     if (url.protocol !== "http:") return false;
     const host = url.hostname.replace(/^\[|\]$/g, "");
-    return host === "localhost" || host === "::1" || /^127\./.test(host);
+    // An address, not a name that starts like one (`127.0.0.1.example.com`).
+    return host === "localhost" || host === "::1" || (isIP(host) === 4 && host.startsWith("127."));
   } catch {
     return false;
   }
@@ -24,8 +26,8 @@ export function isSecureServerUrl(raw: string): boolean {
 /** The saved servers as the bridge offers them: every change is told to the window. */
 export function serverBridge(deps: {
   registry: () => ServerConnectionRegistryStore;
-  /** The open SSH tunnel, if any. */
-  tunnel: () => { connectionId: string; localUrl: string } | null | undefined;
+  /** A server's open SSH tunnel, if any. */
+  tunnel: (id: string) => { localUrl: string } | null | undefined;
   changed: () => void;
   switchTo: NonNullable<BridgeHost["servers"]>["switchTo"];
 }): NonNullable<BridgeHost["servers"]> {
@@ -38,11 +40,7 @@ export function serverBridge(deps: {
     add: (input) => told(deps.registry().add(input)),
     update: (id, patch) => told(deps.registry().update(id, patch)),
     remove: (id) => told(deps.registry().remove(id)),
-    test: async (id) => {
-      const tunnel = deps.tunnel();
-      const url = tunnel?.connectionId === id ? tunnel.localUrl : undefined;
-      return told(await deps.registry().test(id, url));
-    },
+    test: async (id) => told(await deps.registry().test(id, deps.tunnel(id)?.localUrl)),
     switchTo: deps.switchTo,
   };
 }

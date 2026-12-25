@@ -155,3 +155,13 @@ describe("telling the user about a reset", () => {
     expect(a.id).not.toBe(b.id);
   });
 });
+
+it("clears one field of a project's image override and keeps the others", () => {
+  const store = new SettingsStore(file);
+  const patch = (override: object | null) =>
+    store.update({ imageGeneration: { projects: { p1: override } } } as never).imageGeneration
+      .projects;
+  expect(patch({ engine: "none", dailyCap: 0 })).toEqual({ p1: { engine: "none", dailyCap: 0 } });
+  expect(patch({ engine: null })).toEqual({ p1: { dailyCap: 0 } });
+  expect(patch({ dailyCap: null })).toEqual({});
+});

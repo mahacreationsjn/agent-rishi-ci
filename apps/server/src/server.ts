@@ -1,4 +1,5 @@
 import { existsSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import {
   AGENT_RISHI_VERSION,
   HOME_RUNNER_ID,
@@ -20,6 +21,7 @@ import { RemoteTargets } from "./execution/remote-targets";
 import { SandboxService } from "./execution/sandboxes";
 import { targetAdapters } from "./execution/target-adapters";
 import { writeJsonFile } from "./json-file";
+import { administratorsProfile } from "./managed-profile";
 import { createMcpHandler } from "./mcp/endpoint";
 import { NetworkAccess } from "./network/access";
 import { limitBodies } from "./network/body-limits";
@@ -176,7 +178,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
     orchestration: opts.orchestration,
     github: opts.github,
     automations: opts.automations,
-    managedModelProfile: opts.managedModelProfile,
+    managedModelProfile: opts.managedModelProfile ?? administratorsProfile(),
     factory: opts.factory,
     selfUpdate: opts.selfUpdate,
     updates: opts.updates,
@@ -267,9 +269,11 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
         sessions: network.store,
       },
       sockets: network.sockets,
+      onLaunched: () => rmSync(join(paths.home, "launch.html"), { force: true }),
     }),
   );
   limitBodies(app);
+  const unwatchBrowsers = store.subscribe((events) => services.browser.onEvents(events));
   const api = createApi({
     services,
     runnerStatus,
@@ -377,6 +381,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
   async function close(closeOpts: { stopRunner?: boolean } = {}): Promise<void> {
     closing ??= (async () => {
       clearInterval(integrationExpiry);
+      unwatchBrowsers();
       services.lifecycle.stop();
       services.orchestration.stop();
       services.github.stop();

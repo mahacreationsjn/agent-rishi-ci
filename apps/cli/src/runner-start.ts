@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -73,8 +73,17 @@ export async function runnerStartCommand(
   }
 
   const launch = resolveRunnerStartLaunch({ home, backend: opts.backend, fake: opts.fake });
+  // Clones, attached files and the runner's token go in here: only this user may look.
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  if (process.platform !== "win32") {
+    try {
+      chmodSync(home, 0o700);
+    } catch {
+      // Somebody else's folder (a mounted volume): they decided who may open it.
+    }
+  }
   mkdirSync(join(home, "logs"), { recursive: true });
-  const logFd = openSync(join(home, "logs", "runner.log"), "a");
+  const logFd = openSync(join(home, "logs", "runner.log"), "a", 0o600);
   try {
     const child = spawn(process.execPath, launch.args, {
       cwd: launch.cwd,

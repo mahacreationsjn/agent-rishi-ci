@@ -2,7 +2,7 @@ import { createImageEngineRegistry, type ImageEngineRegistry } from "@agent-rish
 import type { ServicesOptions } from "./container";
 import type { SecretStore } from "./secrets";
 import { DesktopUpdateService } from "./updates/desktop";
-import { notesSources, updateRegistry } from "./updates/registry";
+import { notesSources, selfUpdateOn, updateRegistry } from "./updates/registry";
 import { UpdateService, type Updates } from "./updates/service";
 
 /** The built-in image engines, reading Gemini and OpenAI keys from the OS keychain. */
@@ -33,6 +33,7 @@ export function createUpdates(
   if (desktop) return new DesktopUpdateService({ ...common, desktop });
   return new UpdateService({
     ...common,
+    checksDisabled: !selfUpdateOn(),
     home: opts.paths.home,
     host: opts.selfUpdate,
     registry: updateRegistry(),

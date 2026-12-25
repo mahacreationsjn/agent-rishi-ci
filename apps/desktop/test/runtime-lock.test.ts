@@ -29,6 +29,12 @@ describe("runtime-lock.json", () => {
       expect(packages).toHaveProperty([`node_modules/${name}`]);
   });
 
+  it("is what the runner's Docker image installs too", () => {
+    expect(read("..", "cli", "docker", "package-lock.json")).toBe(read("runtime-lock.json"));
+    const cli = JSON.parse(read("..", "cli", "package.json")) as { dependencies: unknown };
+    expect(cli.dependencies).toEqual(dependencies);
+  });
+
   it("holds only packages in pnpm-lock.yaml, with the same contents", () => {
     const pnpmLock = read("..", "..", "pnpm-lock.yaml").replaceAll("\r\n", "\n");
     for (const [path, locked] of Object.entries(packages)) {
