@@ -1,4 +1,5 @@
 import { networkInterfaces } from "node:os";
+import { PAGE_KEY_HEADER } from "@agent-rishi/contracts";
 import { expect, test } from "@playwright/test";
 import { type E2eServer, startE2eServer } from "./support/server";
 
@@ -82,14 +83,20 @@ test.describe("network access", () => {
       expect(session?.httpOnly).toBe(true);
       expect(session?.sameSite).toBe("Lax");
 
-      // The API and the UI socket work with the session; /mcp does not exist out here.
-      const snapshot = await phone.request.get(`${remote}/api/snapshot`);
+      // The API works with the session, but not with the cookie alone, which browsers show to every
+      // port of the address: it takes the key that only the page has.
+      const alone = await phone.request.get(`${remote}/api/snapshot`);
+      expect(alone.status()).toBe(401);
+      const key = await phone.evaluate(() => localStorage.getItem("agent-rishi.page-key"));
+      const headers = { [PAGE_KEY_HEADER]: key ?? "" };
+      const snapshot = await phone.request.get(`${remote}/api/snapshot`, { headers });
       expect(snapshot.status()).toBe(200);
+      // /mcp does not exist out here.
       expect((await phone.request.post(`${remote}/mcp`, { data: {} })).status()).toBe(404);
       // Management is for the computer running Agent Rishi.
       const off = await phone.request.put(`${remote}/api/network`, {
         data: { enabled: false },
-        headers: { origin: remote },
+        headers: { ...headers, origin: remote },
       });
       expect(off.status()).toBe(403);
 
