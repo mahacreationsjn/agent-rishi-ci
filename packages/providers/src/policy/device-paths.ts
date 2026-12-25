@@ -6,6 +6,19 @@
  */
 const DEVICE = /^(?:[\\/]{2}[?.]|\\\?\?)[\\/](?:([a-z]:(?:[\\/]|$))|unc[\\/])/i;
 
+/**
+ * True for a device path that opens files in a way that doesn't say which: a volume by its number,
+ * or `GLOBALROOT`. Not a pipe or the null device.
+ */
+export const hidesDrive = (value: string): boolean => {
+  const path = value.trim().replace(/^["']|["']$/g, "");
+  return (
+    /^(?:[\\/]{2}[?.]|\\\?\?)[\\/]/.test(path) &&
+    !DEVICE.test(path) &&
+    !/^.{4}(?:pipe[\\/]|nul$)/i.test(path)
+  );
+};
+
 /** `value` (a Windows path) with a device prefix before a drive or `UNC` taken off. */
 export function fromDevicePath(value: string): string {
   const match = DEVICE.exec(value);

@@ -5,9 +5,11 @@ import {
 } from "@agent-rishi/contracts";
 import { PRIVATE_MCP_CONFIG_NAME, PRIVATE_MCP_FOLDER_PREFIX } from "../util/private-mcp-config";
 import type { RiskAssessment } from "./assessment";
+import { hidesDrive } from "./device-paths";
 import { isInside, isWin, type PathContext, pathApi, resolveAgainst, samePath } from "./paths";
 import {
   WILDCARD,
+  type Wildcard,
   wildcardMatchesNumbered,
   wildcardMatchesSessionFile,
   wildcardPattern,
@@ -132,7 +134,7 @@ export function resolvePattern(target: string, ctx: PathContext): string {
  * paths, or undefined when it has none (or is malformed). Only the agent's part can be a pattern:
  * Agent Rishi's home, and the folders above it, match literally (`literalPrefix`).
  */
-export function agentPattern(abs: string, ctx: PathContext): RegExp | undefined {
+export function agentPattern(abs: string, ctx: PathContext): Wildcard | undefined {
   const value = slashes(abs, ctx);
   const literal = literalPrefix(abs, ctx);
   if (!WILDCARD.test(value.slice(literal))) return undefined;
@@ -148,6 +150,7 @@ export function agentPattern(abs: string, ctx: PathContext): RegExp | undefined 
  */
 export function touchesAgentRishiCredentials(target: string, ctx: PathContext): boolean {
   if (!ctx.agentRishiHome || !target.trim()) return false;
+  if (isWin(ctx) && hidesDrive(target)) return true;
   const abs = resolvePattern(target, ctx);
   const guarded = guardedPaths(ctx);
   if (guarded.some((p) => samePath(p, abs, ctx))) return true;

@@ -1,6 +1,8 @@
 import { binName, unwrap } from "./command-words";
 import { type DeleteContext, listedPaths } from "./deletes";
+import { gitCommand } from "./git-options";
 import type { InlineScript } from "./inline-scripts";
+import { awkScripts, sedRuns, sqliteRuns } from "./program-scripts";
 import { readFd, readFind, xargsCommand } from "./search-runs";
 import type { SimpleCommand } from "./shell";
 import type { Feed } from "./stdin-scripts";
@@ -46,8 +48,6 @@ const line = (text: string, expands = false): InlineScript => ({
 const expands = (cmd: SimpleCommand, word: string): boolean =>
   cmd.vars?.has(word) === true || word.includes("`");
 
-/** Git's global options that take the next word. */
-const GIT_VALUED = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"]);
 /**
  * A setting given with `-c` whose value git runs: `alias.x=!cmd`, any `!cmd`, a pager or editor,
  * a filter, a merge or diff tool, a helper.
@@ -56,7 +56,7 @@ const GIT_RUNS =
   /^(?:[\w.-]+=!|(?:core\.(?:pager|editor|sshcommand|fsmonitor|gitproxy|askpass)|sequence\.editor|diff\.external|pager\.[\w-]+|filter\.[\w.-]+\.(?:clean|smudge|process)|(?:merge|diff)tool\.[\w.-]+\.cmd|diff\.[\w.-]+\.(?:command|textconv)|merge\.[\w.-]+\.driver|credential\.(?:[^=]*\.)?helper|gpg\.(?:\w+\.)?program|uploadpack\.packobjectshook)=)(.+)$/is;
 /** A variable set for one git command whose value git runs. */
 const GIT_ENV =
-  /^GIT_(?:EDITOR|SEQUENCE_EDITOR|PAGER|SSH_COMMAND|EXTERNAL_DIFF|ASKPASS|PROXY_COMMAND)=(.+)$/s;
+  /^(?:GIT_(?:EDITOR|SEQUENCE_EDITOR|PAGER|SSH_COMMAND|SSH|EXTERNAL_DIFF|ASKPASS|PROXY_COMMAND)|PAGER|EDITOR|VISUAL)=(.+)$/s;
 /** Options whose value git runs as a command line, by subcommand. */
 const GIT_EXEC: Record<string, RegExp> = {
   rebase: /^(?:-x|--exec)$/,
@@ -64,24 +64,40 @@ const GIT_EXEC: Record<string, RegExp> = {
   "filter-branch": /^--(?:tree|index|msg|env|commit|parent|tag-name)-filter$/,
 };
 
+/** Settings handed to git in its environment: `GIT_CONFIG_KEY_0` and its value, and the like. */
+function settingsInEnv(assigns: readonly string[]): string[] {
+  const values = new Map(
+    assigns.map((a) => [a.slice(0, a.indexOf("=")), a.slice(a.indexOf("=") + 1)]),
+  );
+  const out: string[] = [];
+  for (const [name, key] of values) {
+    const n = /^GIT_CONFIG_KEY_(\d+)$/.exec(name)?.[1];
+    if (n !== undefined) out.push(`${key}=${values.get(`GIT_CONFIG_VALUE_${n}`) ?? "?"}`);
+    if (name === "GIT_CONFIG_PARAMETERS") {
+      out.push(
+        ...[...key.matchAll(/'([^']+)'(?:='([^']*)')?/g)].map((m) =>
+          m[2] === undefined ? (m[1] as string) : `${m[1]}=${m[2]}`,
+        ),
+      );
+    }
+  }
+  return out;
+}
+
 function gitScripts(cmd: SimpleCommand, args: string[]): InlineScript[] {
   const out: InlineScript[] = [];
   for (const assign of unwrap(cmd.words).assigns) {
     const value = GIT_ENV.exec(assign)?.[1];
     if (value) out.push(line(value, expands(cmd, assign)));
   }
-  let i = 0;
-  for (; i < args.length && args[i]?.startsWith("-"); i += 1) {
-    const option = args[i] as string;
-    // `-c name=value`, or written together: `-cname=value`.
-    const attached = /^-c(.+)$/s.exec(option)?.[1];
-    if (!GIT_VALUED.has(option) && attached === undefined) continue;
-    if (attached === undefined) i += 1;
-    const setting = option.startsWith("-c") ? GIT_RUNS.exec(attached ?? args[i] ?? "") : null;
-    if (setting) out.push(line(setting[1] as string, expands(cmd, args[i] as string)));
+  const { sub, rest, settings } = gitCommand(args);
+  for (const setting of [...settings, ...settingsInEnv(unwrap(cmd.words).assigns)]) {
+    const value = GIT_RUNS.exec(setting)?.[1];
+    if (value === undefined) continue;
+    const built = [...(cmd.vars ?? [])].some((word) => word.includes(value));
+    // `--config-env` takes the value from a variable.
+    out.push(line(value === "?" ? "" : value, value === "?" || built || value.includes("`")));
   }
-  const sub = args[i]?.toLowerCase() ?? "";
-  const rest = args.slice(i + 1);
   const exec = GIT_EXEC[sub];
   for (const [k, arg] of rest.entries()) {
     if (!exec) break;
@@ -106,30 +122,6 @@ function gitScripts(cmd: SimpleCommand, args: string[]): InlineScript[] {
           words.some((w) => expands(cmd, w)),
         ),
       );
-  }
-  return out;
-}
-
-/** awk's `system("…")`, `print | "…"` and `"…" | getline`, with the command as one string. */
-const AWK_RUNS = [
-  /\bsystem\s*\(\s*"((?:[^"\\]|\\.)*)"\s*\)/g,
-  /\|&?\s*"((?:[^"\\]|\\.)*)"/g,
-  /"((?:[^"\\]|\\.)*)"\s*\|&?\s*getline\b/g,
-];
-
-function awkScripts(args: string[]): InlineScript[] {
-  const out: InlineScript[] = [];
-  for (const program of args) {
-    let found = 0;
-    for (const pattern of AWK_RUNS) {
-      for (const match of program.matchAll(pattern)) {
-        found += 1;
-        out.push(line((match[1] as string).replace(/\\(["\\/])/g, "$1")));
-      }
-    }
-    // A command built from the input (`system("rm " $1)`) is only known when it runs.
-    const calls = program.match(/\bsystem\s*\(/g)?.length ?? 0;
-    if (calls > found) out.push(line(/\bsystem\s*\(\s*"([^"]*)"/.exec(program)?.[1] ?? "", true));
   }
   return out;
 }
@@ -332,13 +324,14 @@ function parallelScripts(cmd: SimpleCommand, args: string[], fed: string[]): Inl
 }
 
 /** `[scriptblock]::Create(…)`, with the string it is given when that is written out. */
-const SCRIPT_BLOCK = /\[scriptblock\]::Create\(\s*(?:'((?:[^']|'')*)'|"((?:[^"`]|`.)*)")?/gi;
+const SCRIPT_BLOCK =
+  /\[scriptblock\]::Create\(\s*(?:(?:'((?:[^']|'')*)'|"((?:[^"`]|`.|"")*)")\s*(?=\)))?/gis;
 
 function scriptBlocks(cmd: SimpleCommand): InlineScript[] {
   const out: InlineScript[] = [];
   for (const word of cmd.words) {
     for (const match of word.matchAll(SCRIPT_BLOCK)) {
-      const text = match[1]?.replace(/''/g, "'") ?? match[2];
+      const text = match[1]?.replace(/''/g, "'") ?? match[2]?.replace(/""/g, '"');
       const dynamic = text === undefined || (match[2] !== undefined && /[$`]/.test(text));
       out.push({ text: text ?? "", dialect: "powershell", dynamic });
     }
@@ -360,6 +353,8 @@ export function toolScripts(
   const blocks = scriptBlocks(cmd);
   if (bin === "git") return [...blocks, ...gitScripts(cmd, args)];
   if (/^[gmn]?awk$/.test(bin)) return [...blocks, ...awkScripts(args)];
+  if (bin === "sed") return [...blocks, ...sedRuns(args)];
+  if (bin === "sqlite3") return [...blocks, ...sqliteRuns(args)];
   if (bin === "find" || bin === "fd") return [...blocks, ...searchScripts(cmd, bin, args)];
   if (bin === "xargs" || bin === "parallel") {
     const listed = feed.source ? listedPaths(feed.source, ctx) : [];

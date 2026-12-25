@@ -1,7 +1,8 @@
 import type { RiskAssessment } from "./assessment";
-import { commandWrite } from "./command-writes";
+import { commandWrite, type WriteChecks } from "./command-writes";
 import { type PathContext, resolveAgainst } from "./paths";
 import type { SimpleCommand } from "./shell";
+import type { Feed } from "./stdin-scripts";
 import { WILDCARD, wildcardPattern } from "./wildcard";
 
 /**
@@ -13,7 +14,7 @@ import { WILDCARD, wildcardPattern } from "./wildcard";
  * configuration.
  */
 
-type Owner = "Cursor" | "Gemini CLI";
+type Owner = "Cursor" | "Gemini CLI" | "Claude Code" | "OpenCode";
 
 /** A path that holds an agent's permissions: one of its files, or a folder that holds them. */
 export interface PermissionPath {
@@ -29,7 +30,11 @@ export interface PermissionPath {
  * - Gemini CLI: `settings.json` and `trustedFolders.json` in `.gemini` (a project's or the
  *   user's), the system `settings.json` and `system-defaults.json` in `gemini-cli`, and any
  *   policy file in `.gemini/policies` or `gemini-cli/policies`;
- * - the `.cursor` and `.gemini` folders themselves.
+ * - Claude Code: `settings.json` and `settings.local.json` in `.claude`, whose hooks run commands
+ *   and whose rules allow them;
+ * - OpenCode: `opencode.json` (or `.jsonc`) anywhere, and everything in `.opencode` (its plugins
+ *   are code the server runs);
+ * - the `.cursor`, `.gemini` and `.opencode` folders themselves.
  */
 export function agentPermissionPath(target: string, ctx: PathContext): PermissionPath | undefined {
   const parts = resolveAgainst(target, ctx)
@@ -48,6 +53,10 @@ export function agentPermissionPath(target: string, ctx: PathContext): Permissio
     return file("Cursor");
   }
   if (parent === "cursor" && base === "cli-config.json") return file("Cursor");
+  if (parent === ".claude" && /^settings(\.local)?\.json$/.test(base)) return file("Claude Code");
+  if (/^opencode\.jsonc?$/.test(base)) return file("OpenCode");
+  const plugins = parts.indexOf(".opencode");
+  if (plugins >= 0) return { owner: "OpenCode", folder: plugins === parts.length - 1 };
   if (parent === ".gemini" && (base === "settings.json" || base === "trustedfolders.json")) {
     return file("Gemini CLI");
   }
@@ -74,6 +83,12 @@ const KNOWN: [string, Owner, boolean][] = [
   ["gemini-cli/system-defaults.json", "Gemini CLI", false],
   [".gemini/policies/x.toml", "Gemini CLI", false],
   ["gemini-cli/policies/x.toml", "Gemini CLI", false],
+  [".claude/settings.json", "Claude Code", false],
+  [".claude/settings.local.json", "Claude Code", false],
+  ["opencode.json", "OpenCode", false],
+  ["opencode.jsonc", "OpenCode", false],
+  [".opencode/plugin/x.ts", "OpenCode", false],
+  [".opencode", "OpenCode", true],
   [".gemini/policies", "Gemini CLI", true],
   [".cursor", "Cursor", true],
   [".gemini", "Gemini CLI", true],
@@ -93,6 +108,8 @@ function patternPermissionPath(parts: string[]): PermissionPath | undefined {
       .replace(/\$(\{[^}]*\}|\w+)?/g, "*");
     // Only wildcards (`$out`, `*`) name nothing in particular.
     if (!/[^*?[\]/]/.test(tail)) continue;
+    // Nor does `*.json` name the one file that is known by its name alone.
+    if (depth === 1 && /^[^*?[]{0,3}[*?[]/.test(tail)) continue;
     const pattern = wildcardPattern(tail, true);
     if (!pattern || pattern.test(known)) return { owner, folder };
   }
@@ -120,7 +137,13 @@ export function agentPermissionsWrite(
 
 /** A permission file named in code (`'.cursor/cli.json'`, `".gemini\\settings.json"`). */
 const MENTION =
-  /\.(cursor)[\\/]+cli(-config)?\.json|\.(gemini)[\\/]+(settings\.json|trustedfolders\.json|policies)/i;
+  /(?:\.|[\\/])(cursor)[\\/]+cli(?:-config)?\.json|\.(gemini)[\\/]+(?:settings\.json|trustedfolders\.json|policies)|\.(claude)[\\/]+settings(?:\.local)?\.json|\b(opencode)\.jsonc?\b|\.(opencode)[\\/]/i;
+const OWNERS: Record<string, Owner> = {
+  cursor: "Cursor",
+  gemini: "Gemini CLI",
+  claude: "Claude Code",
+  opencode: "OpenCode",
+};
 
 /**
  * One simple command's write of an agent's permissions: a redirect onto one, inline code that
@@ -132,19 +155,23 @@ const MENTION =
 export function agentPermissionsCommand(
   cmd: SimpleCommand,
   ctx: PathContext,
+  _feeds?: boolean,
+  feed?: Feed,
 ): RiskAssessment | undefined {
-  return commandWrite(cmd, {
+  const checks: WriteChecks = {
     ctx,
-    write: (path) => agentPermissionsWrite(path, ctx),
+    write: agentPermissionsWrite,
     unknown: (what) => ({
       risky: true,
       action: "file_change",
-      reason: `Writes files that Agent Rishi can't see from the command (${what}); one could be Cursor's or Gemini CLI's own permissions`,
+      reason: `Writes files that Agent Rishi can't see from the command (${what}); one could be an agent's own permissions`,
       always: true,
     }),
     mention: (code) => {
       const named = MENTION.exec(code);
-      return named ? agentPermissionsRisk(named[1] ? "Cursor" : "Gemini CLI", named[0]) : undefined;
+      const owner = OWNERS[named?.slice(1).find(Boolean)?.toLowerCase() ?? ""];
+      return named && owner ? agentPermissionsRisk(owner, named[0]) : undefined;
     },
-  });
+  };
+  return commandWrite(cmd, checks, feed);
 }

@@ -36,7 +36,8 @@ const OTHER_CALL = new RegExp(
   "gi",
 );
 /** Methods that change the path they are given first. */
-const CHANGES = /^(?:Delete|Write\w*|Append\w*|Create\w*|Open|OpenWrite|Encrypt|Decrypt|Set\w+)$/i;
+const CHANGES =
+  /^(?:Delete|Write\w*|Append\w*|Create\w*|Open|OpenWrite|OpenHandle|Encrypt|Decrypt|Set\w+)$/i;
 
 /** The positions of the arguments `method` writes or deletes. */
 function written(method: string): number[] {
@@ -49,18 +50,27 @@ function written(method: string): number[] {
 const read = (method: string): number[] =>
   /^(?:Read\w*|OpenRead|OpenText|Open|Copy|Move|GetFiles|EnumerateFiles)$/i.test(method) ? [0] : [];
 
-/** The arguments of a call whose `(` is just before `from`: split at its commas, quotes kept. */
-function argumentsAt(text: string, from: number): string[] {
+/**
+ * The arguments of a call whose `(` is just before `from`: split at its commas, quotes kept.
+ * Undefined when the call doesn't end.
+ */
+export function argumentsAt(text: string, from: number): string[] | undefined {
   const out: string[] = [];
   let depth = 0;
   let quote = "";
   let arg = "";
   for (let i = from; i < text.length; i += 1) {
     const c = text[i] as string;
+    if (c === "`" && quote !== "'") {
+      // The next character is itself, a quote too.
+      arg += c + (text[i + 1] ?? "");
+      i += 1;
+      continue;
+    }
     if (quote) quote = c === quote ? "" : quote;
     else if (c === "'" || c === '"') quote = c;
     else if (c === "(") depth += 1;
-    else if (c === ")" && depth === 0) break;
+    else if (c === ")" && depth === 0) return [...out, arg.trim()];
     else if (c === ")") depth -= 1;
     else if (c === "," && depth === 0) {
       out.push(arg.trim());
@@ -69,7 +79,22 @@ function argumentsAt(text: string, from: number): string[] {
     }
     arg += c;
   }
-  return [...out, arg.trim()];
+  return undefined;
+}
+
+/**
+ * True when an object made for a file may change it: a writer, a stream not opened only to read, or
+ * a file's or folder's details used to delete, move or create it (or kept, to be used later).
+ */
+function changesFile(call: string, args: string[], rest: string, kept: boolean): boolean {
+  if (/StreamWriter|BinaryWriter/i.test(call)) return true;
+  if (/FileStream/i.test(call)) {
+    return !(/\bOpen['"]?$/i.test(args[1] ?? "") && /\bRead['"]?$/i.test(args[2] ?? ""));
+  }
+  if (!/(?:File|Directory)Info/i.test(call)) return false;
+  return (
+    kept || /\.\s*(?:Delete|MoveTo|CopyTo|Create\w*|AppendText|Open\w*|Replace)\s*\(/i.test(rest)
+  );
 }
 
 /** The paths the .NET file calls in `cmd` write or delete. */
@@ -79,13 +104,20 @@ export function dotnetWrites(cmd: SimpleCommand): DotnetWrites {
   for (const word of [cmd.words.join(" ")]) {
     for (const call of word.matchAll(CALL)) {
       const args = argumentsAt(word, call.index + call[0].length);
+      if (!args) {
+        if (written(call[1] as string).length > 0) found.unknown = true;
+        continue;
+      }
       for (const at of read(call[1] as string)) {
         const text = /^(['"])(.*)\1$/s.exec(args[at] ?? "")?.[2];
         if (text) found.reads.push(text);
       }
       for (const at of written(call[1] as string)) {
         const arg = args[at];
-        if (arg === undefined) continue;
+        if (arg === undefined) {
+          found.unknown = true;
+          continue;
+        }
         const quoted = /^(['"])(.*)\1$/s.exec(arg);
         const built = quoted ? quoted[1] === '"' && arg.includes("`") : /[(`[]/.test(arg);
         if (/^\$(?:_|PSItem)\b/i.test(arg)) found.piped = true;
@@ -95,9 +127,15 @@ export function dotnetWrites(cmd: SimpleCommand): DotnetWrites {
       }
     }
     for (const call of word.matchAll(OTHER_CALL)) {
-      for (const arg of argumentsAt(word, call.index + call[0].length)) {
+      const args = argumentsAt(word, call.index + call[0].length) ?? [];
+      for (const arg of args) {
         const text = /^(['"])(.*)\1$/s.exec(arg)?.[2];
         if (text) found.reads.push(text);
+      }
+      const file = /^(['"])(.*)\1$/s.exec(args[0] ?? "")?.[2];
+      const rest = word.slice(call.index + call[0].length);
+      if (file && changesFile(call[0], args, rest, cmd.assignedTo !== undefined)) {
+        found.targets.push(file);
       }
     }
   }

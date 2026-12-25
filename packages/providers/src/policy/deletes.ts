@@ -1,7 +1,7 @@
 import { type RiskAssessment, risky, SAFE } from "./assessment";
 import { binName, unwrap } from "./command-words";
 import { isWin, isWritable, type PathContext, providerPath, SHELL_DRIVES } from "./paths";
-import { findPaths, readFd, readFind, xargsCommand } from "./search-runs";
+import { findPaths, readFd, readFind, UNREADABLE, xargsCommand } from "./search-runs";
 import { type ShellDialect, type SimpleCommand, wordPaths } from "./shell";
 import { UNRESOLVED, unresolvedTarget } from "./variables";
 
@@ -104,7 +104,8 @@ export function classifyDelete(
  * directory: fine in the worktree or a folder in temp.
  */
 function outside(target: string, ctx: PathContext, cmd?: SimpleCommand): string | undefined {
-  if (cmd && unresolvedTarget(cmd, target, ctx)) return `, ${UNRESOLVED}`;
+  if (target === UNREADABLE || (cmd && unresolvedTarget(cmd, target, ctx)))
+    return `, ${UNRESOLVED}`;
   const provider = providerPath(target, ctx);
   if (provider?.path !== undefined) return outside(provider.path, ctx);
   if (provider) return SHELL_DRIVES.has(provider.drive) ? undefined : ", outside the worktree";
@@ -158,6 +159,12 @@ function searchDelete(
     named.push(...operands(cmd, inner.slice(1), switchesOf(tool, ctx)).filter((p) => p !== "{}"));
   }
   if (!deletes) return SAFE;
+  if (search.unknown !== undefined) {
+    return risky(
+      "outside_worktree",
+      `Deletes what ${bin} finds with ${search.unknown}, an option that isn't known`,
+    );
+  }
   for (const root of search.roots.length > 0 ? search.roots : ["."]) {
     const where = outside(root, ctx, cmd);
     if (where !== undefined) {
@@ -199,11 +206,20 @@ export function listedPaths(source: SimpleCommand, ctx: DeleteContext): string[]
 /** PowerShell's array of strings: `@('a','b')`. */
 const ARRAY = /^@\((.*)\)$/s;
 
+/** A PowerShell string: `''` is a quote in one, `""` and backtick escapes in the other. */
+const PS_STRING = /'((?:[^']|'')*)'|"((?:[^"`]|`[\s\S]|"")*)"/g;
+
 /** The strings of a PowerShell array, or the word itself. */
 function arrayItems(word: string): string[] {
-  const array = ARRAY.exec(word);
-  if (!array) return [word];
-  return [...(array[1] as string).matchAll(/'([^']*)'|"([^"]*)"/g)].map((m) => m[1] ?? m[2] ?? "");
+  const array = ARRAY.exec(word)?.[1];
+  if (array === undefined) return [word];
+  const items: string[] = [];
+  const rest = array.replace(PS_STRING, (_, single?: string, double = "") => {
+    items.push(single?.replaceAll("''", "'") ?? double.replace(/`(.)|"(")/gs, "$1$2"));
+    return "";
+  });
+  // Anything but strings in it (`@($a, 'b')`) is only known when it runs.
+  return /[^\s,]/.test(rest) ? [...items, UNREADABLE] : items;
 }
 
 /**
@@ -212,7 +228,16 @@ function arrayItems(word: string): string[] {
  */
 function operands(cmd: SimpleCommand, args: string[], switches?: RegExp): string[] {
   const paths: string[] = [];
+  let options = true;
   for (const arg of args) {
+    if (!options) {
+      paths.push(...wordPaths(cmd, arg));
+      continue;
+    }
+    if (arg === "--") {
+      options = false;
+      continue;
+    }
     const bound = /^-(path|literalpath|lp):/i.exec(arg);
     if (bound) paths.push(...wordPaths(cmd, arg, bound[0].length));
     else if (!arg.startsWith("-") && !switches?.test(arg)) paths.push(...wordPaths(cmd, arg));

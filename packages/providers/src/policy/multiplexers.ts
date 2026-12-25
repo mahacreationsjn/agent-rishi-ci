@@ -25,7 +25,12 @@ const TMUX_ALIASES: Record<string, string> = {
   new: "new-session",
   neww: "new-window",
   splitw: "split-window",
+  saveb: "save-buffer",
+  loadb: "load-buffer",
+  source: "source-file",
 };
+/** tmux options whose value it runs, or types into a shell. */
+const TMUX_RUNS = ["default-command", "default-shell", "copy-command", "lock-command", "editor"];
 
 /** Short options of those subcommands that take a value. */
 const TMUX_VALUED: Record<string, string> = {
@@ -51,6 +56,9 @@ const TMUX_VALUED: Record<string, string> = {
   "new-session": "ceFfnstxy",
   "new-window": "ceFnt",
   "split-window": "ceFlpt",
+  "save-buffer": "b",
+  "load-buffer": "bt",
+  "source-file": "t",
 };
 
 /** A key name that ends the line typed so far. */
@@ -109,6 +117,8 @@ function tmuxLines(words: readonly string[]): string[] | undefined {
       return [rest.join(" ")];
     case "set-buffer":
       return [rest.join(" ")];
+    case "save-buffer":
+      return [`cat > ${quoted(rest.slice(0, 1))}`];
     case "send-keys":
       // In copy mode it names an action, some of which pipe to a command.
       return flags.includes("X") ? [rest.slice(1).join(" ")] : [typed(rest)];
@@ -128,9 +138,7 @@ function tmuxLines(words: readonly string[]): string[] | undefined {
       return rest.map((command) => `tmux ${command}`);
     case "set-option":
     case "set-window-option":
-      return /^(default-command|default-shell|copy-command|lock-command|editor)$/.test(
-        rest[0] ?? "",
-      )
+      return TMUX_RUNS.some((name) => (rest[0] ?? "") !== "" && name.startsWith(rest[0] ?? ""))
         ? [rest.slice(1).join(" ")]
         : undefined;
     default:
@@ -138,9 +146,22 @@ function tmuxLines(words: readonly string[]): string[] | undefined {
   }
 }
 
-/** Commands in a tmux format, which tmux runs to fill it in: `#(command)`. */
-const formatCommands = (args: readonly string[]): string[] =>
-  args.flatMap((arg) => [...arg.matchAll(/#\((.*?)\)/gs)].map((m) => m[1] ?? ""));
+/** Commands in a tmux format, which tmux runs to fill it in: `#(command)`, parentheses counted. */
+function formatCommands(args: readonly string[]): string[] {
+  return args.flatMap((arg) => {
+    const out: string[] = [];
+    for (let at = arg.indexOf("#("); at >= 0; at = arg.indexOf("#(", at + 2)) {
+      let depth = 1;
+      let i = at + 2;
+      for (; i < arg.length && depth > 0; i += 1) {
+        if (arg[i] === "(") depth += 1;
+        else if (arg[i] === ")") depth -= 1;
+      }
+      out.push(arg.slice(at + 2, depth === 0 ? i - 1 : i));
+    }
+    return out;
+  });
+}
 
 /**
  * What `tmux <args>` runs in a terminal or shell of its own making, as a command; undefined when
@@ -159,11 +180,12 @@ export function tmuxCommand(args: readonly string[]): string[] | undefined {
   if (commands.length > 1) return inShell(commands.map((part) => `tmux ${quoted(part)}`));
 
   const own = commands[0] ?? [];
-  // Its own `-c` is a command line for a shell.
-  const at = own.findIndex((arg) => !arg.startsWith("-"));
-  const command = own.indexOf("-c");
-  if (command >= 0 && command < at) return inShell([own[command + 1] ?? ""]);
-  const words = options(own, "cfLST").rest;
+  // Its own `-c`, among the options before the subcommand, is a command line for a shell.
+  const after = options(own, "cfLST").rest;
+  const front = own.slice(0, own.length - after.length);
+  const command = front.findIndex((arg) => /^-[a-zA-Z]*c$/.test(arg));
+  if (command >= 0) return inShell([front[command + 1] ?? ""]);
+  const words = after;
   // What opens a terminal is read whole by `./wrappers`.
   const formats = /^(new|split)/i.test(words[0] ?? "") ? [] : formatCommands(own);
   const lines = tmuxLines(words);
@@ -197,6 +219,11 @@ function screenLine(words: readonly string[]): string | undefined {
       return rest.length > 1 ? `screen -X ${quoted(rest.slice(1))}` : undefined;
     case "backtick":
       return quoted(rest.slice(3));
+    // Files it writes: the paste buffer, the window, a log.
+    case "writebuf":
+    case "hardcopy":
+    case "logfile":
+      return `cat > ${quoted(rest.filter((w) => !w.startsWith("-")).slice(-1))}`;
     case "shell":
     case "defshell":
       return rest.join(" ");

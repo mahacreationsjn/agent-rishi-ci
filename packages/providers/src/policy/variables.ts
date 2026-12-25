@@ -1,6 +1,6 @@
-import { binName, unwrap } from "./command-words";
+import { binName, CD, unwrap } from "./command-words";
 import { namesCurrentFolder } from "./current-folder";
-import { hereLength, isWin, type PathContext } from "./paths";
+import { hereLength, isWin, type PathContext, TEMP_MARK } from "./paths";
 import type { SimpleCommand } from "./shell";
 
 /**
@@ -23,9 +23,10 @@ const MAX_VALUES = 8;
 
 /** `$x`, `${x}`; not `$env:X` or a longer name. */
 const REFERENCE = /\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)(?![\w:])/g;
-/** `${TMPDIR:-/tmp}`: the temp folder either way. */
-const TEMP_DEFAULT = /\$\{(?:TMPDIR|TEMP|TMP):?-[^}]*\}/g;
-const ASSIGNMENT = /^([A-Za-z_]\w*)=(.*)$/s;
+/** `${TMPDIR:-/tmp}`: the temp folder either way, when what stands after `-` is one too. */
+const TEMP_DEFAULT =
+  /\$\{(?:TMPDIR|TEMP|TMP):?-(?:\/(?:var\/)?tmp|\$\{?(?:TMPDIR|TEMP|TMP)\}?)\/?\}/g;
+const ASSIGNMENT = /^([A-Za-z_]\w*)\+?=(.*)$/s;
 /** Builtins that declare variables: `export x=1`, `local x=1`. */
 const DECLARES = new Set(["export", "local", "declare", "typeset", "readonly"]);
 /** A word that sets a variable some other way: `read x`, `printf -v x`, `x+=y`, `x[0]=y`. */
@@ -44,6 +45,10 @@ const HERE = /^(?:\$\(\s*pwd\s*\)|`\s*pwd\s*`)(?=$|\/)/;
  */
 export function resolveVariables(list: SimpleCommand[], table: Table = new Map()): SimpleCommand[] {
   const out: SimpleCommand[] = [];
+  // In a loop, a value given at the end is the one the next round starts with.
+  if (list.some((cmd) => LOOPS.has(cmd.words[0]?.toLowerCase() ?? ""))) {
+    for (const cmd of list) assign(cmd, table);
+  }
   for (const [i, cmd] of list.entries()) {
     const piped = cmd.piped === true || list[i + 1]?.piped === true;
     const copies = filled(cmd, table, piped);
@@ -54,9 +59,20 @@ export function resolveVariables(list: SimpleCommand[], table: Table = new Map()
       out.push(copy);
     }
     assign(copies[0] ?? cmd, table);
+    // `here=$(pwd)` is filled in where it is used, which is another folder after a `cd`.
+    if (MOVES.has(binName(unwrap(cmd.words).tokens[0]))) {
+      for (const [name, values] of table) {
+        if (values?.some((value) => HERE.test(value) || /^\$PWD\b/.test(value)))
+          table.set(name, null);
+      }
+    }
   }
   return out;
 }
+
+/** Commands that leave the shell in another folder. */
+const MOVES = new Set([...CD, "popd", "pop-location"]);
+const LOOPS = new Set(["for", "while", "until", "foreach"]);
 
 /** `cmd` with the known variables in its expanding words filled in: one copy for each value. */
 function filled(cmd: SimpleCommand, table: Table, piped: boolean): SimpleCommand[] {
@@ -95,7 +111,7 @@ function substitute(
   const quoted = new Set(cmd.quoted);
   const fill = (word: string): string => {
     if (!cmd.vars?.has(word)) return word;
-    const text = word.replace(TEMP_DEFAULT, "$TMPDIR").replace(REFERENCE, (ref, braced, bare) => {
+    const text = word.replace(TEMP_DEFAULT, TEMP_MARK).replace(REFERENCE, (ref, braced, bare) => {
       const written = (braced ?? bare) as string;
       const name = keyOf(written, table);
       // `$PWD`, unless the command line set it, stays: `./paths` puts where the shell is in its
@@ -110,22 +126,21 @@ function substitute(
   // An unquoted `$x` alone is split into words: `x='rm -rf /other'; $x`, `o='-rf /other'; rm $o`.
   const split = (word: string): string[] => {
     const text = fill(word);
-    const whole = text !== word && WHOLE.test(word) && !cmd.quoted?.has(word);
-    return whole && /\s/.test(text.trim()) ? text.trim().split(/\s+/) : [text];
+    // Also within a word: `x=' /other'; rm a$x` deletes `a` and `/other`.
+    const splits = text !== word && !cmd.quoted?.has(word) && !/\s/.test(word);
+    return splits && /\s/.test(text) ? text.split(/\s+/).filter(Boolean) : [text];
   };
   const words = cmd.words.flatMap(split);
   const out = { ...cmd, words, writes: cmd.writes.map(fill), vars, quoted };
   return cmd.input ? { ...out, input: cmd.input.map(fill) } : out;
 }
 
-/** A word that is one variable and nothing else. */
-const WHOLE = /^\$(?:\{[A-Za-z_]\w*\}|[A-Za-z_]\w*)$/;
-
 /** Note what `cmd` assigns, or sets some other way, in `table`. */
 function assign(cmd: SimpleCommand, table: Table): void {
   if (cmd.assignedTo !== undefined) {
     // PowerShell: `$x = 'C:\other'`. Anything else on either side is only known when it runs.
-    const value = PS_TARGET.test(cmd.assignedTo) ? psValue(cmd) : undefined;
+    const here = PS_HERE.test(cmd.words.join(" ")) ? "$PWD" : undefined;
+    const value = PS_TARGET.test(cmd.assignedTo) ? (here ?? psValue(cmd)) : undefined;
     for (const match of cmd.assignedTo.matchAll(/\$(?:\w+:)?(\w+)/g)) {
       set(table, `ps:${(match[1] as string).toLowerCase()}`, value === undefined ? null : [value]);
     }
@@ -150,12 +165,26 @@ function assign(cmd: SimpleCommand, table: Table): void {
     }
     return;
   }
+  // `eval x=/other`, `Set-Variable x /other`: a value given in a way that isn't followed.
+  const evaluates = EVALUATES.has(head.toLowerCase());
   for (const [k, word] of words.entries()) {
-    const mention = MENTION.exec(word);
-    const name = mention?.[1];
-    if (name !== undefined && table.has(name) && (k > 0 || mention?.[2])) table.set(name, null);
+    const names = evaluates ? (word.match(/[A-Za-z_]\w*/g) ?? []) : [MENTION.exec(word)?.[1]];
+    for (const name of names) {
+      if (name === undefined || (k === 0 && !MENTION.exec(word)?.[2])) continue;
+      for (const key of [name, `ps:${name.toLowerCase()}`])
+        if (table.has(key)) table.set(key, null);
+    }
   }
 }
+
+const EVALUATES = new Set([
+  "eval",
+  "iex",
+  "invoke-expression",
+  "set-variable",
+  "sv",
+  "new-variable",
+]);
 
 /** The plain values an assignment gives, or null when its value is only known when it runs. */
 function assigned(
@@ -178,7 +207,7 @@ function assigned(
   const args = ran.slice(1);
   if (args.some((a) => /^(-p|--tmpdir)/.test(a))) return null;
   const template = args.find((a) => !a.startsWith("-"));
-  return [template !== undefined && !args.includes("-t") ? template : "$TMPDIR/mktemp"];
+  return [template !== undefined && !args.includes("-t") ? template : `${TEMP_MARK}/mktemp`];
 }
 
 /**
@@ -203,6 +232,8 @@ function psValue(cmd: SimpleCommand): string | undefined {
   return `${parent.replace(/[\\/]+$/, "")}\\${child}`;
 }
 
+/** Where the shell is, as a value: `(Get-Location).Path`, `$PWD.Path`. */
+const PS_HERE = /^(?:\(\s*(?:Get-Location|pwd|gl)\s*\)|\$PWD)(?:\.(?:Provider)?Path)?$/i;
 /** PowerShell's new temp file: `New-TemporaryFile`, `[IO.Path]::GetTempFileName()`. */
 const PS_TEMP_FILE = /^(?:New-TemporaryFile|\[(?:System\.)?IO\.Path\]::GetTempFileName\(\))$/i;
 /** PowerShell's temp folder: `[IO.Path]::GetTempPath()`, in parentheses or not. */
@@ -271,7 +302,8 @@ const KNOWN_OUTPUT = [
     String.raw`(?:\$\((?:pwd|Get-Location|git rev-parse --show-toplevel|mktemp(?: -d)?(?: [\w.-]*X{3,}[\w.-]*)?|\$(?:PWD(?:\.Path)?|env:TE?MP))\)|${"`"}pwd${"`"})${ENDS}`,
     "gi",
   ),
-  /\$\((?:date(?: [^()`$]*)?|basename [^()`$]*|\$(?:_|PSItem)(?:\.\w+)*)\)/gi,
+  // Neither with a format or a name that makes a path of its own (`date +/x`, `basename a/..`).
+  /\$\((?:date(?: (?![^()]*\.\.)[^()`$/]*)?|basename (?![^()]*\.\.)[^()`$]*|\$(?:_|PSItem)(?:\.\w+)*)\)/gi,
 ];
 
 /** True when `text` holds a substitution whose output isn't known: `$(cat list)`, backticks. */
@@ -286,6 +318,7 @@ export const holdsSubstitution = (text: string): boolean =>
  * once the command line redefines `pwd`.
  */
 export function unresolvedTarget(cmd: SimpleCommand, target: string, ctx: PathContext): boolean {
+  if (namesOtherValue(cmd, target, ctx)) return true;
   const here = hereLength(target, ctx);
   const rest = target.slice(here);
   if (isWin(ctx) && CMD_VARIABLE.test(withoutKnown(rest))) return true;
@@ -293,6 +326,32 @@ export function unresolvedTarget(cmd: SimpleCommand, target: string, ctx: PathCo
     (here === 0 && namesCurrentFolder(target)) || holdsVariable(rest) || holdsSubstitution(rest);
   if (!built || !cmd.vars) return false;
   for (const word of cmd.vars) if (word.includes(target) || target.includes(word)) return true;
+  return false;
+}
+
+/** A variable at the start of a word or in it: its name. */
+const NAMED = /\$\{?(\w+)\}?/g;
+/** Names that are values of PowerShell's own, and ordinary variables to a POSIX shell. */
+const PS_VALUES = new Set(["_", "psitem", "null", "true", "false"]);
+const TEMP_NAMES = new Set(["TMPDIR", "TEMP", "TMP"]);
+
+/**
+ * True when `target` holds one of the names the path rules know (`KNOWN`) but the shell has
+ * something else in it: a value the command line gave it that is only known when it runs, a name
+ * that means nothing special in a POSIX shell (`$_` is the last word of the command before), or a
+ * temp variable that isn't set (`$TMP/home` is then `/home`).
+ */
+function namesOtherValue(cmd: SimpleCommand, target: string, ctx: PathContext): boolean {
+  const posix = ctx.shell === "posix" || (ctx.shell !== "powershell" && !isWin(ctx));
+  const env = ctx.env ?? process.env;
+  for (const [, name = ""] of target.matchAll(NAMED)) {
+    if (cmd.scope?.get(name) === null || cmd.scope?.get(`ps:${name.toLowerCase()}`) === null) {
+      return true;
+    }
+    if (!posix) continue;
+    if (PS_VALUES.has(name.toLowerCase())) return true;
+    if (TEMP_NAMES.has(name) && !env[name]) return true;
+  }
   return false;
 }
 

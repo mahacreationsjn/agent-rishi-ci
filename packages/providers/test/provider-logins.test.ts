@@ -89,8 +89,10 @@ function expectAsksAtEveryLevel(command: string, ctx: RiskContext) {
   const risk = classifyCommand(command, ctx);
   expect(risk, command).toMatchObject({ risky: true, action: "secrets" });
   expect(asksAtEveryLevel(risk), `${command}: asks under Full`).toBe(true);
+  // `$env:X` and `%X%` are plain text to Bash.
+  const tool = /\$env:|%\w+%/.test(command) ? "PowerShell" : "Bash";
   for (const level of ["auto", "full"] as const) {
-    expect(new ClaudePolicy(level, ctx).gate("Bash", { command }).ask, `${level}: ${command}`).toBe(
+    expect(new ClaudePolicy(level, ctx).gate(tool, { command }).ask, `${level}: ${command}`).toBe(
       true,
     );
     expect(levelAllows(level, commandRisk([command], ctx)), `codex ${level}: ${command}`).toBe(

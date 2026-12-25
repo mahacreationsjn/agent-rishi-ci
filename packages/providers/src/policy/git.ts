@@ -1,4 +1,7 @@
+import { gitTopLevel } from "../util/git-head";
 import { type RiskAssessment, risky, SAFE } from "./assessment";
+import { gitCommand } from "./git-options";
+import { type PathContext, resolveAgainst, samePath } from "./paths";
 
 /** What the git rules know about the session. */
 export interface GitContext {
@@ -8,6 +11,20 @@ export interface GitContext {
   currentBranch?: () => string | undefined;
   /** True when the command runs in the session's worktree (not `cd`'d or `-C`'d elsewhere). */
   inWorktree: boolean;
+  /** True when the repository there is the session's own, not one inside it (a submodule). */
+  topLevel?: () => boolean;
+  /** The remote branch `branch` is set to follow, when the repository's settings name one. */
+  upstream?: (branch: string) => string | undefined;
+}
+
+/** True when the shell stands in the worktree's own repository, not in one nested in it. */
+export function isTopLevel(ctx: PathContext): boolean {
+  const here = resolveAgainst(".", ctx);
+  if (samePath(here, ctx.cwd, ctx)) return true;
+  if ((ctx.platform ?? process.platform) !== process.platform) return true;
+  const top = gitTopLevel(here);
+  // Without a repository on disk nothing can be nested in it.
+  return top === undefined || samePath(top, ctx.cwd, ctx);
 }
 
 /**
@@ -18,29 +35,30 @@ export function classifyGit(
   args: string[],
   ctx: GitContext = { inWorktree: false },
 ): RiskAssessment {
-  // Skip global options like `-C dir` / `-c k=v`; another directory is not the worktree.
-  let i = 0;
-  let elsewhere = false;
-  const settings: string[] = [];
-  while (i < args.length && args[i]?.startsWith("-")) {
-    const option = args[i] as string;
-    if (option === "-C" || option.startsWith("--git-dir") || option.startsWith("--work-tree")) {
-      elsewhere = true;
-    }
-    if (option === "-c") settings.push(args[i + 1] ?? "");
-    // `--config-env name=VAR` takes the value from the environment, so any value could be set.
-    const env = option === "--config-env" ? args[i + 1] : option.match(/^--config-env=(.*)$/)?.[1];
-    if (env) settings.push(`${env.split("=")[0]}=?`);
-    i += GLOBAL_VALUED.has(option) ? 2 : 1;
+  const { sub, rest: words, settings, elsewhere, unknown } = gitCommand(args);
+  // `git -c alias.p='push --force' p`: judged as what the alias stands for.
+  const alias = settings.find((s) => s.toLowerCase().startsWith(`alias.${sub}=`));
+  const meaning = alias?.slice(alias.indexOf("=") + 1).trim();
+  if (sub && meaning === "?") return risky("git_destructive", "Runs an alias it can't read");
+  if (sub && meaning && !meaning.startsWith("!")) {
+    const others = settings.filter((s) => s !== alias).flatMap((s) => ["-c", s]);
+    const named = meaning.split(/\s+/);
+    const where = elsewhere ? ["-C", "."] : [];
+    return classifyGit([...where, ...others, ...named, ...words], ctx);
   }
-  const sub = args[i]?.toLowerCase();
-  const raw = args.slice(i + 1).map(unabbreviated);
+  const raw = words.map(unabbreviated);
   const rest = raw.map((a) => a.toLowerCase());
-  if (sub === "push") {
+  if (sub === "push" || sub === "send-pack" || sub === "http-push") {
     if (settings.some((s) => forcesPush(...splitSetting(s)))) {
       return risky("git_destructive", "Force-pushes or mirrors, set in git's configuration");
     }
-    return classifyPush(raw, { ...ctx, inWorktree: ctx.inWorktree && !elsewhere });
+    // A setting may send the branch to another one (`push.default=upstream`).
+    const redirected = settings.some((s) => /^(push\.|branch\.|remote\.|url\.)/i.test(s));
+    const own = ctx.inWorktree && !elsewhere && !redirected && ctx.topLevel?.() !== false;
+    return classifyPush(raw, { ...ctx, inWorktree: own && sub === "push" });
+  }
+  if (sub === "remote" && rest[0] === "add" && rest.some((a) => /^--mirror(=push)?$/.test(a))) {
+    return risky("git_destructive", "Makes a remote's pushes mirror this repository");
   }
   if (sub === "config" && writesConfig(rest) && setsForcedPush(raw)) {
     return risky("git_destructive", "Makes a remote's pushes force-push or mirror");
@@ -51,9 +69,14 @@ export function classifyGit(
   if (sub === "tag" && rest.some((a) => a === "-d" || a === "--delete")) {
     return risky("git_destructive", "Deletes a tag");
   }
-  if (sub === "update-ref" && rest.includes("-d")) return risky("git_destructive", "Deletes a ref");
+  if (sub === "update-ref" && rest.some((a) => a === "-d" || a.startsWith("--std"))) {
+    return risky("git_destructive", "Deletes a ref");
+  }
   if (sub === "config" && (rest.includes("--global") || rest.includes("--system"))) {
     if (writesConfig(rest)) return risky("outside_worktree", "Changes global git configuration");
+  }
+  if (unknown !== undefined) {
+    return risky("git_destructive", `Gives git ${unknown}, an option that isn't known`);
   }
   return SAFE;
 }
@@ -82,17 +105,6 @@ function setsForcedPush(args: string[]): boolean {
   if (at < 0) return false;
   return forcesPush(args[at] as string, args[at + 1] ?? "true");
 }
-
-/** git's own options that take the next word as their value. */
-const GLOBAL_VALUED = new Set([
-  "-c",
-  "-C",
-  "--git-dir",
-  "--work-tree",
-  "--namespace",
-  "--config-env",
-  "--super-prefix",
-]);
 
 /** The long options the rules look for, in the order a shortened one is read as. */
 const RULED = [
@@ -149,7 +161,8 @@ function classifyPush(args: string[], ctx: GitContext): RiskAssessment {
   }
   if (
     flags.includes("--delete") ||
-    flags.includes("-d") ||
+    flags.includes("--prune") ||
+    flags.some((a) => /^-[a-z46]*d/.test(a)) ||
     operands.some((a) => a.startsWith(":") && a.length > 1)
   ) {
     return risky("git_destructive", "Deletes a remote branch");
@@ -170,7 +183,7 @@ function pushesOwnBranch(flags: string[], refspecs: string[], ctx: GitContext): 
     return false;
   }
   const current = () => ctx.currentBranch?.();
-  if (refspecs.length === 0) return current() === own;
+  if (refspecs.length === 0) return current() === own && (ctx.upstream?.(own) ?? own) === own;
   return refspecs.every((spec) => {
     const [src = "", dst] = spec.split(":");
     const target = (dst ?? (src === "HEAD" || src === "@" ? current() : src))?.replace(
@@ -213,11 +226,28 @@ const CONFIG_READS = new Set([
 /** `git config` options that take the next word as their value. */
 const CONFIG_VALUED = new Set(["--type", "--default", "--file", "-f", "--blob", "--comment"]);
 
+/** Every long option of `git config`, which it takes by any beginning that fits one only. */
+const CONFIG_LONG = [
+  ...CONFIG_WRITES,
+  ...CONFIG_READS,
+  ...["--global", "--system", "--local", "--worktree", "--file", "--blob", "--type", "--bool"],
+  ...["--int", "--path", "--null", "--name-only", "--show-origin", "--show-scope", "--includes"],
+  ...["--default", "--value", "--fixed-value", "--comment", "--append", "--all", "--url"],
+].filter((name) => name.startsWith("--"));
+
+/** A shortened option of `git config` in full; one that fits several is read as a write if any is. */
+function configOption(arg: string): string {
+  if (!/^--[a-z]/.test(arg) || CONFIG_LONG.includes(arg)) return arg;
+  const fits = CONFIG_LONG.filter((name) => name.startsWith(arg));
+  return fits.find((name) => CONFIG_WRITES.has(name)) ?? fits[0] ?? arg;
+}
+
 /**
  * True when `git config <rest>` changes something: a writing option or subcommand, or a name
  * and a value (`git config --global user.name x`). A bare name reads it.
  */
-export function writesConfig(rest: string[]): boolean {
+export function writesConfig(given: string[]): boolean {
+  const rest = given.map(configOption);
   const positional = rest.filter(
     (a, i) => !a.startsWith("-") && !CONFIG_VALUED.has(rest[i - 1] ?? ""),
   );
@@ -227,4 +257,34 @@ export function writesConfig(rest: string[]): boolean {
   if (named(CONFIG_WRITES)) return true;
   if (named(CONFIG_READS)) return false;
   return positional.length !== 1;
+}
+
+/**
+ * The files outside git's own store that `git <args>` shows or takes in: `diff --no-index`,
+ * `grep --no-index`, `hash-object`, `config --file`.
+ */
+export function gitReads(args: readonly string[]): string[] {
+  const { sub, rest } = gitCommand(args);
+  const operands = rest.filter((a) => !a.startsWith("-"));
+  if (sub === "hash-object") return operands;
+  if ((sub === "diff" || sub === "grep") && rest.some((a) => a.startsWith("--no-i"))) {
+    return operands;
+  }
+  if (sub !== "config") return [];
+  return rest.flatMap((a, i) => {
+    if (a === "-f" || a === "--file") return rest[i + 1] ?? [];
+    return /^--file=(.+)$/s.exec(a)?.[1] ?? [];
+  });
+}
+
+/** `gh api` deleting a remote ref, or moving one by force, like `git push --force`. */
+export function githubRefChange(args: readonly string[]): RiskAssessment {
+  if (args[0] !== "api" || !args.some((a) => /(^|\/)git\/refs(\/|$)/.test(a))) return SAFE;
+  const line = args.join(" ");
+  const method = /(?:^|\s)(?:-[a-zA-Z]*X\s*|--method[= ])(\w+)/.exec(line)?.[1]?.toUpperCase();
+  if (method === "DELETE") return risky("git_destructive", "Deletes a remote ref");
+  if (/\bforce=(?!false\b)/.test(line) || /--input\b/.test(line)) {
+    return risky("git_destructive", "Force-updates a remote ref");
+  }
+  return SAFE;
 }

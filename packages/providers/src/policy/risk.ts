@@ -1,9 +1,9 @@
-import { currentGitBranch } from "../util/git-head";
+import { currentGitBranch, upstreamBranch } from "../util/git-head";
 import { agentPermissionsCommand } from "./agent-permissions";
 import { agentRishiCommand, pathsOf } from "./agent-rishi-command";
 import { asksAtEveryLevel, mostSevere, type RiskAssessment, risky, SAFE } from "./assessment";
 import { listOnlyReads, locationsThrough, ranLists, withFunctions } from "./blocks";
-import { binName, DISCARD, unwrap } from "./command-words";
+import { binName, isDiscard, unwrap } from "./command-words";
 import { copyWrites } from "./copies";
 import { redefinesFolderCommands } from "./current-folder";
 import { classifyDelete, listedPaths } from "./deletes";
@@ -11,13 +11,13 @@ import { downloadWrites } from "./downloads";
 import { dumpsEnvironment } from "./env-dumps";
 import { type ListOutput, namesOnly } from "./env-names";
 import { feedOf, firstInList, TOO_MANY_LOCATIONS, withKept } from "./first-in-list";
-import { classifyGit } from "./git";
+import { classifyGit, githubRefChange, gitReads, isTopLevel } from "./git";
 import { inlineCodePaths, inlineCodeWrites } from "./inline-code";
 import { inlineScripts } from "./inline-scripts";
 import { classifyInstall } from "./installs";
 import { itemWrites } from "./item-writes";
 import { MAX_LOCATIONS, moveTo } from "./locations";
-import { isInside, isSecretPath, resolveAgainst } from "./paths";
+import { isInside, isSecretPath, isWritable, resolveAgainst } from "./paths";
 import { projectConfigCommand } from "./project-config";
 import { providerLoginCommand } from "./provider-logins";
 import { dotnetWrites } from "./ps-dotnet";
@@ -34,14 +34,16 @@ import { programDenial } from "./read-only";
 import { registryChange, registryExports } from "./registry";
 import { pipesDownloadIntoInterpreter } from "./remote-scripts";
 import { agentRishiFolderRisk, folderRisk } from "./run-folder";
-import { crontabChange } from "./schedules";
+import { scheduleChange } from "./schedules";
 import { secretArgument, toolOutputs } from "./secrets";
 import type { SimpleCommand } from "./shell";
 import { shellReadings } from "./shell-readings";
 import { type Feed, within } from "./stdin-scripts";
 import { classifyRead, classifyWrite, type RiskContext } from "./targets";
 import { UNRESOLVED, unresolvedTarget } from "./variables";
-import { gitWrites, toolWrites } from "./write-tools";
+import { judgeOnce, LONGEST_LINE, newWork, overworked, TOO_MUCH } from "./work";
+import { wrapperWrites } from "./wrappers";
+import { gitWrites, linksOf, toolWrites } from "./write-tools";
 
 export { classifyFetch, classifyGlob, classifyRead, classifyWrite } from "./targets";
 /**
@@ -69,8 +71,10 @@ export function classifyCommand(command: string, given: RiskContext): RiskAssess
   // `CDPATH` sends a `cd` to a relative folder anywhere it lists, and `GIT_DIR`, `GIT_WORK_TREE`
   // or another `PATH` a `cd` to the repository's top folder elsewhere (#614). A function or an
   // alias may make `pwd`, `Get-Location` or `git` print any folder (#663).
+  if (command.length > LONGEST_LINE) return TOO_MUCH;
   const ctx = {
     ...given,
+    work: newWork(),
     cdPath: given.cdPath || /\bCDPATH\b/.test(command),
     gitEnv:
       given.gitEnv ||
@@ -81,11 +85,7 @@ export function classifyCommand(command: string, given: RiskContext): RiskAssess
   // Every part is weighed, and the most severe verdict returned (#627): a risk Full allows (a
   // downloaded script, a force push) must not hide a later write outside the worktree.
   const found: RiskAssessment[] = [];
-  if (
-    /\b(iex|invoke-expression)\b[^|]*\b(irm|iwr|invoke-restmethod|invoke-webrequest|downloadstring)\b/i.test(
-      command,
-    )
-  ) {
+  if (evaluatesDownload(command)) {
     found.push(risky("network", "Executes a downloaded script"));
   }
   if (
@@ -100,12 +100,21 @@ export function classifyCommand(command: string, given: RiskContext): RiskAssess
     // own allow-list.
     const always =
       firstInList(list, ctx, 0, agentRishiCommand) ??
-      firstInList(list, ctx, 0, (cmd, here) => agentRishiFolderRisk(cmd, here)) ??
-      firstInList(list, ctx, 0, (cmd, here) => providerLoginCommand(cmd, here)) ??
-      firstInList(list, ctx, 0, (cmd, here) => agentPermissionsCommand(cmd, here));
+      firstInList(list, ctx, 0, agentRishiFolderRisk) ??
+      firstInList(list, ctx, 0, providerLoginCommand) ??
+      firstInList(list, ctx, 0, agentPermissionsCommand);
     found.push(always ?? classifyList(list, ctx, 0));
   }
   return mostSevere(found);
+}
+
+/** `iex` with a download after it, in the same part of a pipe (`iex (irm …)`). */
+function evaluatesDownload(command: string): boolean {
+  return command.split("|").some((part) => {
+    const at = part.search(/\b(iex|invoke-expression)\b/i);
+    const download = /\b(irm|iwr|invoke-restmethod|invoke-webrequest|downloadstring)\b/i;
+    return at >= 0 && download.test(part.slice(at));
+  });
 }
 
 /** A script nested deeper than is followed (`MAX_DEPTH`): what it runs isn't read. */
@@ -132,6 +141,7 @@ function classifyList(
   depth: number,
   output: ListOutput = "shown",
 ): RiskAssessment {
+  if (overworked(given, list)) return TOO_MUCH;
   const found: RiskAssessment[] = [];
   if (pipesDownloadIntoInterpreter(list)) {
     found.push(risky("network", "Pipes a downloaded script straight into a shell"));
@@ -156,10 +166,18 @@ function classifyList(
       const placed = { ...at, inside };
       for (const one of withKept(cmd)) found.push(classifySimple(one, here, depth, placed));
     }
-    heres = locationsThrough(cmd, heres);
+    heres = locationsThrough(cmd, heres).map((here) => withLinks(cmd, here));
     if (heres.length > MAX_LOCATIONS) return mostSevere([...found, TOO_MANY_LOCATIONS]);
   }
   return mostSevere(found);
+}
+
+/** The context after `cmd` when it made a link to a place the agent may not write (`ln -s ~ l`). */
+function withLinks(cmd: SimpleCommand, ctx: RiskContext): RiskContext {
+  const outside = linksOf(cmd, ctx).filter(({ to }) => !isWritable(to, ctx));
+  if (outside.length === 0) return ctx;
+  const made = outside.map(({ link }) => resolveAgainst(link, ctx));
+  return { ...ctx, links: [...(ctx.links ?? []), ...made] };
 }
 
 /**
@@ -209,6 +227,7 @@ function classifyActions(
   depth: number,
   at: Placement,
 ): RiskAssessment {
+  if (cmd.unclear !== undefined) return risky("outside_worktree", cmd.unclear);
   const { tokens, elevated, chdir } = unwrap(cmd.words);
   const found: RiskAssessment[] = [];
   if (elevated) found.push(risky("other", "Runs a command with elevated privileges"));
@@ -228,19 +247,25 @@ function classifyActions(
     if (script.elevated) found.push(risky("other", "Runs a command with elevated privileges"));
     const output = at.shown && !script.feeds ? "shown" : "feeds";
     const there = scriptContext(script, cmd, { ...ctx, stdin: at.inside.stdin });
-    const lists = readings(script, there);
     const into = script.commands ? late : ran;
-    for (const list of lists) into.push(classifyList(list, there, depth + 1, output));
-    if (script.dynamic && !lists.every(listOnlyReads))
+    const judge = () =>
+      mostSevere(readings(script, there).map((l) => classifyList(l, there, depth + 1, output)));
+    const plain = !script.commands && !script.scope?.size;
+    const key = `run:${script.dialect}:${output}`;
+    into.push((plain ? judgeOnce(key, script.text, there, depth, judge) : judge()) ?? SAFE);
+    if (script.dynamic && !readings(script, there).every(listOnlyReads))
       ran.push(risky("other", `${UNKNOWN} (${bin})`));
   }
   if (tooDeep(cmd, ctx, depth, at)) found.push(TOO_DEEP);
   for (const script of codeScripts(cmd, ctx, depth, at)) {
-    for (const list of shellReadings(script.text, script.dialect, ctx)) {
-      const guess = classifyList(list, ctx, depth + 1, "feeds");
-      if (guess.risky && (guess.action === "outside_worktree" || guess.action === "secrets")) {
-        ran.push(guess);
-      }
+    const guess = judgeOnce(`code:${script.dialect}`, script.text, ctx, depth, () => {
+      const lists = shellReadings(script.text, script.dialect, ctx);
+      // What isn't clear in a guess may not be a command at all.
+      const commands = lists.map((list) => list.filter((one) => one.unclear === undefined));
+      return mostSevere(commands.map((list) => classifyList(list, ctx, depth + 1, "feeds")));
+    });
+    if (guess?.risky && (guess.action === "outside_worktree" || guess.action === "secrets")) {
+      ran.push(guess);
     }
   }
   const code = codeOf(cmd, at, ctx);
@@ -255,17 +280,28 @@ function classifyActions(
       ? risky("outside_worktree", `Writes ${target}, ${UNRESOLVED}`)
       : classifyWrite(target, where);
   for (const target of cmd.writes) {
-    if (!DISCARD.test(target)) found.push(write(target, ctx));
+    if (!isDiscard(target, ctx.shell)) found.push(write(target, ctx));
   }
   // Where `sudo -D dir` or `env -C dir` runs it, its own paths resolve.
   const here = chdir.reduce((at, dir) => moveTo(dir, at), ctx);
+  // Files wrappers write themselves (`time -o x`, `script x`).
+  for (const target of wrapperWrites(cmd.words)) found.push(write(target, ctx));
+  // A file PowerShell's variable syntax reads (`${C:\Users\me\.ssh\id_rsa}`), whatever the command.
+  for (const item of cmd.reads ?? []) found.push(classifyRead(item, ctx));
+  // A secrets file by its name, or by the folder it is in once `cd` moved there.
+  const isSecret = (path: string) =>
+    isSecretPath(path) || isSecretPath(resolveAgainst(path, here).replaceAll("\0", ""));
 
   if (bin === "git") {
     const verdict = classifyGit(args, {
       ownBranch: ctx.ownBranch,
       currentBranch: ctx.currentBranch ?? (() => currentGitBranch(ctx.cwd)),
       inWorktree: isInside(resolveAgainst(".", ctx), ctx.cwd, ctx),
+      topLevel: () => isTopLevel(ctx),
+      upstream: (branch) => upstreamBranch(ctx.cwd, branch),
     });
+    const read = gitReads(args).find(isSecret);
+    if (read !== undefined) found.push(risky("secrets", `Accesses the secrets file ${read}`));
     // `git checkout <ref> -- .agent-rishi/project.json` writes Agent Rishi's project config.
     found.push(verdict.risky ? verdict : (projectConfigCommand(cmd, ctx) ?? SAFE));
     for (const target of gitWrites(args)) found.push(write(target, here));
@@ -281,7 +317,11 @@ function classifyActions(
   found.push(classifyDelete(cmd, ctx, at.source));
   const registry = registryChange(bin, args, tokens);
   if (registry) found.push(registry);
-  found.push(crontabChange(bin, args) ?? SAFE);
+  found.push(scheduleChange(bin, args) ?? SAFE);
+  // It also runs a command, so it isn't what `unwrap` leaves.
+  if (cmd.words.slice(0, 4).some((word) => binName(word) === "systemd-run")) {
+    found.push(scheduleChange("systemd-run", []) ?? SAFE);
+  }
 
   const copies = copyWrites(bin, args, ctx);
   const outputs = [...toolOutputs(bin, args), ...registryExports(bin, args)];
@@ -296,6 +336,7 @@ function classifyActions(
   else for (const target of copies.targets) found.push(classifyWrite(target, ctx));
   for (const target of targets) found.push(write(target, ctx));
   for (const target of toolWrites(bin, args)) found.push(write(target, here));
+  if (bin === "gh") found.push(githubRefChange(args));
   // PowerShell's .NET file calls (`[IO.File]::Delete(…)`, `./ps-dotnet`).
   const dotnet = dotnetWrites(cmd);
   const handed = dotnet.piped && at.source ? listedPaths(at.source, ctx) : [];
@@ -307,19 +348,18 @@ function classifyActions(
   for (const text of code.code) {
     for (const target of inlineCodeWrites(text)) {
       const write = classifyWrite(target, here);
-      if (write.risky && write.action !== "file_change") found.push(write);
+      if (write.risky && (write.action !== "file_change" || asksAtEveryLevel(write))) {
+        found.push(write);
+      }
     }
     for (const item of inlineCodePaths(text)) found.push(classifyRead(item, here));
   }
 
-  // A file PowerShell's variable syntax reads (`${C:\Users\me\.ssh\id_rsa}`), whatever the command.
-  for (const item of cmd.reads ?? []) found.push(classifyRead(item, ctx));
-
   // Secrets: any argument (or element of a PowerShell list) that reads a credentials file.
-  const secret = secretArgument(bin, args, written, isSecretPath, pathsOf(cmd));
+  const secret = secretArgument(bin, args, written, isSecret, pathsOf(cmd));
   if (secret) found.push(risky("secrets", `Accesses the secrets file ${secret}`));
 
-  if (!at.namesOnly && dumpsEnvironment(bin, args)) {
+  if (!at.namesOnly && dumpsEnvironment(bin, args, code.code)) {
     found.push(risky("secrets", "Dumps environment variables"));
   }
   // Agent Rishi's project config: `sed -i`, `git checkout --` and inline code reach it too.

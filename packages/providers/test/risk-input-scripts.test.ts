@@ -15,6 +15,7 @@ const posix: RiskContext = {
   tempRoots: ["/tmp"],
   shell: "posix",
   agentRishiHome: "/home/me/.agent-rishi",
+  env: { TMPDIR: "/tmp" },
 };
 const win = {
   cwd: "C:\\work\\repo",

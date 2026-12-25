@@ -68,6 +68,21 @@ function afterCd<T extends PathContext>(cmd: SimpleCommand, ctx: T): T[] {
   const target = cdTarget(args);
   if (PUSH.has(bin)) {
     const saved: SavedLocation = { dir: ctx.dir, psDrive: ctx.psDrive, stack };
+    if (bin === "pushd" && ctx.shell !== "powershell") {
+      // bash's `pushd -n dir` saves `dir` and stays, and a bare `pushd` swaps the last two folders.
+      if (args.includes("-n")) {
+        const there = moveTo(args.findLast((a) => a !== "-n") ?? "-", ctx);
+        const kept = { dir: there.dir, psDrive: there.psDrive, stack };
+        return [ctx, { ...ctx, pushed: [...(ctx.pushed ?? []), kept] }];
+      }
+      if (args.length === 0 && latest(ctx, stack) >= 0) {
+        const back = popLocation(ctx, stack);
+        return [
+          { ...ctx, pushed: [...(ctx.pushed ?? []), saved] },
+          { ...back, pushed: [...(back.pushed ?? []), saved] },
+        ];
+      }
+    }
     // With no location, `Push-Location` saves the current one and stays.
     const moved = target === undefined ? ctx : moveTo(target, ctx);
     return [{ ...moved, pushed: [...(ctx.pushed ?? []), saved] }];
@@ -187,6 +202,18 @@ function withoutStackName(args: string[]): { stack?: string; args: string[] } {
   return { stack, args: rest };
 }
 
+/** `-Path` and `-LiteralPath`, by their other names and any beginning PowerShell accepts. */
+const LOCATION_PARAMETERS = [
+  "-path",
+  "-pat",
+  "-pspath",
+  "-lp",
+  ...Array.from(
+    { length: "literalpath".length - 1 },
+    (_, i) => `-${"literalpath".slice(0, i + 2)}`,
+  ),
+];
+
 /** Bash's `cd` options (`-L`, `-P`, `-e`, `-@`), and the switches of `Set-Location` and its kin. */
 const CD_FLAGS = /^-[LPe@]+$/;
 const CD_SWITCHES = ["passthru", "verbose", "debug", "whatif", "confirm"];
@@ -202,7 +229,7 @@ const CD_SWITCHES = ["passthru", "verbose", "debug", "whatif", "confirm"];
 function cdTarget(args: string[]): string | undefined {
   // `pushd +1` and `pushd -1` rotate the stack, which may hold folders from earlier commands.
   if (args.some((a) => /^[+-]\d*$/.test(a))) return "-";
-  const named = namedArg(args, ["-path", "-literalpath"]);
+  const named = namedArg(args, LOCATION_PARAMETERS);
   if (named !== undefined) return named;
   const operands: string[] = [];
   for (let i = 0; i < args.length; i += 1) {
@@ -218,5 +245,8 @@ function cdTarget(args: string[]): string | undefined {
       if (!CD_SWITCHES.some((s) => s.startsWith(name))) i += 1;
     }
   }
+  // A parameter it doesn't know may hold the folder.
+  const unknown = args.some((a) => a.startsWith("-") && !CD_FLAGS.test(a) && a !== "--");
+  if (operands.length === 0 && unknown) return "-";
   return operands.length > 1 ? "-" : operands[0];
 }

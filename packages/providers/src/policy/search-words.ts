@@ -78,13 +78,59 @@ const ANY_CASE = new Set(["findstr", "select-string", "sls"]);
  */
 const CLUSTERING = new Set(["grep", "egrep", "fgrep", "zgrep", "rg"]);
 /** Options whose value is the search pattern. */
-const PATTERN_OPTIONS = ["-e", "--regexp", "-pattern", "/c"];
+const PATTERN_OPTIONS = ["-e", "--regexp", "--match", "-pattern", "/c"];
 /** Options that give the pattern another way, a pattern file: then no operand is the pattern. */
 const isPatternFile = (name: string) => name === "-f" || name.startsWith("--file") || name === "/g";
+
+/**
+ * An option by the name the tables here have: the tools take any beginning of a long name that fits
+ * one only (`--regex`, `-Pat`), and findstr's options also start with `-` or, in Git Bash, `//`.
+ */
+export function fullName(bin: string, name: string): string {
+  if (bin === "findstr") return name.replace(/^(?:-|\/\/)/, "/");
+  if (bin === "select-string" || bin === "sls") {
+    const known = ["-pattern", ...SELECT_STRING_VALUED];
+    const fits = known.filter((long) => long.startsWith(name));
+    // `-pat` may be `-Path` or `-Pattern`: read as the pattern, so no operand is taken for it.
+    return fits.includes("-pattern") ? "-pattern" : (fits[0] ?? name);
+  }
+  if (!GREP_LIKE.has(bin) || !name.startsWith("--") || GREP_LONG.includes(name)) return name;
+  const fits = GREP_LONG.filter((long) => long.startsWith(name));
+  // `--include` and `--exclude` also begin a longer name; the shortest is meant.
+  return fits.length > 0 ? (fits.sort((a, b) => a.length - b.length)[0] as string) : name;
+}
+
+const GREP_LIKE = new Set(["grep", "egrep", "fgrep", "zgrep"]);
+/** GNU grep's long options that these rules read, or that begin like one of them. */
+const GREP_LONG = [
+  "--regexp",
+  "--file",
+  "--recursive",
+  "--dereference-recursive",
+  "--directories",
+  "--devices",
+  "--include",
+  "--exclude",
+  "--exclude-dir",
+  "--exclude-from",
+  "--files-with-matches",
+  "--files-without-match",
+  "--fixed-strings",
+  "--label",
+  "--max-count",
+  "--after-context",
+  "--before-context",
+  "--context",
+  "--count",
+  "--color",
+  "--colour",
+  "--binary-files",
+];
 
 /** True when the option `name` takes the next word as its value. */
 function takesValue(bin: string, name: string): boolean {
   if (["-e", "--regexp", "-pattern", "-f", "--file"].includes(name)) return true;
+  if (bin === "ack" && name === "--match") return true;
   if (bin === "rg") return RG_VALUED.includes(name);
   if (bin === "select-string" || bin === "sls") return SELECT_STRING_VALUED.includes(name);
   return GREP_VALUED.includes(name);
@@ -108,7 +154,7 @@ export interface SearchWord {
 }
 
 /** An option word's value bound with `=` or `:` (`--glob=x`, `-Path:x`, `/c:x`). */
-const BOUND = /^(--?[A-Za-z][\w-]*|\/[A-Za-z])[=:]/;
+const BOUND = /^(--?[A-Za-z][\w-]*|\/{1,2}[A-Za-z])[=:]/;
 
 /** Parse a search command's arguments (after the program name) into roles. */
 export function parseSearch(bin: string, args: string[]): SearchWord[] {
@@ -116,7 +162,8 @@ export function parseSearch(bin: string, args: string[]): SearchWord[] {
   const add = (text: string, role: SearchWord["role"], arg: number, from = 0, option?: string) =>
     words.push({ text, role, option, arg, from, pattern: false });
   const fold = (name: string) => (ANY_CASE.has(bin) ? name.toLowerCase() : name);
-  const isOption = (a: string) => a.startsWith("-") || (bin === "findstr" && a.startsWith("/"));
+  const isOption = (a: string) =>
+    a.startsWith("-") || (bin === "findstr" && /^\/{1,2}[a-z]/i.test(a));
   let operandsOnly = false;
   for (let i = 0; i < args.length; i += 1) {
     const a = args[i] as string;
@@ -138,7 +185,7 @@ export function parseSearch(bin: string, args: string[]): SearchWord[] {
       }
     } else {
       const bound = BOUND.exec(a);
-      const name = fold(bound?.[1] ?? a);
+      const name = fullName(bin, fold(bound?.[1] ?? a));
       add(a, "option", i, 0, name);
       if (!bound && takesValue(bin, name) && i + 1 < args.length) {
         add(args[++i] as string, "value", i, 0, name);
@@ -163,7 +210,7 @@ function markPatterns(words: SearchWord[]): void {
     } else if (w.role === "option" && PATTERN_OPTIONS.includes(name)) {
       explicit = true;
       // `--regexp=x`, `-Pattern:x`, `/c:x`: the option word holds the pattern.
-      if (w.text.length > name.length) w.pattern = true;
+      if (/[=:]./s.test(w.text)) w.pattern = true;
     } else if (w.role === "option" && isPatternFile(name)) explicit = true;
   }
   if (explicit) return;
@@ -181,8 +228,7 @@ export function searchOptionValues(words: SearchWord[], names: string[]): string
   return words.flatMap((w) => {
     if (!w.option || !names.includes(w.option)) return [];
     if (w.role === "value") return [w.text];
-    return w.role === "option" && w.text.length > w.option.length
-      ? [w.text.slice(w.option.length + 1)]
-      : [];
+    const bound = w.role === "option" ? /^[^=:]+[=:](.+)$/s.exec(w.text)?.[1] : undefined;
+    return bound === undefined ? [] : [bound];
   });
 }

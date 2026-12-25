@@ -11,7 +11,7 @@ import { DATA } from "./secrets";
 const SECRET_VAR = /key|token|secret|passw|pwd|credential|auth|private|session|cookie/i;
 
 /** PowerShell commands that list the `env:` drive. */
-export const ENV_DRIVE = /^(get-childitem|gci|ls|dir)$/;
+export const ENV_DRIVE = /^(get-childitem|gci|ls|dir|get-item|gi|get-content|gc|cat|type)$/;
 
 /** POSIX shells' builtins that print variables with their values (`export -p`, `declare -x`). */
 const DECLARES = new Set(["export", "declare", "typeset"]);
@@ -28,8 +28,26 @@ const PYTHONS = /^(python[\d.]*|py|pypy[\d.]*)$/;
 const JS_ENV =
   /(?<!\bin\s+|Object\.keys\(\s*)\b(?:process|Bun)\.env\b(?!\s*(?:\??\.\s*[A-Za-z_$]|\[\s*(["'`])\w*\1\s*\]))|\bDeno\.env\.toObject\b/;
 
-/** `os.environ` (or `os.environb`) in Python code. */
+/** `process["env"]`, another way to write the whole of it. */
+const JS_ENV_BY_NAME = /\bprocess\s*\[\s*(["'`])env\1\s*\](?!\s*[.[])/;
+/** One variable by its name in JavaScript and Python code. */
+const NAMED_IN_CODE = [
+  /\b(?:process|Bun)\.env\??\.([A-Za-z_]\w*)/g,
+  /\b(?:process|Bun)\.env\s*\[\s*["'`](\w+)["'`]/g,
+  /\bDeno\.env\.get\s*\(\s*["'`](\w+)["'`]/g,
+  /\benvironb?\s*\[\s*b?["'](\w+)["']/g,
+  /\benvironb?\.get\s*\(\s*b?["'](\w+)["']/g,
+  /\bgetenvb?\s*\(\s*b?["'](\w+)["']/g,
+];
+
+/** True when code that prints something names a variable that may hold a credential. */
+const printsSecret = (code: string): boolean =>
+  /\b(?:print|console|stdout|log|write)\b/.test(code) &&
+  NAMED_IN_CODE.some((re) => [...code.matchAll(re)].some((m) => SECRET_VAR.test(m[1] as string)));
+
+/** `os.environ` (or `os.environb`) in Python code, or `environ` imported from `os`. */
 const PY_ENVIRON = /\bos\.environb?\b/g;
+const PY_IMPORTED = /\bfrom\s+os\s+import\b[^;\n]*\benvironb?\b/;
 /**
  * What may follow `os.environ` without printing every value: one variable by a literal name
  * (`["NAME"]`, `.get("NAME")`) or the names (`.keys()`).
@@ -45,7 +63,10 @@ const PY_GETENV_ANY = /\bos\.getenvb?\s*\(\s*(?!["')])/;
  * names (`os.environ.keys()`), a membership test (`"NAME" in os.environ`) and a loop over the
  * names (`for k in os.environ:`).
  */
-function pythonDumps(code: string): boolean {
+function pythonDumps(given: string): boolean {
+  const code = PY_IMPORTED.test(given)
+    ? given.replace(PY_IMPORTED, "").replace(/(?<![\w.])environ(?=b?\b)/g, "os.environ")
+    : given;
   if (PY_GETENV_ANY.test(code)) return true;
   for (const match of code.matchAll(PY_ENVIRON)) {
     const before = code.slice(0, match.index);
@@ -70,13 +91,16 @@ const named = (names: string[]) =>
  * True for commands that print the environment's values: `printenv`, bare `env`, `set`,
  * `export -p` and `declare -x`, `Get-ChildItem env:`, `[Environment]::GetEnvironmentVariables()`
  * and inline code that prints `process.env` or `os.environ` whole. `bin` is the command's
- * program (`binName`), `args` the words after it.
+ * program (`binName`), `args` the words after it, `input` the code it reads on its input.
  */
-export function dumpsEnvironment(bin: string, args: string[]): boolean {
+export function dumpsEnvironment(bin: string, args: string[], input: string[] = []): boolean {
   if (listsEnvironment(bin, args)) return true;
   if (!DATA.has(bin) && [bin, ...args].some((w) => DOTNET_ENV.test(w))) return true;
-  if (JS_RUNTIMES.has(bin)) return args.some((a) => JS_ENV.test(a));
-  if (PYTHONS.test(bin)) return args.some(pythonDumps);
+  const code = [...args, ...input];
+  if (JS_RUNTIMES.has(bin)) {
+    return code.some((a) => JS_ENV.test(a) || JS_ENV_BY_NAME.test(a) || printsSecret(a));
+  }
+  if (PYTHONS.test(bin)) return code.some((a) => pythonDumps(a) || printsSecret(a));
   return false;
 }
 
@@ -91,8 +115,10 @@ export function listsEnvironment(bin: string, args: string[]): boolean {
   if (bin === "set") return setPrints(args);
   if (DECLARES.has(bin)) return declarePrints(bin, args);
   if (!ENV_DRIVE.test(bin)) return false;
-  const drives = args.filter((a) => /^env:/i.test(a));
-  return drives.length > 0 && !named(drives.map((a) => a.slice(4)));
+  const drives = args.flatMap(
+    (a) => /^(?:-(?:path|literalpath|lp|pspath):)?env:(.*)$/i.exec(a)?.[1] ?? [],
+  );
+  return drives.length > 0 && !named(drives);
 }
 
 /**
@@ -100,7 +126,9 @@ export function listsEnvironment(bin: string, args: string[]): boolean {
  * unless it starts from an empty one (`env -i`, `env -`).
  */
 function envPrints(args: string[]): boolean {
-  return !args.some((a) => a === "-" || a === "--ignore-environment" || /^-[0v]*i/.test(a));
+  // The word after `-u`, `-C` or `-S` is its value: `env -u -i` prints everything.
+  const own = args.filter((_, i) => !/^-[0iv]*[uCSPa]$/.test(args[i - 1] ?? ""));
+  return !own.some((a) => a === "-" || a.startsWith("--i") || /^-[0v]*i/.test(a));
 }
 
 /**

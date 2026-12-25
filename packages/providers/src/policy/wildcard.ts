@@ -33,12 +33,8 @@ function tokens(pattern: string, literal = 0): Token[] {
       out.push({ kind: "star" });
     } else if (c === "?") {
       out.push({ kind: "one" });
-    } else if (c === "[" && pattern.indexOf("]", i + 2) > 0) {
-      const end = pattern.indexOf("]", i + 2);
-      const body = pattern
-        .slice(i + 1, end)
-        .replace(/^!/, "^")
-        .replace(/\\/g, "\\\\");
+    } else if (c === "[" && classAt(pattern, i)) {
+      const { body, end } = classAt(pattern, i) as { body: string; end: number };
       out.push({ kind: "class", body });
       i = end;
     } else {
@@ -48,41 +44,83 @@ function tokens(pattern: string, literal = 0): Token[] {
   return out;
 }
 
-/** `c` matched as itself in a regular expression. */
-const literalChar = (c: string) => c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** POSIX character classes inside brackets (`[[:alpha:]_]`), as regular expression classes. */
+const CLASSES: Record<string, string> = {
+  alpha: "a-zA-Z",
+  digit: "0-9",
+  alnum: "a-zA-Z0-9",
+  upper: "A-Z",
+  lower: "a-z",
+  word: "\\w",
+  space: "\\s",
+  blank: " \\t",
+  punct: "!-\\/:-@\\[-`{-~",
+  xdigit: "0-9a-fA-F",
+};
+/** One item of a bracket expression: `[:name:]`, `[=x=]`, `[.x.]`. */
+const BRACKET_ITEM = /\[([:=.])((?:(?!\1\]).)*)\1\]/y;
 
-function source(t: Token): string {
-  switch (t.kind) {
-    case "char":
-      return literalChar(t.char);
-    case "one":
-      return "[^/]";
-    case "class":
-      return `[${t.body}]`;
-    case "star":
-      return "[^/]*";
-    case "any":
-      return ".*";
-    case "folders":
-      return "(?:.*/)?";
+/**
+ * The bracket expression at `start`, as a regular expression class body, and where its `]` is.
+ * Undefined when it has no end, so its `[` is text. One with an item that isn't known matches any
+ * character: a pattern must not look narrower than it is.
+ */
+function classAt(pattern: string, start: number): { body: string; end: number } | undefined {
+  let i = start + 1;
+  const negated = pattern[i] === "!" || pattern[i] === "^";
+  if (negated) i += 1;
+  let body = "";
+  let known = true;
+  for (let first = true; i < pattern.length; first = false) {
+    const c = pattern[i] as string;
+    if (c === "]" && !first) {
+      return { body: known ? (negated ? "^" : "") + body : "\\s\\S", end: i };
+    }
+    BRACKET_ITEM.lastIndex = i;
+    const item = c === "[" ? BRACKET_ITEM.exec(pattern) : null;
+    if (item) {
+      const [text, kind, name = ""] = item;
+      const found = kind === ":" ? CLASSES[name] : name.length === 1 ? escaped(name) : undefined;
+      if (found === undefined) known = false;
+      else body += found;
+      i += text.length;
+    } else {
+      body += c === "-" ? c : escaped(c);
+      i += 1;
+    }
   }
+  return undefined;
+}
+
+const escaped = (c: string) => c.replace(/[\\\][^-]/, "\\$&");
+
+/** A wildcard to test names and paths with. */
+export interface Wildcard {
+  test: (text: string) => boolean;
 }
 
 /**
- * A wildcard over a `/`-separated path as a regular expression. Its first `literal` characters
- * match as themselves. Undefined when malformed.
+ * A wildcard over a `/`-separated path. Its first `literal` characters match as themselves.
+ * Undefined when malformed. It runs as an automaton, not as a regular expression: agents write
+ * these, and `**?**?…` would take a regular expression for ever.
  */
 export function wildcardPattern(
   pattern: string,
   ignoreCase: boolean,
   literal = 0,
-): RegExp | undefined {
-  try {
-    const body = tokens(pattern, literal).map(source).join("");
-    return new RegExp(`^${body}$`, ignoreCase ? "i" : "");
-  } catch {
-    return undefined;
-  }
+): Wildcard | undefined {
+  const run = automaton(pattern, ignoreCase, literal);
+  if (!run) return undefined;
+  return {
+    test: (text) => {
+      let states = run.start;
+      for (const ch of text) {
+        states = run.step(states, ch);
+        if (states.size === 0) return false;
+      }
+      return run.accepts(states);
+    },
+  };
 }
 
 const DIGITS = [..."0123456789"];

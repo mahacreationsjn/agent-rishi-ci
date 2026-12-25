@@ -18,6 +18,8 @@ const SECRET_BASENAMES = new Set([
   ".pgpass",
   ".vault-token",
   "credentials.json",
+  "credentials.toml",
+  "credentials.tfrc.json",
   "secrets.json",
   "secrets.yaml",
   "secrets.yml",
@@ -28,12 +30,13 @@ const SECRET_EXTENSIONS = [".pem", ".key", ".p12", ".pfx", ".keystore", ".jks"];
 
 /** Names of secret files a wildcard is tried against. */
 const SECRET_EXAMPLES = [
-  ...SECRET_BASENAMES,
+  // Not every `*.toml` is Cargo's logins.
+  ...[...SECRET_BASENAMES].filter((name) => !/^credentials\.t/.test(name)),
   ".env.local",
   ".env.production",
   "prod.env",
   ...SECRET_EXTENSIONS.map((ext) => `server${ext}`),
-  ...LOGIN_FILE_NAMES,
+  ...LOGIN_FILE_NAMES.filter((name) => !name.startsWith("antigravity")),
 ];
 
 /**
@@ -62,7 +65,11 @@ export function isSecretPath(target: string): boolean {
   const normalized = target
     .trim()
     .replace(/^["']|["']$/g, "")
-    .replace(/\\/g, "/");
+    .replace(/\\/g, "/")
+    .replace(/(?<=.)\/{2,}/g, "/")
+    // Windows opens the same file for a name with a dot or a stream after it.
+    .replace(/(?<=[^/.])(?:\.+|::\$?\w+)$/, "")
+    .replace(/(?<=.)\/$/, "");
   const base = normalized.split("/").pop()?.toLowerCase() ?? "";
   if (!base) return false;
   if (WILDCARD.test(base) && couldNameSecret(base)) return true;
@@ -80,7 +87,7 @@ export function isSecretPath(target: string): boolean {
   if (isLoginFileName(normalized)) return true;
   if (/(^|\/)\.config\/gh\/hosts\.ya?ml$/i.test(normalized)) return true;
   return (
-    /(^|\/)(\.(ssh|aws|gnupg|docker|kube|azure)|\.config\/gcloud)\//i.test(normalized) &&
+    /(^|\/)(\.(ssh|aws|gnupg|docker|kube|azure)|\.config\/gcloud)(\/|$)/i.test(normalized) &&
     !base.endsWith(".pub")
   );
 }

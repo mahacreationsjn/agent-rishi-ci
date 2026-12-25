@@ -3,20 +3,31 @@ import { elevates, wrappedCommand } from "./wrappers";
 /** Helpers for reading the words of a parsed simple command (§11.2). */
 
 /** Shell keywords that start a compound command (`if`, `then`, `do`, `{`, ...). */
-const KEYWORDS = new Set(["if", "then", "else", "elif", "do", "while", "until", "!", "{"]);
+const KEYWORDS = new Set([
+  "if",
+  "then",
+  "else",
+  "elif",
+  "do",
+  "while",
+  "until",
+  "!",
+  "{",
+  "coproc",
+]);
 
 /** The header of a POSIX function definition: `f()` or `f(){`, before its body. */
-const FUNCTION_HEADER = /^[A-Za-z_][\w-]*\(\)\{?$/;
+const FUNCTION_HEADER = /^[^\s()$[\]]+\(\)\{?$/;
 /** A function's name, when its `()` is a word of its own: `f () { … }`. */
-export const FUNCTION_NAME = /^[A-Za-z_][\w-]*$/;
+export const FUNCTION_NAME = /^[^\s()$[\]]+$/;
 /** A `case` pattern before its commands: `*.txt)`, with no `(` of its own. */
 const CASE_PATTERN = /^[^()]+\)$/;
 
 /** PowerShell's parameter list at the start of a block: `param($p)`, or `param` before `($p)`. */
 const PARAM = /^param(?:\(.*\))?$/s;
 
-/** A shell variable assignment (`NAME=value`). */
-const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+/** A shell variable assignment (`NAME=value`, `NAME+=value`, `NAME[0]=value`). */
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=/;
 
 /**
  * cmd's `@` before a program, which only stops the command being echoed: `@set AWS`,
@@ -50,6 +61,12 @@ export function unwrap(words: string[]): Unwrapped {
   const assigns: string[] = [];
   for (;;) {
     const head = rest[0]?.toLowerCase();
+    if (head && ASSIGNMENT.test(head)) {
+      // Before the name is taken from its last part: `A=x/timeout` runs no `timeout`.
+      assigns.push((rest[0] as string).replace("+=", "="));
+      rest = rest.slice(1);
+      continue;
+    }
     const bin = binName(head);
     const wrapped = head ? wrappedCommand(bin, rest.slice(1), chdir) : undefined;
     if (wrapped && (wrapped.length > 0 || elevates(bin))) {
@@ -72,9 +89,6 @@ export function unwrap(words: string[]): Unwrapped {
     } else if (head === "case" && rest.some((w) => w.toLowerCase() === "in")) {
       rest = rest.slice(rest.findIndex((w) => w.toLowerCase() === "in") + 1);
     } else if (head && rest.length > 1 && CASE_PATTERN.test(head)) {
-      rest = rest.slice(1);
-    } else if (head && ASSIGNMENT.test(head)) {
-      assigns.push(rest[0] as string);
       rest = rest.slice(1);
     } else if (head === "@") {
       rest = rest.slice(1);
@@ -102,8 +116,8 @@ export function atCommandWord(words: string[]): boolean {
 
 /** `env`'s short options that take a value: `-u NAME`, `-C DIR`, `-S STRING`, `-P PATH`, `-a ARG`. */
 const ENV_VALUE = "uCSPa";
-/** `env`'s long options that take a value. */
-const ENV_LONG_VALUE = new Set(["--unset", "--chdir", "--split-string", "--argv0"]);
+/** `env`'s long options that take a value. GNU tools accept any beginning that fits one only. */
+const ENV_LONG_VALUE = ["--unset", "--chdir", "--split-string", "--argv0"];
 
 /**
  * The words after `env`'s options: its assignments and the command it runs. The folders it moves
@@ -118,8 +132,9 @@ function envCommand(args: string[], chdir: string[]): string[] {
     let value: string | undefined;
     let option: string;
     if (arg.startsWith("--")) {
-      const [name = "", ...rest] = arg.split("=");
-      if (!ENV_LONG_VALUE.has(name)) continue;
+      const [given = "", ...rest] = arg.split("=");
+      const name = ENV_LONG_VALUE.find((long) => given.length > 2 && long.startsWith(given));
+      if (name === undefined) continue;
       value = rest.length > 0 ? rest.join("=") : args[++i];
       option = name === "--split-string" ? "S" : name === "--chdir" ? "C" : "";
     } else {
@@ -195,6 +210,14 @@ const braces = (word: string): number =>
 
 /** Redirect targets that write nothing anywhere (`2>/dev/null`, `> nul`, `> $null`). */
 export const DISCARD = /^(\/dev\/(null|stdout|stderr|tty)|nul|\$null)$/i;
+const POSIX_DISCARD = /^\/dev\/(null|stdout|stderr|tty)$/;
+
+/**
+ * True for a redirect target that writes nothing in `shell`. To a POSIX shell `nul` is a file of
+ * that name (or a link to one), and `$null` a variable.
+ */
+export const isDiscard = (target: string, shell?: string): boolean =>
+  (shell === "posix" ? POSIX_DISCARD : DISCARD).test(target);
 
 /** The program a command word names, lower-cased, without its directory or extension. */
 export const binName = (token: string | undefined): string =>

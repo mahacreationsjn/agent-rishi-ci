@@ -40,7 +40,9 @@ export interface InlineScript {
   commands?: SimpleCommand[];
 }
 
-const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash", "fish"]);
+const SHELLS = new Set([
+  ...["sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "fish", "csh", "tcsh", "rbash"],
+]);
 
 const EVALS = new Set(["iex", "invoke-expression"]);
 /** Text a shell fills in when it runs: a variable or a substitution. */
@@ -57,31 +59,55 @@ export function inlineScripts(
   source?: SimpleCommand,
 ): InlineScript[] {
   if (bin === "eval") {
-    const text = args.join(" ");
+    const text = (args[0] === "--" ? args.slice(1) : args).join(" ");
     const dynamic = EXPANDS.test(text) || cmd.nested.length > 0;
     return text.trim() ? [{ text, dialect: "posix", dynamic }] : [];
   }
   if (EVALS.has(bin)) return evaluated(args, cmd, source);
   const flag = scriptFlag(bin, args);
   if (SHELLS.has(bin)) {
-    const text = flag >= 0 ? args.slice(flag + 1).find((a) => !a.startsWith("-")) : undefined;
+    const text = flag >= 0 ? shellScript(args, flag) : undefined;
     // A script the outer shell builds (`sh -c "$(…)"`, `sh -c "$CMD"`) is only known when it runs.
     const dynamic = text !== undefined && cmd.vars?.has(text) === true && built(text);
     return text ? [{ text, dialect: "posix", dynamic }] : [];
   }
   if (bin === "pwsh" || bin === "powershell") {
     if (flag < 0) return positional(bin, args);
+    const at = args.findIndex((a, i) => i < flag && /^-(wd|wo[a-z]*)$/i.test(a));
+    const dir = at >= 0 ? args[at + 1] : undefined;
     const bound = /^[^:]+:(.+)$/s.exec(args[flag] as string)?.[1];
     const rest = bound === undefined ? args.slice(flag + 1) : [bound, ...args.slice(flag + 1)];
-    if (ENCODED.test(args[flag] as string)) return [decoded(rest[0])];
-    return [{ text: rest.join(" "), dialect: "powershell" }];
+    if (ENCODED.test(args[flag] as string)) return [{ ...decoded(rest[0]), dir }];
+    return [{ text: rest.join(" "), dialect: "powershell", dir }];
   }
   if (bin === "cmd") {
     if (flag < 0) return [];
-    return cmdForms(args.slice(flag + 1).join(" ")).map((text) => ({ text, dialect: "auto" }));
+    // `/cdel x`: the command may be written onto the switch.
+    const onto = CMD_SCRIPT.exec(args[flag] as string)?.[1] ?? "";
+    return cmdForms([...(onto ? [onto] : []), ...args.slice(flag + 1)].join(" ")).map((text) => ({
+      text,
+      dialect: "cmd",
+    }));
   }
   if (bin === "for") return forLoop(args);
   return startedProcesses(bin, args, cmd).flatMap((p) => [p, ...startedShell(p, cmd)]);
+}
+
+/** cmd's `/c`, `/k` and `/r`, alone, after other switches (`/s/c`) or with the command (`/cdel`). */
+const CMD_SCRIPT = /^\/?(?:\/(?:[adqsux]|[efv]:\w+|t:\w+))*\/[ckr](?![a-z]*:)(.*)$/is;
+
+/**
+ * The script of `sh -c`: the first word after the flag that is no option, nor the value of `-o`
+ * or `-O` (`bash -c -o pipefail '…'`, `bash -co pipefail '…'`).
+ */
+function shellScript(args: string[], flag: number): string | undefined {
+  for (let i = flag; i < args.length; i += 1) {
+    const arg = args[i] as string;
+    if (arg === "--") return args[i + 1];
+    if (!/^[-+]./.test(arg)) return arg;
+    i += arg.startsWith("--") ? 0 : (arg.match(/[oO]/g)?.length ?? 0);
+  }
+  return undefined;
 }
 
 const built = (text: string): boolean => holdsVariable(text) || holdsSubstitution(text);
@@ -136,9 +162,13 @@ export function scriptFlag(bin: string, args: readonly string[]): number {
   if (SHELLS.has(bin)) return args.findIndex((a) => /^-[a-z]*c[a-z]*$/i.test(a));
   if (bin === "pwsh" || bin === "powershell")
     return args.findIndex((a) => COMMAND.test(a) || ENCODED.test(a));
-  if (bin === "cmd") return args.findIndex((a) => /^\/\/?[ck]$/i.test(a));
+  if (bin === "cmd") return args.findIndex((a) => CMD_SCRIPT.test(a));
   return -1;
 }
+
+/** The common parameters of a cmdlet, which aren't part of what `iex` runs. */
+const IEX_COMMON =
+  /^-(?:verbose|vb|debug|db|(?:error|warning|information|progress)action|(?:error|warning|information|out|pipeline)variable|outbuffer|ea|wa|infa|ev|wv|iv|ov|ob|pv)$/i;
 
 /**
  * The string `Invoke-Expression` runs: its words (after `-Command`), or the one string a pipe
@@ -147,6 +177,11 @@ export function scriptFlag(bin: string, args: readonly string[]): number {
 function evaluated(args: string[], cmd: SimpleCommand, source?: SimpleCommand): InlineScript[] {
   // `-Command x`, or bound with a colon: `-Command:x`.
   const words = args
+    .filter(
+      (a, i) =>
+        !IEX_COMMON.test(a) &&
+        !/^-(?:e|w|i|o|p)\w*(?:action|variable|buffer)$/i.test(args[i - 1] ?? ""),
+    )
     .filter((a) => !/^-(c|co|com|comm|comma|comman|command)$/i.test(a))
     .map((a) => a.replace(/^-(c|co|com|comm|comma|comman|command):/i, ""));
   const piped = words.length === 0 && cmd.piped === true;
@@ -239,10 +274,10 @@ function forLoop(args: string[]): InlineScript[] {
   const lines = options.some((o) => o.startsWith("/f"));
   const usebackq = options.join(" ").includes("usebackq");
   const scripts: InlineScript[] = loopInput((set[1] as string).trim(), lines, usebackq).map(
-    (text) => ({ text, dialect: "auto", feeds: true }),
+    (text) => ({ text, dialect: "cmd", feeds: true }),
   );
   const body = set[2] ? args.slice(at + 2) : doBody(args.slice(at + 2));
-  if (body.length > 0) scripts.push({ text: uncaret(body.join(" ")), dialect: "auto" });
+  if (body.length > 0) scripts.push({ text: uncaret(body.join(" ")), dialect: "cmd" });
   return scripts;
 }
 

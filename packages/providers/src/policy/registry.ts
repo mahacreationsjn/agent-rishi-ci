@@ -1,4 +1,5 @@
 import { type RiskAssessment, risky } from "./assessment";
+import { argumentsAt } from "./ps-dotnet";
 
 /**
  * Changes to the Windows registry and to the environment that later processes start with (#533).
@@ -30,7 +31,7 @@ const SET_ENV = /\[(?:system\.)?environment\]::setenvironmentvariable\s*\(/i;
 /** The `Process` target: `'Process'`, `[EnvironmentVariableTarget]::Process` or `0`. */
 const PROCESS = /^(?:(?:\[(?:system\.)?environmentvariabletarget\]::)?process|0)$/i;
 const REGISTRY_WRITE =
-  /\[(?:microsoft\.win32\.)?registry(?:key)?\]::.*?\b(?:setvalue|createsubkey|deletesubkey|deletesubkeytree|deletevalue)\s*\(/i;
+  /\[(?:microsoft\.win32\.)?registry(?:key)?\]::.*?\b(?:(?:setvalue|createsubkey|deletesubkey|deletesubkeytree|deletevalue)\s*\(|opensubkey\s*\([^)]*,\s*(?:\$true|\[|['"]?readwrite))/is;
 
 const ask = (reason: string): RiskAssessment => risky("outside_worktree", reason);
 
@@ -53,13 +54,15 @@ export function registryChange(
   if (bin === "reg") return regChange(args);
   if (REGEDIT.has(bin)) return regeditImport(args);
   if (bin === "setx") return setx(args);
-  for (const word of words) {
-    if (!word.startsWith("[")) continue;
-    if (REGISTRY_WRITE.test(word)) return ask("Writes to the registry");
-    const change = environmentChange(word);
-    if (change) return change;
-  }
-  return undefined;
+  // The words joined again: PowerShell allows spaces in `[Environment]:: Set…( 'x' )`.
+  const at = words.findIndex((word) => word.startsWith("["));
+  if (at < 0) return undefined;
+  const code = words
+    .slice(at)
+    .join(" ")
+    .replace(/\]\s*::\s*/g, "]::");
+  if (REGISTRY_WRITE.test(code)) return ask("Writes to the registry");
+  return environmentChange(code);
 }
 
 /** The files `reg export`, `reg save` and `regedit /e` write. */
@@ -118,7 +121,10 @@ function setx(args: string[]): RiskAssessment | undefined {
 function environmentChange(code: string): RiskAssessment | undefined {
   const call = SET_ENV.exec(code);
   if (!call) return undefined;
-  const [name, , target] = callArguments(code.slice(call.index + call[0].length)).map(unquote);
+  const args = argumentsAt(code, call.index + call[0].length);
+  // A call that doesn't end as far as it can be read may set anything.
+  if (!args) return ask(lasting(undefined, ""));
+  const [name, , target] = args.map(unquote);
   if (target === undefined || PROCESS.test(target)) return undefined;
   const scope = /machine|^2$/i.test(target) ? "system" : /user|^1$/i.test(target) ? "user" : "";
   return ask(lasting(name, scope));
@@ -128,33 +134,6 @@ function lasting(name: string | undefined, scope: "system" | "user" | ""): strin
   const where =
     scope === "system" ? " for the whole system" : scope === "user" ? " for the user" : "";
   return `Sets ${name ? `the environment variable ${name}` : "an environment variable"} for good${where}`;
-}
-
-/** The arguments of a call, read from just after its `(` up to its `)`: split at top-level commas. */
-function callArguments(text: string): string[] {
-  const out: string[] = [];
-  let current = "";
-  let depth = 0;
-  let quote = "";
-  for (const ch of text) {
-    if (quote) {
-      if (ch === quote) quote = "";
-    } else if (ch === "'" || ch === '"') {
-      quote = ch;
-    } else if (ch === "(" || ch === "[") {
-      depth += 1;
-    } else if (ch === ")" || ch === "]") {
-      if (depth === 0 && ch === ")") break;
-      depth = Math.max(0, depth - 1);
-    } else if (ch === "," && depth === 0) {
-      out.push(current.trim());
-      current = "";
-      continue;
-    }
-    current += ch;
-  }
-  if (current.trim() || out.length > 0) out.push(current.trim());
-  return out;
 }
 
 const unquote = (s: string): string => s.replace(/^(['"])(.*)\1$/s, "$2");

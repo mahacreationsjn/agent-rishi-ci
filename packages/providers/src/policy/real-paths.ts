@@ -1,4 +1,4 @@
-import { realpathSync } from "node:fs";
+import { readlinkSync, realpathSync } from "node:fs";
 import path from "node:path";
 
 /**
@@ -16,15 +16,31 @@ export const realpath = (p: string): string | undefined => {
   }
 };
 
+function linkTarget(p: string): string | undefined {
+  try {
+    return readlinkSync(p);
+  } catch {
+    return undefined;
+  }
+}
+
 /** `abs` with links resolved, as far as its parts exist; the rest is joined on as written. */
 export function realPath(abs: string, p: path.PlatformPath = path): string {
   const rest: string[] = [];
   let dir = abs;
+  let links = 0;
   for (;;) {
     try {
       return p.join(realpathSync.native(dir), ...rest.reverse());
     } catch {
       const parent = p.dirname(dir);
+      // A link whose target isn't there yet: a write through it makes the target.
+      const target = links < 40 ? linkTarget(dir) : undefined;
+      if (target !== undefined) {
+        links += 1;
+        dir = p.resolve(parent, target);
+        continue;
+      }
       if (parent === dir) return abs;
       rest.push(p.basename(dir));
       dir = parent;

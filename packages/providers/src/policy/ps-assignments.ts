@@ -17,7 +17,9 @@ import type { SimpleCommand } from "./shell";
 const BRACKETS = String.raw`\[(?:[^\[\]]|\[(?:[^\[\]]|\[[^\[\]]*\])*\])*\]`;
 /** A variable, with members or indexes: `$x`, `$env:PATH`, `${a b}`, `$x[0].Name`. */
 const VARIABLE = String.raw`\$(?:\{[^}]*\}|[\w:]+|[$?^])(?:\.\$?\w+|${BRACKETS})*`;
-const TARGET = String.raw`(?:${BRACKETS}\s*)*${VARIABLE}`;
+/** A type's own property: `[Console]::Title`. */
+const PROPERTY = String.raw`${BRACKETS}\s*::\s*\w+`;
+const TARGET = String.raw`(?:${PROPERTY}|(?:${BRACKETS}\s*)*${VARIABLE})`;
 /** `=`, `+=`, `-=`, `*=`, `/=`, `%=` or `??=`, but not a comparison (`==`). */
 const OPERATOR = String.raw`(?:[-+*/%]|\?\?)?=(?!=)`;
 /** One assignment's targets and operator, matched where the last one ended (sticky). */

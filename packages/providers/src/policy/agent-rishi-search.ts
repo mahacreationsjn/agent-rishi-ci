@@ -11,6 +11,7 @@ import {
   touchesAgentRishiHome,
 } from "./agent-rishi-home";
 import { isInside, type PathContext, pathApi, samePath } from "./paths";
+import { findPaths, readFd } from "./search-runs";
 import {
   parseSearch,
   SEARCHES,
@@ -18,7 +19,7 @@ import {
   searchOperands,
   searchOptionValues,
 } from "./search-words";
-import { braceAlternatives, DATA } from "./secrets";
+import { braceAlternatives, DATA, runsOnFound } from "./secrets";
 import type { WordPaths } from "./shell";
 import { wildcardMatchesNumbered, wildcardPattern } from "./wildcard";
 
@@ -62,7 +63,9 @@ const GREPS = new Set(["grep", "egrep", "fgrep", "zgrep"]);
 function grepRecursive(words: SearchWord[]): boolean {
   return (
     words.some(
-      (w) => w.role === "option" && /^(-r|-R|--recursive|--dereference-recursive)$/.test(w.text),
+      (w) =>
+        w.role === "option" &&
+        /^(-r|-R|--recursive|--dereference-recursive)$/.test(w.option ?? w.text),
     ) || searchOptionValues(words, ["-d", "--directories"]).includes("recurse")
   );
 }
@@ -88,7 +91,9 @@ function searchWalks(bin: string, args: string[], ctx: PathContext, paths: WordP
     const names = searchOptionValues(words, ["--include"]);
     return [{ roots: operands, recursive: true, names }];
   }
-  const sub = words.some((w) => w.role === "option" && /^\/[a-z]*s[a-z]*$/i.test(w.text));
+  const sub = words.some(
+    (w) => w.role === "option" && /^(?:-|\/{1,2})[a-z]*s[a-z]*$/i.test(w.text),
+  );
   if (bin === "findstr" && sub) {
     // `findstr /s x C:\dir\*.txt` reads `*.txt` in `C:\dir` and every folder below it.
     const p = pathApi(ctx);
@@ -103,27 +108,28 @@ function searchWalks(bin: string, args: string[], ctx: PathContext, paths: WordP
 
 const LISTINGS = new Set(["get-childitem", "gci", "dir", "ls"]);
 const LISTING_VALUED = ["-filter", "-include", "-exclude", "-depth", "-attributes"];
-/** `find -exec cat {} +` and `fd -x cat` hand what they find to a command. */
-const RUNS = /^-(exec|execdir|ok|okdir|x|X|-exec|-exec-batch)$/;
-
 /** The folders a listing goes through, with its name filters. */
 function listingWalk(bin: string, args: string[]): Walk | undefined {
   if (bin === "find") {
-    const end = args.findIndex((a) => /^[-(!)]/.test(a));
     const either = args.some((a) => ["-o", "-or", "!", "-not"].includes(a));
     return {
-      roots: end < 0 ? args : args.slice(0, end),
+      roots: findPaths(args),
       recursive: true,
       names: either ? [] : optionValues(args, ["-name", "-iname"], false),
     };
   }
   if (bin === "fd") {
     // `fd [pattern] [path…]`: the pattern is a regular expression, so it doesn't narrow here.
-    return { roots: args.filter((a) => !a.startsWith("-")).slice(1), recursive: true, names: [] };
+    return { roots: readFd(args).roots, recursive: true, names: [] };
   }
   if (!LISTINGS.has(bin)) return undefined;
   const recursive = args.some(
-    (a) => /^-rec/i.test(a) || a === "-r" || /^-[a-zA-Z]*R[a-zA-Z]*$/.test(a) || /^\/s$/i.test(a),
+    (a) =>
+      /^-rec/i.test(a) ||
+      a === "-r" ||
+      a === "-s" ||
+      /^-[a-zA-Z]*R[a-zA-Z]*$/.test(a) ||
+      /^\/s$/i.test(a),
   );
   const named = optionValues(args, ["-path", "-literalpath"], true);
   const positional: string[] = [];
@@ -279,7 +285,12 @@ function throughFolder(
       if (root) return root;
     }
   }
-  if (feeds || ((bin === "find" || bin === "fd") && args.some((a) => RUNS.test(a)))) {
+  const copied = copiedFolders(bin, args);
+  if (copied.length > 0) {
+    const root = guard.walk({ roots: copied, recursive: true, names: [] }, ctx);
+    if (root) return root;
+  }
+  if (feeds || runsOnFound(bin, args)) {
     const walk = listingWalk(bin, args);
     const root = walk && guard.walk(walk, ctx);
     if (root) return root;
@@ -288,6 +299,48 @@ function throughFolder(
     return args.find((a) => paths(a, 0).some((path) => guard.path(path, ctx)));
   }
   return undefined;
+}
+
+/**
+ * The operands of a command that reads whole folders to compare, copy or pack them (`diff -r`,
+ * `cp -r`, `tar -c`, `zip -r`, `rsync -a`), when it goes into folders; none otherwise.
+ */
+function copiedFolders(bin: string, args: string[]): string[] {
+  const recursive = (letters: RegExp) =>
+    args.some((a) => (/^-[^-]/.test(a) && letters.test(a)) || /^--(rec|arc|dir)/.test(a));
+  const operands = args.filter((a) => !a.startsWith("-"));
+  switch (bin) {
+    case "diff":
+    case "zip":
+    case "scp":
+      return recursive(/r/) ? operands : [];
+    case "cp":
+      return recursive(/[rRa]/) ? operands : [];
+    case "rsync":
+      return recursive(/[ra]/) ? operands : [];
+    case "copy-item":
+    case "cpi":
+      return args.some((a) => /^-r/i.test(a)) ? operands : [];
+    case "robocopy":
+    case "xcopy":
+      return args.some((a) => /^\/{1,2}(e|s|mir)$/i.test(a)) ? operands : [];
+    case "tar":
+    case "bsdtar": {
+      const packs =
+        args.some(
+          (a, i) =>
+            (i === 0 || a.startsWith("-")) && /^-?[a-zA-Z]*[cru]/.test(a) && !a.startsWith("--"),
+        ) || args.some((a) => /^--(cr|app|upd)/.test(a));
+      if (!packs) return [];
+      // `-C dir .` packs what is in `dir`.
+      return [
+        ...operands.filter((a) => a !== "."),
+        ...(operands.includes(".") && !args.some((a) => /^(-C|--directory)/.test(a)) ? ["."] : []),
+      ];
+    }
+    default:
+      return [];
+  }
 }
 
 const ANY_WORD: WordPaths = (word, from) => [word.slice(from)];

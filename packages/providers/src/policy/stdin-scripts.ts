@@ -2,6 +2,7 @@ import { binName, unwrap } from "./command-words";
 import type { InlineScript } from "./inline-scripts";
 import { runsStdin } from "./remote-scripts";
 import type { ShellDialect, SimpleCommand } from "./shell";
+import { decodeAnsiC } from "./shell-escapes";
 
 /**
  * Scripts a shell or an interpreter reads on its input (§11.2): a pipe (`… | sh`), a here-string
@@ -29,7 +30,10 @@ export interface Input {
 const UNKNOWN: Input = { text: "", dynamic: true };
 
 /** Shells, and the schedulers that hand what they read to one (`echo '…' | at now`). */
-const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "fish", "at", "batch"]);
+const SHELLS = new Set([
+  ...["sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "fish", "csh", "tcsh", "rbash"],
+  ...["at", "batch"],
+]);
 const SOURCES = new Set(["source", "."]);
 const POWERSHELLS = new Set(["pwsh", "powershell"]);
 /** Commands that print their words. */
@@ -76,8 +80,32 @@ function printed(source: SimpleCommand, dialect?: ShellDialect): Input {
   if (bin === "cat" && args.length === 0) return ownInput(source) ?? UNKNOWN;
   if (!PRINTS.has(bin)) return UNKNOWN;
   const words = bin === "echo" ? args.filter((a, i) => i > 0 || !/^-[neE]+$/.test(a)) : args;
-  const text = words.join(bin === "printf" ? "\n" : " ").replace(/\\n/g, "\n");
-  return { text, dynamic: source.nested.length > 0 || !words.every((w) => literal(source, w)) };
+  const dynamic = source.nested.length > 0 || !words.every((w) => literal(source, w));
+  if (bin === "printf") return formatted(words, dynamic);
+  const text = words.join(" ");
+  // `echo -e` decodes escapes, and so does the `echo` of some shells without it.
+  if (bin !== "echo" || !text.includes("\\")) return { text, dynamic };
+  if (/^-\w*e/.test(args[0] ?? "")) return { text: decodeAnsiC(text), dynamic };
+  const codes = /\\(?:0?[0-7]{2,3}|x[0-9a-fA-F]{2})/.test(text);
+  return { text: text.replace(/\\n/g, "\n"), dynamic: dynamic || codes };
+}
+
+/** What `printf` prints: its format's escapes decoded, and `%s` and `%b` filled in, over again. */
+function formatted(words: string[], dynamic: boolean): Input {
+  const [format = "", ...values] = words[0] === "--" ? words.slice(1) : words;
+  const text = decodeAnsiC(format);
+  const slots = text.match(/%[^%]/g)?.length ?? 0;
+  if (/%(?![sb%])/.test(text)) return { text: `${text} ${values.join(" ")}`, dynamic: true };
+  let out = "";
+  let at = 0;
+  do {
+    out += text.replace(/%([sb%])/g, (_, kind: string) => {
+      if (kind === "%") return "%";
+      const value = values[at++] ?? "";
+      return kind === "b" ? decodeAnsiC(value) : value;
+    });
+  } while (slots > 0 && at < values.length);
+  return { text: out, dynamic };
 }
 
 /**
@@ -127,7 +155,7 @@ export function stdinScripts(
 }
 
 /** Interpreters that run the code they read on their input. */
-const CODE = /^(?:(?:python|pypy)[\d.]*|py|node|nodejs|perl|ruby|php)$/;
+const CODE = /^(?:(?:python|pypy)[\d.]*|py|node|nodejs|tsx|deno|bun|perl|ruby|php)$/;
 
 /**
  * The code `cmd` reads on its input, when it is an interpreter that runs it (`python - <<EOF`,
