@@ -81,7 +81,7 @@ describe("Stop now while a tick runs", () => {
     const stop = vi.spyOn(env.sessions, "stop").mockRejectedValueOnce(new Error("no answer"));
     const res = await stopNow();
     expect(res).toMatchObject({ stoppedSessions: [], notStopped: [builder] });
-    expect(stop).toHaveBeenCalledWith(builder, { revokeFirst: true });
+    expect(stop).toHaveBeenCalledWith(builder);
     await tick();
     expect(stop).toHaveBeenCalledTimes(2);
     expect(env.repo.get(builder).status).toBe("stopped");

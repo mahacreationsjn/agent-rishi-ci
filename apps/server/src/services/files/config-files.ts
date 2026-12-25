@@ -94,7 +94,9 @@ export class ConfigFiles {
         join(this.deps.backupDir, `${stamp}-${req.root}-${basename(absolutePath)}`),
       );
     }
-    writeFileDurably(absolutePath, req.content);
+    // The CLIs' own folders hold keys: a new file there is the user's alone.
+    const own = !exists && req.root !== "project";
+    writeFileDurably(absolutePath, req.content, own ? { mode: 0o600 } : {});
     return this.read({ root: req.root, projectId: req.projectId, path: relativePath });
   }
 

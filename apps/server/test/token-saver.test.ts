@@ -4,7 +4,8 @@ import {
   type TokenSaverSettings,
 } from "@agent-rishi/contracts";
 import { describe, expect, it } from "vitest";
-import { type LauncherDeps, SessionLauncher } from "../src/services/sessions/launcher";
+import type { LauncherDeps } from "../src/services/sessions/launch-options";
+import { SessionLauncher } from "../src/services/sessions/launcher";
 import { tokenSaverNote } from "../src/services/sessions/token-saver";
 import { deepMerge } from "../src/settings-store";
 import { sampleSession } from "./helpers";

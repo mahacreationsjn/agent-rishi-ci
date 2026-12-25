@@ -226,6 +226,34 @@ describe("restoreDatabase", () => {
     restored.close();
   });
 
+  it("takes back what the user may have taken back since, and says so", async () => {
+    const db = new DatabaseSync(dbFile);
+    db.exec("CREATE TABLE vault_items (id TEXT)");
+    db.exec("CREATE TABLE vault_grants (id TEXT)");
+    db.exec("CREATE TABLE projects (id TEXT, autonomy_mode TEXT, kill_switch INTEGER)");
+    db.exec("INSERT INTO vault_items VALUES ('key')");
+    db.exec("INSERT INTO vault_grants VALUES ('g1'), ('g2')");
+    db.exec(
+      "INSERT INTO projects VALUES ('a', 'dark_factory', 0), ('b', 'assisted', 0), ('c', 'software_factory', 1)",
+    );
+    db.close();
+    const taken = await backupDatabase(dbFile, dir, "0.8.0");
+    const { notes } = restoreDatabase(dbFile, dir, taken.name);
+    expect(notes).toEqual([
+      expect.stringContaining("2 Vault grant(s) were removed"),
+      expect.stringContaining("Vault items you deleted"),
+      expect.stringContaining("stopped in 1 project(s)"),
+    ]);
+    const restored = new DatabaseSync(dbFile);
+    expect(restored.prepare("SELECT count(*) AS n FROM vault_grants").get()).toEqual({ n: 0 });
+    expect(restored.prepare("SELECT kill_switch AS k FROM projects ORDER BY id").all()).toEqual([
+      { k: 1 },
+      { k: 0 },
+      { k: 1 },
+    ]);
+    restored.close();
+  });
+
   it("changes nothing for a backup that doesn't exist or fails its check", async () => {
     makeDb(dbFile, 1);
     expect(() => restoreDatabase(dbFile, dir, "agent-rishi-20260101T000000Z-v0.1.0.db")).toThrow(

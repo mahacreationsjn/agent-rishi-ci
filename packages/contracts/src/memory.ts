@@ -146,7 +146,7 @@ export const MemoryEntry = z.strictObject({
 export type MemoryEntry = z.infer<typeof MemoryEntry>;
 
 const PROTECTED_RECORDS: readonly RegExp[] = [
-  /(?:\bVAULT_SECRET\b|\bVAULT_KEY\b|PRIVATE KEY-----)/i,
+  /(?:\bVAULT_SECRET\b|\bVAULT_KEY\b|PRIVATE KEY(?: BLOCK)?-----)/i,
   /\b(?:owner_approval_token|budget_ledger_override|security_policy_bypass)\b/i,
 ];
 
@@ -155,7 +155,11 @@ export function isProtectedMemoryRecord(text: string): boolean {
   return PROTECTED_RECORDS.some((re) => re.test(text));
 }
 
-/** Whether text holds a secret (as `redactAndCount` finds them) or a protected record. */
-export function isForbiddenMemoryContent(text: string): boolean {
+/**
+ * Whether text holds a secret (as `redactAndCount` finds them, or one of the `known` values, such as
+ * the Vault's) or a protected record.
+ */
+export function isForbiddenMemoryContent(text: string, known: readonly string[] = []): boolean {
+  if (known.some((value) => value !== "" && text.includes(value))) return true;
   return isProtectedMemoryRecord(text) || redactAndCount(text).count > 0;
 }

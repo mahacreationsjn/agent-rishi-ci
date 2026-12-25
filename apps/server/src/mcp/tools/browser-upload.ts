@@ -44,8 +44,9 @@ export const browserUpload = defineTool({
       paths.push(
         remote
           ? await remoteOutgoingFile(remote, path, { home, use: "uploaded" })
-          : uploadCopy(
+          : await uploadCopy(
               localOutgoingFile(path, {
+                sandboxed: services.sandboxed(session),
                 cwd: session.cwd,
                 artifactsDir: services.artifacts.sessionDir(session.id),
                 home,

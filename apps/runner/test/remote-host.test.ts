@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type RunnerCommand, SessionOptions } from "@agent-rishi/contracts";
@@ -48,11 +48,38 @@ describe("commands on a runner with a disk of its own", () => {
     const other = join(root, "other--22222222");
     mkdirSync(other);
     mkdirSync(join(root, "bin"));
+    const later = join(root, "added-later--00000000");
     const own = onThisHost(start({ sandbox: { hide: ["/server/other"] } }), {
       home,
       backend: "wsl",
     });
-    expect(own).toMatchObject({ options: { sandbox: { hide: [other] } } });
+    expect(own).toMatchObject({ options: { sandbox: { hide: [other, later] } } });
+  });
+
+  it("hide the runners next to this one, and projects in the other workspace roots", () => {
+    const beside = join(root, "app--11111111", ".runner-ssh-2");
+    const elsewhere = join(root, "elsewhere");
+    const same = join(elsewhere, "app--11111111");
+    for (const dir of [beside, same, join(elsewhere, "tools")]) mkdirSync(dir, { recursive: true });
+    const command = onThisHost(start({ sandbox: { hide: [elsewhere, join(root, "missing")] } }), {
+      home,
+      backend: "ssh",
+    });
+    const { sandbox } = (command as { options: SessionOptions }).options;
+    expect(sandbox?.hide).toEqual([
+      beside,
+      join(root, "added-later--00000000"),
+      same,
+      join(elsewhere, "added-later--00000000"),
+    ]);
+  });
+
+  it.skipIf(process.platform === "win32")("keep attached files from other users", () => {
+    mkdirSync(join(home, "artifacts", sid), { recursive: true, mode: 0o755 });
+    onThisHost(start(), { home, backend: "ssh" });
+    for (const dir of [join(home, "artifacts"), join(home, "artifacts", sid)]) {
+      expect(statSync(dir).mode & 0o777).toBe(0o700);
+    }
   });
 
   it("make the folder for attached files with the workspace", () => {

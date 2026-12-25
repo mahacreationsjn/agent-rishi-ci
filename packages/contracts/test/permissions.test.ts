@@ -47,6 +47,7 @@ describe("permission levels (§11.2)", () => {
       "install-token",
       "runner/runner.json",
       "remote-access.json",
+      "launch.html",
     ]);
     // Copies of a damaged file are named with it; the policy guards credential copies by it.
     expect(INVALID_COPY_SUFFIX).toBe(".invalid-");

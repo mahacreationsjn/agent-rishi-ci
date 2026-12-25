@@ -16,6 +16,7 @@ import { inlineCodePaths, inlineCodeWrites } from "./inline-code";
 import { inlineScripts } from "./inline-scripts";
 import { classifyInstall } from "./installs";
 import { itemWrites } from "./item-writes";
+import { keychainCommand } from "./keychain";
 import { MAX_LOCATIONS, moveTo } from "./locations";
 import { isInside, isSecretPath, isWritable, resolveAgainst } from "./paths";
 import { projectConfigCommand } from "./project-config";
@@ -102,6 +103,7 @@ export function classifyCommand(command: string, given: RiskContext): RiskAssess
       firstInList(list, ctx, 0, agentRishiCommand) ??
       firstInList(list, ctx, 0, agentRishiFolderRisk) ??
       firstInList(list, ctx, 0, providerLoginCommand) ??
+      firstInList(list, ctx, 0, keychainCommand) ??
       firstInList(list, ctx, 0, agentPermissionsCommand);
     found.push(always ?? classifyList(list, ctx, 0));
   }

@@ -6,10 +6,12 @@ import {
   type ImageEngineAvailability,
   ImageEngineRegistry,
   type ImageGenerateRequest,
+  ImageGenerationError,
 } from "@agent-rishi/providers";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { IMAGE_COST_USD } from "../src/services/images/spend";
 import { type Harness, startHarness } from "./support/harness";
 
 const PNG = Buffer.from(
@@ -173,6 +175,69 @@ describe("generate_image and the image settings", () => {
     });
     expect(res.status).toBe(200);
     expect(h.server.services.settings.get().imageGeneration.projects).toEqual({});
+  });
+
+  it("leaves the project of an agent that may not write alone", async () => {
+    const { sessionRepo, artifacts } = h.server.services;
+    const session = sessionRepo.get(sessionId);
+    const before = artifacts.list({ sessionId }).length;
+    for (const change of [{ autonomy: "read_only" as const }, { planMode: true }]) {
+      sessionRepo.update(sessionId, (s) => ({ ...s, ...change }));
+      const made = await mcp.callTool({
+        name: "generate_image",
+        arguments: { prompt: "Look", outputPath: "kept-out.png" },
+      });
+      expect(made.isError).toBeFalsy();
+      const { autonomy, planMode } = session;
+      sessionRepo.update(sessionId, (s) => ({ ...s, autonomy, planMode }));
+    }
+    expect(existsSync(join(session.worktreePath ?? session.cwd, "kept-out.png"))).toBe(false);
+    expect(artifacts.list({ sessionId })).toHaveLength(before + 2);
+  });
+
+  it("gives an image back to the daily cap only when none was made", async () => {
+    const used = async () => (await h.server.services.images.engines()).usage.total;
+    const before = await used();
+    const generate = engine.generate.bind(engine);
+    const failWith = async (code: "timeout" | "no_image") => {
+      engine.generate = async () => {
+        throw new ImageGenerationError(code, engine.id, "failed");
+      };
+      const res = await mcp.callTool({ name: "generate_image", arguments: { prompt: "x" } });
+      expect(res.isError).toBe(true);
+    };
+    try {
+      // The engine may have made it, and been paid for it, before the answer was lost.
+      await failWith("timeout");
+      expect(await used()).toBe(before + 1);
+    } finally {
+      engine.generate = generate;
+    }
+  });
+
+  it("counts images made on an API key as spend, and stops at a budget", async () => {
+    const { usage } = h.server.services;
+    const capabilities = engine.capabilities as { requiresApiKey: boolean };
+    capabilities.requiresApiKey = true;
+    const make = () => mcp.callTool({ name: "generate_image", arguments: { prompt: "paid" } });
+    try {
+      expect((await make()).isError).toBeFalsy();
+      const row = h.server.store
+        .listAfter(0, 100_000, [sessionId])
+        .find((e) => e.type === "usage.video.recorded");
+      expect(row?.payload).toMatchObject({ kind: "image", costUsd: IMAGE_COST_USD });
+      usage.saveSettings({
+        budgets: [
+          { id: "tiny", projectId: h.projectId, period: "daily", limitUsd: 0.01, stop: true },
+        ],
+      });
+      const requests = engine.requests.length;
+      expect((await make()).isError).toBe(true);
+      expect(engine.requests).toHaveLength(requests);
+    } finally {
+      capabilities.requiresApiKey = false;
+      usage.saveSettings({ budgets: [] });
+    }
   });
 
   it("lists engines and runs the settings test", async () => {

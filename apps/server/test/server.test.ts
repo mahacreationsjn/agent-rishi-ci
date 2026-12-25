@@ -198,7 +198,7 @@ describe("api", () => {
     expect(file.fileName).toMatch(/^say-hello-\d{4}-\d{2}-\d{2}\.md$/);
     expect(file.markdown).toMatch(/^# Say hello\n/);
     expect(file.markdown).toContain("## Turn 1 · ");
-    expect(file.markdown).toContain("**Agent**\n\nHello world");
+    expect(file.markdown).toContain("**Agent**\n\n> Hello world");
     const missing = await fetch(`${server.url}/api/sessions/nope/export`, { headers: auth });
     expect(missing.status).toBe(404);
     expect(await missing.json()).toMatchObject({ error: { code: "session_not_found" } });
@@ -220,7 +220,7 @@ describe("api", () => {
     for (const e of events) server.store.append([e]);
     const res = await fetch(`${server.url}/api/sessions/s1/export`, { headers: auth });
     const file = SessionTranscriptExport.parse(await res.json());
-    expect(file.markdown).toContain("**Agent**\n\nHello world (signed in with [redacted])");
+    expect(file.markdown).toContain("**Agent**\n\n> Hello world (signed in with [redacted])");
     expect(file.markdown).not.toContain(TOKEN);
   });
 

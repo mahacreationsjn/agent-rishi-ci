@@ -1,5 +1,6 @@
 import { readFileSync, rmSync } from "node:fs";
 import { RunnerLock } from "@agent-rishi/contracts";
+import { provesLock } from "@agent-rishi/providers";
 import type { ProcessRow } from "./process/inside";
 import { processTable } from "./process/table";
 import { isAlive, killTreeAndOrphans, type TreeOps, waitForExit } from "./process/tree";
@@ -17,20 +18,11 @@ export function readLock(lockFile: string): RunnerLock | undefined {
 }
 
 /**
- * Liveness check beyond "the pid exists": the runner answers `/health` with its token.
+ * Liveness check beyond "the pid exists": the runner proves that it has the lock's token.
  * Guards against pid reuse after a crash left a stale lock file.
  */
 export async function probeRunner(lock: RunnerLock, timeoutMs = 3_000): Promise<boolean> {
-  if (!isAlive(lock.pid)) return false;
-  try {
-    const res = await fetch(`http://127.0.0.1:${lock.port}/health`, {
-      headers: { authorization: `Bearer ${lock.token}` },
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
+  return isAlive(lock.pid) && provesLock(lock, timeoutMs);
 }
 
 /** How much earlier than a lock's `startedAt` its runner may be reported to start (Linux rounds to seconds). */

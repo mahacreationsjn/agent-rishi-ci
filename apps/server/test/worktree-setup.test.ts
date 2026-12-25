@@ -47,7 +47,7 @@ it("never runs it when a team session's worktree is made again", async () => {
     strategy: "worktree",
     path: worktree,
     branch: session.branch ?? undefined,
-    ...restoredSetup(session, project),
+    ...restoredSetup(h.server.services.inbox, session, project),
   });
   expect(existsSync(worktree)).toBe(true);
   expect(existsSync(join(worktree, "setup-ran.txt"))).toBe(false);

@@ -28,7 +28,7 @@ const capabilities = (fork: boolean): ProviderInfo["capabilities"] => ({
   rollback: false,
   fork,
   images: true,
-  planMode: false,
+  planMode: true,
   reasoningEffort: true,
   mcp: true,
   skills: true,

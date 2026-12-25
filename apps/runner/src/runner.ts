@@ -1,11 +1,10 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { existsSync, mkdirSync } from "node:fs";
-import type { AddressInfo } from "node:net";
+import { mkdirSync } from "node:fs";
+import type { AddressInfo, Socket } from "node:net";
 import { join } from "node:path";
 import {
   AGENT_RISHI_VERSION,
   RUNNER_PROTOCOL_VERSION,
-  type RunnerBackendId,
   type RunnerEvent,
   type RunnerLock,
   type RunnerStream,
@@ -14,13 +13,14 @@ import {
   builtinProviders,
   configureClaudeSdk,
   FakeProvider,
+  guardUpgrades,
+  isProofNonce,
+  LOCK_PROOF_PATH,
   loadFixture,
+  lockProof,
   OpenCodeAdapter,
-  type ProviderAdapter,
   ProviderRegistry,
   ReplayProvider,
-  type ResolvedCommand,
-  resolveExecutable,
   writeFileDurably,
 } from "@agent-rishi/providers";
 import { serve, upgradeWebSocket } from "@hono/node-server";
@@ -29,7 +29,7 @@ import { WebSocketServer } from "ws";
 import { BrowserManager, createBrowserCommandHandlers } from "./browser";
 import { type RunnerCore, stopSession } from "./commands";
 import { connectionHandlers, type ServerConnection } from "./connection";
-import { DeltaBatcher, type DeltaBatcherOptions } from "./delta-batcher";
+import { DeltaBatcher } from "./delta-batcher";
 import { Journal } from "./journal";
 import { assertSingleInstance, readLock, removeOwnLock } from "./lock";
 import { LinkMcpUpstream } from "./mcp/link-upstream";
@@ -37,58 +37,12 @@ import { HttpMcpUpstream, handleMcpRequest, type McpUpstream } from "./mcp/proxy
 import { ProcessSupervisor } from "./process/supervisor";
 import { TerminalHost } from "./pty/terminal-host";
 import { OperationReceipts } from "./receipts";
+import { privateFolder } from "./remote-host";
+import { openCodeCommand, type RunningRunner, type StartRunnerOptions } from "./runner-options";
 import { SessionHost } from "./session-host";
 import { CheckRunner } from "./workspace/checks";
 import { WorkspaceFsHost } from "./workspace/fs";
 import { emptyTrash } from "./workspace/trash";
-
-export interface StartRunnerOptions {
-  /** Agent Rishi data directory; the runner uses `<home>/runner/` and `<home>/wt/`. */
-  home: string;
-  /** Where this runner runs, reported to the server in `welcome`. Default `local`. */
-  backend?: RunnerBackendId;
-  /** Load the scripted Fake provider (development and tests). */
-  enableFakeProvider?: boolean;
-  /** Extra adapters (tests). */
-  adapters?: ProviderAdapter[];
-  /** Load the real Claude Code, Codex and OpenCode adapters (the runner process does; tests opt in). */
-  builtinProviders?: boolean;
-  /**
-   * Run OpenCode from this executable instead of looking for `opencode` (an install outside
-   * PATH, or the fake OpenCode in tests). Loads OpenCode even without the built-ins.
-   */
-  openCodeExecutable?: string;
-  /** Recorded fixtures to serve as Replay providers (tests), registered as `replay-<n>`. */
-  replayFixtures?: string[];
-  /** Port to listen on (127.0.0.1); 0 = random. */
-  port?: number;
-  /** Initial MCP proxy upstream (the server's `/mcp`); also set by `runner.configure`. */
-  mcpUpstreamUrl?: string;
-  /** Version reported in the handshake and lock file. Default `AGENT_RISHI_VERSION` (tests override). */
-  version?: string;
-  /** On close, also kill leftover descendants of this process (the real runner process). */
-  sweepDescendants?: boolean;
-  /** Replace the browser engine (tests); by default one `BrowserManager` per runner. */
-  browser?: BrowserManager;
-  /** Called after `runner.shutdown` or a drain-and-exit closed everything (the CLI exits). */
-  onShutdown?: (exitCode: number) => void;
-  /** How streamed deltas are batched before they are journaled (tests lengthen the window). */
-  deltaBatching?: DeltaBatcherOptions;
-  /** How often the runner checks that its lock file still names it. Default 5 s (tests shorten it). */
-  lockCheckMs?: number;
-  /** How long `close()` waits for sessions to close before ending their processes. Default 10 s. */
-  closeGraceMs?: number;
-  log?: (message: string) => void;
-}
-
-export interface RunningRunner {
-  port: number;
-  token: string;
-  lockFile: string;
-  /** Agent-facing MCP proxy URL. */
-  mcpUrl: string;
-  close(): Promise<void>;
-}
 
 const LOOPBACK = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
 const DEFAULT_DRAIN_TIMEOUT = 5 * 60_000;
@@ -101,14 +55,6 @@ const CLOSE_GRACE_MS = 10_000;
  */
 export const MODEL_LIST_MAX_AGE_MS = 10 * 60_000;
 
-/** An `opencode` given by path: a JavaScript file runs with Node.js (a test stand-in). */
-function openCodeCommand(file: string): ResolvedCommand | undefined {
-  if (/\.[cm]?js$/i.test(file)) {
-    return existsSync(file) ? { kind: "node-script", path: file, script: file } : undefined;
-  }
-  return resolveExecutable(file);
-}
-
 /**
  * Start the runner (§4.2): WebSocket server on 127.0.0.1, lock file with port/token/pid,
  * provider sessions, terminals, git/worktree operations, the local MCP proxy and a durable
@@ -118,6 +64,7 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
   const log = opts.log ?? (() => {});
   const version = opts.version ?? AGENT_RISHI_VERSION;
   const dir = join(opts.home, "runner");
+  privateFolder(opts.home);
   mkdirSync(dir, { recursive: true });
   const lockFile = join(dir, "runner.json");
   await assertSingleInstance(lockFile, { home: opts.home, log });
@@ -287,6 +234,12 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     if (c.req.header("origin") !== undefined) return c.text("Forbidden origin", 403);
     return next();
   });
+  // Who asks may not be able to tell yet whether this is the runner (`provesLock`).
+  app.get(LOCK_PROOF_PATH, (c) => {
+    const nonce = c.req.query("nonce") ?? "";
+    if (!isProofNonce(nonce)) return c.text("Bad request", 400);
+    return c.text(lockProof(token, port, nonce));
+  });
   // Agents authenticate with their session-scoped token, validated by the server.
   app.all("/mcp", (c) => handleMcpRequest(c.req.raw, mcpUpstream));
   app.use("*", async (c, next) => {
@@ -332,6 +285,8 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     );
     s.once("error", reject);
   });
+  guardUpgrades(server as import("node:http").Server);
+  server.on("connection", (socket: Socket) => socket.on("error", () => undefined));
   port = (server.address() as AddressInfo).port;
 
   const lock: RunnerLock = {

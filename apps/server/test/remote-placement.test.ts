@@ -320,6 +320,26 @@ describe.skipIf(process.platform === "win32")("sessions in a WSL or SSH target",
     await waitUntil(() => replies(id).includes("now it works"));
   });
 
+  it("never run on the host a target named before it was edited", async () => {
+    const edit = () =>
+      api("PATCH", `/execution/targets/${targetId}`, {
+        ssh: { ...server.services.executionTargets.get(targetId).ssh, host: "new-box" },
+      });
+    const prepare = target.prepare.bind(target);
+    // The user edits the target while the old host is still being looked at.
+    target.prepare = async () => {
+      target.prepare = prepare;
+      const ready = await prepare();
+      await edit();
+      return ready;
+    };
+    const id = await start("one");
+    expect(target.hosts).not.toContain("box");
+    if (session(id).status === "failed") await say(id, "again");
+    await waitUntil(() => target.hosts.length > 0);
+    expect(new Set(target.hosts)).toEqual(new Set(["new-box"]));
+  });
+
   it("fail when their provider isn't on the target", async () => {
     const id = await start("needs codex", { provider: "codex" });
     expect(session(id)).toMatchObject({ status: "failed", runnerId: null });

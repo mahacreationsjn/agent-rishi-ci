@@ -34,6 +34,8 @@ export interface ChatMemoryDeps {
   on?: () => boolean;
   /** Agents' work uses it too (`Settings.memory.inAgentWork`). Default: off. */
   inWork?: () => boolean;
+  /** Values no entry may hold, such as the Vault's. */
+  knownValues?: () => readonly string[];
   log?: (message: string) => void;
 }
 
@@ -68,7 +70,7 @@ export class ChatMemory {
   private readonly conversations = new Map<string, Conversation>();
 
   constructor(private readonly deps: ChatMemoryDeps) {
-    this.manager = new MemoryManager(deps.db);
+    this.manager = new MemoryManager(deps.db, deps.knownValues);
     this.work = new WorkMemory({
       manager: this.manager,
       sync: (projectId) => this.sync(projectId),

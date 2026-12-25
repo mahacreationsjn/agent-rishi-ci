@@ -56,6 +56,8 @@ Gemini CLI and Antigravity CLI report each turn's tokens but no cost. Their Gemi
 
 - Each **session header** shows its cost and tokens; each **turn footer** shows what that turn took.
 - Each **project page** has a spend card (today, 7 days, this month).
+- **Images made with an API key** are in the ledger too, at an estimated $0.25 each, and count toward budgets: a budget that has stopped its scope stops them as well. Images from a plan's own allowance cost nothing here.
+- **A runner in a container, or on a WSL or SSH target, is not believed about money.** What it reports counts for its own session only, figures no turn could reach are dropped, and it says nothing about a provider's limits or sign-in: those come from the runner on this computer.
 - The **factory budget meter** reads from the same ledger, so the factory's limits and your reports always agree.
 - The factory panel's **Scorecard** shows the cost per merge of each builder and reviewer, by provider and model, from the same ledger and with the same labels (see [the scorecard](software-factory.md#the-scorecard)).
 

@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import {
   type AgentConfigDiff,
   type AgentConfigListQuery,
@@ -20,7 +21,7 @@ import {
   type ProviderCommand,
   type SlashCommand,
 } from "@agent-rishi/contracts";
-import { badRequest, ServiceError } from "../errors";
+import { badRequest, conflict, ServiceError } from "../errors";
 import type { ProjectService } from "../projects/project-service";
 import { type RunnerPort, toServiceError } from "../runner-port";
 import type { SessionRepo } from "../sessions/repo";
@@ -37,7 +38,14 @@ import {
 import { AgentConfigFiles } from "./files";
 import { HookShelf } from "./hook-shelf";
 import { AgentConfigHooks } from "./hooks-service";
-import { applyChange, claudeProjectKey, diffChange, readServers, sourceFor } from "./mcp";
+import {
+  applyChange,
+  claudeProjectKey,
+  codexProjectSource,
+  diffChange,
+  readServers,
+  sourceFor,
+} from "./mcp";
 import { loadedOpenCodeCommands } from "./opencode-commands";
 import { claudeAutoMemoryDir, findGitRoot, mainRepoRoot, readJson } from "./paths";
 import { AgentConfigSkills } from "./skills-service";
@@ -122,7 +130,10 @@ export class AgentConfigService {
         : []),
       { provider: "codex", scope: "user" },
     ];
-    return targets.flatMap((t) => readServers(sourceFor(t, this.deps.home, project)));
+    return [
+      ...targets.flatMap((t) => readServers(sourceFor(t, this.deps.home, project))),
+      ...(project ? readServers(codexProjectSource(project)) : []),
+    ];
   }
 
   mcpUpsert(req: McpServerUpsertRequest): McpServerWriteResponse {
@@ -151,6 +162,14 @@ export class AgentConfigService {
         404,
         "server_not_found",
         `No MCP server named ${req.name} in ${source.file}`,
+      );
+    }
+    // What the user looked at before they pressed Test, and nothing the repository put there since.
+    const now = JSON.parse(JSON.stringify(spec)) as unknown; // As it was sent to the page.
+    if (!req.spec && !(req.expected && isDeepStrictEqual(now, req.expected))) {
+      throw conflict(
+        `${req.name} changed in ${source.file} since it was shown. Look at it again, then test it.`,
+        "server_changed",
       );
     }
     const cwd =
@@ -192,7 +211,10 @@ export class AgentConfigService {
       mcpServers.push(...this.claudeLoadedServers(cwd, gitRoot, project));
     } else if (session.provider === "codex") {
       const user = readServers(sourceFor({ provider: "codex", scope: "user" }, home, null));
-      mcpServers.push(...user.filter((s) => s.spec.enabled !== false));
+      const own = project ? readServers(codexProjectSource(project)) : [];
+      const names = new Set(own.map((s) => s.name));
+      const all = [...own, ...user.filter((s) => !names.has(s.name))];
+      mcpServers.push(...all.filter((s) => s.spec.enabled !== false));
     }
     const provider = AgentConfigProvider.safeParse(session.provider);
     const hooks =
@@ -317,6 +339,7 @@ export class AgentConfigService {
     const local = readServers({
       provider: "claude",
       scope: "local",
+      root: home,
       file: claudeJson,
       format: "json",
       keyPath: ["projects", claudeProjectKey(doc, cwd), "mcpServers"],
@@ -326,6 +349,7 @@ export class AgentConfigService {
     const shared = readServers({
       provider: "claude",
       scope: "project",
+      root: gitRoot ?? cwd,
       file: mcpJson,
       format: "json",
       keyPath: ["mcpServers"],

@@ -113,7 +113,16 @@ export function McpServers({ projectId }: { projectId: string | null }) {
   );
 }
 
-/** One configured server, with its connection test (not for Agent Rishi's own server). */
+/** What else decides what a repository's server does: the folder and variables it starts with. */
+function surroundings(spec: { cwd?: string; env?: Record<string, string> }): string {
+  const env = Object.entries(spec.env ?? {}).map(([name, value]) => `${name}=${value}`);
+  return [spec.cwd ? `in ${spec.cwd}` : "", ...env].filter(Boolean).join(" · ");
+}
+
+/**
+ * One configured server, with its connection test (not for Agent Rishi's own server, nor for one a
+ * repository defines for Codex, which is edited in its file).
+ */
 function McpServerRow({
   server: s,
   testTarget,
@@ -144,16 +153,24 @@ function McpServerRow({
             {s.provider === "agent-rishi" && <span className={scopeChip}>built in</span>}
             {s.spec.enabled === false && <span className={scopeChip}>disabled</span>}
           </div>
-          <div className="truncate font-mono text-3xs text-muted-foreground">
+          <div
+            className="truncate font-mono text-3xs text-muted-foreground"
+            title={specSummary(s.spec)}
+          >
             {specSummary(s.spec)}
           </div>
+          {s.scope === "project" && s.spec.type === "stdio" && surroundings(s.spec) && (
+            <div className="font-mono text-3xs break-all text-muted-foreground">
+              {surroundings(s.spec)}
+            </div>
+          )}
           <div className="truncate text-3xs text-subtle-foreground">from {s.file}</div>
         </div>
         <span className="flex items-center gap-1.5 text-2xs text-muted-foreground">
           <ProviderMark provider={s.provider} className="size-5" />
           <span className="hidden lg:inline">{providerLabel[s.provider]}</span>
         </span>
-        {s.provider !== "agent-rishi" && (
+        {s.provider !== "agent-rishi" && !(s.provider === "codex" && s.scope === "project") && (
           <div className="flex gap-1">
             <Button
               size="icon-sm"
@@ -161,7 +178,7 @@ function McpServerRow({
               aria-label={`Test ${s.name}`}
               title="Test the connection"
               disabled={running}
-              onClick={() => void test.run(testTarget)}
+              onClick={() => void test.run({ ...testTarget, expected: s.spec })}
             >
               {running ? <Loader2 className="animate-spin" /> : <PlugZap />}
             </Button>

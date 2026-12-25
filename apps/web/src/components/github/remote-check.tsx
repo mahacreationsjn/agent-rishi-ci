@@ -81,8 +81,19 @@ export function RemoteWarningBanner({ project }: { project: Project }) {
     onSuccess: () => toast.success(`${project.name} is now a local-only project`),
     onError: (e) => toast.error("Couldn't disconnect GitHub", { description: e.message }),
   });
+  const move = useMutation({
+    mutationFn: (accept: string) => client.refreshProject(project.id, accept),
+    onSuccess: (result) => toast.success(result.message),
+    onError: (e) => toast.error("Couldn't move the project", { description: e.message }),
+  });
   if (project.kind !== "github" || !project.remoteWarning) return null;
   const { owner, repo } = project.github;
+  const elsewhere =
+    project.remoteWarning.code === "github_remote_changed"
+      ? /github\.com(?::\d+)?[/:]([^/]+\/[^/]+?)(?:\.git)?\/?$/i.exec(
+          project.remoteWarning.remoteUrl ?? "",
+        )?.[1]
+      : undefined;
   const { remoteUrl } = project.remoteWarning;
   return (
     <div
@@ -92,7 +103,9 @@ export function RemoteWarningBanner({ project }: { project: Project }) {
     >
       <AlertTriangle className="mt-0.5 size-4 shrink-0 text-status-waiting" />
       <div className="min-w-0 flex-1 space-y-1">
-        <p className="text-[13px] font-medium">The GitHub remote is missing</p>
+        <p className="text-[13px] font-medium">
+          {elsewhere ? "The GitHub remote changed" : "The GitHub remote is missing"}
+        </p>
         <p className="text-xs leading-relaxed text-muted-foreground">
           {remoteUrl ? (
             <>
@@ -104,19 +117,32 @@ export function RemoteWarningBanner({ project }: { project: Project }) {
               This folder has no GitHub <code className="font-mono">origin</code> any more
             </>
           )}
-          , so Agent Rishi still uses {owner}/{repo} for issues and pull requests. Restore the
-          remote and check again, or make the project local-only (synced issues and PRs are kept).
+          , so Agent Rishi still uses {owner}/{repo} for issues and pull requests.{" "}
+          {elsewhere
+            ? "An agent can change the remote too. If you moved the repository, confirm it: the project's automations, factory and trusted authors go along. Otherwise restore the remote and check again."
+            : "Restore the remote and check again, or make the project local-only (synced issues and PRs are kept)."}
         </p>
         <div className="flex flex-wrap items-center gap-2 pt-1">
           <CheckRemoteButton projectId={project.id} layout="inline" />
-          <Button
-            size="xs"
-            variant="ghost"
-            onClick={() => disconnect.mutate()}
-            disabled={disconnect.isPending}
-          >
-            Make local-only
-          </Button>
+          {elsewhere ? (
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => move.mutate(elsewhere)}
+              disabled={move.isPending}
+            >
+              Use {elsewhere}
+            </Button>
+          ) : (
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => disconnect.mutate()}
+              disabled={disconnect.isPending}
+            >
+              Make local-only
+            </Button>
+          )}
         </div>
       </div>
     </div>

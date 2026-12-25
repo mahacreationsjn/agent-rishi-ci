@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import type {
   AgentConfigFile,
@@ -7,7 +7,7 @@ import type {
   AgentConfigScope,
   AgentSkill,
 } from "@agent-rishi/contracts";
-import { frontMatter, toRelative } from "./paths";
+import { frontMatter, readHead, toRelative } from "./paths";
 
 /** A skill as found on disk, before its provider's switch setting is read (`skills-service.ts`). */
 export type DiscoveredSkill = Omit<AgentSkill, "enabled" | "visibility" | "setIn">;
@@ -29,7 +29,7 @@ interface Meta {
 }
 
 const SKIP_DIRS = new Set(["node_modules", "dist", "build", "out", "target", "vendor", "coverage"]);
-const MAX_SCAN_DIRS = 4_000;
+export const MAX_SCAN_DIRS = 4_000;
 const MAX_SCAN_DEPTH = 6;
 
 /** Describe one file (existing or not) as an `AgentConfigFile`. */
@@ -76,8 +76,9 @@ export const FILES_UNDER_MAX = 500;
 /** Every `*.md` (or `ext`) file under `dir`, recursively, sorted; at most `FILES_UNDER_MAX`. */
 export function filesUnder(dir: string, ext = ".md"): string[] {
   const out: string[] = [];
+  let visited = 0;
   const walk = (d: string, depth: number) => {
-    if (depth > 8 || out.length >= FILES_UNDER_MAX) return;
+    if (depth > 8 || out.length >= FILES_UNDER_MAX || visited++ > MAX_SCAN_DIRS) return;
     let entries: import("node:fs").Dirent[];
     try {
       entries = readdirSync(d, { withFileTypes: true });
@@ -143,7 +144,7 @@ export function subagentsIn(
 
 function tomlInfo(file: string): { name?: string; description?: string } {
   try {
-    const text = readFileSync(file, "utf8").slice(0, 8_000);
+    const text = readHead(file, 8_000);
     const pick = (key: string) =>
       new RegExp(`^${key}\\s*=\\s*"((?:[^"\\\\]|\\\\.)*)"`, "m").exec(text)?.[1];
     return { name: pick("name"), description: pick("description") };

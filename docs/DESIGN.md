@@ -54,7 +54,7 @@ Installed with `agent-rishi`, or as the desktop app (§17). Open source under th
 | Projects | GitHub repos get the full issue/PR/evidence flow. **Local-only folders are supported** without the GitHub features |
 | Forges | GitHub only in v1 |
 | Platforms | Windows, macOS and Linux. **Windows is tested first** |
-| Network exposure | The runner, its MCP proxy and the server's `/mcp` listen on or answer **127.0.0.1 only**, always. The server's web UI, HTTP API and UI WebSockets are 127.0.0.1 only **by default**; **opt-in network access** (decided 2026-11-08, §15.1) moves just that HTTP listener to `0.0.0.0` on the same port, behind a password sign-in, for phones and tablets on the LAN or the user's own VPN. Sandboxed runners are reached through an exec link, which changes nothing here; any listener for remote runners **needs the user's decision** (§15.2) |
+| Network exposure | The runner, its MCP proxy and the server's `/mcp` listen on or answer **127.0.0.1 only**, always. The server's web UI, HTTP API and UI WebSockets are 127.0.0.1 only **by default**; **opt-in network access** (decided 2026-11-08, §15.1) has just that HTTP server also answer on the computer's network addresses, on the same port, behind a password sign-in, for phones and tablets on the LAN or the user's own VPN. Sandboxed runners are reached through an exec link, which changes nothing here; any listener for remote runners **needs the user's decision** (§15.2) |
 | Tooling | Biome (lint and format), tsdown (bundling), Vitest, Playwright (end-to-end) |
 
 ## 4. Architecture
@@ -1030,7 +1030,7 @@ The goal is to get from `agent-rishi` to your first session in under a minute, w
 The owner can open Agent Rishi from a phone or tablet on the same network or over their own VPN (Tailscale's `100.64.0.0/10` is recognised). v1 is deliberately small: a password, sessions, plain http.
 
 - **Off by default.** With it off nothing changes: the HTTP listener binds 127.0.0.1 and only the install token works.
-- **Turning it on** (Settings › Network access, `PUT /api/network`, or `agent-rishi network on`) needs a password and moves **only the HTTP listener** to `0.0.0.0` on the same port. The HTTP server takes its connections from a swappable TCP listener, so open connections, the UI WebSockets and the runner carry on; off moves it back and drops remote connections. The server refuses to bind beyond loopback without a password, at startup too. The desktop app behaves the same (its server is the same `startServer`).
+- **Turning it on** (Settings › Network access, `PUT /api/network`, or `agent-rishi network on`) needs a password and adds listeners for **only the HTTP server** on each of the computer's own network addresses, on the same port (looked at again every 15 seconds). The one on `127.0.0.1` stays open for the server's whole life: closed for a moment, another program could take the port and be handed the install token. Open connections, the UI WebSockets and the runner carry on; off closes the added listeners and drops remote connections. The server refuses to bind beyond loopback without a password, at startup too. The desktop app behaves the same (its server is the same `startServer`).
 - **Password.** At least 15 characters; very common passwords, repeats and sequences are refused (`passwordProblem` in contracts, shared by the UI and the server). **Generate** returns a five-word passphrase once. Stored only as a salted **scrypt** hash in `<home>/remote-access.json` (mode 0600), kept out of `settings.json` so the settings API can't switch access on. Changing it signs out every remote device.
 - **Who is remote.** The socket's peer address: anything but `127.0.0.0/8`, `::1` and their IPv4-mapped forms. Forwarding headers never make a request local: a loopback request that carries one is refused unless it names a trusted origin (below).
 - **Sign-in.** Remote devices without a session get the SPA shell (public, it is the open-source bundle), whose API calls answer `401 sign_in_required`, so the UI shows a mobile sign-in page. `POST /api/auth/sign-in` sets a random 90-day session token in an HttpOnly, `SameSite=Lax` cookie (`Secure` over HTTPS); only its SHA-256 hash is stored, with the user agent and last-seen time. Failed attempts are throttled per address (free for three, then 1 s doubling to 30 s; ten in 15 minutes lock the address for 15 minutes; in memory) and logged with the address to `logs/remote-access.log`.
@@ -1058,7 +1058,7 @@ Details are in [remote-runners.md](remote-runners.md) §7 and §9.2. Nothing her
 
 ## 16. Distribution and operations
 
-- **Install.** `agent-rishi` (or `npm i -g agent-rishi`), or the desktop app's installer from GitHub Releases (§17). The CLI subcommands:
+- **Install.** From a clone of the repository (`pnpm install`, `pnpm build`), or the desktop app's installer from GitHub Releases (§17). The CLI subcommands:
   - `agent-rishi` (start and open)
   - `agent-rishi doctor` (diagnostics, including installed versions and which one starts)
   - `agent-rishi update` (install the latest version and switch to it), `agent-rishi update --rollback`

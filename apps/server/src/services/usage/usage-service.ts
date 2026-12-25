@@ -90,6 +90,8 @@ export interface UsageServiceOptions {
   videoConnections?: () => readonly { id: string; label: string }[];
   /** Whether a connection's models run on this computer or network. */
   localConnection?: (id: string) => boolean;
+  /** The model a provider's CLI runs when none is chosen, as the runner lists it. */
+  defaultModel?: (provider: string) => string | undefined;
   pendingSpend?: () => Iterable<PendingSpend>;
   /** Delay before checking budgets and limits after usage arrives (default 1.5 s). */
   alertDelayMs?: number;
@@ -721,7 +723,11 @@ export class UsageService {
     const settings = this.reload(); // A hand edit is what holds are judged on.
     const clock = this.clock(settings);
     const rows = () => this.monthRows(clock, settings);
-    const unpriced = unpricedHold(settings, target, clock, rows, this.opts.localConnection);
+    const unpriced = unpricedHold(
+      ...([settings, target, clock, rows] as const),
+      this.opts.localConnection,
+      this.opts.defaultModel,
+    );
     if (!settings.budgets.some((budget) => budget.stop)) return unpriced ? [unpriced] : [];
     const nowMs = this.now();
     const holds = budgetHolds(settings.budgets, rows(), target, clock, this.budgetNames(), (b) =>
@@ -1290,6 +1296,8 @@ export class UsageService {
   }
 
   private videoConnectionName(id: string): string | undefined {
+    const image = /^image-(.+)$/.exec(id)?.[1];
+    if (image) return `Images (${image})`;
     return this.opts.videoConnections?.().find((engine) => `video-${engine.id}` === id)?.label;
   }
 

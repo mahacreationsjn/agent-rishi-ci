@@ -78,6 +78,11 @@ export const ErrorInfo = z.object({
   kind: ErrorKind.optional(),
   /** For `usage_limit`: when the limit resets, if the provider said. */
   retryAt: Timestamp.optional(),
+  /**
+   * Set by the server on a failure that a runner other than the home runner reported. It says
+   * something about that session only, never about the provider as others use it.
+   */
+  untrustedRunner: z.boolean().optional(),
 });
 export type ErrorInfo = z.infer<typeof ErrorInfo>;
 

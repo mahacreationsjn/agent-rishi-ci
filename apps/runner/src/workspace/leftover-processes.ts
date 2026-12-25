@@ -87,6 +87,7 @@ export async function stopWithLeftovers(
     };
     await endProcessesInside(cwd, {
       home: ctx.home,
+      orphans: true,
       seen,
       spare: ctx.supervisor.list().map((p) => p.pid),
       log: ctx.log,
@@ -122,7 +123,8 @@ export async function removeWithLeftovers(
   await ctx.terminals.closeUnder(cmd.path);
   await ctx.supervisor.killUnder(cmd.path);
   if (info.state !== "missing") {
-    const removing = { home: ctx.home, log: ctx.log, removing: true, ...ctx.processes };
+    const orphans = isManagedWorktreePath(ctx.home, cmd.path);
+    const removing = { home: ctx.home, log: ctx.log, removing: true, orphans, ...ctx.processes };
     await endProcessesInside(cmd.path, removing);
   }
   try {

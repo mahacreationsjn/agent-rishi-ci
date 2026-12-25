@@ -216,7 +216,8 @@ export function pmResolveRefusal(
     return "The user reviews what changed in an automation; leave it to them.";
   }
   if (item.kind === "message") {
-    return inboxWaitsOnYou(item) ? "That message waits on the user; leave it to them." : null;
+    const waits = inboxWaitsOnYou(item) || INBOX_ACT_NOTIFY.includes(item.notify);
+    return waits ? "That message waits on the user; leave it to them." : null;
   }
   if (item.kind === "approval") return "Approvals stay with the user.";
   if (item.kind === "question") {

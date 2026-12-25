@@ -92,7 +92,6 @@ Agent Rishi checks npm for a new version when it starts and every 6 hours (only 
 - **Roll back** from **Settings > About** as well.
 - **If it can't restart itself** (for example when started some other way), the banner says "Update installed, restart Agent Rishi to finish" with the command to run.
 - **Running from source** (a clone of this repository) never switches versions: pull and rebuild (`git pull && pnpm install && pnpm build`).
-- **The old way still works:** `npm i -g agent-rishi@latest`, or `agent-rishi@latest`. A globally installed version newer than the side-by-side one always wins.
-- **Upgrading from 0.1.0:** 0.1.0 predates one-click updates; update it once by hand (`npm i -g agent-rishi@latest` or `agent-rishi@latest`).
+- **Never install it from npm.** Agent Rishi isn't published there, so a package with its name is somebody else's.
 - **The desktop app** updates itself from GitHub Releases with the same banner and the same setting; see [The desktop app](desktop.md#updates).
 

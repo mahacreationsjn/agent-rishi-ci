@@ -54,7 +54,7 @@ export const UpdateStatus = z.object({
   checkedAt: Timestamp.nullable(),
   /** Why the last check failed (offline, registry error), else null. */
   error: z.string().nullable(),
-  /** The manual way to update, e.g. `npm i -g agent-rishi@latest`. */
+  /** The manual way to update: Agent Rishi updates from its git repository, never from npm. */
   command: z.string(),
   source: InstallSource,
   state: UpdateState,

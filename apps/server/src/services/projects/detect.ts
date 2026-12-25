@@ -1,13 +1,17 @@
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { PackageManager, ProjectDetection } from "@agent-rishi/contracts";
 import { gitTrustArgs, hasGitFolder } from "@agent-rishi/providers";
 import { badRequest } from "../errors";
 import type { Exec } from "../exec";
+import { readRepoFile } from "./repo-file";
+
+/** No remote is longer; one that is counts as none. */
+const MAX_REMOTE_URL = 2_048;
 
 /** Remove credentials embedded in URLs (`https://user:token@host`). */
 export function redactUrls(text: string): string {
-  return text.replace(/(\w+:\/\/)[^@\s/]+@/g, "$1***@");
+  return text.replace(/\b([a-z][\w+.-]{0,20}:\/\/)[^@\s/]{1,1000}@/gi, "$1***@");
 }
 
 /** `owner/repo` from a GitHub remote URL (https, ssh or scp-style); null for other hosts. */
@@ -60,7 +64,7 @@ export function detectPackageManager(dir: string): PackageManager | null {
   ];
   for (const [file, pm] of locks) if (existsSync(join(dir, file))) return pm;
   try {
-    const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as {
+    const pkg = JSON.parse(readRepoFile(dir, "package.json") ?? "") as {
       packageManager?: unknown;
     };
     if (typeof pkg.packageManager === "string") {
@@ -154,7 +158,7 @@ export async function detectProject(exec: Exec, dir: string): Promise<ProjectDet
     git(exec, dir, ["symbolic-ref", "--short", "HEAD"]),
   ]);
   // A token embedded in the remote URL must never reach the event log or the UI.
-  const remoteUrl = rawRemote ? redactUrls(rawRemote) : null;
+  const remoteUrl = rawRemote && rawRemote.length <= MAX_REMOTE_URL ? redactUrls(rawRemote) : null;
   const defaultBranch = originHead?.replace(/^origin\//, "") ?? current;
   const gh = remoteUrl ? parseGitHubRemote(remoteUrl) : null;
   return {

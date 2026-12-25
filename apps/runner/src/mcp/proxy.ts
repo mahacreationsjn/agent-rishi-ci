@@ -51,14 +51,36 @@ export class HttpMcpUpstream implements McpUpstream {
 /** The most a request to a server on this computer may hold (screenshots go as base64). */
 const HTTP_MAX_REQUEST_BYTES = 64 * 1024 * 1024;
 
+/** Requests with a body, and bytes of theirs, the proxy holds at once: anyone here may send one. */
+const MAX_OPEN = 256;
+const MAX_HELD_BYTES = 256 * 1024 * 1024;
+
+class ProxyBusyError extends Error {}
+
+/** What the requests being forwarded now hold; each gives it back once it is answered. */
+const held = { bytes: 0, open: new Map<Request, number>() };
+
+function hold(request: Request, bytes: number): void {
+  held.bytes += bytes;
+  held.open.set(request, (held.open.get(request) ?? 0) + bytes);
+  if (held.bytes > MAX_HELD_BYTES || held.open.size > MAX_OPEN) throw new ProxyBusyError();
+}
+
+function letGo(request: Request): void {
+  held.bytes -= held.open.get(request) ?? 0;
+  held.open.delete(request);
+}
+
 /** The request's body, or null as soon as it is over `max`: the rest is never read. */
 export async function readBody(request: Request, max: number): Promise<Buffer<ArrayBuffer> | null> {
   if (Number(request.headers.get("content-length") ?? 0) > max) return null;
+  hold(request, 0);
   const chunks: Uint8Array[] = [];
   let size = 0;
   for await (const chunk of request.body ?? []) {
     size += chunk.byteLength;
     if (size > max) return null;
+    hold(request, chunk.byteLength);
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);
@@ -88,9 +110,14 @@ export async function handleMcpRequest(
     return await upstream.forward(request);
   } catch (error) {
     if (request.signal.aborted) return new Response(null, { status: 499 });
+    if (error instanceof ProxyBusyError) {
+      return jsonRpcError(503, "Agent Rishi is busy: call the same tool again in a few seconds");
+    }
     return jsonRpcError(
       502,
       `Agent Rishi server unreachable (it may be restarting; call the same tool again in a few seconds): ${(error as Error).message}`,
     );
+  } finally {
+    letGo(request);
   }
 }

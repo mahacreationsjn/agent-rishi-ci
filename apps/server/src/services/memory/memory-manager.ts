@@ -51,8 +51,8 @@ function rowToMemory(row: typeof agentMemories.$inferSelect): AgentMemory {
   };
 }
 
-function assertAllowed(texts: readonly string[]): void {
-  if (!texts.some(isForbiddenMemoryContent)) return;
+function assertAllowed(texts: readonly string[], known: readonly string[]): void {
+  if (!texts.some((text) => isForbiddenMemoryContent(text, known))) return;
   throw new ServiceError(
     400,
     "forbidden_memory_content",
@@ -61,12 +61,16 @@ function assertAllowed(texts: readonly string[]): void {
 }
 
 export class MemoryManager {
-  constructor(private readonly db: Db) {}
+  constructor(
+    private readonly db: Db,
+    /** Values that are secret, such as the Vault's: no entry may hold one. */
+    private readonly known: () => readonly string[] = () => [],
+  ) {}
 
   /** Record a new observation. Always starts `unverified` and blocks secrets/governance records. */
   observe(raw: ObserveMemoryInput, now = new Date()): AgentMemory {
     const input = ObserveMemoryInputSchema.parse(raw);
-    assertAllowed([input.title, input.content, ...input.keywords]);
+    assertAllowed([input.title, input.content, ...input.keywords], this.known());
     const ts = now.toISOString();
     const eligibleAt =
       input.delayMs && input.delayMs > 0
@@ -175,7 +179,7 @@ export class MemoryManager {
 
   /** Replace an entry's text. */
   rewrite(memoryId: string, title: string, content: string): AgentMemory {
-    assertAllowed([title, content]);
+    assertAllowed([title, content], this.known());
     return this.change(memoryId, { title: redactSecrets(title), content: redactSecrets(content) });
   }
 

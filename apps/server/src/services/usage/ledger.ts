@@ -63,14 +63,15 @@ export function applyVideoUsage(
 ): void {
   const who = attribution(tx, sessionId);
   if (!who) return;
+  const kind = receipt.kind ?? "video";
   tx.insert(usageLedger)
     .values({
       ...who,
       sessionId,
-      turnId: `video:${receipt.jobId}`,
+      turnId: `${kind}:${receipt.jobId}`,
       threadId: receipt.threadId,
       provider: receipt.connection,
-      connectionId: `video-${receipt.connection}`,
+      connectionId: `${kind}-${receipt.connection}`,
       model: receipt.model,
       outputTokens: receipt.outputTokens ?? 0,
       reportedCostUsd: receipt.costUsd ?? null,
@@ -80,6 +81,10 @@ export function applyVideoUsage(
     .onConflictDoNothing()
     .run();
 }
+
+/** No plan has more windows, or a longer one (a month). */
+const MAX_WINDOWS = 20;
+const LONGEST_WINDOW_MS = 32 * 24 * 60 * 60_000;
 
 interface UsageReport {
   sessionId: string;
@@ -131,7 +136,8 @@ export function attribution(tx: Tx, sessionId: string) {
  */
 export function applyUsageReport(tx: Tx, report: UsageReport): void {
   const { usage } = report;
-  if (report.turnId && hasTokens(usage)) {
+  // `video:<job>` and `image:<job>` are the server's own rows.
+  if (report.turnId && !/^(?:video|image):/.test(report.turnId) && hasTokens(usage)) {
     const who = attribution(tx, report.sessionId);
     if (who) {
       const values = {
@@ -158,7 +164,10 @@ export function applyUsageReport(tx: Tx, report: UsageReport): void {
       .where(eq(sessions.id, report.sessionId))
       .get()?.provider;
     if (!provider) return;
-    for (const w of usage.rateLimits) {
+    for (const w of usage.rateLimits.slice(0, MAX_WINDOWS)) {
+      if (w.id.length > 100) continue;
+      if (w.resetsAt && Date.parse(w.resetsAt) > Date.parse(report.ts) + LONGEST_WINDOW_MS)
+        continue;
       const prev = storedWindow(tx, provider, w.id);
       const row = {
         provider,

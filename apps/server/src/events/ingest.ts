@@ -6,13 +6,14 @@ import {
   type RunnerEvent,
   type RunnerEventMessage,
 } from "@agent-rishi/contracts";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull, lt } from "drizzle-orm";
 import type { Db } from "../db/client";
-import { runnerState } from "../db/schema";
+import { mcpTokens, runnerState } from "../db/schema";
 import { derivedEvents } from "./projection-db";
 import { reduceProcessEvent } from "./reducer/process";
 import type { ProjectionReader } from "./reducer/types";
 import type { EventStore } from "./store";
+import { changesServerItem, fromUntrusted, tooMuch } from "./untrusted";
 
 /**
  * Server events produced by one durable runner event (pure apart from the reader). `recordId`
@@ -142,6 +143,7 @@ export function untrustedEventRefusal(
   const session = reader.getSession(sessionId)?.session;
   if (!session) return `session ${sessionId} does not exist`;
   if (session.runnerId !== runnerId) return `session ${sessionId} is not routed to this runner`;
+  if (changesServerItem(reader, event)) return "it changes a question the server asked";
   return null;
 }
 
@@ -195,16 +197,38 @@ export function ingestRunnerEvent(
   const now = new Date().toISOString();
   // Set inside the transaction; `as` keeps TypeScript from narrowing it to `null` here.
   let refused = null as string | null;
+  // The runner's clock may be ahead of this one.
+  const earlier = new Date(Math.min(Date.parse(msg.ts), Date.parse(now))).toISOString();
   const events = store.appendFrom(
     (reader) => {
-      refused = source.untrusted
-        ? untrustedEventRefusal(reader, msg.event, runnerId, source.ownsPty)
-        : null;
+      if (!source.untrusted) return runnerEventToNewEvents(reader, msg, runnerId, source.recordId);
+      const event = fromUntrusted(msg.event);
+      refused =
+        untrustedEventRefusal(reader, event, runnerId, source.ownsPty) ?? tooMuch(runnerId, event);
       return refused
         ? []
-        : runnerEventToNewEvents(reader, msg, runnerId, source.recordId, source.untrusted);
+        : runnerEventToNewEvents(reader, { ...msg, event }, runnerId, source.recordId, true);
     },
     (tx) => {
+      const { event } = msg;
+      // The process is gone, so its MCP tokens go (§8.3), also those of a session that failed and
+      // keeps that status. One minted since belongs to the process that opens next.
+      if (
+        !refused &&
+        event.kind === "session.process" &&
+        (event.state === "crashed" || event.state === "exited")
+      ) {
+        tx.update(mcpTokens)
+          .set({ revokedAt: now })
+          .where(
+            and(
+              eq(mcpTokens.sessionId, event.sessionId),
+              isNull(mcpTokens.revokedAt),
+              lt(mcpTokens.createdAt, earlier),
+            ),
+          )
+          .run();
+      }
       tx.insert(runnerState)
         .values({ runnerId, lastAckedSeq: msg.seq, updatedAt: now })
         .onConflictDoUpdate({

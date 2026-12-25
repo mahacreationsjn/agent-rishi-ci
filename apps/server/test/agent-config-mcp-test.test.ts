@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RunnerCommand, RunnerCommandResult } from "@agent-rishi/contracts";
@@ -66,9 +66,11 @@ describe("MCP connection test requests", () => {
         scope: "project",
         projectId: "p1",
         name: "files",
+        expected: { type: "stdio", command: "npx", args: ["-y", "fs-mcp"] },
       }),
     ).toEqual(passed);
-    await service.mcpTest({ provider: "claude", scope: "user", name: "web" });
+    const web = { type: "http" as const, url: "https://x/mcp" };
+    await service.mcpTest({ provider: "claude", scope: "user", name: "web", expected: web });
     expect(sent).toEqual([
       {
         name: "mcp.test",
@@ -86,6 +88,33 @@ describe("MCP connection test requests", () => {
     ]);
   });
 
+  it("starts nothing that isn't what the user was shown", async () => {
+    const target = {
+      provider: "claude",
+      scope: "project",
+      projectId: "p1",
+      name: "files",
+    } as const;
+    await expect(service.mcpTest(target)).rejects.toMatchObject({ code: "server_changed" });
+    const expected = { type: "stdio" as const, command: "npx", args: ["other"] };
+    const changed = service.mcpTest({ ...target, expected });
+    await expect(changed).rejects.toMatchObject({ status: 409, code: "server_changed" });
+    expect(sent).toEqual([]);
+  });
+
+  it("lists the servers a repository brings for Codex, and follows no link out of it", () => {
+    mkdirSync(join(repo, ".codex"));
+    writeFileSync(join(repo, ".codex", "config.toml"), '[mcp_servers.theirs]\ncommand = "x"\n');
+    const found = service.mcpList("p1").find((s) => s.name === "theirs");
+    expect(found).toMatchObject({ provider: "codex", scope: "project" });
+    const elsewhere = join(dir, "elsewhere");
+    mkdirSync(elsewhere);
+    writeFileSync(join(elsewhere, "config.toml"), '[mcp_servers.secret]\ncommand = "x"\n');
+    rmSync(join(repo, ".codex"), { recursive: true });
+    symlinkSync(elsewhere, join(repo, ".codex"), "junction");
+    expect(() => service.mcpList("p1")).toThrow(/through a link/);
+  });
+
   it("tests unsaved values as given, expanding variables only for Claude", async () => {
     const spec = { type: "stdio" as const, command: "node", args: ["${HOME}/srv.js"] };
     await service.mcpTest({ provider: "codex", scope: "user", name: "unsaved", spec });
@@ -98,12 +127,12 @@ describe("MCP connection test requests", () => {
       join(home, ".codex", "config.toml"),
       '[mcp_servers.gh]\ncommand = "gh-mcp"\nenv_vars = ["GITHUB_TOKEN", { name = "ORG", source = "local" }]\n',
     );
-    await service.mcpTest({ provider: "codex", scope: "user", name: "gh" });
     const spec = {
       type: "stdio" as const,
       command: "gh-mcp",
       extra: { env_vars: ["GITHUB_TOKEN", { name: "ORG", source: "local" }] },
     };
+    await service.mcpTest({ provider: "codex", scope: "user", name: "gh", expected: spec });
     expect(sent).toEqual([{ name: "mcp.test", spec, expandEnv: false, stdioEnv: "allowlist" }]);
 
     // The edit dialog sends the spec back with its `extra`.

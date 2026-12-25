@@ -19,7 +19,9 @@ import { ProjectCheck } from "./project-config";
  * - `github_connected`: a local project gained a GitHub `origin` and is now a `github`
  *   project, or a GitHub project's missing remote is back.
  * - `github_changed`: the GitHub remote moved (another owner or repository, or another URL).
- *   Another repository restarts the issue and PR sync from scratch.
+ *   Another repository restarts the issue and PR sync from scratch, and only once the user
+ *   confirmed it (`RefreshProjectRequest.accept`).
+ * - `github_remote_changed`: `origin` names another GitHub repository, which waits for that.
  * - `github_remote_missing`: a GitHub project's folder has no GitHub `origin` any more. The
  *   project keeps its coordinates and carries a `remoteWarning`; nothing is downgraded.
  * - `folder_missing`: the project folder is gone or unreadable; nothing was changed.
@@ -31,9 +33,14 @@ export const ProjectRefreshOutcome = z.enum([
   "github_connected",
   "github_changed",
   "github_remote_missing",
+  "github_remote_changed",
   "folder_missing",
 ]);
 export type ProjectRefreshOutcome = z.infer<typeof ProjectRefreshOutcome>;
+
+/** `POST /api/projects/:id/refresh`: check again; `accept` moves it to that `owner/repo`. */
+export const RefreshProjectRequest = z.object({ accept: z.string().min(1).max(300).optional() });
+export type RefreshProjectRequest = z.infer<typeof RefreshProjectRequest>;
 
 /** `POST /api/projects/:id/refresh` response. */
 export const RefreshProjectResponse = z.object({

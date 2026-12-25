@@ -24,6 +24,9 @@ const FS_TIMEOUT_MS = 30_000;
  * are refused here, with the runner's own path rules, before anything is sent; the runner checks
  * the real path and the other guards. Nothing here touches the server's disk.
  */
+/** The longest a runner may take over one file. */
+const PULL_TIMEOUT_MS = 5 * 60_000;
+
 export class RunnerWorkspaceFs implements WorkspaceFs {
   readonly remote = true;
 
@@ -111,13 +114,19 @@ export class RunnerWorkspaceFs implements WorkspaceFs {
         throw new WorkspaceFsError("too_large", "The file is too large");
       const chunks: Buffer[] = [];
       let total = 0;
+      const deadline = Date.now() + PULL_TIMEOUT_MS;
       for (;;) {
+        if (Date.now() > deadline) throw new Error("Reading the file took too long");
         const chunk = await this.call({ name: "transfer.read", transferId });
         const bytes = Buffer.from(chunk.data, "base64");
         total += bytes.length;
         if (total > maxBytes) throw new WorkspaceFsError("too_large", "The file is too large");
         chunks.push(bytes);
         if (chunk.eof || bytes.length === 0) break;
+        // Every chunk but the last is full: many tiny ones would go on for hours.
+        if (bytes.length < TRANSFER_CHUNK_BYTES) {
+          throw new Error("The runner sent the file in pieces of the wrong size");
+        }
       }
       return Buffer.concat(chunks);
     } finally {

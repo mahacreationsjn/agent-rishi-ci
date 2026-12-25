@@ -8,6 +8,7 @@ import {
   type RunnerLinkExitCode,
   type RunnerLock,
 } from "@agent-rishi/contracts";
+import { provesLock } from "@agent-rishi/providers";
 import WebSocket from "ws";
 import { readLock } from "../lock";
 import { isAlive } from "../process/tree";
@@ -50,6 +51,11 @@ export async function runRunnerLink(opts: RunnerLinkOptions): Promise<RunnerLink
   if (!lock || !isAlive(lock.pid)) {
     log(`no runner is running in ${opts.home}`);
     return RunnerLinkExit.noRunner;
+  }
+  if (!(await provesLock(lock, 10_000, opts.signal))) {
+    if (!opts.signal?.aborted)
+      log(`cannot reach the runner on 127.0.0.1:${lock.port}: nothing there proves to be it`);
+    return opts.signal?.aborted ? RunnerLinkExit.failed : RunnerLinkExit.noRunner;
   }
   const opened = await connect(lock, opts.signal);
   if ("exit" in opened) {

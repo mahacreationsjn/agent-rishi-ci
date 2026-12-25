@@ -50,6 +50,35 @@ export function hasNoPrice(
   return needsNoPrice(target, () => [], isLocal) ? null : (target.model ?? null);
 }
 
+/** What a session without a model of its own is called in the ledger. */
+const DEFAULT_MODEL = "default";
+
+/**
+ * A session that names no model runs on its CLI's default one. The target with that model, when the
+ * CLI says which it is; null when nothing speaks against it: nobody knows its price, but no turn of
+ * it went uncounted yet (Claude Code and others report what a turn cost themselves).
+ */
+function withDefaultModel(
+  target: BudgetTarget,
+  settings: UsageSettings,
+  rows: () => Iterable<PricedRow>,
+  defaultModel: (provider: string) => string | undefined,
+): BudgetTarget | null {
+  const { provider } = target;
+  if (!provider || provider === "fake" || target.model) return target;
+  const model = defaultModel(provider);
+  if (model && findPrice(provider, model, settings.prices)) return null;
+  const uncounted =
+    settings.failClosedUnpriced ||
+    [...rows()].some(
+      (r) =>
+        r.provider === provider &&
+        r.costSource === "unpriced" &&
+        (r.model === DEFAULT_MODEL || r.model === model),
+    );
+  return uncounted ? { ...target, model: model ?? DEFAULT_MODEL } : null;
+}
+
 /**
  * The hold for a cloud model without a price (§8): a budget that stops work would count its spend
  * as nothing and never stop it. With `failClosedUnpriced` it holds every such model; without, only
@@ -61,7 +90,11 @@ export function unpricedHold(
   clock: BudgetClock,
   rows: () => Iterable<PricedRow>,
   isLocal: (connectionId: string) => boolean = () => false,
+  defaultModel: (provider: string) => string | undefined = () => undefined,
 ): BudgetHold | null {
+  const named = withDefaultModel(target, settings, rows, defaultModel);
+  if (named !== target)
+    return named && unpricedHold(settings, named, clock, rows, isLocal, defaultModel);
   const hold = unpricedModelHold(target, settings.prices, clock.today);
   if (!hold || settings.failClosedUnpriced) return hold;
   const budget = settings.budgets.find((b) => {

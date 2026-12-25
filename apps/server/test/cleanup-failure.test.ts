@@ -7,11 +7,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { RunnerCommandError } from "../src/runner/client";
 import type { ProjectService } from "../src/services/projects/project-service";
 import type { RunnerPort } from "../src/services/runner-port";
-import {
-  cleanupInboxId,
-  RETRY_DELAYS_MS,
-  WorktreeCleanup,
-} from "../src/services/sessions/worktree-cleanup";
+import { cleanupInboxId } from "../src/services/sessions/cleanup-due";
+import { RETRY_DELAYS_MS, WorktreeCleanup } from "../src/services/sessions/worktree-cleanup";
 import { createGithubEnv, type GithubEnv } from "./support/github-env";
 
 let env: GithubEnv;

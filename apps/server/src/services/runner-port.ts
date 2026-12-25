@@ -243,3 +243,9 @@ export function runnerPort(
     },
   };
 }
+
+/** The model a provider's CLI runs when none is chosen, as the runner lists it. */
+export function defaultModelOf(runner: RunnerPort, provider: string): string | undefined {
+  const models = runner.providers().find((p) => p.id === provider)?.models;
+  return models?.find((m) => m.isDefault)?.id;
+}

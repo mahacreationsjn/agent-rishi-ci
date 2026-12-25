@@ -46,6 +46,8 @@ export function providerFailure(
   s: Session,
 ): ProviderCause | null {
   if (s.status !== "failed" && s.status !== "idle") return null;
+  // A sandbox's word is about its own session: the provider may work everywhere else.
+  if (s.startError?.untrustedRunner) return null;
   const last = turnLine(repo, s).at(-1);
   if (!last) {
     if (s.status !== "failed") return null;
@@ -56,7 +58,7 @@ export function providerFailure(
     return notStarted ? { reason: FAILING_TO_START, until: null } : null;
   }
   const turn = repo.turn(s.id, last);
-  if (turn?.status !== "failed" || !turn.error) return null;
+  if (turn?.status !== "failed" || !turn.error || turn.error.untrustedRunner) return null;
   if (turn.error.kind === "usage_limit") {
     return { reason: "at its usage limit", until: plausible(turn.error.retryAt) };
   }

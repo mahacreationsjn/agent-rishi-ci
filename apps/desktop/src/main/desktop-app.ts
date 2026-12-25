@@ -458,7 +458,7 @@ export class DesktopApp {
       type: "error",
       title: "Agent Rishi could not start",
       message: "Agent Rishi's database looks damaged.",
-      detail: `${detail}\n\nRestore the newest backup? What happened after it was taken is lost. The damaged database is kept next to it, not deleted.`,
+      detail: `${detail}\n\nRestore the newest backup? What happened after it was taken is lost. Vault items you deleted since may be back, Vault grants are removed, and factories stop until you start them. The damaged database is kept next to it, not deleted.`,
       buttons: ["Restore Newest Backup", "Not Now"],
       defaultId: 0,
       cancelId: 1,

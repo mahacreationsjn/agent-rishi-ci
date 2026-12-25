@@ -23,6 +23,7 @@ import { killTreeAndOrphans } from "../process/tree";
 import { type ResolvedMcpServer, resolveMcpSpec } from "./resolve-spec";
 import { ALLOWLIST_NOTE, codexEnvVarNames, stdioServerEnv } from "./stdio-env";
 import { McpStdioTransport, type SpawnServer } from "./stdio-transport";
+import { testFetch } from "./test-fetch";
 
 export interface McpServerTestOptions {
   spec: McpServerSpec;
@@ -46,6 +47,9 @@ export interface McpServerTestOptions {
   /** Stops a stdio server's whole process tree (`killTreeAndOrphans` by default). */
   stopTree?: (pid: number) => Promise<void>;
 }
+
+/** A name as the server gave it, no longer than a name can be. */
+const short = (name: string) => name.slice(0, 200);
 
 /** Keeps the last `limit` characters written to it. */
 class TailBuffer {
@@ -142,9 +146,9 @@ export async function testMcpServer(opts: McpServerTestOptions): Promise<McpServ
       ok: true,
       durationMs: elapsed(),
       server: {
-        name: info?.name ?? "",
-        version: info?.version ?? "",
-        ...(info?.title ? { title: info.title } : {}),
+        name: short(info?.name ?? ""),
+        version: short(info?.version ?? ""),
+        ...(info?.title ? { title: short(info.title) } : {}),
       },
       protocolVersion,
       toolCount,
@@ -198,10 +202,10 @@ function createTransport(
   } catch {
     throw new Error(`Not a valid URL: ${server.url}`);
   }
-  const requestInit = { headers: server.headers };
+  const opts = { requestInit: { headers: server.headers }, fetch: testFetch() };
   return server.type === "sse"
-    ? new SSEClientTransport(url, { requestInit })
-    : new StreamableHTTPClientTransport(url, { requestInit });
+    ? new SSEClientTransport(url, opts)
+    : new StreamableHTTPClientTransport(url, opts);
 }
 
 /** Every page of `tools/list`, up to `MCP_TEST_MAX_PAGES`; `morePages` when it stopped early. */
@@ -219,8 +223,8 @@ async function listTools(
     for (const tool of result.tools) {
       if (tools.length >= MCP_TEST_MAX_TOOLS) break;
       tools.push({
-        name: tool.name,
-        ...(tool.title ? { title: tool.title } : {}),
+        name: short(tool.name),
+        ...(tool.title ? { title: short(tool.title) } : {}),
         ...(tool.description
           ? { description: tool.description.slice(0, MCP_TEST_DESCRIPTION_LIMIT) }
           : {}),

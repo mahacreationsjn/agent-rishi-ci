@@ -23,7 +23,7 @@ import { projects, sessions } from "../../db/schema";
 import type { EventStore } from "../../events/store";
 import { badRequest, conflict, notFound, ServiceError } from "../errors";
 import type { Exec } from "../exec";
-import { workspaceRootFor } from "../execution/target-rows";
+import { remoteWorkspaceRoots, workspaceRootFor } from "../execution/target-rows";
 import type { ExecutionTargetService } from "../execution/target-service";
 import { sandboxChoice } from "./agent-sandbox";
 import { defaultAgent } from "./default-agent";
@@ -78,6 +78,11 @@ export class ProjectService {
     return sortProjects(all.filter((p) => opts.includeArchived || p.archivedAt === null));
   }
 
+  /** The workspace roots on WSL and SSH targets that projects are, or can be, in. */
+  remoteRoots(): string[] {
+    return remoteWorkspaceRoots(this.deps.db);
+  }
+
   get(id: string): Project {
     const row = this.deps.db.select().from(projects).where(eq(projects.id, id)).get();
     if (!row) throw notFound(`No project ${id}`, "project_not_found");
@@ -105,7 +110,9 @@ export class ProjectService {
     if (existing) {
       // Restored: take what the folder looks like today (it may have gained a GitHub remote).
       const restored = { ...existing, archivedAt: null, updatedAt: now };
-      const { project } = this.reconcile(restored, detected, now);
+      // Added by the user as it is now, so also with the repository it names now.
+      const { owner, repo } = detected.github ?? {};
+      const { project } = this.reconcile(restored, detected, now, `${owner}/${repo}`);
       this.deps.store.append([{ type: "project.updated", sessionId: null, payload: { project } }]);
       return { project, detected };
     }
@@ -246,7 +253,7 @@ export class ProjectService {
    * that lost it keeps its coordinates and gets a `remoteWarning`. Appends `project.updated`
    * only when something changed.
    */
-  async refresh(id: string): Promise<RefreshProjectResponse> {
+  async refresh(id: string, accept?: string): Promise<RefreshProjectResponse> {
     const before = this.get(id);
     if (!isDirectory(before.path)) {
       return {
@@ -259,7 +266,7 @@ export class ProjectService {
     }
     const detected = await detectProject(this.deps.exec, before.path);
     // Re-read: another change (a rename, a pin) may have landed while git ran.
-    return this.apply(id, detected);
+    return this.apply(id, detected, accept);
   }
 
   /**
@@ -275,8 +282,8 @@ export class ProjectService {
   }
 
   /** Reconcile the project with what was detected, appending `project.updated` if it changed. */
-  private apply(id: string, detected: ProjectDetection): RefreshProjectResponse {
-    const result = this.reconcile(this.get(id), detected, new Date().toISOString());
+  private apply(id: string, detected: ProjectDetection, accept?: string): RefreshProjectResponse {
+    const result = this.reconcile(this.get(id), detected, new Date().toISOString(), accept);
     if (result.changed) {
       this.deps.store.append([
         { type: "project.updated", sessionId: null, payload: { project: result.project } },
@@ -328,9 +335,15 @@ export class ProjectService {
     return { project: next };
   }
 
-  private reconcile(project: Project, detected: ProjectDetection, now: string): Reconciled {
+  private reconcile(
+    project: Project,
+    detected: ProjectDetection,
+    now: string,
+    accept?: string,
+  ): Reconciled {
     return reconcileProject(project, detected, {
       now,
+      ...(accept ? { accept } : {}),
       gitDirPresent: hasGitFolder(project.path),
       ownCheckout: !detected.gitRoot || sameRealPath(detected.gitRoot, project.path),
     });

@@ -12,6 +12,7 @@ import type { EventStore } from "../events/store";
 import type { RunnersStatus } from "../runner/hub";
 import { safely } from "../services/errors";
 import { type ArtifactLookup, clientEvent } from "../services/sessions/client-items";
+import { buffered } from "./buffered";
 import { coalesceEvents } from "./coalesce";
 import { collectDirty, type Dirty, emptyDirty, isDirty, loadTranscript } from "./transcript";
 
@@ -19,6 +20,8 @@ import { collectDirty, type Dirty, emptyDirty, isDirty, loadTranscript } from ".
 const MAX_CATCH_UP = 50_000;
 /** A watch replaying more events than this reloads the transcript over HTTP instead. */
 const MAX_WATCH_REPLAY = 20_000;
+/** A client with this much unsent is disconnected; it reconnects and catches up. */
+const MAX_UNSENT_BYTES = 32 * 1024 * 1024;
 /** A client with this many undelivered events is told to resync (it cannot keep up). */
 const MAX_PENDING = 10_000;
 const BATCH = 500;
@@ -250,6 +253,11 @@ export class WsHub {
   private flush(client: Client): void {
     client.timer = undefined;
     if (!this.clients.has(client)) return;
+    // It reads slower than things happen: it starts over, instead of growing what waits for it.
+    if (buffered(client.ws) > MAX_UNSENT_BYTES) {
+      client.ws.close(1013, "too slow");
+      return;
+    }
     if (client.pending.length > 0) {
       const events = this.present(client.pending);
       client.pending = [];

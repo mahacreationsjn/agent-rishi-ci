@@ -11,7 +11,7 @@ const status = (over: Partial<UpdateStatus> = {}): UpdateStatus => ({
   mode: "notify",
   checkedAt: "2026-11-07T10:00:00.000Z",
   error: null,
-  command: "npm i -g agent-rishi@latest",
+  command: "git pull && pnpm install && pnpm build",
   source: "packaged",
   state: "idle",
   target: null,

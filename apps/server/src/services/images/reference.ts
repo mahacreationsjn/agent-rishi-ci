@@ -10,6 +10,8 @@ import type { SessionRepo } from "../sessions/repo";
 interface ReferenceDeps {
   artifacts: ArtifactService;
   repo: SessionRepo;
+  /** Whether the session's agent has a temp folder of its own, and this one isn't its. */
+  sandboxed?: (session: Session) => boolean;
 }
 
 /**
@@ -31,7 +33,7 @@ export function referencePath(
   // Artifacts first: their folder may itself be in the temp folder.
   const allowed = inside(deps.artifacts.rootDir)
     ? isProjectArtifact(deps, session, real)
-    : inside(cwd) || inside(tmpdir());
+    : inside(cwd) || (!deps.sandboxed?.(session) && inside(tmpdir()));
   if (!allowed) {
     throw badRequest(
       "Reference images must be inside your working directory, the temp folder or your project's artifacts",

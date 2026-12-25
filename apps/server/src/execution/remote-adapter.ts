@@ -40,6 +40,8 @@ export interface RemoteTargetAdapter {
   detect(target: ExecutionTarget): Promise<RemoteDetectResult>;
   /** `detect`, failing with the reason; the version of the CLI installed there. */
   prepare(target: ExecutionTarget): Promise<{ version: string }>;
+  /** Drop what was kept to trust the target as it was (an SSH host's enrolled key). */
+  forget?(target: ExecutionTarget): void;
   /** A link to the runner in `runnerHome`; `prepare` the target first. */
   openLink(target: ExecutionTarget, runnerHome: string, opts: { fake: boolean }): ExecLinkConfig;
 }

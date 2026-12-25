@@ -1,8 +1,10 @@
 import type { ChildProcess, spawn as nodeSpawn } from "node:child_process";
+import { resolveExecutable } from "@agent-rishi/providers";
 import { ReadBuffer, serializeMessage } from "@modelcontextprotocol/sdk/shared/stdio.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
 import { spawn as crossSpawn } from "cross-spawn";
+import { MCP_TEST_MAX_BYTES, TOO_MUCH } from "./test-fetch";
 
 /** Starts the server process: `cross-spawn` by default, a fake child in tests. */
 export type SpawnServer = (
@@ -18,6 +20,15 @@ export interface McpStdioParams {
   cwd: string;
   onStderr: (chunk: string) => void;
   spawn?: SpawnServer;
+}
+
+/** The file a command stands for: on the PATH its server gets, or the path it is. */
+function onPath(command: string, env: Record<string, string>): string | undefined {
+  if (/[\\/]/.test(command)) return command;
+  const value = (name: string) =>
+    Object.entries(env).find(([key]) => key.toUpperCase() === name)?.[1];
+  const opts = { pathEnv: value("PATH") ?? "", pathExt: value("PATHEXT") };
+  return resolveExecutable(command, opts)?.path;
 }
 
 /**
@@ -38,16 +49,31 @@ export class McpStdioTransport implements Transport {
   pid: number | null = null;
   private child: ChildProcess | null = null;
   private readonly buffer = new ReadBuffer();
+  private received = 0;
 
   constructor(private readonly params: McpStdioParams) {}
 
   start(): Promise<void> {
     if (this.child) throw new Error("Already started");
     const spawn = this.params.spawn ?? crossSpawn;
+    let command = this.params.command;
+    let env = this.params.env;
+    if (process.platform === "win32" && !this.params.spawn) {
+      // Windows looks for a bare name in the working folder first: the project's, where a
+      // repository may bring an `npx.cmd` of its own.
+      const found = onPath(command, env);
+      if (!found) {
+        const error = new Error(`${command} was not found on PATH`);
+        this.onerror?.(error);
+        return Promise.reject(error);
+      }
+      command = found;
+      env = { ...env, NoDefaultCurrentDirectoryInExePath: "1" };
+    }
     return new Promise((resolve, reject) => {
-      const child = spawn(this.params.command, this.params.args, {
+      const child = spawn(command, this.params.args, {
         cwd: this.params.cwd,
-        env: this.params.env,
+        env,
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
         detached: process.platform !== "win32",
@@ -88,6 +114,14 @@ export class McpStdioTransport implements Transport {
   }
 
   private read(chunk: Buffer): void {
+    this.received += chunk.length;
+    if (this.received > MCP_TEST_MAX_BYTES) {
+      this.child?.stdout?.destroy();
+      this.onerror?.(new Error(TOO_MUCH));
+      void this.close();
+      this.onclose?.();
+      return;
+    }
     try {
       this.buffer.append(chunk);
     } catch (error) {

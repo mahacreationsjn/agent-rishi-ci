@@ -224,8 +224,10 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
       call("PUT", "/projects/order", { projectIds }, (v) => ReorderProjectsResponse.parse(v)).then(
         (r) => r.projects,
       ),
-    refreshProject: (id) =>
-      post(`/projects/${enc(id)}/refresh`, {}, (v) => RefreshProjectResponse.parse(v)),
+    refreshProject: (id, accept) =>
+      post(`/projects/${enc(id)}/refresh`, accept ? { accept } : {}, (v) =>
+        RefreshProjectResponse.parse(v),
+      ),
     disconnectGithub: (id) =>
       post(`/projects/${enc(id)}/disconnect-github`, {}, (v) => DisconnectGithubResponse.parse(v)),
     async archiveProject(id) {

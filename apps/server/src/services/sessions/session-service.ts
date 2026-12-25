@@ -19,7 +19,6 @@ import type {
   RespondRequest,
   ReviewSessionRequest,
   ReviewSessionResponse,
-  RoleDefaults,
   SendMessageRequest,
   SendMessageResponse,
   Session,
@@ -31,6 +30,7 @@ import type {
   WorkspaceRequest,
 } from "@agent-rishi/contracts";
 import { connectionHarness, inboxAttempts } from "@agent-rishi/contracts";
+import { noteResponse } from "../../events/untrusted";
 import type { SandboxService } from "../../execution/sandboxes";
 import type { McpTokenStore } from "../../mcp/tokens";
 import type { SettingsStore } from "../../settings-store";
@@ -80,8 +80,9 @@ import { continuationId } from "./continuations";
 import { SessionFollowups } from "./followups";
 import { type ForkPlan, forkSessionSkeleton, planFork } from "./fork";
 import { planHandoff } from "./handoff";
-import type { InputDecorator } from "./input-decorator";
-import type { LaunchFork, SessionLauncher } from "./launcher";
+import type { InputDecorator, TurnHooks } from "./input-decorator";
+import type { LaunchFork } from "./launch-options";
+import type { SessionLauncher } from "./launcher";
 import type { StartedFrom } from "./origin";
 import type { Outbox } from "./outbox";
 import { isTransientRunnerError, isTurnRunningError, OutboxHolds } from "./outbox-holds";
@@ -89,10 +90,11 @@ import { planModeUnsupported, readOnlyUnsupported } from "./permissions";
 import { autoOrder } from "./provider-order";
 import type { Answerer, QuestionBroker } from "./questions";
 import { clearDispatched, reconcileOperation, recordDispatched } from "./reconcile";
-import { applyPendingConfig, hostedModel, updateSession } from "./reconfigure";
+import { applyPendingConfig, closeHosted, hostedModel, updateSession } from "./reconfigure";
 import type { PendingStart, RoutableStart, SessionRepo, StoredStartMeta } from "./repo";
 import { planReview } from "./review";
 import type { RollbackBusy } from "./rollback";
+import { fallbackMeta, roleModelDefaults } from "./start-defaults";
 import { startWorkspace } from "./start-workspace";
 import type { ToolKindsSync } from "./tool-kinds-sync";
 
@@ -171,6 +173,7 @@ export class SessionService {
   readonly launching = new Map<string, Promise<void>>();
   /** Rewrites a turn's input at send time (the orchestration status digest, §8.4). */
   private inputDecorator: InputDecorator | undefined;
+  readonly turnHooks: TurnHooks = {};
   private checkRuns: CheckRuns | undefined;
   private readonly holds: OutboxHolds;
   private readonly claims: DispatchClaims;
@@ -1232,6 +1235,8 @@ export class SessionService {
     const input = { ...this.forRunner(session, raw), deliveryId: original?.id };
     try {
       const runner = this.runnerOf(id);
+      // Folded into the turn: from now on that turn is no longer the user's alone.
+      this.turnHooks.steered?.(session, input, from);
       const steer = (toolKindsDigest: string | undefined) => {
         if (original && !this.deps.outbox.get(id, original.id)) {
           throw new OperationWithdrawnError();
@@ -1399,6 +1404,8 @@ export class SessionService {
     this.deps.repo.get(id);
     // Questions asked through Agent Rishi's ask_user tool are answered here, not by the provider.
     if (await this.deps.questions.respond(id, req.requestId, req.response, by)) return;
+    noteResponse(id, req.requestId);
+    noteResponse(id, req.requestId);
     await this.runnerOf(id)
       .request({
         name: "session.respond",
@@ -1419,14 +1426,11 @@ export class SessionService {
   }
 
   /**
-   * Stop a session: drop its queued messages, end its provider process, revoke its MCP tokens
-   * and dismiss its open questions. A session that already finished (completed, failed) keeps
+   * Stop a session: drop its queued messages, revoke its MCP tokens, dismiss its open questions
+   * and end its provider process. A session that already finished (completed, failed) keeps
    * its status.
    */
-  async stop(
-    id: string,
-    opts?: { preserveRoleQueue?: boolean; revokeFirst?: boolean },
-  ): Promise<Session> {
+  async stop(id: string, opts?: { preserveRoleQueue?: boolean }): Promise<Session> {
     const found = this.deps.repo.find(id);
     if (!found) this.missing(id);
     const session = found.session;
@@ -1435,7 +1439,10 @@ export class SessionService {
       cleared.some((m) => (m.heldBy?.length ?? 0) > 0) ||
       Boolean(found.startMeta?.pending?.heldBy?.length);
     this.holds.release(id);
-    if (opts?.revokeFirst) this.deps.tokens.revokeSession(id);
+    // First, whatever the runner answers: an agent it can't end has no Agent Rishi tools left. A
+    // failed session's go here too, since the lifecycle doesn't revoke them.
+    this.deps.tokens.revokeSession(id);
+    this.deps.inbox.dismissRequestsForSession(id, "session stopped");
     if (session.status !== "queued" && session.status !== "created") {
       try {
         await this.runnerOf(id).request({ name: "session.stop", sessionId: id }, 15_000);
@@ -1450,10 +1457,8 @@ export class SessionService {
         m ? { ...m, queuedBehind: [], pending: null } : fallbackMeta(),
       );
     }
-    // The provider process is gone, so its tokens go too (§8.3), whatever status the session
-    // keeps: a failed session isn't revoked by the lifecycle. Resuming mints a new token.
+    // Opened while the runner stopped it (§8.3): resuming mints a new token.
     this.deps.tokens.revokeSession(id);
-    this.deps.inbox.dismissRequestsForSession(id, "session stopped");
     const updated = this.deps.repo.update(id, (s) =>
       FINISHED.has(s.status) ? s : { ...s, status: "stopped", endedAt: new Date().toISOString() },
     );
@@ -1700,6 +1705,7 @@ export class SessionService {
     input: UserInput,
     turnId?: string,
     itemId?: string,
+    from: QueueSender = itemId ? "user" : "agent-rishi",
   ): Promise<void> {
     const session = this.deps.repo.get(id);
     const inbox = this.deps.inbox;
@@ -1736,12 +1742,7 @@ export class SessionService {
     ) {
       this.deps.outbox.attachContinuation(queued, continuation);
     }
-    const message = this.queueOwnedMessage(
-      session,
-      operationId,
-      { ...input, continuation },
-      itemId ? "user" : "agent-rishi",
-    );
+    const message = this.queueOwnedMessage(session, operationId, { ...input, continuation }, from);
     if (message && !message.heldBy?.length && this.runnerOf(id).isConnected()) {
       await this.flushOutbox(id);
     }
@@ -1952,7 +1953,7 @@ export class SessionService {
   async continueAfterRestart(id: string, text: string): Promise<void> {
     if (this.delivering.has(id) || this.claims.hasSession(id)) return;
     const session = this.deps.repo.get(id);
-    if (isArchivedRoleSession(session)) return;
+    if (isArchivedRoleSession(session) || session.archivedAt) return;
     const input: UserInput = { text, attachments: [], from: "agent-rishi" };
     if (this.budgetEnforced()) {
       const turnId = this.deps.repo.latestRootTurnId(session);
@@ -2136,6 +2137,8 @@ export class SessionService {
     // The profile may have changed since the session started: no new turn on a model it refuses.
     this.assertModelAllowed(this.deps.repo.get(session.id));
     const runner = this.runnerOf(session.id);
+    // A process that holds a key it may not use any more takes no turn: it opens again instead.
+    if (this.turnHooks.staleKey?.(session)) await closeHosted(runner, session.id);
     const notApplied = await applyPendingConfig(this.deps.repo, runner, session);
     if (notApplied) {
       // The turn would run on the model the runner still has: it must be allowed too.
@@ -3107,25 +3110,4 @@ export class SessionService {
   private missing(id: string): never {
     throw new ServiceError(404, "session_not_found", `No session ${id}`);
   }
-}
-
-/**
- * The model and effort a new session takes from its role's defaults (Settings > Providers):
- * only on the role's own provider, whose model they name. A session on any other provider (a
- * cross-provider reviewer, a fallback builder, a start naming only a provider) gets null, that
- * provider's own default model and effort. The effort is left out where the provider has none.
- */
-function roleModelDefaults(
-  defaults: RoleDefaults,
-  provider: string,
-  info: ProviderInfo | undefined,
-): Pick<Session, "model" | "effort"> {
-  if (defaults.provider !== provider) return { model: null, effort: null };
-  // An unknown provider (runner not connected yet) is let through, as for plan mode.
-  const hasEffort = info?.capabilities.reasoningEffort ?? true;
-  return { model: defaults.model, effort: hasEffort ? defaults.effort : null };
-}
-
-function fallbackMeta(): StoredStartMeta {
-  return { workspaceMode: "worktree", workspaceFallback: null, forced: null, queuedBehind: [] };
 }

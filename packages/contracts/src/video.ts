@@ -86,6 +86,8 @@ export type VideoConnectionsResponse = z.infer<typeof VideoConnectionsResponse>;
 /** One media job's usage receipt, keyed by video job rather than an agent's model turn. */
 export const VideoUsageReceipt = z.strictObject({
   jobId: z.uuid(),
+  /** Images an engine made on an API key, recorded the same way (absent: a video). */
+  kind: z.enum(["video", "image"]).optional(),
   threadId: Id,
   connection: VideoConnectionId,
   model: z.string().min(1),

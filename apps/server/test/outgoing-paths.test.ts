@@ -38,15 +38,15 @@ afterEach(async () => {
 });
 
 describe("uploadCopy", () => {
-  it("gives the browser a copy the agent can't change, and removes day-old ones", () => {
+  it("gives the browser a copy the agent can't change, and removes day-old ones", async () => {
     const home = join(dir, "home");
     writeFileSync(join(dir, "wt", "data.csv"), "a,b\n");
-    const copy = uploadCopy(localOutgoingFile("data.csv", opts), home);
+    const copy = await uploadCopy(localOutgoingFile("data.csv", opts), home);
     expect(basename(copy)).toBe("data.csv");
     expect(isInside(home, copy)).toBe(true);
     writeFileSync(join(dir, "wt", "data.csv"), "changed");
     expect(readFileSync(copy, "utf8")).toBe("a,b\n");
-    const later = uploadCopy(
+    const later = await uploadCopy(
       localOutgoingFile("data.csv", opts),
       home,
       Date.now() + 25 * 3_600_000,
@@ -54,9 +54,29 @@ describe("uploadCopy", () => {
     expect(existsSync(copy)).toBe(false);
     expect(existsSync(later)).toBe(true);
   });
+
+  it("copies no file, and keeps no more of them, than there is room for", async () => {
+    const home = join(dir, "home");
+    writeFileSync(join(dir, "wt", "big.bin"), Buffer.alloc(600));
+    const file = localOutgoingFile("big.bin", opts);
+    const copy = (limits: { file: number; kept: number }) =>
+      uploadCopy(file, home, Date.now(), limits);
+    await expect(copy({ file: 500, kept: 10_000 })).rejects.toMatchObject({ code: "too_large" });
+    await copy({ file: 1_000, kept: 1_000 });
+    await expect(copy({ file: 1_000, kept: 1_000 })).rejects.toMatchObject({ code: "too_large" });
+  });
 });
 
 describe("localOutgoingFile", () => {
+  it("takes nothing from this computer's temp folder for an agent that has its own", () => {
+    const file = join(dir, "somebody.txt");
+    writeFileSync(file, "x");
+    expect(localOutgoingFile(file, opts)).toBe(file);
+    expect(() => localOutgoingFile(file, { ...opts, sandboxed: true })).toThrow(
+      /working directory/,
+    );
+  });
+
   it("resolves a relative path against the working folder and returns the real file", () => {
     writeFileSync(join(dir, "wt", "data.csv"), "a,b\n");
     expect(localOutgoingFile("data.csv", opts)).toBe(join(dir, "wt", "data.csv"));

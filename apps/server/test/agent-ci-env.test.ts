@@ -6,7 +6,8 @@ import { type Database, openDatabase } from "../src/db/client";
 import { EventStore } from "../src/events/store";
 import { runTool } from "../src/services/exec";
 import { ProjectService } from "../src/services/projects/project-service";
-import { type LauncherDeps, SessionLauncher } from "../src/services/sessions/launcher";
+import type { LauncherDeps } from "../src/services/sessions/launch-options";
+import { SessionLauncher } from "../src/services/sessions/launcher";
 import { sampleSession } from "./helpers";
 import { removeTree } from "./support/remove-tree";
 

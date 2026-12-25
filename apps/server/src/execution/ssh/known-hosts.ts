@@ -47,6 +47,23 @@ export function findEnrolledHostKey(
   return null;
 }
 
+/** `text` without the enrolled lines of `host:port`. */
+function withoutHost(text: string, host: string, port: number): string[] {
+  const token = hostKeyToken(host, port);
+  return text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.split(/\s+/)[0]?.split(",").includes(token));
+}
+
+/** Remove what was enrolled for `host:port`: its fingerprint is no longer one the user confirmed. */
+export function forgetHostKey(knownHostsFile: string, host: string, port: number): void {
+  if (!findEnrolledHostKey(knownHostsFile, host, port)) return;
+  const left = withoutHost(readFileSync(knownHostsFile, "utf8"), host, port);
+  // The same file, so its permissions stay.
+  writeFileSync(knownHostsFile, left.length ? `${left.join("\n")}\n` : "");
+}
+
 export interface AclRunner {
   platform?: NodeJS.Platform;
   username?: string;
@@ -149,17 +166,16 @@ export async function verifyHostKey(opts: {
   const actualFingerprint = computeSshKeyFingerprint(keyBlob);
   const enrolled = findEnrolledHostKey(knownHostsFile, host, port);
 
-  if (enrolled && enrolled.fingerprint !== actualFingerprint) {
-    return { status: "changed", expected: enrolled.fingerprint, actual: actualFingerprint };
-  }
-  if (expectedFingerprint && expectedFingerprint !== actualFingerprint) {
-    return { status: "changed", expected: expectedFingerprint, actual: actualFingerprint };
-  }
-  if (!expectedFingerprint && !enrolled) {
+  // The target's fingerprint is what the user confirmed; a key enrolled for it is only what `ssh`
+  // reads, and is no confirmation once the fingerprint is gone or another.
+  if (!expectedFingerprint) {
     return { status: "unverified", fingerprint: actualFingerprint, keyLine: chosen };
   }
-
-  if (!enrolled && expectedFingerprint === actualFingerprint) {
+  if (expectedFingerprint !== actualFingerprint) {
+    return { status: "changed", expected: expectedFingerprint, actual: actualFingerprint };
+  }
+  if (enrolled?.fingerprint !== actualFingerprint) {
+    forgetHostKey(knownHostsFile, host, port);
     enrollHostKey(knownHostsFile, chosen, acl);
   }
   return { status: "valid", fingerprint: actualFingerprint };

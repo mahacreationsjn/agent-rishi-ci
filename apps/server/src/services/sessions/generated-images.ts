@@ -6,6 +6,7 @@ import {
   type GeneratedImage,
   type Item,
   type RawEventEnvelope,
+  type Session,
 } from "@agent-rishi/contracts";
 import { imageInfo, platformPath, readRealFile } from "@agent-rishi/providers";
 import { and, eq, sql } from "drizzle-orm";
@@ -30,6 +31,8 @@ export interface GeneratedImagesDeps extends Partial<RunnerDeps> {
   store: EventStore;
   repo: SessionRepo;
   artifacts: ArtifactService;
+  /** Whether the session's agent runs in the agent sandbox, which has a temp folder of its own. */
+  sandboxed?: (session: Session) => boolean;
   log?: (message: string) => void;
 }
 
@@ -115,10 +118,15 @@ export class GeneratedImages {
       if (this.posting.has(key) || this.posted(sessionId, noticeId)) continue;
       this.posting.add(key);
       try {
-        const file = await readImage(image.path, this.remoteRunner(sessionId), [
-          sessionWorkdir(session),
-          this.deps.artifacts.sessionDir(sessionId),
-        ]);
+        const file = await readImage(image.path, this.remoteRunner(sessionId), {
+          folders: [sessionWorkdir(session), this.deps.artifacts.sessionDir(sessionId)],
+          // In its sandbox an agent has a temp folder of its own; this one is everybody's.
+          temp: !this.deps.sandboxed?.(session),
+          own: [event.threadId, session.rootThreadId, session.resumeToken].filter(
+            (id) => !!id,
+          ) as string[],
+          cwd: sessionWorkdir(session),
+        });
         const artifact = this.deps.artifacts.save({
           bytes: file.bytes,
           name: basename(image.path),
@@ -190,17 +198,42 @@ function hasImages(
   return item.kind === "tool_call" && item.status === "completed" && !!item.generatedImages?.length;
 }
 
-/** The folders agent CLIs keep generated images in, wherever their home is. */
-const CLI_IMAGE_FOLDERS: ReadonlySet<string> = new Set(["generated_images", ".cursor"]);
+/** Where a session's images may be. */
+interface ImagePlaces {
+  /** Its own folders. */
+  folders: readonly string[];
+  /** The temp folder too. */
+  temp: boolean;
+  /** Its conversation's ids, which Codex names its image folder by. */
+  own: readonly string[];
+  /** Its working folder, which Cursor names its folder by. */
+  cwd: string;
+}
 
-function isImagePlace(file: string, roots: readonly string[], platform: PlatformPath = nodePath) {
-  if (
-    platform
-      .dirname(file)
-      .split(/[\\/]/)
-      .some((part) => CLI_IMAGE_FOLDERS.has(part))
-  )
-    return true;
+const letters = (text: string) => text.replace(/[^a-z0-9]/gi, "").toLowerCase();
+
+/**
+ * Whether the folder is the one an agent's CLI keeps this session's images in: Codex's
+ * `generated_images/<conversation>` or Cursor's `.cursor/projects/<folder>`, wherever its home is.
+ * Another conversation's aren't this session's to show.
+ */
+function isCliFolder(dir: string, places: ImagePlaces): boolean {
+  const parts = dir.split(/[\\/]/);
+  const codex = parts.lastIndexOf("generated_images");
+  if (codex !== -1 && places.own.includes(parts[codex + 1] ?? "")) return true;
+  const cursor = parts.lastIndexOf(".cursor");
+  if (cursor === -1 || parts[cursor + 1] !== "projects") return false;
+  const project = letters(parts[cursor + 2] ?? "");
+  return project !== "" && project === letters(places.cwd);
+}
+
+function isImagePlace(
+  file: string,
+  roots: readonly string[],
+  places: ImagePlaces,
+  platform: PlatformPath = nodePath,
+) {
+  if (isCliFolder(platform.dirname(file), places)) return true;
   return roots.some((root) => {
     const rel = platform.relative(root, file);
     return rel !== "" && rel.split(platform.sep)[0] !== ".." && !platform.isAbsolute(rel);
@@ -234,14 +267,16 @@ function unavailableNotice(id: string, image: GeneratedImage, error: unknown): I
 async function readImage(
   path: string,
   remote: RunnerPort | undefined,
-  folders: readonly string[],
+  places: ImagePlaces,
 ): Promise<{ bytes: Buffer; mediaType: string }> {
+  const { folders } = places;
   let bytes: Buffer;
   if (remote) {
     const platform = platformPath(remote.remote?.().platform);
     if (!platform.isAbsolute(path)) throw new Error("not an absolute path");
     const temp = platform === win32 ? [] : ["/tmp", "/var/tmp"];
-    if (!isImagePlace(platform.resolve(path), [...folders, ...temp], platform)) throw misplaced();
+    if (!isImagePlace(platform.resolve(path), [...folders, ...temp], places, platform))
+      throw misplaced();
     const files = new RunnerWorkspaceFs(remote, platform.dirname(path));
     ({ bytes } = await files
       .readFile(platform.basename(path), MAX_ATTACHMENT_BYTES)
@@ -256,8 +291,10 @@ async function readImage(
     if (!isAbsolute(path)) throw new Error("not an absolute path");
     const real = realPathOf(path);
     if (!real) throw new Error("the file no longer exists");
-    const roots = [...folders, tmpdir()].flatMap((folder) => realPathOf(folder) ?? []);
-    if (!isImagePlace(real, roots)) throw misplaced();
+    const roots = [...folders, ...(places.temp ? [tmpdir()] : [])].flatMap(
+      (folder) => realPathOf(folder) ?? [],
+    );
+    if (!isImagePlace(real, roots, places)) throw misplaced();
     bytes = readRealFile(real, MAX_ATTACHMENT_BYTES);
   }
   const meta = imageInfo(bytes);

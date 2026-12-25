@@ -71,15 +71,22 @@ export function shortSpeech(plain: string): string {
   return speechExcerpt(plain, READ_ALOUD_SUMMARY_MAX_CHARS, 2);
 }
 
+const SPEECH_SOURCE_MAX = 60_000;
+
 /** Strip code blocks and markdown so text reads naturally aloud (§11.3). */
-export function plainSpeech(text: string): string {
+export function plainSpeech(given: string): string {
+  // Far more than is ever read out. The text is an agent's, so it can be anything: every part of a
+  // pattern below is short, or a long run of brackets would be read again from each of them.
+  const text = given.length > SPEECH_SOURCE_MAX ? given.slice(0, SPEECH_SOURCE_MAX) : given;
   return text
-    .replace(/```[\s\S]*?```/g, " ")
-    .replace(/`([^`]*)`/g, "$1")
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/^#{1,6}\s+/gm, "")
-    .replace(/^\s*[-*+]\s+/gm, "")
+    .split("```")
+    .filter((_, i) => i % 2 === 0)
+    .join(" ")
+    .replace(/`([^`\n]{0,500})`/g, "$1")
+    .replace(/!\[[^\][]{0,500}\]\([^()\n]{0,1000}\)/g, " ")
+    .replace(/\[([^\][]{0,500})\]\([^()\n]{0,1000}\)/g, "$1")
+    .replace(/^#{1,6}[ \t]+/gm, "")
+    .replace(/^[ \t]{0,40}[-*+][ \t]+/gm, "")
     .replace(/[*_~>|]/g, "")
     .replace(/\s+/g, " ")
     .trim();

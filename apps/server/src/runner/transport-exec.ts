@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import type { Readable, Writable } from "node:stream";
+import { PassThrough, Readable, type Writable } from "node:stream";
 import {
   describeRunnerLinkExit,
   encodeLinkFrame,
@@ -7,6 +7,7 @@ import {
   RUNNER_LINK_MAX_LINE_BYTES,
 } from "@agent-rishi/contracts";
 import { ownNodeEnv, ownNodePath } from "@agent-rishi/providers";
+import { resolveExecutable } from "../services/exec";
 import {
   RunnerFrameTooLargeError,
   type RunnerTransport,
@@ -52,14 +53,32 @@ export function execLink(
   return { kind: "exec", start: () => spawnLinkProcess(command, args, env) };
 }
 
-/** Start a link as a child process with piped stdio. */
+/** A link whose program isn't there: ended, with `message` as its log. */
+function missingLink(message: string): LinkProcess {
+  const stderr = Readable.from([Buffer.from(`${message}\n`)]);
+  const read = new Promise<void>((resolve) => stderr.once("close", () => resolve()));
+  return {
+    stdin: new PassThrough(),
+    stdout: Readable.from([]),
+    stderr,
+    kill: () => undefined,
+    onExit: (listener) => void read.then(() => listener(null)),
+  };
+}
+
+/**
+ * Start a link as a child process with piped stdio. The program is looked up on PATH here: Windows
+ * would look for a bare name in the server's working folder first, where anyone may have put one.
+ */
 export function spawnLinkProcess(
   command: string,
   args: string[],
   extraEnv?: Record<string, string>,
 ): LinkProcess {
   const env = { ...process.env, ...extraEnv };
-  const child = spawn(command, args, {
+  const program = resolveExecutable(command, env);
+  if (!program) return missingLink(`${command} was not found`);
+  const child = spawn(program, args, {
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
     // In the desktop app this may be the Electron binary: run it as Node.js (§17).
@@ -93,6 +112,8 @@ export function spawnLinkProcess(
 }
 
 const CLOSE_GRACE_MS = 2_000;
+/** Bytes that may wait for a runner to read them: a few of the largest messages. */
+const MAX_UNSENT_BYTES = 4 * RUNNER_LINK_MAX_LINE_BYTES;
 const MAX_MIB = RUNNER_LINK_MAX_LINE_BYTES / (1024 * 1024);
 /** Characters kept of a stderr line: its end, where errors usually say what went wrong. */
 const STDERR_LINE_CHARS = 300;
@@ -217,7 +238,14 @@ export function openExecTransport(
           message.type === "command" ? `Runner command ${message.command.name}` : "A message";
         throw new RunnerFrameTooLargeError(what);
       }
-      if (!exited && proc.stdin.writable) proc.stdin.write(frame);
+      if (exited || !proc.stdin.writable) return;
+      // It stopped reading: what waits for it is the server's memory.
+      if (proc.stdin.writableLength > MAX_UNSENT_BYTES) {
+        log?.("runner-link: the runner reads nothing any more; ending the link");
+        proc.kill();
+        return;
+      }
+      proc.stdin.write(frame);
     },
     close: async () => {
       if (exited) return;

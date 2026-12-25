@@ -1,6 +1,8 @@
 import type { AutonomyLevel, Session, UpdateSessionRequest } from "@agent-rishi/contracts";
+import { conflict } from "../errors";
 import { type RunnerPort, runnerErrorCode } from "../runner-port";
 import { withLoopSetting } from "./checks";
+import { isTransientRunnerError } from "./outbox-holds";
 import type { SessionRepo, StoredStartMeta } from "./repo";
 
 /**
@@ -128,38 +130,94 @@ async function applyLive(repo: SessionRepo, runner: RunnerPort, id: string, live
   }
 }
 
+/** Drop the waiting settings `sent` named, unless they were changed again meanwhile. */
+function settled(repo: SessionRepo, id: string, sent: PendingConfig): void {
+  repo.setStartMeta(id, (m) => {
+    const { pendingConfig, ...meta } = (m ?? fallbackMeta()) as MetaWithPending;
+    const left = Object.fromEntries(
+      Object.entries(pendingConfig ?? {}).filter(
+        ([key, value]) => !(key in sent) || sent[key as keyof PendingConfig] !== value,
+      ),
+    );
+    if ("model" in sent && !("model" in left)) delete (meta as MetaWithPending).hostedModel;
+    return (
+      Object.keys(left).length > 0 ? { ...meta, pendingConfig: left } : meta
+    ) as StoredStartMeta;
+  });
+}
+
+function pendingOf(repo: SessionRepo, id: string): PendingConfig {
+  return (repo.find(id)?.startMeta as MetaWithPending | null | undefined)?.pendingConfig ?? {};
+}
+
+/** Close the provider's process, keeping the session: its next message opens it again. */
+export async function closeHosted(runner: RunnerPort, id: string): Promise<void> {
+  try {
+    await runner.request({ name: "session.stop", sessionId: id, resumable: true }, 15_000);
+  } catch (error) {
+    if (runnerErrorCode(error) !== "unknown_session") throw error;
+  }
+}
+
 /**
  * Apply pending settings on the runner before the next turn. When the runner no longer hosts
- * the session, the resume that follows opens it with the new settings anyway. Returns a
- * warning when the provider cannot change them live (they apply on the next resume).
+ * the session, the resume that follows opens it with the new settings anyway. The permission
+ * level and plan mode always hold for that turn: a process that can't take them is closed, and the
+ * message opens a new one with them; when even that fails, this throws and no turn starts. For the
+ * model and effort it returns a warning instead (they apply on the next resume).
  */
 export async function applyPendingConfig(
   repo: SessionRepo,
   runner: RunnerPort,
   session: Session,
 ): Promise<string | undefined> {
-  const meta = repo.find(session.id)?.startMeta as MetaWithPending | null | undefined;
-  const pending = meta?.pendingConfig;
-  if (!pending) return undefined;
-  const clear = () =>
-    repo.setStartMeta(session.id, (m) => {
-      const {
-        pendingConfig: _done,
-        hostedModel: _applied,
-        ...rest
-      } = (m ?? fallbackMeta()) as MetaWithPending;
-      return rest;
-    });
+  await applyPermissions(repo, runner, session.id);
+  const { model, effort } = pendingOf(repo, session.id);
+  if (model === undefined && effort === undefined) return undefined;
+  const sent: PendingConfig = {
+    ...(model !== undefined ? { model } : {}),
+    ...(effort !== undefined ? { effort } : {}),
+  };
   try {
-    await runner.request({ name: "session.configure", sessionId: session.id, ...pending });
-    clear();
-    return undefined;
+    await runner.request({ name: "session.configure", sessionId: session.id, ...sent });
   } catch (error) {
     const code = runnerErrorCode(error);
-    if (code === "unknown_session") {
-      clear();
-      return undefined;
+    if (code !== "unknown_session") {
+      return `Session settings not applied live (${code ?? "error"}); they apply when the session is resumed.`;
     }
-    return `Session settings not applied live (${code ?? "error"}); they apply when the session is resumed.`;
   }
+  settled(repo, session.id, sent);
+  return undefined;
+}
+
+/** Give the runner the permission level and plan mode the session has now, until they agree. */
+async function applyPermissions(repo: SessionRepo, runner: RunnerPort, id: string): Promise<void> {
+  for (let tries = 0; tries < 5; tries++) {
+    const waiting = pendingOf(repo, id);
+    const now = repo.get(id);
+    const live: LiveConfig = {
+      ...(waiting.autonomy !== undefined ? { autonomy: now.autonomy } : {}),
+      ...(waiting.planMode !== undefined ? { planMode: now.planMode ?? false } : {}),
+    };
+    if (Object.keys(live).length === 0) return;
+    try {
+      await runner.request({ name: "session.configure", sessionId: id, ...live });
+    } catch (error) {
+      if (runnerErrorCode(error) !== "unknown_session") {
+        if (isTransientRunnerError(error)) throw error;
+        await closeHosted(runner, id);
+      }
+    }
+    // What was waiting may be older than what was sent.
+    const sent = { ...waiting, ...live };
+    if (now.autonomy === repo.get(id).autonomy && now.planMode === repo.get(id).planMode) {
+      setPending(repo, id, Object.fromEntries(Object.keys(live).map((key) => [key, undefined])));
+      return;
+    }
+    settled(repo, id, sent);
+  }
+  throw conflict(
+    "The session's permissions kept changing while the message was sent. Send it again.",
+    "permissions_changing",
+  );
 }

@@ -1,4 +1,4 @@
-import type { InboxItem } from "@agent-rishi/contracts";
+import type { InboxItem, Session } from "@agent-rishi/contracts";
 import { runFailedAgain } from "../events/reducer/items";
 import { badRequest, conflict, errorMessage, ServiceError } from "./errors";
 import type { ProviderRunnable } from "./factory/availability";
@@ -6,7 +6,7 @@ import type { InboxService } from "./inbox-service";
 import type { SessionRepo } from "./sessions/repo";
 import type { SessionService } from "./sessions/session-service";
 
-/** What the inbox's Retry sends to a failed session, as the user. */
+/** What the inbox's Retry sends to a failed session. */
 export const RETRY_TEXT = "Retry the failed step.";
 
 export interface InboxRetryDeps {
@@ -18,6 +18,8 @@ export interface InboxRetryDeps {
    * Whether the provider can run now, and the fix when it can't (§10.1). The server passes
    * `FactoryService.providerRunnableNow`: detected afresh before it says no.
    */
+  /** Who the retry of a failed turn is from (`LoopGuard.retrySender`). */
+  sender?: (session: Session) => "user" | "agent-rishi";
   runnable: (provider: string) => ProviderRunnable | Promise<ProviderRunnable>;
 }
 
@@ -35,6 +37,7 @@ export async function retryRunFailed(deps: InboxRetryDeps, id: string): Promise<
   }
   if (item.status !== "open") return item;
   const session = deps.repo.get(item.sessionId);
+  const from = deps.sender?.(session) ?? "user";
   const provider = await deps.runnable(session.provider);
   if (!provider.runnable) {
     throw conflict(provider.message ?? "The session's provider can't run", "provider_unavailable");
@@ -46,6 +49,7 @@ export async function retryRunFailed(deps: InboxRetryDeps, id: string): Promise<
       { text: RETRY_TEXT, attachments: [] },
       undefined,
       id,
+      from,
     );
     return deps.inbox.get(id);
   }
@@ -53,7 +57,7 @@ export async function retryRunFailed(deps: InboxRetryDeps, id: string): Promise<
     await deps.sessions.send(
       session.id,
       { input: { text: RETRY_TEXT, attachments: [] }, whenBusy: "queue" },
-      "user",
+      from,
     );
   } catch (error) {
     const message = errorMessage(error);

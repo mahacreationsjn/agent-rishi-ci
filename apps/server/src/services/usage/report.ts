@@ -222,7 +222,8 @@ const CSV_COLUMNS = [
 
 function csvCell(value: string | number | null): string {
   if (value === null) return "";
-  const s = String(value);
+  // A spreadsheet runs a cell that starts like a formula; a quote before it makes it text.
+  const s = typeof value === "string" && /^[=+\-@\t\r]/.test(value) ? `'${value}` : String(value);
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 

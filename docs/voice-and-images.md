@@ -77,7 +77,7 @@ Choose in **Settings → Image generation**:
 - **Default size** (`1024x1024`) and **quality** (`auto`, `low`, `medium`, `high`).
 - **Daily cap** across all projects (default 50; 0 turns generation off).
 - **API keys** for Gemini and OpenAI, stored in the OS keychain.
-- **Test the active engine:** generates one small image (it counts toward today's cap).
+- **Test the active engine:** generates one small image (it counts toward today's cap). A failed try counts toward the cap too, unless the engine certainly made nothing.
 
 Per-project overrides (engine, size, quality and a project cap) live in `settings.json` under `imageGeneration.projects.<projectId>`.
 
@@ -95,7 +95,7 @@ generate_image({
 })
 ```
 
-- Agents write into **their worktree** (default `generated-images/`). Paths outside it, inside `.git`, or through a symlink that escapes are refused. The orchestrator and PMs write to `~/.agent-rishi/generated/<session>/`.
+- Agents write into **their worktree** (default `generated-images/`). Paths outside it, inside `.git`, or through a symlink that escapes are refused. The orchestrator and PMs write to `~/.agent-rishi/generated/<session>/`. An agent that may only read, or is still planning, gets its images there too, not in the project.
 - File extensions follow the actual image bytes (`hero.png`, `hero-2.png`, ...).
 - Every image is also saved as an **artifact** and shown inline in the chat (pass `share: false` to skip that).
 - Images are reserved against the daily caps before the engine runs and released if it fails.

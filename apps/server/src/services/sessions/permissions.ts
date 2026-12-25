@@ -1,4 +1,6 @@
-import type { AutonomyLevel, ProviderInfo, Role } from "@agent-rishi/contracts";
+import type { AutonomyLevel, ProviderInfo, Role, Session } from "@agent-rishi/contracts";
+import { conflict } from "../errors";
+import type { RunnerPort } from "../runner-port";
 
 /**
  * Why a session cannot use a permission level on a provider, or null when it can. The
@@ -25,4 +27,16 @@ export function planModeUnsupported(role: Role, provider: ProviderInfo | undefin
   if (role !== "agent") return "Only agent sessions have plan mode";
   if (!provider || provider.capabilities.planMode) return null;
   return `${provider.displayName} has no plan mode`;
+}
+
+/**
+ * Refuse to open a session at a level its provider can't hold. Asked when it is made too, but then
+ * the runner may not have said yet what its providers can do.
+ */
+export function assertPermissionsSupported(runner: RunnerPort, session: Session): void {
+  const provider = runner.providers().find((p) => p.id === session.provider);
+  const problem =
+    readOnlyUnsupported(session.role, session.autonomy, provider) ??
+    (session.planMode ? planModeUnsupported(session.role, provider) : null);
+  if (problem) throw conflict(problem, "unsupported");
 }

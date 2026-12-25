@@ -164,19 +164,19 @@ describe("files a workspace's agent uploads", () => {
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  it("are copies, so a later change isn't uploaded", () => {
+  it("are copies, so a later change isn't uploaded", async () => {
     const file = join(dir, "work", "report.txt");
-    const [copy] = copiesToUpload(join(dir, "work"), [file], join(dir, "home"));
+    const [copy] = await copiesToUpload(join(dir, "work"), [file], join(dir, "home"));
     writeFileSync(file, "changed");
     expect(readFileSync(copy as string, "utf8")).toBe("checked");
     expect(copy).toMatch(/report\.txt$/);
   });
 
-  it("are refused outside the workspace, and without a folder for the copies", () => {
+  it("are refused outside the workspace, and without a folder for the copies", async () => {
     writeFileSync(join(dir, "other", "key"), "secret");
     const outside = [join(dir, "other", "key")];
-    expect(() => copiesToUpload(join(dir, "work"), outside, join(dir, "home"))).toThrow();
-    expect(() => copiesToUpload(join(dir, "work"), [], undefined)).toThrow(/no folder/);
+    await expect(copiesToUpload(join(dir, "work"), outside, join(dir, "home"))).rejects.toThrow();
+    await expect(copiesToUpload(join(dir, "work"), [], undefined)).rejects.toThrow(/no folder/);
   });
 });
 

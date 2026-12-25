@@ -112,8 +112,20 @@ describe("reconcileProject", () => {
     expect(result.message).toMatch(/^Not a git repository yet/);
   });
 
-  it("follows the remote to another repository, or another URL of the same one", () => {
-    const moved = reconcileProject(githubProject, withGithub("acme", "todo-app"), facts);
+  it("moves to another repository once the user confirms it, and follows another URL of the same", () => {
+    const there = withGithub("acme", "todo-app");
+    const asked = reconcileProject(githubProject, there, facts);
+    expect(asked).toMatchObject({ changed: true, outcome: "github_remote_changed" });
+    expect(asked.project).toMatchObject({
+      github: { owner: "octo", repo: "todo" },
+      remoteWarning: { code: "github_remote_changed" },
+    });
+    // Asked once; confirming another repository than the one found changes nothing.
+    expect(reconcileProject(asked.project, there, facts).changed).toBe(false);
+    const other = reconcileProject(asked.project, there, { ...facts, accept: "acme/else" });
+    expect(other.changed).toBe(false);
+    const moved = reconcileProject(asked.project, there, { ...facts, accept: "Acme/todo-app" });
+    expect(moved.project).not.toHaveProperty("remoteWarning");
     expect(moved).toMatchObject({ changed: true, outcome: "github_changed" });
     expect(moved.message).toBe("Now connected to acme/todo-app (was octo/todo)");
     expect(moved.project.kind === "github" && moved.project.github).toEqual(
@@ -304,7 +316,9 @@ describe("ProjectService.refresh", () => {
     expect(github.issues(id, "all")).toHaveLength(1);
 
     git(folder, "remote", "set-url", "origin", "git@github.com:acme/todo-app.git");
-    const result = await service.refresh(id);
+    expect((await service.refresh(id)).outcome).toBe("github_remote_changed");
+    expect(github.issues(id, "all")).toHaveLength(1);
+    const result = await service.refresh(id, "acme/todo-app");
 
     expect(result).toMatchObject({ changed: true, outcome: "github_changed" });
     expect(service.get(id)).toMatchObject({

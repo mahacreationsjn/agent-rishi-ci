@@ -23,6 +23,8 @@ export interface LocalOutgoingOptions {
   artifactsDir: string;
   /** Agent Rishi's data folder, whose credential files are refused. */
   home?: string;
+  /** The agent sandbox gave it a temp folder of its own: this computer's isn't its to send. */
+  sandboxed?: boolean;
   use: OutgoingUse;
 }
 
@@ -76,7 +78,7 @@ export function localOutgoingFile(path: string, opts: LocalOutgoingOptions): str
       `Only files inside your working directory, the temp folder or your own Agent Rishi artifacts can be ${opts.use}`,
       "path_outside_root",
     );
-  const folders = [opts.cwd, tmpdir(), opts.artifactsDir];
+  const folders = [opts.cwd, ...(opts.sandboxed ? [] : [tmpdir()]), opts.artifactsDir];
   if (leadsToNetwork(absolute, folders)) throw outside();
   const real = existsSync(absolute) && statSync(absolute).isFile() && realPathOf(absolute);
   if (!real) throw notFound(`File not found: ${path}`, "file_not_found");

@@ -1,4 +1,4 @@
-import { type Dirent, existsSync, readdirSync, statSync } from "node:fs";
+import { type Dirent, existsSync, readdirSync, readlinkSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, parse, resolve } from "node:path";
 import type { FsListResponse } from "@agent-rishi/contracts";
@@ -6,6 +6,23 @@ import { hasGitFolder } from "@agent-rishi/providers";
 import { badRequest, forbidden, notFound } from "../errors";
 
 const MAX_ENTRIES = 2000;
+
+/** Whether following the links from `path` leads to another computer (Windows only). */
+function linksToNetwork(path: string): boolean {
+  if (process.platform !== "win32") return false;
+  let at = path;
+  for (let hops = 0; hops < 40; hops++) {
+    let target: string;
+    try {
+      target = readlinkSync(at);
+    } catch {
+      return false;
+    }
+    if (/^[\\/]{2}/.test(target) && !/^[\\/]{2}\?[\\/][a-z]:/i.test(target)) return true;
+    at = resolve(dirname(at), target);
+  }
+  return true;
+}
 
 /** Drive roots on Windows (probing `C:\` .. `Z:\`), `/` elsewhere. */
 export function listRoots(platform: NodeJS.Platform = process.platform): FsListResponse["roots"] {
@@ -49,6 +66,8 @@ export function listDirectories(
     let isDir = d.isDirectory();
     if (!isDir && d.isSymbolicLink()) {
       try {
+        // Looking behind a link to another computer would sign in there with the user's account.
+        if (linksToNetwork(full)) continue;
         isDir = statSync(full).isDirectory();
       } catch {
         isDir = false;

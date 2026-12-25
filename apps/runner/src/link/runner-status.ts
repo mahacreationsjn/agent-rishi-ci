@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { RunnerLock } from "@agent-rishi/contracts";
+import { provesLock } from "@agent-rishi/providers";
 import { isAlive } from "../process/tree";
 
 export type RunnerLockState = "running" | "stopped" | "stale" | "invalid";
@@ -21,17 +22,7 @@ export interface RunnerStatusOptions {
   isPidAlive?: (pid: number) => boolean;
 }
 
-async function defaultProbeHealth(lock: RunnerLock): Promise<boolean> {
-  try {
-    const res = await fetch(`http://127.0.0.1:${lock.port}/health`, {
-      headers: { authorization: `Bearer ${lock.token}` },
-      signal: AbortSignal.timeout(2_500),
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
+const defaultProbeHealth = (lock: RunnerLock) => provesLock(lock, 2_500);
 
 /**
  * Inspect `<home>/runner/runner.json` and the runner process/health endpoint without

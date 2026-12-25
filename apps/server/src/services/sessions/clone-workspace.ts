@@ -77,7 +77,7 @@ export async function prepareCloneWorkspace(
       fetch: true,
       setupCommands: req.setupCommands ?? [],
       ...(session.team?.permissions ? { runProjectSetup: false } : {}),
-      seenSetups: seenSetups(project),
+      seenSetups: seenSetups(opts.gate.inbox, project),
       ...opts.gate.sandbox?.(project),
       ...(credential ? { credential } : {}),
     },
@@ -86,7 +86,8 @@ export async function prepareCloneWorkspace(
   return {
     cwd: result.cwd,
     worktreePath: null,
-    branch: result.branch,
+    // As asked for: the runner shares its sandbox with the agent, so its answer isn't proof.
+    branch: req.detachedCommit ? null : (branch ?? result.branch),
     baseBranch: req.mode === "worktree" ? (baseRef ?? null) : null,
     fallback: null,
     setupNote: await settleSetup(opts.gate, session, project, result),

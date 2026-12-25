@@ -35,6 +35,8 @@ export function sessionSource(session: Pick<Session, "provider" | "connectionId"
     : signInSource(session.provider);
 }
 
+const LONGEST_LIMIT_MS = 8 * 24 * 60 * 60_000;
+
 export class UsageLimits {
   private readonly limits = new Map<string, SourceLimit>();
 
@@ -55,9 +57,13 @@ export class UsageLimits {
    */
   record(source: string, retryAt: string | null): void {
     const now = this.now();
-    const at = retryAt ? Date.parse(retryAt) : Number.NaN;
+    // No plan's window is longer than a week: a later reset is a wrong report.
+    const at = retryAt ? Math.min(Date.parse(retryAt), now + LONGEST_LIMIT_MS) : Number.NaN;
     if (Number.isFinite(at) && at + LIMIT_MARGIN_MS > now) {
-      this.limits.set(source, { until: retryAt, holdsUntil: at + LIMIT_MARGIN_MS });
+      this.limits.set(source, {
+        until: new Date(at).toISOString(),
+        holdsUntil: at + LIMIT_MARGIN_MS,
+      });
       return;
     }
     if (this.limited(source)) return;
@@ -80,7 +86,8 @@ export class UsageLimits {
     for (const e of events) {
       if (e.type !== "agent.turn.failed" || !e.sessionId) continue;
       const event = e.payload as AgentEventOf<"turn.failed">;
-      if (event.error.kind !== "usage_limit") continue;
+      // Only the home runner's word counts for what all sessions share.
+      if (event.error.kind !== "usage_limit" || event.error.untrustedRunner) continue;
       const session = this.deps.session(e.sessionId);
       if (session) this.record(sessionSource(session), event.error.retryAt ?? null);
     }

@@ -112,7 +112,7 @@ describe("runner-link", () => {
     expect(l.log()).toContain("no runner is running");
   });
 
-  it("exits 4 when the runner refuses the token, without logging it", async () => {
+  it("exits 3 when what listens there isn't the lock's runner, without telling it the token", async () => {
     const live = newHome();
     runner = await startRunner({ home: live, enableFakeProvider: true });
     // A lock that points at the live runner with the wrong token.
@@ -120,9 +120,9 @@ describe("runner-link", () => {
     const wrong = "0".repeat(64);
     writeLock(home, runner.port, wrong);
     const l = link(home);
-    expect(await l.exit).toBe(RunnerLinkExit.rejected);
+    expect(await l.exit).toBe(RunnerLinkExit.noRunner);
     expect(l.stdout()).toBe("");
-    expect(l.log()).toContain("refused");
+    expect(l.log()).toContain("nothing there proves to be it");
     expect(l.log()).not.toContain(wrong);
   });
 

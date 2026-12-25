@@ -4,6 +4,8 @@ import { dirname, resolve } from "node:path";
 import { AutonomyLevel, type Project, ProviderId } from "@agent-rishi/contracts";
 import { z } from "zod";
 import { isInside } from "../../../services/files/path-guard";
+import { publicCloneUrl } from "../../../services/projects/public-clone";
+import { askAboutClone } from "../../../services/sessions/setup-gate";
 import { defineTool, type ServerToolContext, ToolError } from "../../define";
 import { projectFor } from "../shared/helpers";
 import { assertProviderLoaded, describeProviderParam } from "../shared/provider-choices";
@@ -98,13 +100,14 @@ export const createProject = defineTool({
     if (input.path) assertProjectFolder(input.path, services.paths.home);
     const source = input.path
       ? { type: "local" as const, path: input.path }
-      : { type: "clone" as const, url: input.cloneUrl as string };
+      : { type: "clone" as const, url: await publicCloneUrl(input.cloneUrl as string) };
     const created = await services.projects.create({
       source,
       name: input.name,
       defaultProvider: input.defaultProvider,
       autonomy: input.autonomy,
     });
+    if (source.type === "clone") askAboutClone(services.inbox, created.project);
     return { project: compactProject(created.project), detected: created.detected };
   },
 });

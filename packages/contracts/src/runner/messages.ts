@@ -54,7 +54,7 @@ export const RunnerCapabilities = z.object({
 });
 export type RunnerCapabilities = z.infer<typeof RunnerCapabilities>;
 
-const Ping = z.object({ type: z.literal("ping"), id: z.string() });
+const Ping = z.object({ type: z.literal("ping"), id: z.string().max(100) });
 const Pong = z.object({ type: z.literal("pong"), id: z.string() });
 
 // ---------------------------------------------------------------- server -> runner

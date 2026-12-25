@@ -177,7 +177,8 @@ export class RunnerHub implements RunnerRouter {
     // Any runner but the home runner may be a sandbox's, on another disk (§10).
     const remote = record.home
       ? undefined
-      : () => ({ platform: client.hostInfo?.platform, backend: client.hostInfo?.backend });
+      : // Where it runs is what the server started, never what the runner says of itself.
+        () => ({ platform: client.hostInfo?.platform, backend: record.backend });
     const own = runnerPort(() => client, describe, remote);
     const { artifactsDir } = this.opts;
     const port =

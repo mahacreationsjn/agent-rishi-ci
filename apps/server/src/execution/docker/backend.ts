@@ -11,7 +11,7 @@ import {
   sandboxRefFor,
 } from "@agent-rishi/contracts";
 import { type ExecLinkConfig, execLink } from "../../runner/transport-exec";
-import { type Exec, type ExecResult, resolveExecutable, runTool } from "../../services/exec";
+import { type Exec, type ExecResult, runTool } from "../../services/exec";
 import { BackendError, type ExecutionBackend } from "../backend";
 import {
   buildArgs,
@@ -208,8 +208,7 @@ export class DockerBackend implements ExecutionBackend {
   }
 
   openLink(ref: SandboxRef): ExecLinkConfig {
-    const command = resolveExecutable(this.command) ?? this.command;
-    return execLink(command, execLinkArgs(ref));
+    return execLink(this.command, execLinkArgs(ref));
   }
 
   async state(ref: SandboxRef): Promise<SandboxSummary["state"] | null> {

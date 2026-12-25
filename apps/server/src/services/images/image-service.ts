@@ -1,24 +1,23 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, realpathSync, rmSync } from "node:fs";
-import { basename, extname, isAbsolute, join, relative, resolve } from "node:path";
+import { mkdirSync, realpathSync, rmSync } from "node:fs";
+import { basename, extname, join } from "node:path";
 import type {
-  Artifact,
+  BudgetHold,
+  BudgetTarget,
   ImageEngineSetting,
   ImageEnginesResponse,
   ImageTestRequest,
   ImageTestResponse,
-  Role,
   Session,
 } from "@agent-rishi/contracts";
 import {
   chooseImageEngine,
-  type ImageAspectRatio,
   type ImageEngine,
   type ImageEngineAvailability,
   type ImageEngineId,
   type ImageEngineRegistry,
   ImageGenerationError,
-  type ImageQuality,
+  imageInfo,
   readRealFile,
   resolveImageOutput,
 } from "@agent-rishi/providers";
@@ -31,6 +30,7 @@ import { sessionWorkdir } from "../sessions/workdir";
 import type { WorkspaceFs } from "../workspace-fs/workspace-fs";
 import { referencePath } from "./reference";
 import { deliverImage, stageReferences } from "./remote-workspace";
+import type { GenerateImagesRequest, GenerateImagesResult } from "./types";
 import { ImageUsageStore } from "./usage";
 
 /** Larger than any image an engine makes. */
@@ -64,40 +64,16 @@ export interface ImageServiceDeps {
    * written there through the runner. Undefined for the home runner's sessions.
    */
   remoteWorkspace?: (session: Session) => WorkspaceFs | undefined;
+  /** The same for a session's folder on this disk. */
+  localWorkspace: (session: Session) => WorkspaceFs;
+  /** Budgets that stop a paid image now. */
+  budgetGate?: (target: BudgetTarget) => BudgetHold[];
+  /** Images an engine made, for the usage ledger. */
+  recordUsage?: (session: Session, engine: ImageEngine, model: string, images: number) => void;
+  /** Whether the session's agent has a temp folder of its own (the agent sandbox). */
+  sandboxed?: (session: Session) => boolean;
   log?: (message: string) => void;
 }
-
-export interface GenerateImagesRequest {
-  sessionId: string;
-  role: Role;
-  prompt: string;
-  aspectRatio?: ImageAspectRatio;
-  size?: string;
-  quality?: ImageQuality;
-  count?: number;
-  referenceImages?: string[];
-  outputPath?: string;
-  signal?: AbortSignal;
-}
-
-export interface GeneratedImage {
-  path: string;
-  /** Relative to the session's working directory, when inside it. */
-  relativePath: string | null;
-  artifact: Artifact;
-}
-
-export interface GenerateImagesResult {
-  images: GeneratedImage[];
-  engine: string;
-  model: string;
-  revisedPrompt?: string;
-}
-
-const isInside = (root: string, path: string) => {
-  const rel = relative(root, path);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
-};
 
 /**
  * Image generation for every agent (§12.5): picks the engine from Settings (with per-project
@@ -198,15 +174,18 @@ export class ImageService {
       if (pick.code === "policy") throw new ServiceError(403, "model_not_allowed", pick.reason);
       throw new ServiceError(409, "no_image_engine", pick.reason);
     }
-    // An agent on another runner: made in a staging folder here, then written into its workspace.
-    const remote = req.role === "agent" ? this.deps.remoteWorkspace?.(session) : undefined;
-    const staging = remote
-      ? this.ensureDir(join(this.deps.generatedDir, session.id, `remote-${randomUUID()}`))
-      : null;
+    // Made in a folder of Agent Rishi's own, then written into the agent's workspace: what is in
+    // there can change while the engine works. PMs, the orchestrator and agents that may not
+    // write now (read-only, or planning) keep them there.
+    const writes = req.role === "agent" && session.autonomy !== "read_only" && !session.planMode;
+    const remote = writes ? this.deps.remoteWorkspace?.(session) : undefined;
+    const workspace = writes ? (remote ?? this.deps.localWorkspace(session)) : undefined;
+    const own = join(this.deps.generatedDir, session.id);
+    const root = this.ensureDir(workspace ? join(own, `staged-${randomUUID()}`) : own);
     try {
-      return await this.generateIn(req, session, pick.engine, eff, remote, staging);
+      return await this.generateIn(req, session, pick.engine, eff, { workspace, remote, root });
     } finally {
-      if (staging) rmSync(staging, { recursive: true, force: true });
+      if (workspace) rmSync(root, { recursive: true, force: true });
     }
   }
 
@@ -215,38 +194,33 @@ export class ImageService {
     session: Session,
     engine: ImageEngine,
     eff: ReturnType<ImageService["effective"]>,
-    remote: WorkspaceFs | undefined,
-    staging: string | null,
+    to: { workspace?: WorkspaceFs; remote?: WorkspaceFs; root: string },
   ): Promise<GenerateImagesResult> {
-    const cwd = remote ? null : realpathSync.native(sessionWorkdir(session));
-    // Agents write into their worktree; PMs and the orchestrator never write project files.
-    const root =
-      staging ??
-      (req.role === "agent"
-        ? (cwd as string)
-        : this.ensureDir(join(this.deps.generatedDir, session.id)));
+    const { workspace, remote, root } = to;
     let target: { outputDir: string; fileStem: string };
     try {
       target = resolveImageOutput(root, req.outputPath);
     } catch (error) {
       throw badRequest(errorMessage(error), "invalid_output_path");
     }
-    this.assertNoEscape(root, target.outputDir);
-    const references =
-      remote && staging
-        ? await stageReferences(remote, staging, req.referenceImages ?? [], MAX_ATTACHMENT_BYTES)
-        : (req.referenceImages ?? []).map((p) =>
-            referencePath(this.deps, session, cwd as string, p),
-          );
+    const references = remote
+      ? await stageReferences(remote, root, req.referenceImages ?? [], MAX_ATTACHMENT_BYTES)
+      : (req.referenceImages ?? []).map((p) =>
+          referencePath(this.deps, session, realpathSync.native(sessionWorkdir(session)), p),
+        );
     if (references.length > 0 && !engine.capabilities.referenceImages) {
       throw badRequest(`${engine.label} does not accept reference images`);
     }
     const refusal = this.refusal(engine);
     if (refusal) throw new ServiceError(403, "model_not_allowed", refusal);
+    const [hold] = this.deps.budgetGate?.(imageTarget(session, engine)) ?? [];
+    if (hold) throw new ServiceError(409, "budget_held", hold.reason);
     const count = req.count ?? 1;
     const caps = { global: eff.globalCap, project: eff.projectCap };
     this.usage.reserve(count, caps, session.projectId);
-    let produced = 0;
+    // Counted as made until it is clear that none was: the engine may have been paid for more
+    // than arrived here.
+    let unused = 0;
     try {
       const result = await engine.generate({
         prompt: req.prompt,
@@ -260,18 +234,15 @@ export class ImageService {
         fileStem: target.fileStem,
         signal: req.signal,
       });
-      produced = result.files.length;
+      unused = count - result.files.length;
+      this.deps.recordUsage?.(session, engine, result.model, result.files.length);
       const images = [];
       for (const file of result.files) {
-        const where =
-          remote && staging
-            ? await deliverImage(remote, staging, file)
-            : {
-                path: file,
-                relativePath:
-                  cwd && isInside(cwd, file) ? relative(cwd, file).split("\\").join("/") : null,
-              };
-        images.push({ ...where, artifact: this.saveArtifact(file, session.projectId, session.id) });
+        const artifact = this.saveArtifact(file, session.projectId, session.id);
+        const where = workspace
+          ? await deliverImage(workspace, root, file)
+          : { path: file, relativePath: null };
+        images.push({ ...where, artifact });
       }
       return {
         images,
@@ -280,9 +251,10 @@ export class ImageService {
         revisedPrompt: result.revisedPrompt,
       };
     } catch (error) {
+      if (madeNothing(error)) unused = count;
       throw toServiceError(error);
     } finally {
-      this.usage.release(count - produced, session.projectId);
+      this.usage.release(unused, session.projectId);
     }
   }
 
@@ -324,7 +296,7 @@ export class ImageService {
       rmSync(file, { force: true });
       return { ok: true, engine: engine.id, model: result.model, durationMs: elapsed(), artifact };
     } catch (error) {
-      if (!(error instanceof ServiceError)) this.usage.release(1, null);
+      if (madeNothing(error)) this.usage.release(1, null);
       const mapped = toServiceError(error);
       return {
         ok: false,
@@ -360,9 +332,10 @@ export class ImageService {
   }
 
   private saveArtifact(file: string, projectId: string | null, sessionId: string | null) {
+    const bytes = readRealFile(file, MAX_IMAGE_BYTES);
+    if (!imageInfo(bytes)) throw new ServiceError(502, "image_failed", "That is not an image");
     return this.deps.artifacts.save({
-      // The agent may have put something else there by now.
-      bytes: readRealFile(file, MAX_IMAGE_BYTES),
+      bytes,
       name: basename(file),
       mediaType: MEDIA_TYPES[extname(file).toLowerCase()] ?? "image/png",
       kind: "image",
@@ -375,15 +348,31 @@ export class ImageService {
     mkdirSync(dir, { recursive: true });
     return realpathSync.native(dir);
   }
+}
 
-  /** The nearest existing ancestor of the output folder must resolve inside the root. */
-  private assertNoEscape(root: string, outputDir: string): void {
-    let dir = outputDir;
-    while (!existsSync(dir) && dir !== resolve(dir, "..")) dir = resolve(dir, "..");
-    if (!isInside(root, realpathSync.native(dir))) {
-      throw badRequest("The output path must stay inside your worktree", "invalid_output_path");
-    }
-  }
+/** Failures after which the engine surely made (and charged) nothing. */
+const NOTHING_MADE: ReadonlySet<string> = new Set([
+  "unavailable",
+  "invalid_request",
+  "auth",
+  "rate_limited",
+  "content_policy",
+]);
+
+const madeNothing = (error: unknown) =>
+  error instanceof ImageGenerationError && NOTHING_MADE.has(error.code);
+
+/** What budgets check before an image: the session's own, on the engine's key. */
+function imageTarget(session: Session, engine: ImageEngine): BudgetTarget {
+  return {
+    projectId: session.projectId,
+    role: session.role,
+    connection: engine.capabilities.requiresApiKey
+      ? `connection:image-${engine.id}`
+      : `sign-in:${engine.id}`,
+    sessionId: session.id,
+    ...(session.team ? { team: session.team } : {}),
+  };
 }
 
 function toServiceError(error: unknown): ServiceError {

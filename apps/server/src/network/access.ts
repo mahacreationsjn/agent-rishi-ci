@@ -35,9 +35,9 @@ export interface NetworkAccessOptions {
 
 /**
  * Network access (§15.1): owns the switch, the password, remote sessions, the sign-in limiter
- * and where the HTTP listener is bound. Turning access on moves the listener to `0.0.0.0`
- * (same port); off moves it back to `127.0.0.1` and drops remote connections. The runner is
- * never involved.
+ * and where the HTTP listener is bound. Turning access on has it answer on the computer's network
+ * addresses too (same port); off leaves `127.0.0.1` alone and drops remote connections. The runner
+ * is never involved.
  */
 export class NetworkAccess {
   /** The browser sessions' open sockets, closed when one ends. */
@@ -55,6 +55,10 @@ export class NetworkAccess {
     this.store = opts.store;
     this.listener = opts.listener;
     this.interfaces = opts.interfaces ?? (() => undefined);
+    this.listener.networkAddresses = () =>
+      listAddresses(this.listener.port, this.interfaces())
+        .filter((a) => a.kind !== "local")
+        .map((a) => a.host);
     this.limiter = new SignInLimiter(opts.now);
     this.proxyLimiter = new SignInLimiter(opts.now, {
       freeFailures: SHARED_PROXY_FREE_FAILURES,

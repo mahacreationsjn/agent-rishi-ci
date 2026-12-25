@@ -32,7 +32,7 @@ export class SessionStopper {
         .map(async (s) => {
           try {
             // Its tokens go first: an agent the runner can't end has no Agent Rishi tools left.
-            await this.sessions.stop(s.id, { revokeFirst: true });
+            await this.sessions.stop(s.id);
             rest.delete(s.id);
             return [s.id];
           } catch (error) {

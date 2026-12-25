@@ -1,11 +1,9 @@
-import {
-  ACTIVE_SESSION_STATUSES,
-  type ArchiveSessionResponse,
-  type RawEventEnvelope,
-  type Session,
-  type SessionStatus,
-  type Settings,
-  type WorktreeCleanupOutcome,
+import type {
+  ArchiveSessionResponse,
+  RawEventEnvelope,
+  Session,
+  Settings,
+  WorktreeCleanupOutcome,
 } from "@agent-rishi/contracts";
 import type { EventStore } from "../../events/store";
 import type { SandboxService } from "../../execution/sandboxes";
@@ -14,6 +12,7 @@ import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
 import { type RunnerDeps, runnerErrorCode, runnerForSession } from "../runner-port";
 import { archivedRoleRefusal, isArchivedRoleSession } from "./archived-role";
+import { cleanupDue, cleanupInboxId, IN_USE } from "./cleanup-due";
 import { cloneHolder, keptCloneItem } from "./kept-clone";
 import type { SessionRepo } from "./repo";
 
@@ -43,7 +42,6 @@ export interface WorktreeCleanupDeps extends RunnerDeps {
   log?: (message: string) => void;
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 const REMOVE_TIMEOUT_MS = 2 * 60_000;
 /**
  * Backoff between attempts at a removal that failed because something held a file: Windows
@@ -53,28 +51,11 @@ const REMOVE_TIMEOUT_MS = 2 * 60_000;
 export const RETRY_DELAYS_MS: readonly number[] = [2_000, 6_000];
 /** Runner errors that a later attempt can get past (a file in use, a delete that failed). */
 const TRANSIENT = new Set(["worktree_in_use", "remove_failed"]);
-/** Sessions that may be using their worktree right now; never cleaned up. */
-const IN_USE: ReadonlySet<SessionStatus> = new Set(ACTIVE_SESSION_STATUSES);
 
 const outcome = (
   status: WorktreeCleanupOutcome["status"],
   message: string | null = null,
 ): WorktreeCleanupOutcome => ({ status, message });
-
-/**
- * Whether the sweep should remove a session's worktree now: an agent session that owns a
- * worktree it is not using, and is either archived or has been inactive for `afterDays`
- * without an open pull request. Archived sessions are retried even with cleanup off.
- */
-export function cleanupDue(session: Session, now: Date, settings: Settings["worktrees"]): boolean {
-  if (session.role !== "agent" || !session.projectId) return false;
-  if (!session.worktreePath || session.worktreeRemovedAt) return false;
-  if (IN_USE.has(session.status)) return false;
-  if (session.archivedAt) return true;
-  if (!settings.cleanup) return false;
-  if (session.pr && (session.pr.state === "open" || session.pr.state === "draft")) return false;
-  return now.getTime() - Date.parse(session.updatedAt) >= settings.afterDays * DAY_MS;
-}
 
 /**
  * Worktree cleanup (§9). Archiving a session removes its worktree right away; the hourly sweep
@@ -114,7 +95,10 @@ export class WorktreeCleanup {
 
   start(): void {
     this.unsubscribe = this.deps.store.subscribe((events) => {
-      setImmediate(() => this.onEvents(events));
+      setImmediate(() => {
+        // Stopped meanwhile: the database is closed, or about to be.
+        if (this.unsubscribe) this.onEvents(events);
+      });
     });
     const interval = this.deps.intervalMs ?? 60 * 60_000;
     const first = setTimeout(() => {
@@ -128,6 +112,7 @@ export class WorktreeCleanup {
 
   stop(): void {
     this.unsubscribe?.();
+    this.unsubscribe = undefined;
     clearTimeout(this.timer);
     clearInterval(this.timer);
   }
@@ -142,9 +127,13 @@ export class WorktreeCleanup {
     if (current.role !== "agent") {
       throw badRequest("Only agent sessions can be archived", "not_archivable");
     }
-    if (IN_USE.has(current.status) || current.status === "idle") {
-      await this.deps.stopSession(id);
-    }
+    // Whatever its status: an interrupted one would be continued, and a failed one's process may
+    // still run. One that isn't working is archived also when its runner doesn't answer.
+    const working = IN_USE.has(current.status) || current.status === "idle";
+    await this.deps.stopSession(id).catch((error: unknown) => {
+      if (working) throw error;
+      this.deps.log?.(`archive ${id}: stopping it: ${errorMessage(error)}`);
+    });
     this.deps.repo.update(id, (s) =>
       s.archivedAt ? s : { ...s, archivedAt: this.now().toISOString() },
     );
@@ -331,6 +320,10 @@ export class WorktreeCleanup {
 
   private onEvents(events: RawEventEnvelope[]): void {
     for (const e of events) {
+      // Used again since its archive was forced: that choice was about the work it had then.
+      if (e.type === "session.updated" && e.sessionId && this.forced.has(e.sessionId)) {
+        if (!this.deps.repo.find(e.sessionId)?.session.archivedAt) this.forced.delete(e.sessionId);
+      }
       if (e.type !== "project.archived") continue;
       const projectId = (e.payload as { projectId?: unknown }).projectId;
       if (typeof projectId === "string") {
@@ -403,9 +396,4 @@ export class WorktreeCleanup {
   private now(): Date {
     return this.deps.now?.() ?? new Date();
   }
-}
-
-/** The inbox item reporting that a session's worktree could not be removed. */
-export function cleanupInboxId(sessionId: string): string {
-  return `inbox:${sessionId}:worktree-cleanup`;
 }

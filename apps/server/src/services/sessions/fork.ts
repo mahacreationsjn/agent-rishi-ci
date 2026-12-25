@@ -14,7 +14,7 @@ import { type RunnerPort, toServiceError } from "../runner-port";
 import { freezeChecks } from "./checks";
 import { BudgetHoldError, sessionConnectionKey } from "./claims";
 import { forkPointMissing, forkTurn } from "./fork-turn";
-import type { LaunchFork } from "./launcher";
+import type { LaunchFork } from "./launch-options";
 import { inheritedStarter } from "./origin";
 import { isTransientRunnerError } from "./outbox-holds";
 import type { SessionRepo, StoredStartMeta } from "./repo";
@@ -188,7 +188,9 @@ export async function planFork(
     if (late) throw late;
   }
   const origin = { checkpoint, resumeToken, turnId: at?.turnId, turnNumber: at?.turnNumber };
-  return forkPlan(source, project, origin, req, sessionId);
+  // With the permissions it has now: they may have been lowered while the copy was made.
+  const { autonomy, planMode } = repo.get(source.id);
+  return forkPlan({ ...source, autonomy, planMode }, project, origin, req, sessionId);
 }
 
 /**

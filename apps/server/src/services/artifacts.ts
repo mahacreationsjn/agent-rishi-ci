@@ -17,7 +17,7 @@ import { artifacts } from "../db/schema";
 import type { EventStore } from "../events/store";
 import { safeFileName } from "./artifact-names";
 import { badRequest, notFound } from "./errors";
-import { realPathOf, resolveInside } from "./files/path-guard";
+import { isInside, realPathOf, resolveInside } from "./files/path-guard";
 
 const EXTENSIONS: Record<string, string> = {
   "image/png": ".png",
@@ -160,8 +160,14 @@ export class ArtifactService {
    * this file, never the alias `filePath` returns.
    */
   realFilePath(artifact: Artifact): string {
+    const missing = () => notFound(`Artifact ${artifact.id} has no file`, "artifact_file_missing");
     const real = realPathOf(this.filePath(artifact));
-    if (!real) throw notFound(`Artifact ${artifact.id} has no file`, "artifact_file_missing");
+    // The folder of the session it belongs to: an agent works in there, and could put a link in
+    // its place after it was checked.
+    const own = realPathOf(dirname(resolve(this.dir, artifact.path)));
+    const root = realPathOf(this.dir);
+    if (!real || !own || !root) throw missing();
+    if (!isInside(own, real) || !isInside(root, own)) throw missing();
     return real;
   }
 

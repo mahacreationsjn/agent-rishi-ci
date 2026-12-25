@@ -66,6 +66,7 @@ export {
   runsVersion,
   type Validation,
 } from "./util/locate";
+export { isProofNonce, LOCK_PROOF_PATH, lockProof, provesLock } from "./util/lock-proof";
 export { resolveNpm } from "./util/npm";
 export { npmFailure, type RunNpmOptions, runNpm } from "./util/npm-run";
 export type { PendingFile } from "./util/pending-file";
@@ -85,6 +86,7 @@ export {
   type RegistryPathReader,
   refreshProcessPath,
 } from "./util/system-path";
+export { guardUpgrades } from "./util/upgrade-guard";
 export { uploadCopy } from "./util/upload-copy";
 export { windowsPowerShell, windowsTool } from "./util/windows-tool";
 export {

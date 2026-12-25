@@ -88,6 +88,10 @@ describe("Phase 3: SshBackend", () => {
     expect(args).toContain("ServerAliveInterval=15");
     expect(args).toContain("ServerAliveCountMax=3");
     expect(args.some((a) => a.startsWith("UserKnownHostsFile="))).toBe(true);
+    // Whatever the user's own SSH configuration hands to hosts, a target gets none of it.
+    for (const off of ["ForwardX11=no", "ForwardX11Trusted=no", "GSSAPIDelegateCredentials=no"]) {
+      expect(args).toContain(off);
+    }
     expect(args.at(-1)).toBe("agent@dev.internal");
   });
 
@@ -142,6 +146,34 @@ describe("Phase 3: SshBackend", () => {
     const changedDet = await changedBackend.detect(makeSshTarget());
     expect(changedDet.available).toBe(false);
     expect(changedDet.code).toBe("host_key_changed");
+
+    // 4. Without its fingerprint an enrolled key vouches for nothing.
+    const cleared = makeSshTarget();
+    if (cleared.ssh) cleared.ssh = { ...cleared.ssh, knownHostFingerprint: null };
+    expect((await backend.detect(cleared)).code).toBe("host_key_unverified");
+
+    // 5. The user confirmed the host's new key: it takes the old one's place.
+    const renewed = makeSshTarget();
+    const fingerprint = computeSshKeyFingerprint(CHANGED_PUBKEY_B64);
+    if (renewed.ssh) renewed.ssh = { ...renewed.ssh, knownHostFingerprint: fingerprint };
+    await changedBackend.detect(renewed);
+    const enrolled = readFileSync(knownHostsFile, "utf8");
+    expect(enrolled).toContain(CHANGED_PUBKEY_B64);
+    expect(enrolled).not.toContain(SAMPLE_PUBKEY_B64);
+    changedBackend.forget(renewed);
+    expect(readFileSync(knownHostsFile, "utf8")).toBe("");
+  });
+
+  it("says so when ssh isn't installed, and never runs one from the working folder", async () => {
+    const link = new SshBackend({ home: tmpdir(), command: "no-such-ssh-program" })
+      .openLink(makeSshTarget(), "/srv/w/app--p1/.runner", { fake: false })
+      .start();
+    let said = "";
+    link.stderr?.on("data", (chunk: Buffer) => {
+      said += chunk.toString();
+    });
+    expect(await new Promise((resolve) => link.onExit(resolve))).toBeNull();
+    expect(said).toContain("no-such-ssh-program was not found");
   });
 
   it("handles auth failure, unreachable host, and missing remote runner", async () => {

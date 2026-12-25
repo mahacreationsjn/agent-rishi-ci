@@ -31,10 +31,11 @@ export async function serve(opts: {
   const home = resolveHome(opts.home);
   const paths = ensureHome(home);
   if (opts.restoreNewestBackup) {
-    const { restored, setAside } = restoreNewestBackup(paths.db, dbBackupDir(home));
+    const { restored, setAside, notes } = restoreNewestBackup(paths.db, dbBackupDir(home));
     console.log(
       `server: restored the database from ${restored.name}${setAside ? `; the replaced one is kept as ${setAside}` : ""}`,
     );
+    for (const note of notes) console.log(`server: ${note}`);
   }
   const token = ensureInstallToken(paths.token);
   const desktop = new IpcDesktopUpdater(sendToApp, AGENT_RISHI_VERSION);

@@ -19,6 +19,8 @@ export interface GithubSyncDeps {
   client: GithubClient;
   store: GithubStore;
   events: EventStore;
+  /** Take this pull request off a session it was never of. */
+  unlink: (sessionId: string, number: number) => void;
   /** Projects to sync (only `github` projects that are not archived are used). */
   projects: () => Project[];
   /** Poll interval with no session PR open (default 60 s). */
@@ -334,6 +336,13 @@ export class GithubSync {
    */
   private prOf(projectId: string, node: GqlPullRequest, prev: GithubPr | undefined): GithubPr {
     const pr = toGithubPr(projectId, node, prev?.sessionId ?? null);
+    // Until forks were tracked, a link was made by the branch's name alone, which anyone can choose
+    // in a fork. Agent Rishi opens its own in the project's repository.
+    if (pr.fromFork && prev && prev.fromFork === undefined) {
+      for (const s of this.deps.store.projectSessions(projectId)) {
+        if (isPrOf(s, node)) this.deps.unlink(s.id, node.number);
+      }
+    }
     if (!pr.sessionId || pr.fromFork) {
       const owner = this.deps.store
         .projectSessions(projectId)

@@ -62,13 +62,14 @@ export async function downloadVerified(opts: DownloadOptions): Promise<void> {
       res.status === 206 &&
       (res.headers.get("content-range") ?? "").startsWith(`bytes ${received}-`);
     if (!resumed) {
-      if (res.status === 206 || res.status === 416) {
+      if (received > 0 && (res.status === 206 || res.status === 416)) {
         // The server ignored or refused the range: start over without it.
         await res.body?.cancel();
         rmSync(partial, { force: true });
         return downloadVerified(opts);
       }
-      if (!res.ok) {
+      // A part of the file, though all of it was asked for, is no answer either.
+      if (!res.ok || res.status === 206) {
         await res.body?.cancel();
         throw new DownloadError("http", `Download failed: ${res.status} ${res.statusText}`);
       }
