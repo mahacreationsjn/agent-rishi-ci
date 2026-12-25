@@ -79,6 +79,7 @@ export * from "./role-templates";
 export * from "./routing";
 export * from "./runner/browser";
 export * from "./runner/browser-forms";
+export * from "./runner/checkpoint";
 export * from "./runner/commands";
 export * from "./runner/events";
 export * from "./runner/link";

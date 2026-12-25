@@ -1,6 +1,17 @@
-import { existsSync, mkdirSync, readdirSync, realpathSync, statSync } from "node:fs";
+import {
+  type Dirent,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readlinkSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import os from "node:os";
+import path from "node:path";
+import { hasGitFolder } from "../util/git-head";
 import { gitPaths } from "./git";
+import { holdProtected, refuseLinks } from "./hold";
 import { caches, cliFolders, hiddenInHome } from "./homes";
 import { privateFolders } from "./private";
 
@@ -25,15 +36,21 @@ export interface SandboxSpec {
 }
 
 /**
- * How a path is seen inside: read-only, writable, as an empty folder or file, or as a writable
- * folder of the sandbox's own.
+ * How a path is seen inside: read-only, writable, as an empty folder or file, as a writable
+ * folder of the sandbox's own, as a folder that holds only what it held at the start (`listed`),
+ * or as a symlink in one of those.
  */
-export type MountMode = "ro" | "rw" | "hide" | "own";
+export type MountMode = "ro" | "rw" | "hide" | "own" | "listed" | "link";
 export interface Mount {
   path: string;
   mode: MountMode;
-  /** For `own`: the folder shown there; without one, an empty one that ends with the process. */
+  /**
+   * For `own`: the folder shown there; without one, an empty one that ends with the process. For
+   * `link`: what the symlink says.
+   */
   from?: string;
+  /** Left out when it is gone by the time the sandbox starts. */
+  optional?: boolean;
 }
 
 const contains = (dir: string, target: string) =>
@@ -84,11 +101,20 @@ export function sandboxMounts(spec: SandboxSpec): Mount[] {
   if (!cwd) throw new Error(`The folder to sandbox isn't there: ${spec.cwd}`);
   const temps = spec.tmp ? [spec.tmp] : ["/tmp", "/var/tmp", os.tmpdir()];
   const cli = cliFolders(spec.provider, home, env);
-  for (const dir of cli.writable) ensureFolder(dir);
+  for (const dir of [...cli.writable, ...cli.own]) ensureFolder(dir);
+  holdProtected(cli.protected);
   const git = gitPaths(cwd);
+  // The other folders it may write can be repositories too, whose hooks run outside.
+  const repositories = (spec.writable ?? []).filter(hasGitFolder).map((dir) => real(dir) ?? dir);
+  const kept = [
+    ...cli.protected.map((p) => p.path),
+    ...git.protected,
+    ...repositories.flatMap((dir) => gitPaths(dir).protected),
+  ];
+  refuseLinks(kept);
   const cache = caches(home, env);
 
-  const mounts = new Map<string, Omit<Mount, "path">>();
+  const mounts: Mounts = new Map();
   const add = (mode: MountMode, paths: readonly string[], from?: (target: string) => string) => {
     for (const p of paths) {
       const target = real(p);
@@ -96,14 +122,15 @@ export function sandboxMounts(spec: SandboxSpec): Mount[] {
     }
   };
   const data = spec.agentRishiHome;
-  const kept = (kind: "tmp" | "cache", owner: string) =>
+  const store = (kind: "tmp" | "cache", owner: string) =>
     data ? privateFolders(data, kind, owner) : undefined;
   // In this order: what is named later wins for the same path.
   // Its own temp folder: the user's holds other programs' files and the sockets that control them
   // (a terminal, a key agent), which would act for it outside its sandbox.
-  add("own", temps, kept("tmp", cwd));
+  add("own", temps, store("tmp", cwd));
   add("hide", ["/run", ...windowsFromWsl()]);
-  add("hide", hiddenInHome(home, env, cli.writable));
+  const credentials = hiddenInHome(home, env, cli.writable);
+  add("hide", credentials);
   const asked = [...(spec.hide ?? []), ...(spec.agentRishiHome ? [spec.agentRishiHome] : [])];
   // Hiding the home, or a folder above it, would take away the tools installed in it.
   add(
@@ -113,20 +140,70 @@ export function sandboxMounts(spec: SandboxSpec): Mount[] {
   add("ro", [...neededFromHidden(env), ...(spec.readable ?? [])]);
   // A folder inside a checkout: the rest of it can be read, as git needs.
   if (git.checkout && !contains(git.checkout, home)) add("ro", [git.checkout]);
-  add("own", cache.own, kept("cache", git.common ?? cwd));
+  add("own", cache.own, store("cache", git.common ?? cwd));
   add("rw", [...cli.writable, ...(spec.writable ?? []), ...git.writable, cwd]);
-  add("ro", [...cache.shown, ...cli.protected, ...git.protected]);
+  add("own", cli.own);
+  add("ro", [...cache.shown, ...kept]);
+  listFolders(mounts, home, [...credentials, ...asked]);
 
-  return [...mounts]
+  return inOrder(mounts);
+}
+
+type Mounts = Map<string, Omit<Mount, "path">>;
+
+const inOrder = (mounts: Mounts): Mount[] =>
+  [...mounts]
     .map(([target, mount]) => ({ path: target, ...mount }))
     .sort((a, b) => a.path.split("/").length - b.path.split("/").length);
+
+/** Bubblewrap takes 9,000 arguments, three for each of these. */
+const MOST_LISTED = 2000;
+
+/**
+ * Show the folders that hold something hidden (the home, the folder the projects are in) with
+ * only what they hold now. What is hidden may not be there yet: a project added later, a cloud
+ * sign-in made while the agent runs. A hidden file can also be replaced, and the cover over it
+ * goes with the old one.
+ */
+function listFolders(mounts: Mounts, home: string, hidden: readonly string[]): void {
+  const folders = new Set<string>();
+  for (const target of hidden) {
+    for (let dir = path.dirname(target); dir !== path.dirname(dir); dir = path.dirname(dir)) {
+      if (dir !== home && contains(dir, home)) break;
+      const at = real(dir);
+      if (at) folders.add(at);
+      if (!contains(home, dir)) break;
+    }
+  }
+  let left = MOST_LISTED;
+  for (const dir of [...folders].sort((a, b) => a.length - b.length)) {
+    const nearest = inOrder(mounts).findLast((mount) => contains(mount.path, dir));
+    // Shown or hidden as a whole already.
+    if (dir === "/" || (nearest && nearest.mode !== "listed") || !isFolder(dir)) continue;
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    left -= entries.length;
+    if (left < 0) return;
+    mounts.set(dir, { mode: "listed" });
+    for (const entry of entries) {
+      const at = path.join(dir, entry.name);
+      if (mounts.has(at) || folders.has(at)) continue;
+      if (!entry.isSymbolicLink()) mounts.set(at, { mode: "ro", optional: true });
+      else mounts.set(at, { mode: "link", from: readlinkSync(at) });
+    }
+  }
 }
 
 /** Whether `target` isn't seen inside: it is in a hidden or replaced folder, and nothing nearer shows it. */
 export function isHidden(mounts: readonly Mount[], target: string): boolean {
   const at = real(target) ?? target;
-  const mode = mounts.findLast((mount) => contains(mount.path, at))?.mode;
-  return mode === "hide" || mode === "own";
+  const nearest = mounts.findLast((mount) => contains(mount.path, at));
+  if (nearest?.mode === "listed") return nearest.path !== at;
+  return nearest?.mode === "hide" || nearest?.mode === "own";
 }
 
 /** Whether a hidden path is a folder (shown empty) rather than a file. */

@@ -55,6 +55,7 @@ import { isTransientRunnerError } from "./outbox-holds";
 import { ownBranch } from "./own-branch";
 import { clearDispatched, reconcileOperation, recordDispatched } from "./reconcile";
 import { clearHostedModel } from "./reconfigure";
+import { restoreFrom } from "./recorded-checkpoint";
 import type { PendingStart, RoutableStart, SessionRepo } from "./repo";
 import { withSetupNote } from "./setup-failure";
 import { restoredSetup, seenSetups, settleSetup } from "./setup-gate";
@@ -899,7 +900,7 @@ export class SessionLauncher {
           seenSetups: seenSetups(project),
           ...agentSandbox(this.deps.projects, project, runner),
           ...(fetch ? { fetch: true } : {}),
-          ...(fork?.restoreCheckpoint ? { restoreCheckpoint: fork.restoreCheckpoint } : {}),
+          ...restoreFrom(this.deps.repo, fork?.restoreCheckpoint),
         },
         PREPARE_TIMEOUT_MS,
       );

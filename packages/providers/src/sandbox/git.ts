@@ -1,5 +1,7 @@
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { hasGitFolder } from "../util/git-head";
+import { markFile, markSandboxed } from "./git-mark";
 
 /** What of a checkout's git data a sandboxed process may write, and what it must not. */
 export interface GitPaths {
@@ -12,14 +14,16 @@ export interface GitPaths {
   protected: string[];
 }
 
-const NONE: GitPaths = { writable: [], protected: [] };
-
-/** The nearest `.git` at or above `cwd`. */
+/** The nearest `.git` at or above `cwd`. Git passes over an empty folder of that name. */
 function dotGit(cwd: string): { path: string; isFile: boolean } | undefined {
   for (let dir = cwd; ; dir = path.dirname(dir)) {
     const candidate = path.join(dir, ".git");
-    const stat = statSync(candidate, { throwIfNoEntry: false });
-    if (stat) return { path: candidate, isFile: stat.isFile() };
+    if (hasGitFolder(dir)) {
+      return {
+        path: candidate,
+        isFile: statSync(candidate, { throwIfNoEntry: false })?.isFile() === true,
+      };
+    }
     if (path.dirname(dir) === dir) return undefined;
   }
 }
@@ -41,6 +45,53 @@ function hold(file: string, text: string): void {
   }
 }
 
+/** Make a folder unless there is one, for the same reason. */
+function holdFolder(dir: string): void {
+  try {
+    mkdirSync(dir, { recursive: true });
+  } catch {
+    // Not ours to write: then it isn't the sandbox's either.
+  }
+}
+
+function samePlace(a: string, b: string): boolean {
+  try {
+    return realpathSync(a) === realpathSync(b);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether the git folder `own`, which the `.git` file `pointer` names, is that checkout's: its own
+ * files must say so too. A worktree's folder names the `.git` file, and lies in the repository it
+ * shares; a submodule's settings name the work tree. Anyone who can write a checkout can write a
+ * `.git` file, and one that names the home would open it.
+ */
+function isOwnFolder(own: string, common: string, pointer: string): boolean {
+  if (!statSync(path.join(common, "objects"), { throwIfNoEntry: false })?.isDirectory())
+    return false;
+  const back = firstLine(path.join(own, "gitdir"));
+  if (back) {
+    return (
+      samePlace(path.resolve(own, back), pointer) &&
+      samePlace(path.join(own, "..", ".."), common) &&
+      path.basename(path.dirname(own)) === "worktrees"
+    );
+  }
+  try {
+    const settings = readFileSync(path.join(own, "config"), "utf8");
+    const tree = /^\s*worktree\s*=\s*"?(.+?)"?\s*$/m.exec(settings)?.[1];
+    return (
+      tree !== undefined &&
+      own === common &&
+      samePlace(path.resolve(own, tree), path.dirname(pointer))
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The git folders a process in `cwd` needs to commit: the repository's, which for a worktree is
  * in the project's own checkout. Git also runs commands that folder names (hooks, and settings
@@ -48,39 +99,44 @@ function hold(file: string, text: string): void {
  * stay read-only, and so does everything that says which folder is used: a worktree's `.git`
  * file, its `commondir`, the other worktrees' folders and the submodules'. The repository's own
  * folder has no `commondir` or `config.worktree`, and git would follow one made there, so both
- * are put there first, saying what git assumes without them: this folder, and no settings.
+ * are put there first, saying what git assumes without them: this folder, and no settings. A
+ * folder without a `.git` gets an empty one, which git passes over: the sandbox could make one
+ * whose settings git would obey.
  */
 export function gitPaths(cwd: string): GitPaths {
+  const place = path.join(cwd, ".git");
+  holdFolder(place);
+  const held = hasGitFolder(cwd) ? [] : [place];
   const found = dotGit(cwd);
-  if (!found) return NONE;
+  if (!found) return { writable: [], protected: held };
   const checkout = path.dirname(found.path);
   let own = found.path;
   if (found.isFile) {
     const target = /^gitdir:\s*(.+)$/.exec(firstLine(found.path) ?? "")?.[1];
-    if (!target) return { checkout, writable: [], protected: [found.path] };
+    if (!target) return { checkout, writable: [], protected: [...held, found.path] };
     own = path.resolve(path.dirname(found.path), target);
   }
   const linked = firstLine(path.join(own, "commondir"));
   const common = linked ? path.resolve(own, linked) : own;
-  const hooks = path.join(common, "hooks");
-  try {
-    // A missing folder can't be kept read-only, and the sandbox could then make it.
-    mkdirSync(hooks, { recursive: true });
-  } catch {
-    // Not ours to write: then it isn't the sandbox's either.
+  if (found.isFile ? !isOwnFolder(own, common, found.path) : own !== common) {
+    return { checkout, writable: [], protected: [...held, found.path] };
   }
+  const folders = ["hooks", "worktrees", "modules"].map((name) => path.join(common, name));
+  for (const dir of folders) holdFolder(dir);
   hold(path.join(common, "commondir"), ".\n");
+  hold(path.join(common, "config"), "");
   for (const dir of new Set([common, own])) hold(path.join(dir, "config.worktree"), "");
+  markSandboxed(common);
   return {
     checkout,
     common,
     writable: own === common ? [common] : [common, own],
     protected: [
+      ...held,
       ...(found.isFile ? [found.path] : []),
-      hooks,
+      ...folders,
       path.join(common, "config"),
-      path.join(common, "worktrees"),
-      path.join(common, "modules"),
+      markFile(common),
       ...[common, own].flatMap((dir) =>
         ["commondir", "gitdir", "config.worktree"].map((name) => path.join(dir, name)),
       ),

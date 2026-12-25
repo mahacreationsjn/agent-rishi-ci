@@ -244,7 +244,10 @@ describe("forking a session", () => {
     const { sessionId } = await sessions.fork(src.id, {});
     await settle(sessions);
     expect(env.repo.get(sessionId).forkedFrom).toEqual({ sessionId: src.id, checkpoint: 1 });
-    expect(call("workspace.prepare").restoreCheckpoint).toEqual({ sessionId: src.id, index: 1 });
+    expect(call("workspace.prepare").restoreCheckpoint).toMatchObject({
+      sessionId: src.id,
+      index: 1,
+    });
   });
 
   it("leaves the source untouched", async () => {
@@ -525,7 +528,10 @@ describe("forking from an earlier turn", () => {
     await settle(sessions);
 
     expect(call("provider.fork")).toMatchObject({ resumeToken: "claude-source", upTo: "fp-1" });
-    expect(call("workspace.prepare").restoreCheckpoint).toEqual({ sessionId: src.id, index: 1 });
+    expect(call("workspace.prepare").restoreCheckpoint).toMatchObject({
+      sessionId: src.id,
+      index: 1,
+    });
     expect(env.repo.get(sessionId)).toMatchObject({
       forkedFrom: { sessionId: src.id, checkpoint: 1, turnId: "turn-1", turnNumber: 1 },
       resumeToken: "claude-source:fork",
@@ -539,7 +545,10 @@ describe("forking from an earlier turn", () => {
     const { sessionId } = await sessions.fork(src.id, { turnId: "turn-2" });
     await settle(sessions);
     expect(call("provider.fork").upTo).toBeUndefined();
-    expect(call("workspace.prepare").restoreCheckpoint).toEqual({ sessionId: src.id, index: 2 });
+    expect(call("workspace.prepare").restoreCheckpoint).toMatchObject({
+      sessionId: src.id,
+      index: 2,
+    });
     expect(env.repo.get(sessionId).forkedFrom).toEqual({
       sessionId: src.id,
       checkpoint: 2,
@@ -688,7 +697,10 @@ describe("forking from an earlier turn", () => {
       turnId: "b",
       turnNumber: 2,
     });
-    expect(call("workspace.prepare").restoreCheckpoint).toEqual({ sessionId: src.id, index: 1 });
+    expect(call("workspace.prepare").restoreCheckpoint).toMatchObject({
+      sessionId: src.id,
+      index: 1,
+    });
   });
 
   it("refuses an earlier turn that has no checkpoint", async () => {

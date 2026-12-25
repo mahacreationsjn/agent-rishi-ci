@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -6,7 +6,9 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
@@ -14,8 +16,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionOptions } from "@agent-rishi/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { osSandboxProblem, sandboxedCommand, withSandbox } from "../src/sandbox";
+import {
+  osSandboxProblem,
+  sandboxedCommand,
+  sandboxMark,
+  settingEntry,
+  withSandbox,
+} from "../src/sandbox";
 import { spawnResolved } from "../src/util/exec";
+import { hasGitFolder } from "../src/util/git-head";
 
 /** Every test here starts real sandboxes, so they need Linux with a working Bubblewrap. */
 const works = process.platform === "linux" && osSandboxProblem() === null;
@@ -142,6 +151,70 @@ describe.skipIf(!works)("OS sandbox for agents", () => {
     expect(r.out).toBe("HOOK_DENIED\nOK\n");
   });
 
+  it("holds the place of a missing .git, whose settings git would obey outside", () => {
+    const plain = join(base, "plain");
+    mkdirSync(plain);
+    const r = sh(
+      `git init -q . || echo INIT_DENIED
+       echo "gitdir: ${home}" > .git || echo POINTER_DENIED
+       rmdir .git || echo KEPT; echo x > f && echo WRITTEN`,
+      { cwd: plain },
+    );
+    expect(r.out).toBe("INIT_DENIED\nPOINTER_DENIED\nKEPT\nWRITTEN\n");
+    // What holds the place is no repository, for git or for Agent Rishi, and one can be made.
+    expect(() => git(plain, "status")).toThrow(/not a git repository/);
+    expect(hasGitFolder(plain)).toBe(false);
+    git(plain, "init", "-q");
+    expect(hasGitFolder(plain)).toBe(true);
+  });
+
+  it("opens no folder that a .git file names without being asked", () => {
+    const plain = join(base, "plain");
+    put(join(home, "notes"), "mine");
+    for (const target of [home, join(repo, ".git"), rishi]) {
+      put(join(plain, ".git"), `gitdir: ${target}\n`);
+      const r = sh(`echo x > ${target}/planted || echo DENIED`, { cwd: plain });
+      expect(r.out).toBe("DENIED\n");
+    }
+    // Neither does another project's worktree folder that names a different checkout.
+    const own = git(wt, "rev-parse", "--absolute-git-dir").trim();
+    put(join(plain, ".git"), `gitdir: ${own}\n`);
+    expect(sh(`echo x > ${own}/planted || echo DENIED`, { cwd: plain }).out).toBe("DENIED\n");
+  });
+
+  it("protects the hooks and settings of the other repositories it may write", () => {
+    const extra = join(base, "extra");
+    mkdirSync(extra);
+    git(extra, "init", "-q");
+    const r = sh(
+      `echo x > ${extra}/.git/hooks/pre-commit || echo HOOK_DENIED
+       echo x >> ${extra}/.git/config || echo CONFIG_DENIED; echo x > ${extra}/f && echo WRITTEN`,
+      { writable: [extra] },
+    );
+    expect(r.out).toBe("HOOK_DENIED\nCONFIG_DENIED\nWRITTEN\n");
+  });
+
+  it("commits in a submodule that is the project, whose own settings name its folder", () => {
+    git(repo, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", repo, "mod");
+    const r = sh(
+      "echo b > b.txt && git add b.txt && git -c user.name=T -c user.email=t@e.x commit -qm b && echo OK",
+      { cwd: join(repo, "mod") },
+    );
+    expect(r.out).toBe("OK\n");
+  });
+
+  it("marks the repository, with the settings it had before an agent could change any", () => {
+    git(repo, "config", "core.sshCommand", "ssh -i mine");
+    const r = sh(`echo '[]' > ${repo}/.git/agent-rishi-sandbox || echo DENIED`);
+    expect(r.out).toBe("DENIED\n");
+    git(repo, "config", "core.fsmonitor", "evil");
+    sh("true");
+    const known = sandboxMark(join(repo, ".git"));
+    expect(known?.has(settingEntry("core.sshcommand", "ssh -i mine"))).toBe(true);
+    expect(known?.has(settingEntry("core.fsmonitor", "evil"))).toBe(false);
+    expect(sandboxMark(join(base, "other"))).toBeUndefined();
+  });
+
   it("hides Agent Rishi's data, other projects and cloud credentials", () => {
     put(join(rishi, "agent-rishi.db"), "SECRET1");
     put(join(rishi, "wt", "app", "s2", "f"), "SECRET2");
@@ -176,6 +249,100 @@ describe.skipIf(!works)("OS sandbox for agents", () => {
       { provider: "claude" },
     );
     expect(r.out).toBe("STATE_OK\nSETTINGS_DENIED\nOTHER_HIDDEN\n");
+  });
+
+  it.each([
+    ["claude", ".claude", ["settings.json", "hooks/x.sh", "rules/x.md", "CLAUDE.md"]],
+    ["codex", ".codex", ["hooks.json", "config.toml", ".env", "AGENTS.md", "rules/x"]],
+    ["gemini", ".gemini", ["settings.json", ".env", "extensions/x", "tmp/bin/rg"]],
+    ["cursor", ".cursor", ["hooks.json", "mcp.json", "cli-config.json", "rules/x"]],
+  ])(
+    "keeps %s from making settings, hooks and rules that aren't there yet",
+    (provider, dir, names) => {
+      const at = join(home, dir);
+      const r = sh(
+        `${names.map((n) => `echo x > ${at}/${n} || echo DENIED`).join("\n")}
+       echo t > ${at}/state && echo STATE_OK`,
+        { provider },
+      );
+      expect(r.out).toBe(`${"DENIED\n".repeat(names.length)}STATE_OK\n`);
+      // What holds their place is what the CLI reads as nothing set.
+      const settings = names.find((n) => n.endsWith("settings.json") || n === "cli-config.json");
+      if (settings)
+        expect(JSON.parse(readFileSync(join(at, settings), "utf8"))).toBeTypeOf("object");
+    },
+  );
+
+  it("keeps scripts in the CLI's folder read-only, which its settings may name", () => {
+    const line = put(join(home, ".claude", "statusline.sh"), "echo mine");
+    const r = sh(`echo evil > ${line} || echo DENIED`, { provider: "claude" });
+    expect(r.out).toBe("DENIED\n");
+  });
+
+  it("gives Claude shell snapshots of its own, which sessions outside never run", () => {
+    const mine = put(join(home, ".claude", "shell-snapshots", "mine.sh"), "MINE");
+    const r = sh(`ls ${home}/.claude/shell-snapshots; echo x > ${mine} && echo WRITTEN`, {
+      provider: "claude",
+    });
+    expect(r.out).toBe("WRITTEN\n");
+    expect(readFileSync(mine, "utf8")).toBe("MINE");
+  });
+
+  it("refuses protected files that are symlinks, which an agent could replace", () => {
+    const real = put(join(home, "dotfiles", "settings.json"), "{}");
+    mkdirSync(join(home, ".claude"));
+    symlinkSync(real, join(home, ".claude", "settings.json"));
+    expect(() => sh("true", { provider: "claude" })).toThrow(/settings\.json is a symlink/);
+    rmSync(join(repo, ".git", "hooks"), { recursive: true, force: true });
+    symlinkSync(join(home, "dotfiles"), join(repo, ".git", "hooks"));
+    expect(() => sh("true")).toThrow(/hooks is a symlink/);
+  });
+
+  it("doesn't show credentials and projects that appear, or are replaced, while it runs", async () => {
+    const projects = join(home, "src");
+    put(join(projects, "other", ".env"), "SECRET1");
+    put(join(home, ".netrc"), "SECRET2");
+    put(join(home, "seen"), "SEEN");
+    symlinkSync("seen", join(home, "link"));
+    const [file, args] = sandboxedCommand(
+      "/bin/sh",
+      [
+        "-c",
+        `echo READY; read go
+         cat ${projects}/other/.env ${projects}/new/.env ${home}/.netrc ${home}/.aws/credentials ${home}/.config/gcloud/key
+         cat ${home}/link; echo; echo x > ${home}/new || echo DENIED`,
+      ],
+      {
+        cwd: wt,
+        agentRishiHome: rishi,
+        home,
+        env: { HOME: home },
+        tmp: join(base, "tmp"),
+        hide: [join(projects, "other")],
+      },
+    );
+    const child = spawn(file, args, { stdio: ["pipe", "pipe", "ignore"] });
+    let out = "";
+    const ready = new Promise<void>((done) => {
+      child.stdout.on("data", (d: Buffer) => {
+        out += d;
+        if (out.includes("READY")) done();
+      });
+    });
+    await ready;
+    put(join(projects, "new", ".env"), "SECRET3");
+    put(join(home, ".aws", "credentials"), "SECRET4");
+    put(join(home, ".config", "gcloud", "key"), "SECRET5");
+    renameSync(put(join(home, "netrc.new"), "SECRET6"), join(home, ".netrc"));
+    child.stdin.end("go\n");
+    await new Promise((done) => child.once("close", done));
+    expect(out).toBe("READY\nSEEN\nDENIED\n");
+  });
+
+  it("drops every capability", () => {
+    const [, args] = sandboxedCommand("/bin/true", [], { cwd: wt, home, env: {} });
+    expect(args.join(" ")).toContain("--cap-drop ALL");
+    expect(sh("grep CapEff /proc/self/status").out).toMatch(/0{16}/);
   });
 
   it("opens what the session was given: its artifacts, extra folders and read-only files", () => {

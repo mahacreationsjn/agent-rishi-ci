@@ -3,6 +3,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { RunnerCommandOf } from "@agent-rishi/contracts";
 import { CommandError } from "../errors";
+import { withCleanRepository } from "../git/clean";
 import { type GitOptions, git, gitOk, gitText } from "../git/exec";
 import { currentBranch, defaultBranch } from "../git/ops";
 
@@ -55,6 +56,24 @@ async function startPoint(cwd: string, base: string): Promise<string> {
 }
 
 /**
+ * Bring a clone's remote branches up to date. An agent has worked in it since it was made, so a
+ * credential goes only to a git process in a repository of its own (`git/clean.ts`), and the clone
+ * takes the branches from there.
+ */
+async function fetchAll(path: string, url: string, auth: GitOptions): Promise<void> {
+  const fetch = [...SAFE, "fetch", "--no-recurse-submodules", "--prune"];
+  if (!auth.credential) {
+    await git(path, [...fetch, "origin"], auth);
+    return;
+  }
+  const branches = "+refs/remotes/origin/*:refs/remotes/origin/*";
+  await withCleanRepository(path, async (dir) => {
+    await git(dir, [...fetch, "--", url, "+refs/heads/*:refs/remotes/origin/*"], auth);
+    await git(path, [...fetch, "--", dir, branches], { timeoutMs: auth.timeoutMs });
+  });
+}
+
+/**
  * `workspace.prepare` with `clone` (§9.1): the runner doesn't share the server's disk, so it
  * clones `remoteUrl` into `<home>/ws/<short>`, a path it chooses, and checks out the session's
  * branch: the remote's branch of that name when it exists (a session resumed in a new sandbox),
@@ -84,7 +103,7 @@ export async function prepareClone(
     }
     if (isReady(path)) {
       if (cmd.fetch) {
-        await git(path, [...SAFE, "fetch", "--prune", "origin"], auth).catch(() => undefined);
+        await fetchAll(path, remoteUrl, auth).catch(() => undefined);
       }
       return { cwd: path, branch: await currentBranch(path), created: false };
     }
@@ -116,9 +135,11 @@ async function checkoutBranch(
   if (cmd.detachedCommit) {
     const commit = `${cmd.detachedCommit}^{commit}`;
     if (!(await gitOk(path, ["cat-file", "-e", commit]))) {
-      await git(path, [...SAFE, "fetch", "--no-tags", "origin", cmd.detachedCommit], auth).catch(
-        () => undefined,
-      );
+      await git(
+        path,
+        [...SAFE, "fetch", "--no-tags", "--no-recurse-submodules", "origin", cmd.detachedCommit],
+        auth,
+      ).catch(() => undefined);
     }
     if (!(await gitOk(path, ["cat-file", "-e", commit]))) {
       throw new CommandError(
@@ -126,16 +147,18 @@ async function checkoutBranch(
         `Review commit ${cmd.detachedCommit} is unavailable in the clone`,
       );
     }
-    await git(path, ["checkout", "-q", "--detach", cmd.detachedCommit]);
+    await git(path, ["checkout", "-q", "--detach", cmd.detachedCommit], { hooks: true });
     return null;
   }
   const branch = cmd.branch ?? `agent-rishi/${short}`;
   if (await hasRef(path, `refs/remotes/origin/${branch}`)) {
-    await git(path, ["checkout", "-q", "-B", branch, "--track", `origin/${branch}`]);
+    await git(path, ["checkout", "-q", "-B", branch, "--track", `origin/${branch}`], {
+      hooks: true,
+    });
   } else {
     const base = cmd.baseRef ?? (await defaultBranch(path)) ?? "HEAD";
     const from = await startPoint(path, base);
-    await git(path, ["checkout", "-q", "--no-track", "-B", branch, from]);
+    await git(path, ["checkout", "-q", "--no-track", "-B", branch, from], { hooks: true });
   }
   return branch;
 }

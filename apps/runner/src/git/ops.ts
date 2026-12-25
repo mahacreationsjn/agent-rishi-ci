@@ -3,6 +3,7 @@ import { CommandError } from "../errors";
 import { snapshotTree } from "./checkpoints";
 import { diffTrees } from "./diff";
 import { git, gitOk, gitText, splitNul } from "./exec";
+import { addAll, STAY_OUT } from "./nested";
 
 /** Parse `git status --porcelain=v2 --branch -z`. */
 export function parseStatus(out: Buffer | string): RunnerCommandResult<"git.status"> {
@@ -45,6 +46,7 @@ export async function status(cwd: string): Promise<RunnerCommandResult<"git.stat
     "--branch",
     "-z",
     "--untracked-files=all",
+    STAY_OUT,
   ]);
   return parseStatus(out.stdout);
 }
@@ -71,7 +73,9 @@ export async function defaultBranch(cwd: string): Promise<string | null> {
 /** The checked-out branch, null when HEAD is detached. Throws `not_a_repo` outside git. */
 export async function currentBranch(cwd: string): Promise<string | null> {
   try {
-    return (await gitText(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"])) || null;
+    // Not `--short`: that says `heads/x` where a tag is named `x` too.
+    const ref = await gitText(cwd, ["symbolic-ref", "--quiet", "HEAD"]);
+    return ref.replace(/^refs\/heads\//, "") || null;
   } catch (error) {
     // Not "detached": a folder outside git has no HEAD at all (a push says so, #426).
     if (error instanceof CommandError && error.code === "not_a_repo") throw error;
@@ -109,26 +113,17 @@ export async function commit(
   cmd: RunnerCommandOf<"git.commit">,
 ): Promise<RunnerCommandResult<"git.commit">> {
   const spec = cmd.paths && cmd.paths.length > 0 ? cmd.paths : ["."];
-  await git(cmd.cwd, ["add", "-A", "--", ...spec]);
-  const staged = await git(cmd.cwd, ["diff", "--cached", "--quiet"], { okCodes: [0, 1] });
+  await addAll(cmd.cwd, {}, spec);
+  const staged = await git(cmd.cwd, ["diff", "--cached", "--quiet", "--no-ext-diff", STAY_OUT], {
+    okCodes: [0, 1],
+  });
   if (staged.code === 0) return { commit: null };
-  await git(cmd.cwd, ["commit", "-q", "-F", "-"], { input: cmd.message, timeoutMs: 5 * 60_000 });
+  await git(cmd.cwd, ["commit", "-q", "-F", "-"], {
+    input: cmd.message,
+    timeoutMs: 5 * 60_000,
+    hooks: true,
+  });
   return { commit: await gitText(cmd.cwd, ["rev-parse", "HEAD"]) };
-}
-
-export async function push(
-  cmd: RunnerCommandOf<"git.push">,
-): Promise<RunnerCommandResult<"git.push">> {
-  const remote = cmd.remote ?? "origin";
-  const current = await currentBranch(cmd.cwd);
-  const branch = cmd.branch ?? current;
-  if (!branch) throw new CommandError("detached_head", "Cannot push a detached HEAD");
-  const args = ["push"];
-  if (cmd.setUpstream !== false) args.push("-u");
-  if (cmd.forceWithLease) args.push("--force-with-lease");
-  args.push(remote, branch === current ? branch : `HEAD:refs/heads/${branch}`);
-  await git(cmd.cwd, args, { timeoutMs: 5 * 60_000, credential: cmd.credential });
-  return { remote, branch };
 }
 
 /** `fromRef..toRef`, or `fromRef` against the working tree (incl. untracked files). */

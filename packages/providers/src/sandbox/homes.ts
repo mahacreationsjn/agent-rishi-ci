@@ -1,3 +1,4 @@
+import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { providerLoginFolders } from "../policy/provider-logins";
 
@@ -6,60 +7,117 @@ type Env = Readonly<Record<string, string | undefined>>;
 /** An agent CLI's own folders: what it must write to work, and what in them it must not. */
 interface CliFolders {
   writable: string[];
-  protected: string[];
+  protected: Protected[];
+  /** What it writes and later runs itself: the sandbox has its own, which goes with its process. */
+  own: string[];
 }
+
+/** Something in a CLI's folder that stays read-only, and what is put there when it is missing. */
+export interface Protected {
+  path: string;
+  /** The text of a new file; without one it is a folder. */
+  text?: string;
+}
+
+/** A folder. */
+const DIR = undefined;
+const JSON_FILE = "{}\n";
+const EMPTY = "";
+const NO_HOOKS = '{"version":1,"hooks":{}}\n';
+/** Cursor CLI refuses a settings file without these. */
+const CURSOR_SETTINGS =
+  '{"version":1,"editor":{"vimMode":false},"permissions":{"allow":[],"deny":[]}}\n';
 
 /**
  * What each CLI's folder holds that it runs or obeys in every later session, sandboxed or not
  * (settings with hooks, rules, plugins, its own program): read-only. Its sign-in stays writable,
  * since the CLI renews it.
  */
-const PROTECTED: Record<string, string[]> = {
-  claude: [
-    "settings.json",
-    "settings.local.json",
-    "CLAUDE.md",
-    "hooks",
-    "commands",
-    "agents",
-    "skills",
-    "plugins",
-    "local",
-  ],
-  codex: [
-    "config.toml",
-    "hooks.json",
-    "hooks",
-    "rules",
-    "AGENTS.md",
-    "AGENTS.override.md",
-    "prompts",
-    "skills",
-    "plugins",
-    "packages",
-  ],
-  opencode: ["bin"],
-  gemini: [
-    "settings.json",
-    "trustedFolders.json",
-    "policies",
-    "GEMINI.md",
-    "extensions",
-    "commands",
-    "skills",
-    "hooks",
-  ],
-  cursor: [
-    "cli-config.json",
-    "hooks.json",
-    "hooks",
-    "mcp.json",
-    "rules",
-    "commands",
-    "skills",
-    "extensions",
-  ],
+const PROTECTED: Record<string, Record<string, string | undefined>> = {
+  claude: {
+    "settings.json": JSON_FILE,
+    "settings.local.json": JSON_FILE,
+    "keybindings.json": '{"bindings":[]}\n',
+    "CLAUDE.md": EMPTY,
+    hooks: DIR,
+    rules: DIR,
+    commands: DIR,
+    agents: DIR,
+    skills: DIR,
+    "output-styles": DIR,
+    plugins: DIR,
+    local: DIR,
+  },
+  codex: {
+    "config.toml": EMPTY,
+    ".env": EMPTY,
+    "hooks.json": '{"hooks":{}}\n',
+    hooks: DIR,
+    rules: DIR,
+    agents: DIR,
+    "AGENTS.md": EMPTY,
+    "AGENTS.override.md": EMPTY,
+    prompts: DIR,
+    skills: DIR,
+    plugins: DIR,
+    packages: DIR,
+  },
+  opencode: { bin: DIR },
+  gemini: {
+    "settings.json": JSON_FILE,
+    "trustedFolders.json": JSON_FILE,
+    ".env": EMPTY,
+    policies: DIR,
+    "GEMINI.md": EMPTY,
+    extensions: DIR,
+    commands: DIR,
+    agents: DIR,
+    skills: DIR,
+    hooks: DIR,
+    // Where it keeps the search program it downloads.
+    "tmp/bin": DIR,
+  },
+  cursor: {
+    "cli-config.json": CURSOR_SETTINGS,
+    "hooks.json": NO_HOOKS,
+    hooks: DIR,
+    "mcp.json": '{"mcpServers":{}}\n',
+    rules: DIR,
+    commands: DIR,
+    agents: DIR,
+    skills: DIR,
+    plugins: DIR,
+    extensions: DIR,
+  },
 };
+
+/** The shell state a CLI saves in its folder and runs before each command. */
+const OWN: Record<string, string[]> = {
+  claude: ["shell-snapshots", "session-env"],
+  codex: ["shell_snapshots"],
+};
+
+/**
+ * Programs and scripts right in a CLI's folder, which its settings may name (a status line, a
+ * hook): files that can be run, or are written in a script language.
+ */
+function programsIn(dir: string): Protected[] {
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  return names.flatMap((name) => {
+    const at = path.join(dir, name);
+    const stat = statSync(at, { throwIfNoEntry: false });
+    if (stat?.isDirectory()) return /^(bin|scripts)$/i.test(name) ? [{ path: at }] : [];
+    const runs =
+      /\.(sh|bash|zsh|fish|[cm]?[jt]s|py|rb|pl|ps1|cmd|bat|exe)$/i.test(name) ||
+      ((stat?.mode ?? 0) & 0o111) !== 0;
+    return stat?.isFile() && runs ? [{ path: at, text: EMPTY }] : [];
+  });
+}
 
 /** The folders of the CLI `provider` runs, for a home and an environment that may move them. */
 export function cliFolders(provider: string | undefined, home: string, env: Env): CliFolders {
@@ -78,10 +136,19 @@ export function cliFolders(provider: string | undefined, home: string, env: Env)
     ],
   };
   const writable = (provider && folders[provider]) || [];
-  const names = (provider && PROTECTED[provider]) || [];
+  const names = Object.entries((provider && PROTECTED[provider]) || {});
   return {
     writable,
-    protected: writable.flatMap((dir) => names.map((name) => path.join(dir, name))),
+    protected: writable.flatMap((dir) => [
+      ...names.map(([name, text]) => ({
+        path: path.join(dir, name),
+        ...(text === undefined ? {} : { text }),
+      })),
+      ...programsIn(dir),
+    ]),
+    own: writable.flatMap((dir) =>
+      ((provider && OWN[provider]) || []).map((name) => path.join(dir, name)),
+    ),
   };
 }
 

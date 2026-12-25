@@ -25,7 +25,7 @@ vi.mock("node:fs/promises", async (original) => {
   };
 });
 
-const { deleteTree } = await import("../src/workspace/delete-tree");
+const { deleteTree, removeInside } = await import("../src/workspace/delete-tree");
 
 let dir: string;
 let root: string;
@@ -51,6 +51,42 @@ describe("deleteTree", () => {
     await deleteTree(root);
     expect(existsSync(root)).toBe(false);
     expect(existsSync(join(outside, "keep"))).toBe(true);
+  });
+
+  it("deletes a very deep tree with few folders open at a time", async () => {
+    if (process.platform === "win32") {
+      mkdirSync(join(root, ...Array(110).fill("d")), { recursive: true });
+    } else {
+      // Longer than a path may be, so it is made from inside.
+      const back = process.cwd();
+      try {
+        process.chdir(root);
+        for (let i = 0; i < 3000; i++) {
+          mkdirSync("d".repeat(200));
+          process.chdir("d".repeat(200));
+        }
+        writeFileSync("file", "x");
+      } finally {
+        process.chdir(back);
+      }
+    }
+    await deleteTree(root);
+    expect(existsSync(root)).toBe(false);
+  }, 60_000);
+
+  it("deletes one file in a folder, but never through a link", async () => {
+    const outside = join(dir, "outside");
+    mkdirSync(join(outside, "in"), { recursive: true });
+    writeFileSync(join(outside, "in", "keep"), "outside");
+    symlinkSync(outside, join(root, "link"), "junction");
+    await expect(removeInside(root, "link/in/keep")).resolves.toBe(false);
+    await expect(removeInside(root, "../outside/in/keep")).resolves.toBe(false);
+    expect(existsSync(join(outside, "in", "keep"))).toBe(true);
+    await expect(removeInside(root, "a/b/deep")).resolves.toBe(true);
+    expect(existsSync(join(root, "a", "b", "deep"))).toBe(false);
+    await expect(removeInside(root, "a/none/deep")).resolves.toBe(true);
+    await expect(removeInside(root, "link")).resolves.toBe(true);
+    expect(existsSync(join(outside, "in", "keep"))).toBe(true);
   });
 
   it("does nothing for a folder that isn't there", async () => {

@@ -9,7 +9,8 @@ import {
   BrowserTab,
   BrowserTabId,
 } from "./browser";
-import { CheckpointIndex, PtyId } from "./commands";
+import { CheckpointIndex } from "./checkpoint";
+import { PtyId } from "./commands";
 
 /**
  * Durable runner -> server events. Journaled by the runner and delivered with a `seq`

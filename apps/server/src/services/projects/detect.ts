@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { PackageManager, ProjectDetection } from "@agent-rishi/contracts";
-import { gitTrustArgs } from "@agent-rishi/providers";
+import { gitTrustArgs, hasGitFolder } from "@agent-rishi/providers";
 import { badRequest } from "../errors";
 import type { Exec } from "../exec";
 
@@ -135,7 +135,7 @@ function baseDetection(dir: string, root: string | null): ProjectDetection {
  */
 export function detectPlainFolder(dir: string): ProjectDetection | null {
   for (let at = resolve(dir); ; ) {
-    if (existsSync(join(at, ".git"))) return null;
+    if (hasGitFolder(at)) return null;
     const parent = dirname(at);
     if (parent === at) return baseDetection(dir, null);
     at = parent;

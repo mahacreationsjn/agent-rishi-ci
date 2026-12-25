@@ -250,6 +250,8 @@ describe("commands run outside the worktree (#614)", () => {
     const broken = join(repo, "broken");
     mkdirSync(join(repo, ".git"), { recursive: true });
     mkdirSync(join(other, ".git"), { recursive: true });
+    // An empty folder of that name is no repository.
+    for (const at of [repo, other]) writeFileSync(join(at, ".git", "HEAD"), "");
     mkdirSync(broken);
     // A `.git` file that points nowhere: git fails, and `cd` with no folder goes home.
     writeFileSync(join(broken, ".git"), "nothing here");

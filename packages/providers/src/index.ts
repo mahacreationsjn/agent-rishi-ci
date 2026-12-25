@@ -31,7 +31,16 @@ export {
 } from "./policy/risk";
 export * from "./registry";
 export * from "./replay";
-export { osSandboxProblem, type SandboxSpec, sandboxedCommand } from "./sandbox";
+export {
+  clearSandboxMark,
+  isWatchedSetting,
+  type MarkedCheckout,
+  markedCheckout,
+  osSandboxProblem,
+  type SandboxSpec,
+  sandboxedCommand,
+  settingEntry,
+} from "./sandbox";
 export { agentEnv } from "./util/agent-env";
 export { brokenInstallMessage } from "./util/detect-exe";
 export { type DiskStat, DiskWorkspace, tempPathFor } from "./util/disk-workspace";
@@ -44,6 +53,7 @@ export {
   resolveExecutable,
   scriptRuntime,
 } from "./util/exec";
+export { gitFolders, hasGitFolder } from "./util/git-head";
 export { gitTrustArgs, trustGitFolders } from "./util/git-trust";
 export { acquireInstallLock, type InstallLockOptions } from "./util/install-lock";
 export { type KnownLocationOptions, knownLocations } from "./util/known-locations";

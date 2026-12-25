@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "vitest";
@@ -145,6 +145,8 @@ describe("git at Auto", () => {
       "git send-pack --force git@github.com:org/repo.git HEAD:refs/heads/main",
       "git remote add --mirror=push m git@github.com:org/repo.git && git push m",
       "echo 'delete refs/heads/feature' | git update-ref --stdin",
+      "git update-ref refs/agent-rishi/checkpoints/s1/0 HEAD",
+      "git push . HEAD:refs/agent-rishi/checkpoints/s1/0",
       "git -c alias.p='push --force' p origin main",
       "git --attr-source HEAD push --force origin main",
       "git -c push.default=upstream push --force-with-lease",
@@ -178,6 +180,8 @@ describe("a repository inside the worktree", () => {
     mkdirSync(join(cwd, ".git"));
     mkdirSync(join(cwd, "src"));
     mkdirSync(join(cwd, "vendor", "sub", ".git"), { recursive: true });
+    // An empty folder of that name is no repository.
+    for (const at of [cwd, join(cwd, "vendor", "sub")]) writeFileSync(join(at, ".git", "HEAD"), "");
     const ctx = { ...posix, cwd, platform: process.platform };
     neverAsks(ctx, ["cd src && git push --force-with-lease"]);
     asksAtAuto(ctx, ["cd vendor/sub && git push --force-with-lease"]);

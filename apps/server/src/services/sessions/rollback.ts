@@ -153,22 +153,26 @@ export async function rollBack(
   const before = Math.max(-1, ...indexes) + 1;
   const snapshot = (index: number) =>
     ask(runner.request({ name: "git.checkpoint", sessionId: id, cwd, index }, GIT_TIMEOUT_MS));
-  const restore = (index: number) =>
+  // The commits as recorded, not as the repository's refs say now: an agent can move those.
+  const restore = (index: number, commit: string | undefined) =>
     ask(
       runner.request(
-        { name: "checkpoint.restoreFiles", sessionId: id, cwd, index },
+        { name: "checkpoint.restoreFiles", sessionId: id, cwd, index, commit },
         GIT_TIMEOUT_MS,
       ),
     );
-  await snapshot(before);
+  const saved = await snapshot(before);
   let files: number;
   try {
-    const result = await restore(checkpoint);
+    const result = await restore(
+      checkpoint,
+      repo.recordedCheckpoint({ sessionId: id, index: checkpoint }).commit,
+    );
     files = result.restored.length + result.deleted.length;
     // The latest checkpoint is the session's code again: forks, handoffs and diffs go by it.
     await snapshot(before + 1);
   } catch (error) {
-    await restore(before).catch(() => undefined);
+    await restore(before, saved.commit).catch(() => undefined);
     throw error;
   }
 

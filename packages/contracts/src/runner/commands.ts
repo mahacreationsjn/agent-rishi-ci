@@ -22,6 +22,7 @@ import { ProviderHistoryCommandResults, ProviderHistoryCommands } from "../provi
 import { OsSandbox } from "../sandbox";
 import { BrowserCommandResults, BrowserCommands } from "./browser";
 import { BrowserFormCommandResults, BrowserFormCommands } from "./browser-forms";
+import { CheckpointIndex, DiffFileStat, RecordedCheckpoint } from "./checkpoint";
 import { GitCredential, WorkspaceFsCommandResults, WorkspaceFsCommands } from "./workspace-fs";
 
 /** Terminal (node-pty) id, unique per runner. */
@@ -33,21 +34,6 @@ export type OperationId = z.infer<typeof OperationId>;
 
 /** Most characters of a failed setup command's output kept in `workspace.prepare` results. */
 export const SETUP_TAIL_LIMIT = 2000;
-
-/** Index of a turn checkpoint: 0 is the baseline at session start, n the end of turn n. */
-export const CheckpointIndex = z.int().nonnegative();
-
-/** Per-file change summary of a diff. */
-export const DiffFileStat = z.object({
-  path: z.string(),
-  /** Previous path for renames and copies. */
-  oldPath: z.string().optional(),
-  status: z.enum(["added", "modified", "deleted", "renamed", "copied", "type_changed"]),
-  additions: z.int().nonnegative(),
-  deletions: z.int().nonnegative(),
-  binary: z.boolean(),
-});
-export type DiffFileStat = z.infer<typeof DiffFileStat>;
 
 /**
  * Commands the server sends to a runner (§4.3), discriminated on `name`.
@@ -184,7 +170,7 @@ export const RunnerCommand = z.discriminatedUnion("name", [
        * checkpoint of another session (as uncommitted changes) before setup commands run.
        * Ignored when the worktree already existed; not supported with `clone` (`unsupported`).
        */
-      restoreCheckpoint: z.object({ sessionId: Id, index: CheckpointIndex }).optional(),
+      restoreCheckpoint: RecordedCheckpoint.optional(),
       /** `clone`: the repository to clone (the project's `origin`). */
       remoteUrl: z.string().min(1).max(2048).optional(),
       /** `clone`: a shallow clone of this many commits. */
@@ -401,6 +387,9 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     sessionId: Id,
     from: CheckpointIndex,
     to: CheckpointIndex.optional(),
+    /** The commits recorded for them (`checkpoint.created`): a ref that moved is refused. */
+    fromCommit: z.string().optional(),
+    toCommit: z.string().optional(),
   }),
   /** Restore files (all, or `paths`) to their state at a checkpoint without touching the index. */
   z.object({
@@ -408,6 +397,8 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     cwd: z.string(),
     sessionId: Id,
     index: CheckpointIndex,
+    /** The commit recorded for it: a ref that moved is refused. */
+    commit: z.string().optional(),
     paths: z.array(z.string()).optional(),
   }),
   /** Ports of processes this runner started (with `cwd`: in that folder) and `probe`d ones. */

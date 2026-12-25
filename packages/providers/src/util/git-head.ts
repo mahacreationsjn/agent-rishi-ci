@@ -1,5 +1,20 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+
+/**
+ * Whether `dir` has a `.git` of its own. An empty folder of that name is none, for git as well:
+ * the agent sandbox puts one where a repository could be made (`../sandbox/git.ts`).
+ */
+export function hasGitFolder(dir: string): boolean {
+  const marker = path.join(dir, ".git");
+  try {
+    if (!statSync(marker).isDirectory()) return true;
+    return readdirSync(marker).length > 0;
+  } catch {
+    // One that is there but can't be read still counts.
+    return existsSync(marker);
+  }
+}
 
 /**
  * The root of the repository `dir` is in, as `git rev-parse --show-toplevel` prints it with no
@@ -10,7 +25,7 @@ import path from "node:path";
 export function gitTopLevel(dir: string): string | undefined {
   for (let at = path.resolve(dir); ; at = path.dirname(at)) {
     const marker = path.join(at, ".git");
-    if (existsSync(marker)) {
+    if (hasGitFolder(at)) {
       try {
         if (statSync(marker).isDirectory()) return at;
         return /^gitdir:\s*\S/m.test(readFileSync(marker, "utf8")) ? at : undefined;
@@ -19,6 +34,32 @@ export function gitTopLevel(dir: string): string | undefined {
       }
     }
     if (path.dirname(at) === at) return undefined;
+  }
+}
+
+/**
+ * The checkout `dir` is in: its folder, its own git folder (a worktree has one inside the
+ * repository's) and the repository's. Undefined when there is none. Reads files only.
+ */
+export function gitFolders(
+  dir: string,
+): { checkout: string; own: string; common: string } | undefined {
+  const checkout = gitTopLevel(dir);
+  if (!checkout) return undefined;
+  try {
+    let own = path.join(checkout, ".git");
+    if (statSync(own).isFile()) {
+      const pointer = /^gitdir:\s*(.+)$/m.exec(readFileSync(own, "utf8"))?.[1]?.trim();
+      if (!pointer) return undefined;
+      own = path.resolve(checkout, pointer);
+    }
+    const linked = path.join(own, "commondir");
+    const common = existsSync(linked)
+      ? path.resolve(own, readFileSync(linked, "utf8").trim())
+      : own;
+    return { checkout, own, common };
+  } catch {
+    return undefined;
   }
 }
 

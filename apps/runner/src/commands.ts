@@ -19,6 +19,7 @@ import {
   restoreFiles,
 } from "./git/checkpoints";
 import * as gitOps from "./git/ops";
+import { push } from "./git/push";
 import { unpushed } from "./git/unpushed";
 import type { Journal } from "./journal";
 import type { McpLinkChannel } from "./mcp/link-upstream";
@@ -320,15 +321,25 @@ async function runCommand(core: RunnerCore, command: RunnerCommand): Promise<Any
     case "git.commit":
       return gitOps.commit(command);
     case "git.push":
-      return gitOps.push(command);
+      return push(command);
 
     case "checkpoint.list":
       if (command.settled) await host.settled(command.sessionId);
       return { checkpoints: await listCheckpoints(command.cwd, command.sessionId) };
     case "checkpoint.diff":
-      return diffCheckpoints(command.cwd, command.sessionId, command.from, command.to);
+      return diffCheckpoints(
+        command.cwd,
+        command.sessionId,
+        { index: command.from, commit: command.fromCommit },
+        command.to === undefined ? undefined : { index: command.to, commit: command.toCommit },
+      );
     case "checkpoint.restoreFiles":
-      return restoreFiles(command.cwd, command.sessionId, command.index, command.paths);
+      return restoreFiles(
+        command.cwd,
+        command.sessionId,
+        { index: command.index, commit: command.commit },
+        command.paths,
+      );
 
     case "ports.list":
       return { ports: await listPorts(command.probe, command.cwd) };

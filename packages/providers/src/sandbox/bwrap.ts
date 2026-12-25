@@ -12,6 +12,9 @@ const BASE = [
   "--unshare-user",
   "--unshare-pid",
   "--unshare-ipc",
+  // Bubblewrap leaves them to a process started by root, which could undo the mounts below.
+  "--cap-drop",
+  "ALL",
   "--ro-bind",
   "/",
   "/",
@@ -65,15 +68,17 @@ export function sandboxedCommand(
 ): [string, string[]] {
   if ((spec.platform ?? process.platform) !== "linux") throw new Error(ONLY_LINUX);
   const mounts = sandboxMounts(spec);
-  const binds = mounts.flatMap(({ path, mode, from }) => {
+  const binds = mounts.flatMap(({ path, mode, from, optional }) => {
     if (mode === "own") return from ? ["--bind", from, path] : ["--tmpfs", path];
     if (mode === "rw") return ["--bind", path, path];
-    if (mode === "ro") return ["--ro-bind", path, path];
+    if (mode === "ro") return [optional ? "--ro-bind-try" : "--ro-bind", path, path];
+    if (mode === "listed") return ["--tmpfs", path];
+    if (mode === "link") return ["--symlink", from as string, path];
     return isFolder(path) ? ["--tmpfs", path] : ["--ro-bind", "/dev/null", path];
   });
   // Last, once what is inside them is mounted: a write there fails instead of getting lost.
   const sealed = mounts
-    .filter(({ path, mode }) => mode === "hide" && isFolder(path))
+    .filter(({ path, mode }) => mode === "listed" || (mode === "hide" && isFolder(path)))
     .flatMap(({ path }) => ["--remount-ro", path]);
   return [
     "bwrap",

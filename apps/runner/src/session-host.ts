@@ -12,6 +12,7 @@ import {
   toolKindsDigest,
 } from "@agent-rishi/contracts";
 import {
+  clearSandboxMark,
   connectionModel,
   openCodeConnectionModel,
   type ProviderRegistry,
@@ -33,6 +34,7 @@ interface Hosted {
   state: RunnerSessionInfo["state"];
   rootThreadId: string | undefined;
   cwd: string;
+  sandboxed: boolean;
   checkpoints: boolean;
   /** Serializes checkpoint writes for this session. */
   checkpointChain: Promise<void>;
@@ -288,6 +290,9 @@ export class SessionHost {
         });
         throw new CommandError("open_failed", `Could not open the session: ${message}`);
       }
+      if (!cmd.options.sandbox && ![...this.sessions.values()].some((s) => s.sandboxed)) {
+        clearSandboxMark(cmd.options.cwd);
+      }
       const checkpoints = cmd.checkpoints !== false && (await isWorkTree(cmd.options.cwd));
       // Declared while it opened, on a provider that can't enforce them: closed before it is
       // hosted, so nothing of it is left behind and the same id can start again later.
@@ -314,6 +319,7 @@ export class SessionHost {
         state: "idle",
         rootThreadId: undefined,
         cwd: cmd.options.cwd,
+        sandboxed: cmd.options.sandbox !== undefined,
         checkpoints,
         checkpointChain: Promise.resolve(),
         drainInterrupted: false,

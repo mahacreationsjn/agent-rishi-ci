@@ -36,7 +36,7 @@ import {
 } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { rowToItemRecord, rowToSession, rowToTurn } from "../../db/rows";
-import { automationRuns, checkpoints, items, sessions, turns } from "../../db/schema";
+import { automationRuns, items, sessions, turns } from "../../db/schema";
 import { turnsNewestFirst, turnsOldestFirst } from "../../db/turn-order";
 import type { EventStore } from "../../events/store";
 import { notFound } from "../errors";
@@ -45,6 +45,7 @@ import type { PendingRoleReplacement } from "../orchestration/role-replacement";
 import { ACTIVE_RUN_STATUSES, ACTIVE_SESSION_STATUSES } from "./conflicts";
 import type { ForkStart } from "./fork";
 import type { LaunchFork } from "./launcher";
+import { type RecordedCheckpoint, recordedCheckpoint, turnCheckpoint } from "./recorded-checkpoint";
 import { readSessionExecutionStats, readSessionFileEdits } from "./repo-stats";
 import { turnLine } from "./turn-line";
 import type { UnansweredStart } from "./unanswered-start";
@@ -634,14 +635,12 @@ export class SessionRepo {
 
   /** The index of the checkpoint written when a turn ended (§9), or null when there is none. */
   turnCheckpoint(sessionId: string, turnId: string): number | null {
-    const row = this.db
-      .select({ index: checkpoints.index })
-      .from(checkpoints)
-      .where(and(eq(checkpoints.sessionId, sessionId), eq(checkpoints.turnId, turnId)))
-      .orderBy(desc(checkpoints.index))
-      .limit(1)
-      .get();
-    return row?.index ?? null;
+    return turnCheckpoint(this.db, sessionId, turnId);
+  }
+
+  /** A checkpoint with the commit recorded for it. */
+  recordedCheckpoint(at: { sessionId: string; index: number }): RecordedCheckpoint {
+    return recordedCheckpoint(this.db, at);
   }
 
   /** The session's latest own turn that a rollback didn't take out. */

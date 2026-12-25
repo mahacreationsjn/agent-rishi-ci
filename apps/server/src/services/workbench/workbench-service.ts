@@ -146,7 +146,18 @@ export class WorkbenchService {
       to = target.index;
     }
     const result = await this.runner(sessionId)
-      .request({ name: "checkpoint.diff", cwd, sessionId, from, to }, GIT_TIMEOUT_MS)
+      .request(
+        {
+          name: "checkpoint.diff",
+          cwd,
+          sessionId,
+          from,
+          to,
+          fromCommit: all.find((c) => c.index === from)?.commit,
+          toCommit: all.find((c) => c.index === to)?.commit,
+        },
+        GIT_TIMEOUT_MS,
+      )
       .catch(rethrow);
     return { scope, turns, files: toDiffFiles(result.diff, result.files) };
   }
@@ -211,6 +222,7 @@ export class WorkbenchService {
           cwd: workdir(session),
           sessionId,
           index,
+          commit: this.deps.repo.recordedCheckpoint({ sessionId, index }).commit,
           paths: req.paths,
         },
         GIT_TIMEOUT_MS,

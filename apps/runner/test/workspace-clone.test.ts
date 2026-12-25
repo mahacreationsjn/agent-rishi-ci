@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { credentialArgs, credentialEnv } from "../src/git/credentials";
 import { git } from "../src/git/exec";
-import { push } from "../src/git/ops";
+import { push } from "../src/git/push";
 import { ProcessSupervisor } from "../src/process/supervisor";
 import { prepareWorkspace } from "../src/workspace/worktree";
 import { makeRepo, removeDir, sh, tempDir, write } from "./helpers";
