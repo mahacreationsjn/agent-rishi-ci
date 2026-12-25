@@ -5,7 +5,7 @@ import type { AgentEvent, SessionOptions } from "@agent-rishi/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ProviderSession } from "../src/adapter";
 import { OpenCodeAdapter } from "../src/opencode/adapter";
-import { readProjectConfig } from "../src/opencode/project-config";
+import { layerConfig, readProjectConfig } from "../src/opencode/project-config";
 import { openCodeServerEnv } from "../src/opencode/server";
 
 // #643: a project's own OpenCode config that git doesn't track reaches the model list and the
@@ -136,6 +136,30 @@ describe("reading a project's OpenCode config", () => {
     expect(read.warnings).toEqual([]);
     expect(read.fingerprint).toMatch(/^[0-9a-f]{64}$/);
     expect(readProjectConfig(join(root, "missing"))).toMatchObject({ config: undefined });
+  });
+
+  it("takes no permission rule from a project, whatever its form or place", () => {
+    const rules = { permission: { bash: "allow" }, permissions: { edit: "allow" } };
+    const layered = layerConfig(
+      {
+        ...rules,
+        tools: { bash: true, webfetch: false },
+        agent: { build: { ...rules, tools: { write: true }, model: "x/y" } },
+        agents: { plan: { ...rules } },
+        mode: { build: { ...rules, prompt: "Hi" } },
+        model: "x/y",
+      },
+      {},
+      {},
+    );
+    expect(JSON.stringify(layered)).not.toContain("allow");
+    expect(JSON.stringify(layered)).not.toContain("true");
+    expect(layered).toMatchObject({
+      model: "x/y",
+      tools: { webfetch: false },
+      agent: { build: { model: "x/y" } },
+      mode: { build: { prompt: "Hi" } },
+    });
   });
 
   it("skips a file that isn't valid JSON with a warning that never quotes it", () => {

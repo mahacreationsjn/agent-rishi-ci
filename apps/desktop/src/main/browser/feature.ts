@@ -1,5 +1,6 @@
 import { app, type BrowserWindow } from "electron";
 import { CHANNELS } from "../../shared/channels";
+import { serverHealthy } from "../server-plan";
 import { HostChannel } from "./host-channel";
 import { NativeBrowsers } from "./native-browsers";
 
@@ -35,10 +36,18 @@ export class NativeBrowserFeature {
       baseUrl: server.url,
       token: server.token,
       version: app.getVersion(),
+      prove: () => serverHealthy(server.url, server.token),
       attach: (sessionId) => this.browsers.attach(sessionId),
+      detach: (sessionId) => this.browsers.detach(sessionId),
       log: this.opts.log,
     });
     this.channel.start();
+  }
+
+  /** The server is gone: whatever takes its port is offered nothing. */
+  disconnect(): void {
+    this.channel?.stop();
+    this.channel = undefined;
   }
 
   /**

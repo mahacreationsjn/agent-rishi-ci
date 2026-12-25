@@ -113,7 +113,7 @@ describe("an approval of a declared tool", () => {
   it("shows its kind and offers only Approve and Deny", () => {
     renderWithClient(<ApprovalCard item={item} sessionId="s1" compact />, createMockClient());
     expect(screen.getByTestId("action-kind").textContent).toBe("money");
-    expect(screen.getByText("Only you can approve this, one call at a time.")).toBeTruthy();
+    expect(screen.getByText(/Only you can approve it, one call at a time/)).toBeTruthy();
     expect(screen.getByRole("button", { name: /Approve/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Always allow/ })).toBeNull();
@@ -122,6 +122,5 @@ describe("an approval of a declared tool", () => {
   it("says why in full outside the Inbox", () => {
     renderWithClient(<ApprovalCard item={item} sessionId="s1" />, createMockClient());
     expect(screen.getByText(/is a money action/)).toBeTruthy();
-    expect(screen.queryByText("Only you can approve this, one call at a time.")).toBeNull();
   });
 });

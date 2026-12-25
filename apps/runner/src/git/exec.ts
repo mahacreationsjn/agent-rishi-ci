@@ -14,6 +14,8 @@ export interface GitOptions {
   input?: string | Buffer;
   /** Default 60s. */
   timeoutMs?: number;
+  /** Most bytes it may print (`MAX_OUTPUT`); more stops it with `git_output_too_large`. */
+  maxBytes?: number;
   /** Exit codes that are not errors (e.g. `[0, 1]` for `diff --quiet`). */
   okCodes?: number[];
   /** A brokered credential for this git process only (`./credentials`). */
@@ -23,6 +25,10 @@ export interface GitOptions {
   /** The repository is one inside an agent's worktree: obey none of its settings (`./untrusted`). */
   untrusted?: boolean;
 }
+
+/** All sessions share the runner's memory: far more than any diff or list that is shown. */
+const MAX_OUTPUT = 256 * 1024 * 1024;
+const MAX_ERROR = 1024 * 1024;
 
 export interface GitResult {
   stdout: Buffer;
@@ -89,12 +95,26 @@ function run(cwd: string, args: string[], opts: GitOptions): Promise<GitResult> 
     const out: Buffer[] = [];
     const err: Buffer[] = [];
     let timedOut = false;
+    let size = 0;
+    let errSize = 0;
+    const most = opts.maxBytes ?? MAX_OUTPUT;
     const timer = setTimeout(() => {
       timedOut = true;
       if (child.pid !== undefined) void killTree(child.pid, 200);
     }, opts.timeoutMs ?? 60_000);
-    child.stdout.on("data", (d: Buffer) => out.push(d));
-    child.stderr.on("data", (d: Buffer) => err.push(d));
+    child.stdout.on("data", (d: Buffer) => {
+      const fits = size <= most;
+      size += d.length;
+      if (size <= most) out.push(d);
+      else if (fits) {
+        out.length = 0;
+        if (child.pid !== undefined) void killTree(child.pid, 200);
+      }
+    });
+    child.stderr.on("data", (d: Buffer) => {
+      errSize += d.length;
+      if (errSize <= MAX_ERROR) err.push(d);
+    });
     child.stdin.on("error", () => undefined);
     child.once("error", (error) => {
       clearTimeout(timer);
@@ -106,6 +126,9 @@ function run(cwd: string, args: string[], opts: GitOptions): Promise<GitResult> 
       const exit = code ?? -1;
       if (timedOut) {
         reject(new CommandError("git_timeout", `git ${name} timed out`));
+      } else if (size > most) {
+        const mb = Math.max(1, Math.round(most / (1024 * 1024)));
+        reject(new CommandError("git_output_too_large", `git ${name} printed more than ${mb} MB`));
       } else if (exit === 128 && NOT_A_REPO.test(stderr)) {
         reject(notARepo(cwd));
       } else if (!(opts.okCodes ?? [0]).includes(exit)) {

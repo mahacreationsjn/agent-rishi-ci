@@ -55,6 +55,11 @@ export class BrowserHostLink {
     });
   }
 
+  /** The session's native browser is over: the app closes its views and forgets its sign-ins. */
+  detach(sessionId: string): void {
+    if (this.host) send(this.host.ws, { type: "detach", sessionId });
+  }
+
   handlers(): WSEvents {
     let ws: WSContext | undefined;
     return {

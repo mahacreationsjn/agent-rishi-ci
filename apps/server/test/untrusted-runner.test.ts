@@ -1,6 +1,12 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { type AgentEvent, LinkFrameDecoder, type RunnerEvent } from "@agent-rishi/contracts";
+import {
+  type AgentEvent,
+  GitHubPrRef,
+  Id,
+  LinkFrameDecoder,
+  type RunnerEvent,
+} from "@agent-rishi/contracts";
 import { LOCK_PROOF_PATH, lockProof, provesLock } from "@agent-rishi/providers";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { rateLimitWindows, usageLedger } from "../src/db/schema-usage";
@@ -68,6 +74,37 @@ describe("a runner in a sandbox speaks for its own session only", () => {
     // A home runner's report counts, but no longer than a plan's window lasts.
     limits.record(source, "2099-01-01T00:00:00.000Z");
     expect((limits.limited(source)?.holdsUntil ?? 0) - Date.now()).toBeLessThan(9 * 86_400_000);
+  });
+
+  it("can't make one of Agent Rishi's own cards, whose links open at a click", () => {
+    const notice = (code: string) =>
+      fromUntrusted(
+        agent("s1", {
+          type: "item.completed",
+          threadId: "t",
+          turnId: "t1",
+          item: {
+            id: "n",
+            kind: "notice",
+            status: "completed",
+            level: "info",
+            message: "Hi",
+            code,
+            data: { notices: [] },
+          },
+        }),
+      ) as unknown as { event: { item: object } };
+    expect(notice("orchestration_notices").event.item).toEqual({
+      id: "n",
+      kind: "notice",
+      status: "completed",
+      level: "info",
+      message: "Hi",
+    });
+    expect(notice("context_compacted").event.item).toHaveProperty("code", "context_compacted");
+    const url = "javascript:alert(1)";
+    expect(GitHubPrRef.safeParse({ number: 1, url, state: "open" }).success).toBe(false);
+    for (const id of ["__proto__", "constructor"]) expect(Id.safeParse(id).success).toBe(false);
   });
 
   it("can't say that a person decided something, or change a question the server asked", () => {

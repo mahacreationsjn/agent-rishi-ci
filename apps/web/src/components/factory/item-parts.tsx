@@ -11,7 +11,6 @@ import { Link } from "@tanstack/react-router";
 import { AlertTriangle, UserCheck } from "lucide-react";
 import { toast } from "sonner";
 import { SectionLabel } from "@/components/common/bits";
-import { Markdown } from "@/components/thread/markdown";
 import { Button } from "@/components/ui/button";
 import { useClient } from "@/lib/api";
 import { factoryKeys } from "@/lib/factory";
@@ -22,6 +21,7 @@ import { CheckPill } from "./factory-columns";
 import { costFact, costTitle, hasCost } from "./item-cost";
 import { CHECK_HELP, OUTCOME_LABEL, TYPE_LABEL } from "./meta";
 import { RetryButton } from "./retry-button";
+import { SpecText } from "./spec-text";
 
 /**
  * Parts of the factory item page and the Factory view's item sheet (§10.1): the first step's
@@ -164,7 +164,7 @@ export function InvestigationCard({ item }: { item: FactoryItem }) {
         {/* The spec (or the reproduction's notes) as the agent wrote it, in Markdown, in full. */}
         {inv.details && (
           <div className="mt-3 border-t border-border pt-3" data-testid="investigation-details">
-            <Markdown>{inv.details}</Markdown>
+            <SpecText>{inv.details}</SpecText>
           </div>
         )}
         <ScopeList inv={inv} />

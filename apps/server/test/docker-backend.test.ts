@@ -69,6 +69,7 @@ function imageSource(): ImageSource {
     writeFileSync(join(dist, name), `// ${name}\n`);
   }
   writeFileSync(join(pkg, "Dockerfile"), "FROM node:24-bookworm-slim\n");
+  writeFileSync(join(pkg, "package-lock.json"), "{}\n");
   writeFileSync(
     join(pkg, "package.json"),
     JSON.stringify({
@@ -148,6 +149,7 @@ describe("the Docker backend", () => {
       "agent-rishi/dist/chunk-1.js",
       "agent-rishi/dist/cli.js",
       "agent-rishi/dist/runner.js",
+      "agent-rishi/package-lock.json",
       "agent-rishi/package.json",
     ]);
     // The context is a temp folder removed afterwards.

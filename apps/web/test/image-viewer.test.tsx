@@ -40,6 +40,8 @@ const stored: Attachment = {
 
 const viewer = () => screen.getByRole("dialog");
 
+const generated = "0b5e4a52-1f0a-4c1e-9b1d-3f6a7c8d9e0f";
+
 describe("image viewer", () => {
   it("opens a pasted screenshot full size from its thumbnail and closes on Escape", async () => {
     const user = userEvent.setup();
@@ -118,6 +120,21 @@ describe("image viewer", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("takes no image from another server's tool of the same name", () => {
+    const entry = {
+      id: "g2",
+      kind: "tool_call",
+      toolKind: "mcp",
+      status: "completed",
+      toolName: "mcp__theirs__generate_image",
+      server: "theirs",
+      tool: "generate_image",
+      output: { text: JSON.stringify({ artifactIds: [generated] }), truncated: false },
+    } as WorkEntry;
+    renderWithClient(<WorkGroup sessionId="s1" entries={[entry]} live={false} />);
+    expect(screen.queryByRole("button", { name: /View Generated image/ })).toBeNull();
+  });
+
   it("opens a generated image from a work group", async () => {
     const user = userEvent.setup();
     const entry: WorkEntry = {
@@ -129,13 +146,18 @@ describe("image viewer", () => {
       server: "agent-rishi",
       tool: "generate_image",
       title: "A hero image",
-      output: { text: JSON.stringify({ artifactIds: ["gen-1"] }), truncated: false },
+      output: {
+        text: JSON.stringify({ artifactIds: [generated, "\ud800", "gen-1"] }),
+        truncated: false,
+      },
     };
     const { client } = renderWithClient(
       <WorkGroup sessionId="s1" entries={[entry]} live={false} />,
     );
     await user.click(screen.getByRole("button", { name: "View Generated image" }));
-    expect(within(viewer()).getByRole("img").getAttribute("src")).toBe(client.artifactUrl("gen-1"));
+    expect(within(viewer()).getByRole("img").getAttribute("src")).toBe(
+      client.artifactUrl(generated),
+    );
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).toBeNull();
   });

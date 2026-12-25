@@ -178,7 +178,13 @@ function dialogSuite(engine: "runner" | "native") {
       ref,
     });
     const dialogId = clicked.dialog?.dialogId ?? "";
-    const dialog = { dialogId, tabId: "t1", type: "confirm", message: "Delete this item?" };
+    const dialog = {
+      dialogId,
+      tabId: "t1",
+      type: "confirm",
+      url: `${site.url}/dialogs`,
+      message: "Delete this item?",
+    };
     expect(clicked).toEqual({ dialog });
     expect(lastDialogs()).toEqual({ kind: "browser.dialogs", sessionId, dialogs: [dialog] });
     // The page is paused: a snapshot shows the dialog, and acting on the page is refused.

@@ -59,7 +59,12 @@ export function useSkillSwitches(projectId: string | null) {
   };
 
   const change = useMutation({
-    mutationFn: (p: Pending) => client.agentConfig.switchSkill(p.req),
+    // Yes to the diff that is shown: refused when the switch would write something else by now.
+    mutationFn: (p: Pending) =>
+      client.agentConfig.switchSkill({
+        ...p.req,
+        ...(diff?.revision ? { revision: diff.revision } : {}),
+      }),
     onSuccess: (res, p) => {
       setPending(null);
       queryClient.setQueryData(queryKey, { skills: res.skills });

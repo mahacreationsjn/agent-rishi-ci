@@ -5,10 +5,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   assetName,
   changelogSection,
+  movedProblems,
   parseReleaseArgs,
   preflightProblems,
   releaseArtifacts,
   sha256sums,
+  uploadProblems,
 } from "./local-release.mjs";
 
 describe("parseReleaseArgs", () => {
@@ -186,6 +188,26 @@ describe("preflightProblems", () => {
       "tag v0.7.11 already exists",
       "`gh` is not signed in (run `gh auth login`)",
       "paths too long",
+    ]);
+  });
+});
+
+describe("what a release is built from", () => {
+  it("is what was checked: nothing changed while the checks ran", () => {
+    expect(movedProblems("abc", { head: "abc", dirty: false })).toEqual([]);
+    expect(movedProblems("abc", { head: "def", dirty: true })).toEqual([
+      "HEAD moved from abc to def",
+      "the working tree has uncommitted changes",
+    ]);
+  });
+
+  it("is the tagged commit, for installers added to a release", () => {
+    const at = { tag: "v0.7.14", head: "abc", tagged: "abc", dirty: false };
+    expect(uploadProblems(at)).toEqual([]);
+    expect(uploadProblems({ ...at, tagged: "def" })).toEqual(["HEAD is abc, not v0.7.14 (def)"]);
+    expect(uploadProblems({ ...at, tagged: "" })).toEqual(["origin has no tag v0.7.14"]);
+    expect(uploadProblems({ ...at, dirty: true })).toEqual([
+      "the working tree has uncommitted changes",
     ]);
   });
 });

@@ -48,6 +48,7 @@ function AgentSection({
       >
         <PermissionsField
           value={action.autonomy ?? defaultAutonomy}
+          inherited={action.autonomy === undefined}
           onChange={(autonomy) => onChange({ ...action, autonomy })}
           disabled={disabled}
           readOnlySupported={supportsReadOnly(provider)}
@@ -174,6 +175,32 @@ export function AutomationForm({
           disabled={disabled}
           defaultAutonomy={defaultAutonomy}
         />
+      )}
+
+      {action.type === "triage" && (
+        <EditorSection
+          title="Permissions"
+          description={`What sessions started from triage may do on their own. They run on ${[
+            action.policy?.provider ?? "the default agent",
+            action.policy?.model,
+          ]
+            .filter(Boolean)
+            .join(" · ")}.`}
+        >
+          <PermissionsField
+            value={action.policy?.autonomy ?? defaultAutonomy}
+            inherited={action.policy?.autonomy === undefined}
+            disabled={disabled}
+            onChange={(autonomy) =>
+              set({
+                action: {
+                  ...action,
+                  policy: { ...action.policy, autonomy } as typeof action.policy,
+                },
+              })
+            }
+          />
+        </EditorSection>
       )}
 
       <details className="group rounded-xl border border-border bg-card" data-testid="advanced">

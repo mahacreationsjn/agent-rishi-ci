@@ -5,7 +5,7 @@ import { DEFAULT_PORT, parseLaunchArgs } from "../src/main/args";
 import { launchUrl } from "../src/main/connection";
 import { appMenuTemplate } from "../src/main/menu";
 import { allowPermission, externalUrl, isServerUrl, redactToken } from "../src/main/security";
-import { homeFiles, mayReconnect, planServer } from "../src/main/server-plan";
+import { homeFiles, mayReconnect, type PlanDeps, planServer } from "../src/main/server-plan";
 import { trayView } from "../src/main/tray-view";
 import { DEFAULT_SIZE, restoreBounds } from "../src/main/window-state";
 
@@ -81,15 +81,17 @@ describe("launch arguments", () => {
 
 describe("attach or start (§17)", () => {
   const lock = { pid: 42, port: 4317, version: "0.1.1", startedAt: "2026-11-08T10:00:00.000Z" };
-  const deps = (over: Partial<Parameters<typeof planServer>[1]> = {}) => ({
+  const token = "t".repeat(64);
+  const deps = (over: Partial<PlanDeps> = {}): PlanDeps => ({
     readLock: () => lock,
     isAlive: () => true,
-    healthy: async () => true,
+    token: () => token,
+    answer: async () => "proved",
     ...over,
   });
 
   it("attaches to a live, answering server for the same home", async () => {
-    expect(await planServer("/h", deps())).toEqual({ kind: "attach", lock });
+    expect(await planServer("/h", deps())).toEqual({ kind: "attach", lock, token });
   });
 
   it("starts its own when the lock is missing, stale, dead or not answering", async () => {
@@ -98,9 +100,20 @@ describe("attach or start (§17)", () => {
       kind: "start",
     });
     expect(await planServer("/h", deps({ isAlive: () => false }))).toEqual({ kind: "start" });
-    expect(await planServer("/h", deps({ healthy: async () => false }))).toEqual({
+    expect(await planServer("/h", deps({ token: () => null }))).toEqual({ kind: "start" });
+    expect(await planServer("/h", deps({ answer: async () => "gone" }))).toEqual({
       kind: "start",
     });
+  });
+
+  it("neither attaches to nor starts beside something it can't tell", async () => {
+    for (const [answer, why] of [
+      ["unproven", /can't prove/],
+      ["silent", /doesn't answer/],
+    ] as const) {
+      const plan = await planServer("/h", deps({ answer: async () => answer }));
+      expect(plan).toEqual({ kind: "blocked", why: expect.stringMatching(why) });
+    }
   });
 
   it("lets Retry connect again only when the server is gone or answers", async () => {
@@ -108,7 +121,9 @@ describe("attach or start (§17)", () => {
     expect(await mayReconnect("/h", deps({ isAlive: () => false }))).toBe(true);
     expect(await mayReconnect("/h", deps())).toBe(true);
     // Still running but not answering: never start a second server beside it.
-    expect(await mayReconnect("/h", deps({ healthy: async () => false }))).toBe(false);
+    expect(await mayReconnect("/h", deps({ answer: async () => "silent" }))).toBe(false);
+    // Something else has its port by now.
+    expect(await mayReconnect("/h", deps({ answer: async () => "unproven" }))).toBe(true);
   });
 
   it("reads the lock where the server writes it and builds the window URL", () => {

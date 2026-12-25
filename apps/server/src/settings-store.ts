@@ -32,8 +32,7 @@ export class SettingsStore {
 
   /** Deep-merge a patch, validate, persist and return the new settings. Throws on invalid input. */
   update(patch: SettingsPatch): Settings {
-    const merged = deepMerge(this.current, patch);
-    const next = Settings.parse(merged);
+    const next = Settings.parse(withoutUnset(deepMerge(this.current, patch)));
     writeJsonFile(this.file, next);
     this.current = next;
     return next;
@@ -42,6 +41,22 @@ export class SettingsStore {
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * A project's image override without the fields a patch set to `null`: those follow the global
+ * settings again, in the same write that keeps the others.
+ */
+function withoutUnset(settings: Settings): unknown {
+  const { projects } = settings.imageGeneration;
+  const kept = Object.entries(projects).flatMap(([id, override]) => {
+    const fields = Object.entries(override).filter(([, value]) => value !== null);
+    return fields.length > 0 ? [[id, Object.fromEntries(fields)]] : [];
+  });
+  return {
+    ...settings,
+    imageGeneration: { ...settings.imageGeneration, projects: Object.fromEntries(kept) },
+  };
 }
 
 /**

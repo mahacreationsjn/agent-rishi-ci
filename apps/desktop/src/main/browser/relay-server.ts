@@ -20,9 +20,10 @@ export function acceptRelayRequest(
   req: Pick<IncomingMessage, "url" | "headers"> & { socket: { remoteAddress?: string } },
   lookup: RelayLookup,
 ): { relay: CdpRelay } | null {
-  const match = PATH.exec(new URL(req.url ?? "/", "http://relay").pathname);
-  if (!match?.[1] || req.headers.origin !== undefined) return null;
-  if (!isLoopback(req.socket.remoteAddress)) return null;
+  if (req.headers.origin !== undefined || !isLoopback(req.socket.remoteAddress)) return null;
+  // As it is on the wire: the runner asks for this path alone.
+  const match = PATH.exec(req.url ?? "/");
+  if (!match?.[1]) return null;
   const entry = lookup(match[1]);
   const given = req.headers[BROWSER_RELAY_SECRET_HEADER];
   if (!entry || typeof given !== "string" || !sameSecret(given, entry.secret)) return null;
@@ -83,6 +84,8 @@ export class RelayServer {
   }
 
   private upgrade(req: IncomingMessage, socket: Socket, head: Buffer): void {
+    // A reset nobody listens to would end the app.
+    socket.on("error", () => socket.destroy());
     const accepted = acceptRelayRequest(req, this.lookup);
     if (!accepted) {
       this.log("browser: refused a relay connection");

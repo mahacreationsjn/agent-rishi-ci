@@ -11,7 +11,11 @@ export interface HostChannelOptions {
   baseUrl: string;
   token: string;
   version: string;
+  /** Whether the server at `baseUrl` is still the one with this token (asked before it is sent). */
+  prove: () => Promise<boolean>;
   attach: (sessionId: string) => Promise<BrowserRelayEndpoint>;
+  /** The session's browser is over. */
+  detach: (sessionId: string) => void;
   log: (message: string) => void;
 }
 
@@ -37,7 +41,7 @@ export class HostChannel {
 
   start(): void {
     this.stopped = false;
-    this.connect();
+    void this.connect();
   }
 
   get connected(): boolean {
@@ -73,8 +77,19 @@ export class HostChannel {
     this.ws = undefined;
   }
 
-  private connect(): void {
+  private retry(): void {
     if (this.stopped) return;
+    const delay = RETRY_MS[Math.min(this.attempt, RETRY_MS.length - 1)] ?? 30_000;
+    this.attempt++;
+    this.timer = setTimeout(() => void this.connect(), delay);
+    this.timer.unref?.();
+  }
+
+  private async connect(): Promise<void> {
+    if (this.stopped) return;
+    const proved = await this.opts.prove().catch(() => false);
+    if (this.stopped) return;
+    if (!proved) return this.retry();
     const url = `${this.opts.baseUrl.replace(/^http/, "ws")}/ws/browser-host`;
     const ws = new WebSocket(url, {
       headers: { authorization: `Bearer ${this.opts.token}` },
@@ -92,11 +107,7 @@ export class HostChannel {
       if (this.ws === ws) this.ws = undefined;
       for (const done of this.waiting.values()) done([]);
       this.waiting.clear();
-      if (this.stopped) return;
-      const delay = RETRY_MS[Math.min(this.attempt, RETRY_MS.length - 1)] ?? 30_000;
-      this.attempt++;
-      this.timer = setTimeout(() => this.connect(), delay);
-      this.timer.unref?.();
+      this.retry();
     });
   }
 
@@ -112,6 +123,7 @@ export class HostChannel {
       this.waiting.delete(parsed.id);
       return;
     }
+    if (parsed.type === "detach") return this.opts.detach(parsed.sessionId);
     try {
       const relay = await this.opts.attach(parsed.sessionId);
       this.send({ type: "attached", id: parsed.id, relay });

@@ -8,6 +8,7 @@ import {
   type EditionConfig,
   parseDeepLink,
 } from "@agent-rishi/contracts";
+import { askServer } from "@agent-rishi/providers/lock-proof";
 import { app, dialog, Menu, Notification, shell } from "electron";
 import { CHANNELS } from "../shared/channels";
 import { ActivityMonitor, type ServerStatus } from "./activity";
@@ -20,11 +21,13 @@ import { exportDiagnostics } from "./diagnostics-menu";
 import { armQuitWatchdog, forceExit } from "./exit";
 import { registerBridge } from "./ipc";
 import { appMenuTemplate } from "./menu";
+import { askMicrophone } from "./microphone";
 import { loadAfterReady, waitForServer } from "./recovery";
 import { redactedServers, serverBridge } from "./server-bridge";
 import { homeFiles, mayReconnect, serverHealthy } from "./server-plan";
 import { ServerStartError } from "./server-process";
-import { ServerConnectionRegistryStore } from "./server-registry";
+import { isOnThisComputer, ServerConnectionRegistryStore } from "./server-registry";
+import { ServerSwitch } from "./server-switch";
 import { SshTunnelManager } from "./ssh-tunnel";
 import {
   applyLaunchAtLogin,
@@ -84,6 +87,9 @@ export class DesktopApp {
   private readonly diagnostics: Diagnostics;
   private readonly serverRegistry: ServerConnectionRegistryStore;
   private readonly sshTunnels: SshTunnelManager;
+  private readonly servers: ServerSwitch;
+  /** The settings of this computer's own server: another one's don't say how this app behaves. */
+  private settings: ServerStatus["settings"] = null;
   private uiLoad: Connection | undefined;
   private connecting = false;
   private quitReady = false;
@@ -108,6 +114,16 @@ export class DesktopApp {
       this.log(`ssh-tunnel: disconnected (${connectionId}): ${reason}`);
       this.serverRegistry.markDisconnected(connectionId, reason);
       this.notifyServerRegistryChanged();
+      this.servers.dropped(connectionId);
+    });
+    this.servers = new ServerSwitch({
+      registry: this.serverRegistry,
+      tunnels: this.sshTunnels,
+      watch: (server) => this.watch(server, true),
+      showLocal: () => this.showLocal(),
+      load: (url) => this.window.load(url),
+      forgetLocalCookies: () => this.window.forgetLocalCookies(),
+      changed: () => this.notifyServerRegistryChanged(),
     });
     if (args.deepLink) this.pendingPath = this.pathFor(args.deepLink);
   }
@@ -165,7 +181,9 @@ export class DesktopApp {
       icon: this.asset("icon.png"),
       stateFile: join(homeFiles(this.args.home).desktop, "window-state.json"),
       show: !this.args.hidden && !openedAtLogin(),
-      hideOnClose: () => this.status.settings?.desktop.closeToTray ?? true,
+      hideOnClose: () => this.settings?.desktop.closeToTray ?? true,
+      isOwn: (origin) => origin === this.localOrigin(),
+      askMicrophone: (origin) => askMicrophone(this.window.window, origin),
       quit: () => this.quit("window"),
       onRendererGone: (details, retry) => {
         this.diagnostics.record({
@@ -194,9 +212,9 @@ export class DesktopApp {
       browser: this.browser.browsers,
       servers: serverBridge({
         registry: () => this.serverRegistry,
-        tunnel: () => this.sshTunnels.current(),
+        tunnel: (id) => this.sshTunnels.current(id),
         changed: () => this.notifyServerRegistryChanged(),
-        switchTo: (id) => this.switchServerConnection(id),
+        switchTo: (id) => this.servers.switchTo(id),
       }),
     });
     this.exposeForTests();
@@ -265,13 +283,8 @@ export class DesktopApp {
     this.conn.server?.send({ type: "update.state", state: this.updates.state });
     this.browser.connect(this.conn);
 
-    this.monitor?.stop();
-    this.monitor = new ActivityMonitor({
-      baseUrl: this.conn.url,
-      token: this.conn.token,
-      onChange: (status) => this.onStatus(status),
-    });
-    this.monitor.start();
+    this.watch(this.conn);
+    this.servers.home();
     if (!this.conn.server) this.startStandaloneUpdates();
     await this.loadUi();
   }
@@ -283,11 +296,15 @@ export class DesktopApp {
     const pendingPath = this.pendingPath;
     const load = async () => {
       if (this.quitting || this.conn !== conn) return;
+      // The address holds the token: only the server it is for gets it.
+      if (!(await serverHealthy(conn.url, conn.token)))
+        throw new Error("The server doesn't answer");
+      if (this.quitting || this.conn !== conn) return;
       await this.window.load(launchUrl(conn, pendingPath ?? "/"));
     };
     try {
       await loadAfterReady(load, () =>
-        waitForServer(conn.url, () => !this.quitting && this.conn === conn),
+        waitForServer(conn, () => !this.quitting && this.conn === conn),
       );
       if (this.quitting || this.conn !== conn) return;
       this.loaded = true;
@@ -308,12 +325,14 @@ export class DesktopApp {
     if (this.quitting) return;
     const conn = this.conn;
     if (conn && !conn.server) {
-      const reconnect = !(await serverHealthy(conn.url)) && (await mayReconnect(this.args.home));
+      const reconnect =
+        !(await serverHealthy(conn.url, conn.token)) && (await mayReconnect(this.args.home));
       if (this.conn !== conn || this.quitting) return;
       if (reconnect) {
         this.conn = undefined;
         this.loaded = false;
         this.monitor?.stop();
+        this.browser?.disconnect();
         clearInterval(this.standaloneTimer);
       }
     }
@@ -328,87 +347,34 @@ export class DesktopApp {
 
   private notifyServerRegistryChanged(): void {
     const registry = this.serverRegistry.list();
-    const local = this.window?.serverOrigin === this.localOrigin();
+    // The page that gets this: while another one loads, the one before is still there.
+    const shown = this.window?.shownOrigin ?? null;
+    const local = shown !== null && shown === this.localOrigin();
     this.window?.window?.webContents.send(
       CHANNELS.serversChanged,
       local ? registry : redactedServers(registry),
     );
   }
 
-  private async switchServerConnection(
-    id: string,
-  ): Promise<{ ok: boolean; activeConnectionId: string; error: string | null }> {
-    const currentActive = this.serverRegistry.list().activeConnectionId ?? "local";
-    const target = this.serverRegistry.get(id);
-    if (!target) {
-      return { ok: false, activeConnectionId: currentActive, error: `Unknown server "${id}"` };
-    }
-
-    if (target.kind === "local") {
-      this.sshTunnels.stop();
-      this.serverRegistry.setActive("local");
-      this.notifyServerRegistryChanged();
-      if (this.conn) {
-        this.monitor?.stop();
-        this.monitor = new ActivityMonitor({
-          baseUrl: this.conn.url,
-          token: this.conn.token,
-          onChange: (status) => this.onStatus(status),
-        });
-        this.monitor.start();
-        await this.window.load(launchUrl(this.conn, "/"));
-      } else {
-        await this.open();
-      }
-      return { ok: true, activeConnectionId: "local", error: null };
-    }
-
-    let targetUrl: string | null = null;
-    if (target.kind === "ssh") {
-      if (!target.ssh) {
-        return { ok: false, activeConnectionId: currentActive, error: "SSH config is missing" };
-      }
-      try {
-        const tunnel = await this.sshTunnels.start(target.id, target.ssh);
-        targetUrl = tunnel.localUrl;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        this.serverRegistry.markDisconnected(target.id, msg);
-        this.notifyServerRegistryChanged();
-        return { ok: false, activeConnectionId: currentActive, error: msg };
-      }
-    } else {
-      this.sshTunnels.stop();
-      targetUrl =
-        target.kind === "wsl" && target.wsl
-          ? `http://127.0.0.1:${target.wsl.remotePort}`
-          : target.url;
-    }
-
-    const probe = await this.serverRegistry.test(id, targetUrl ?? undefined);
-    this.notifyServerRegistryChanged();
-    if (!probe.ok) {
-      if (target.kind === "ssh") this.sshTunnels.stop();
-      return { ok: false, activeConnectionId: currentActive, error: probe.error };
-    }
-
-    if (!targetUrl) {
-      return { ok: false, activeConnectionId: currentActive, error: "Server URL is missing" };
-    }
-
-    const token = this.serverRegistry.getCredential(id) ?? "";
-    this.serverRegistry.setActive(id);
-    this.notifyServerRegistryChanged();
+  /** Follow a server's status: this computer's own, or another one the window shows. */
+  private watch(server: { url: string; token: string; port?: number }, remote = false): void {
     this.monitor?.stop();
     this.monitor = new ActivityMonitor({
-      baseUrl: targetUrl,
-      token,
-      onChange: (status) => this.onStatus(status, true),
+      baseUrl: server.url,
+      token: server.token,
+      ...(server.token && isOnThisComputer(server.url)
+        ? { prove: async () => (await askServer(server.url, server.token, server)) === "proved" }
+        : {}),
+      onChange: (status) => this.onStatus(status, remote),
     });
     this.monitor.start();
-    const nextUrl = token ? launchUrl({ url: targetUrl, token }, "/") : targetUrl;
-    await this.window.load(nextUrl);
-    return { ok: true, activeConnectionId: id, error: null };
+  }
+
+  /** Back to this computer's own server, starting it if it isn't there. */
+  private async showLocal(): Promise<void> {
+    if (!this.conn) return this.open();
+    this.watch(this.conn);
+    await this.loadUi();
   }
 
   private quit(reason: QuitInitiator): void {
@@ -485,7 +451,12 @@ export class DesktopApp {
   openLink(url: string): void {
     const path = this.pathFor(url);
     if (!path) return;
-    if (this.loaded) this.navigate(path);
+    // It names something on this computer, which another server isn't told of.
+    if (this.servers.shown !== "local") {
+      this.pendingPath = path;
+      this.show();
+      void this.servers.switchTo("local").catch((e: unknown) => this.log(`app: ${String(e)}`));
+    } else if (this.loaded) this.navigate(path);
     else this.pendingPath = path;
   }
 
@@ -557,8 +528,8 @@ export class DesktopApp {
     this.log("app: preparing to quit for an update");
     this.diagnostics.record({ kind: "quit", reason: "update" });
     this.window.allowClose();
-    this.sshTunnels.stop();
     this.monitor?.stop();
+    this.sshTunnels.keepOnly(null);
     const server = this.conn?.server;
     if (server) {
       await server.stop({ stopRunner: true, timeoutMs: 90_000 });
@@ -585,7 +556,9 @@ export class DesktopApp {
     if (this.quitting) return;
     this.loaded = false;
     this.conn = undefined;
+    // Another program can have its port now: nothing goes there any more.
     this.monitor?.stop();
+    this.browser?.disconnect();
     if (code === 0) {
       // Stopped on purpose (`agent-rishi stop` from a terminal): quit with it.
       this.log("app: the server was stopped; quitting");
@@ -607,6 +580,7 @@ export class DesktopApp {
 
   private onStatus(status: ServerStatus, remote = false): void {
     this.status = status;
+    if (!remote) this.settings = status.settings ?? this.settings;
     const desktop = remote ? undefined : status.settings?.desktop; // Settings for its own computer.
     if (desktop) applyLaunchAtLogin(desktop.launchAtLogin);
     const running = remote ? 0 : (status.activity?.running ?? 0);
@@ -620,7 +594,7 @@ export class DesktopApp {
       activity: this.status.activity,
       connected: this.status.connected,
       update: this.updates.state,
-      autoUpdate: this.status.settings?.updates.mode === "auto",
+      autoUpdate: this.settings?.updates.mode === "auto",
     });
     this.tray.update(view);
     if (this.status.connected) this.badge?.set(view.badge);
@@ -631,7 +605,7 @@ export class DesktopApp {
     const conn = this.conn;
     const tick = () => {
       if (this.conn !== conn) return;
-      const settings = this.status.settings;
+      const { settings } = this;
       if (!settings) return;
       const state = this.updates.state;
       const action = standaloneAction({

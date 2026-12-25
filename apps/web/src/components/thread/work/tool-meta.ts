@@ -78,16 +78,28 @@ export function entryLabel(e: WorkEntry): { verb: string; target?: string; meta?
 }
 
 export function isImageTool(e: WorkEntry): boolean {
-  return e.kind === "tool_call" && e.toolKind === "mcp" && e.tool === "generate_image";
+  return (
+    e.kind === "tool_call" &&
+    e.toolKind === "mcp" &&
+    e.tool === "generate_image" &&
+    /^agent[-_]rishi$/.test(e.server ?? "")
+  );
 }
+
+const ARTIFACT_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+/** More than one call makes. */
+const MAX_IMAGES = 10;
 
 /** Artifact ids produced by a `generate_image` call. */
 export function imageArtifacts(e: WorkEntry): string[] {
   if (e.kind !== "tool_call" || !isImageTool(e) || !e.output?.text) return [];
   try {
     const parsed = JSON.parse(e.output.text) as { artifactIds?: unknown };
+    // Any server's tool may have this name and say anything: only ids as ours are, and only so many.
     return Array.isArray(parsed.artifactIds)
-      ? parsed.artifactIds.filter((x): x is string => typeof x === "string")
+      ? parsed.artifactIds
+          .filter((x): x is string => typeof x === "string" && ARTIFACT_ID.test(x))
+          .slice(0, MAX_IMAGES)
       : [];
   } catch {
     return [];

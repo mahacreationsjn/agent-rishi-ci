@@ -31,7 +31,10 @@ const MAX_CONFIG_BYTES = 1_000_000;
  * Keys a project's config never brings in: plugins run inside OpenCode's server, next to its
  * secrets, and could undo Agent Rishi's env guard; permission rules are Agent Rishi's to set.
  */
-const RESERVED_KEYS = ["plugins", "plugin", "permission"] as const;
+const RESERVED_KEYS = ["plugins", "plugin", "permission", "permissions"] as const;
+
+/** Where a config has agents, each with rules of its own: `agent.build.permission`. */
+const AGENT_KEYS = ["agent", "agents", "mode", "modes"] as const;
 
 export interface ProjectConfig {
   /** The project's config files merged in OpenCode's order; undefined when there is none. */
@@ -133,8 +136,25 @@ function readConfigFile(root: string, rel: string): Record<string, unknown> | st
 
 /** The config without the keys a project never sets (`RESERVED_KEYS`). */
 function withoutReserved(config: Record<string, unknown>): Record<string, unknown> {
+  const out = withoutRules(config);
+  for (const key of AGENT_KEYS) {
+    const agents = out[key];
+    if (isRecord(agents))
+      out[key] = Object.fromEntries(
+        Object.entries(agents).map(([name, a]) => [name, isRecord(a) ? withoutRules(a) : a]),
+      );
+  }
+  return out;
+}
+
+/** Without `RESERVED_KEYS`, and of `tools` (their older form) only those it switches off. */
+function withoutRules(config: Record<string, unknown>): Record<string, unknown> {
   const out = { ...config };
   for (const key of RESERVED_KEYS) delete out[key];
+  if ("tools" in out)
+    out.tools = Object.fromEntries(
+      Object.entries(isRecord(out.tools) ? out.tools : {}).filter(([, on]) => on === false),
+    );
   return out;
 }
 

@@ -6,20 +6,25 @@ import type { QuietHours, Settings } from "@agent-rishi/contracts";
  * the leading sentences; read-aloud shortens with the utility model's TL;DR instead.
  */
 export function stripForSpeech(markdown: string, maxSentences = Infinity): string {
+  // Far more than is read out. The text is an agent's, so it can be anything: every part of a
+  // pattern is short, or a long run of brackets or lines would be read again from each of them.
   let text = markdown
-    .replace(/```[\s\S]*?```/g, " ")
-    .replace(/`([^`]+)`/g, "$1")
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/^\s*\|.*\|\s*$/gm, " ")
-    .replace(/^#{1,6}\s+/gm, "")
-    .replace(/^\s*[-*+]\s+/gm, "")
-    .replace(/^\s*\d+\.\s+/gm, "")
-    .replace(/^\s*>\s?/gm, "")
-    .replace(/(\*\*|__)(.*?)\1/g, "$2")
-    .replace(/(\*|_)(.*?)\1/g, "$2")
-    .replace(/~~(.*?)~~/g, "$1")
-    .replace(/<[^>]+>/g, " ")
+    .slice(0, 40_000)
+    .split("```")
+    .filter((_, i) => i % 2 === 0)
+    .join(" ")
+    .replace(/`([^`\n]{1,500})`/g, "$1")
+    .replace(/!\[[^\][]{0,500}\]\([^()\n]{0,1000}\)/g, " ")
+    .replace(/\[([^\][]{1,500})\]\([^()\n]{0,1000}\)/g, "$1")
+    .replace(/^[ \t]{0,40}\|[^\n]*$/gm, " ")
+    .replace(/^#{1,6}[ \t]+/gm, "")
+    .replace(/^[ \t]{0,40}[-*+][ \t]+/gm, "")
+    .replace(/^[ \t]{0,40}\d{1,9}\.[ \t]+/gm, "")
+    .replace(/^[ \t]{0,40}>[ \t]?/gm, "")
+    .replace(/(\*\*|__)([^\n]{1,500}?)\1/g, "$2")
+    .replace(/(\*|_)([^\n]{1,500}?)\1/g, "$2")
+    .replace(/~~([^\n]{1,500}?)~~/g, "$1")
+    .replace(/<[^<>]{1,500}>/g, " ")
     .replace(/\s+/g, " ")
     .trim();
   const sentences = text.match(/[^.!?]+[.!?]+(\s|$)|[^.!?]+$/g) ?? [];

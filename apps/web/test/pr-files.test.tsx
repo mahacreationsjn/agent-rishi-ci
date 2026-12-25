@@ -57,6 +57,15 @@ describe("PR files", () => {
     expect(prDiff).toHaveBeenCalledTimes(1);
   });
 
+  it("never shows another commit's diff as this one's", async () => {
+    const client = createMockClient();
+    client.github.prDiff = vi.fn(async () => ({ ...mockPrDiff(pr), headSha: "f".repeat(40) }));
+    renderWithClient(<Files pr={pr} />, client);
+    fireEvent.click(screen.getByRole("button", { name: /src\/theme\/tokens\.css/ }));
+    expect(await screen.findByText(/New commits were just pushed/)).toBeTruthy();
+    expect(screen.queryByTestId("patch")).toBeNull();
+  });
+
   it("expands and collapses every file", async () => {
     setup();
     fireEvent.click(screen.getByRole("button", { name: "Expand all" }));

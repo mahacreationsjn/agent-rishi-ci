@@ -6,13 +6,14 @@ import {
   OWNER_MEMORY_SCOPE,
   type RawEventEnvelope,
   type Session,
+  WAKE_TEXT,
 } from "@agent-rishi/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type Database, openDatabase } from "../src/db/client";
 import { estimateTokens } from "../src/services/memory/brief-block";
 import { ChatMemory, GIVE_AGAIN_AFTER_TURNS } from "../src/services/memory/chat-memory";
 import { MemoryManager } from "../src/services/memory/memory-manager";
-import { ASK_ENDING, ownWords, WAKE_TEXT } from "../src/services/orchestration/turn-text";
+import { ASK_ENDING, ownWords } from "../src/services/orchestration/turn-text";
 import { sampleSession } from "./helpers";
 import { removeTree } from "./support/remove-tree";
 

@@ -478,10 +478,9 @@ export class ClaudeSession implements ProviderSession {
       requestId: options.requestId ?? options.toolUseID,
       action: gate.action,
       title: approvalTitle(toolName, input),
-      reason:
-        options.decisionReason && options.decisionReason !== gate.reason
-          ? `${gate.reason}. ${options.decisionReason}`
-          : gate.reason,
+      reason: [...new Set([gate.reason, options.decisionReason, this.policy.sessionNote(toolName)])]
+        .filter(Boolean)
+        .join(". "),
       toolName,
       toolInput: toJson(input),
       toolCallItemId: options.toolUseID,

@@ -1,12 +1,6 @@
-import { existsSync } from "node:fs";
 import { stopRunner } from "@agent-rishi/runner";
-import {
-  ensureInstallToken,
-  homePaths,
-  isProcessAlive,
-  readLiveRunnerLock,
-} from "@agent-rishi/server";
-import { findRunningServer } from "./running";
+import { homePaths, isProcessAlive, readLiveRunnerLock } from "@agent-rishi/server";
+import { homeServer, wroteLock } from "./running";
 
 /** How long to keep watching for a runner the server was starting as it shut down. */
 const LATE_RUNNER_MS = 2_000;
@@ -23,22 +17,28 @@ async function waitForExit(pid: number, timeoutMs: number): Promise<boolean> {
 /** `agent-rishi stop`: stop the server and the runner for this home. */
 export async function stop(home: string): Promise<number> {
   const paths = homePaths(home);
-  const server = await findRunningServer(paths.serverLock);
+  const found = await homeServer(paths);
+  const server = found.kind === "none" ? undefined : found.lock;
   const runner = readLiveRunnerLock(paths.runnerLock);
   if (!server && !runner) {
     console.log("Agent Rishi is not running.");
     return 0;
   }
   if (server) {
-    if (existsSync(paths.token)) {
-      const token = ensureInstallToken(paths.token);
+    if (found.kind === "running" && found.token) {
+      const { token } = found;
       await fetch(`http://127.0.0.1:${server.port}/api/shutdown`, {
         method: "POST",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
         body: JSON.stringify({ stopRunner: true }),
       }).catch(() => undefined);
+    } else if ((await wroteLock(server)) !== true) {
+      console.error(
+        `Couldn't tell that process ${server.pid} is Agent Rishi's server, so it was left alone. If it is, end it yourself.`,
+      );
     } else {
-      // Its token is gone (to be replaced): no request reaches it any more.
+      // Its token is gone (to be replaced), or it can't prove that it is the server (an older
+      // version) or doesn't answer: it isn't asked, and its process, known by when it started, ends.
       process.kill(server.pid, "SIGTERM");
     }
     const exited = await waitForExit(server.pid, 10_000);

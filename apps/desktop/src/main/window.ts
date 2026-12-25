@@ -14,6 +14,10 @@ export interface MainWindowOptions {
   show: boolean;
   /** Close hides the window instead (keep running in the tray); read on every close. */
   hideOnClose: () => boolean;
+  /** Whether an origin is this computer's own server. */
+  isOwn: (origin: string) => boolean;
+  /** Ask the user whether another server's page may use the microphone. */
+  askMicrophone: (origin: string) => Promise<boolean>;
   log: (message: string) => void;
   quit: () => void;
   onRendererGone: (details: Electron.RenderProcessGoneDetails, retry: boolean) => void;
@@ -30,6 +34,7 @@ export class MainWindow {
   private readonly zoomControl: WindowZoom;
   private origin: string | null = null;
   private quitting = false;
+  private readonly heard = new Map<string, boolean>();
   private lastRendererExit = -Infinity;
 
   constructor(private readonly opts: MainWindowOptions) {
@@ -117,6 +122,26 @@ export class MainWindow {
     return this.origin;
   }
 
+  /** The origin of the page that is in the window now, which may still be the one before. */
+  get shownOrigin(): string | null {
+    const url = this.window.isDestroyed() ? "" : this.window.webContents.getURL();
+    return URL.canParse(url) ? new URL(url).origin : null;
+  }
+
+  /**
+   * Forget the cookies of 127.0.0.1. A browser shows them to every port, so the server a tunnel or
+   * WSL puts there would get this computer's sign-in, and the other way round.
+   */
+  async forgetLocalCookies(): Promise<void> {
+    const { cookies } = this.window.webContents.session;
+    for (const domain of ["127.0.0.1", "localhost"]) {
+      for (const cookie of await cookies.get({ domain }).catch(() => [])) {
+        const url = `http${cookie.secure ? "s" : ""}://${domain}${cookie.path ?? "/"}`;
+        await cookies.remove(url, cookie.name).catch(() => undefined);
+      }
+    }
+  }
+
   show(): void {
     if (this.window.isMinimized()) this.window.restore();
     this.window.show();
@@ -149,10 +174,17 @@ export class MainWindow {
     applyContentSecurityPolicy(session, () => this.origin);
     session.setPermissionRequestHandler((wc, permission, callback, details) => {
       const media = "mediaTypes" in details ? (details.mediaTypes ?? []) : [];
-      const ok =
-        this.origin !== null && allowPermission(permission, wc.getURL(), this.origin, media);
-      if (!ok) this.opts.log(`window: denied permission ${permission}`);
-      callback(ok);
+      const { origin } = this;
+      const allowed = (own: boolean) =>
+        origin !== null && allowPermission(permission, wc.getURL(), origin, media, own);
+      const own = origin !== null && this.opts.isOwn(origin);
+      const answer = (ok: boolean) => {
+        if (!ok) this.opts.log(`window: denied permission ${permission}`);
+        callback(ok);
+      };
+      if (own || permission !== "media" || !allowed(true) || origin === null)
+        return answer(allowed(own));
+      void this.microphone(origin).then(answer, () => answer(false));
     });
     session.setPermissionCheckHandler((_wc, permission, requestingOrigin) =>
       this.origin === null
@@ -162,8 +194,19 @@ export class MainWindow {
             requestingOrigin,
             this.origin,
             permission === "media" ? ["audio"] : [],
+            this.opts.isOwn(this.origin) ||
+              (permission === "media" && this.heard.get(this.origin) === true),
           ),
     );
+  }
+
+  /** The user's answer for another server's page, asked once while the app runs. */
+  private async microphone(origin: string): Promise<boolean> {
+    const known = this.heard.get(origin);
+    if (known !== undefined) return known;
+    const ok = await this.opts.askMicrophone(origin);
+    this.heard.set(origin, ok);
+    return ok;
   }
 
   private trackBounds(): void {

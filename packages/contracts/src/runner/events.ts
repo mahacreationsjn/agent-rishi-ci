@@ -1,14 +1,9 @@
 import { z } from "zod";
 import { AgentEvent } from "../agent-events";
 import { ErrorInfo, Id } from "../common";
-import {
-  BrowserDialog,
-  BrowserDialogClosed,
-  BrowserEngine,
-  BrowserFrameMetadata,
-  BrowserTab,
-  BrowserTabId,
-} from "./browser";
+import { BrowserEngine, BrowserFrameMetadata, BrowserTab } from "./browser";
+import { BrowserDialog, BrowserDialogClosed } from "./browser-dialog";
+import { BrowserTabId } from "./browser-tab-id";
 import { CheckpointIndex } from "./checkpoint";
 import { PtyId } from "./commands";
 

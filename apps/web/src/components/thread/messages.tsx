@@ -80,18 +80,30 @@ function Attachments({ id, attachments }: { id: string; attachments: Attachment[
   );
 }
 
+const UNFOLDED = { status: null, memory: null, updates: null, wake: false };
+
 /**
  * User message: a soft right-aligned bubble with attachments above the text. The status digest
  * Agent Rishi adds for role sessions is folded away; automatic wake-ups become a quiet divider.
  * A message from anyone else (a PM, the orchestrator, the factory, an automation, Agent Rishi),
  * a session's opening brief included, becomes a Markdown card headed by its sender. The user's
- * own text stays plain, exactly as typed.
+ * own text stays plain, exactly as typed. Only a role session's messages have such blocks
+ * (`role`): elsewhere they are what somebody wrote, and are shown.
  */
-export function UserMessage({ item }: { item: ItemOf<"user_message"> }) {
+export function UserMessage({
+  item,
+  role = false,
+}: {
+  item: ItemOf<"user_message">;
+  role?: boolean;
+}) {
   const { attachments, from: recorded } = item.input;
-  const folded = useMemo(() => foldDigest(item.input.text), [item.input.text]);
+  const folded = useMemo(
+    () => (role ? foldDigest(item.input.text) : { ...UNFOLDED, text: item.input.text.trim() }),
+    [item.input.text, role],
+  );
   const sender = useMemo(() => splitSender(folded.text, recorded), [folded.text, recorded]);
-  if (folded.wake && attachments.length === 0) return <WakeLine folded={folded} />;
+  if (folded.wake && !recorded && attachments.length === 0) return <WakeLine folded={folded} />;
   const from = sender.from === "user" ? null : sender.from;
   const text = folded.text;
   return (

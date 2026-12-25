@@ -1,6 +1,5 @@
 import type { DiffFile, DiffScope, RestoreFilesRequest, Session } from "@agent-rishi/contracts";
 import type { SelectedLineRange } from "@pierre/diffs";
-import { PatchDiff } from "@pierre/diffs/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ChevronDown,
@@ -50,6 +49,7 @@ import {
   useReviewAnchors,
 } from "./diff-review";
 import { GitBar, useGitStatus } from "./git-bar";
+import { SafePatch } from "./safe-patch";
 
 const noFiles: DiffFile[] = [];
 const noComments: CommentAnchor[] = [];
@@ -387,7 +387,6 @@ function FilePatch({
     },
     [sessionId, scopeKey, file.path, file.patch],
   );
-  // In the file's header, laid out with its name and counts rather than over them.
   const pickLines = commentable && !file.binary;
   const actions =
     pickLines || onRestore ? (
@@ -433,7 +432,9 @@ function FilePatch({
           {actions}
         </div>
       ) : (
-        <PatchDiff
+        <SafePatch
+          path={file.path}
+          actions={actions}
           patch={file.patch}
           options={{
             ...diffTheme(options.theme),
@@ -441,7 +442,6 @@ function FilePatch({
             overflow: options.wrap ? "wrap" : "scroll",
             stickyHeader: true,
             // A "+" by the hovered line (or the picked lines) starts a comment; drag it for a range.
-            // It needs a pointer: `DiffLinePicker` above is the keyboard way in.
             enableGutterUtility: commentable,
             enableLineSelection: commentable,
             ...(commentable ? { onGutterUtilityClick: onComment, onLineSelected: setPicked } : {}),

@@ -93,10 +93,16 @@ export function hookFormValid(form: HookForm): boolean {
   );
 }
 
-/** One-line summary of what a hook runs. */
+/**
+ * One-line summary of what a hook runs: the field its type goes by, with a command's arguments. A
+ * file can hold others too (a `command` on an `http` hook), which do nothing.
+ */
 export function hookSummary(h: HookHandler): string {
-  const main = h.command ?? h.url ?? h.prompt;
-  if (main) return main;
+  const main = isEditableHook(h) ? h[HOOK_TYPE_MAIN_FIELD[h.type]] : undefined;
+  if (typeof main === "string" && main) {
+    const args = h.type === "command" && Array.isArray(h.args) ? h.args.map(String) : [];
+    return [main, ...args].join(" ");
+  }
   if (typeof h.server === "string" && typeof h.tool === "string") return `${h.server} · ${h.tool}`;
   const { type: _type, timeout: _timeout, ...rest } = h;
   return JSON.stringify(rest);

@@ -1,4 +1,3 @@
-import type { AutonomyLevel } from "@agent-rishi/contracts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ChevronLeft, Save, Workflow } from "lucide-react";
@@ -13,6 +12,7 @@ import {
   toUpdateRequest,
 } from "@/components/automations/draft";
 import { ExportMenu } from "@/components/automations/export-menu";
+import { useDefaultLevel } from "@/components/automations/level";
 import { ACTION_LABEL, describeTrigger } from "@/components/automations/meta";
 import { RunConflictCard } from "@/components/automations/run-conflict";
 import { RunsTable } from "@/components/automations/runs-table";
@@ -25,7 +25,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useClient } from "@/lib/api";
 import { automationKeys, useAutomation } from "@/lib/automations";
 import { localTimezone } from "@/lib/cron";
-import { useProject, useSnapshotData } from "@/lib/queries";
+import { useProject } from "@/lib/queries";
 import { PageHeader } from "./page-header";
 
 /**
@@ -43,10 +43,7 @@ export function AutomationPage({
   const client = useClient();
   const queryClient = useQueryClient();
   const project = useProject(projectId);
-  const defaultAutonomy = useSnapshotData<AutonomyLevel>(
-    (s) => s.settings.autonomy.default,
-    "auto",
-  );
+  const defaultAutonomy = useDefaultLevel(projectId);
   const { data: item, isLoading, error } = useAutomation(automationId);
   const actions = useAutomationActions(projectId);
   const [draft, setDraft] = useState<AutomationDraft | null>(null);

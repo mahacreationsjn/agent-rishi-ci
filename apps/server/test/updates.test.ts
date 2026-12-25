@@ -13,7 +13,11 @@ import {
 } from "../src/services/updates/app-dir";
 import { installAppVersion } from "../src/services/updates/installer";
 import { writeUpdateResult } from "../src/services/updates/last-result";
-import { changelogSection, fetchReleaseNotes } from "../src/services/updates/registry";
+import {
+  changelogSection,
+  fetchReleaseNotes,
+  selfUpdateOn,
+} from "../src/services/updates/registry";
 import { type SelfUpdateHost, UpdateService } from "../src/services/updates/service";
 
 const REGISTRY = "http://registry.test";
@@ -395,4 +399,15 @@ describe("release notes", () => {
     expect(none.body).toBeNull();
     expect(none.url).toContain("/releases/tag/v0.9.0");
   });
+});
+
+it("installs nothing from the public registry, whose package of this name isn't ours", () => {
+  const on = (registry?: string, check = "1") =>
+    selfUpdateOn({ AGENT_RISHI_UPDATE_CHECK: check, AGENT_RISHI_UPDATE_REGISTRY: registry });
+  expect([on(), on("https://registry.npmjs.org/"), on("https://registry.npmjs.org.")]).toEqual([
+    false,
+    false,
+    false,
+  ]);
+  expect([on("http://127.0.0.1:4873"), on("http://127.0.0.1:4873", "0")]).toEqual([true, false]);
 });

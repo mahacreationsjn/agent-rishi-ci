@@ -1,4 +1,3 @@
-import type { AutonomyLevel } from "@agent-rishi/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ChevronLeft, Play, Save, Workflow } from "lucide-react";
@@ -13,13 +12,14 @@ import {
   draftProblems,
   toCreateRequest,
 } from "@/components/automations/draft";
+import { useDefaultLevel } from "@/components/automations/level";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { useClient } from "@/lib/api";
 import { automationKeys, toastRunResult, useAutomationTemplates } from "@/lib/automations";
 import { localTimezone } from "@/lib/cron";
-import { useProject, useSnapshotData } from "@/lib/queries";
+import { useProject } from "@/lib/queries";
 import { PageHeader } from "./page-header";
 
 /**
@@ -41,10 +41,7 @@ export function NewAutomationPage({
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const project = useProject(projectId);
-  const defaultAutonomy = useSnapshotData<AutonomyLevel>(
-    (s) => s.settings.autonomy.default,
-    "auto",
-  );
+  const defaultAutonomy = useDefaultLevel(projectId);
   const templates = useAutomationTemplates();
   const template = templateId ? templates.data?.find((t) => t.id === templateId) : undefined;
   // Read once, fresh: the draft is built from the transcript as it is now.

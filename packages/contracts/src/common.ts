@@ -1,7 +1,14 @@
 import { z } from "zod";
 
-/** Opaque identifier (UUIDs in practice, but never parsed). */
-export const Id = z.string().min(1).max(200);
+/**
+ * Opaque identifier (UUIDs in practice, but never parsed). Ids are keys of plain objects in many
+ * places, so none may be a name every object has (`__proto__`, `constructor`).
+ */
+export const Id = z
+  .string()
+  .min(1)
+  .max(200)
+  .refine((id) => !(id in Object.prototype), "This can't be an id");
 export type Id = z.infer<typeof Id>;
 
 /** UTC ISO-8601 timestamp, e.g. `2026-11-07T10:24:00.000Z`. */
@@ -86,10 +93,13 @@ export const ErrorInfo = z.object({
 });
 export type ErrorInfo = z.infer<typeof ErrorInfo>;
 
+/** A page on the web, which a click opens. */
+const WebUrl = z.url({ protocol: /^https?$/ });
+
 /** Link to a GitHub issue. */
 export const GitHubIssueRef = z.object({
   number: z.int().positive(),
-  url: z.url(),
+  url: WebUrl,
   title: z.string().optional(),
 });
 export type GitHubIssueRef = z.infer<typeof GitHubIssueRef>;
@@ -97,7 +107,7 @@ export type GitHubIssueRef = z.infer<typeof GitHubIssueRef>;
 /** Link to a GitHub pull request. */
 export const GitHubPrRef = z.object({
   number: z.int().positive(),
-  url: z.url(),
+  url: WebUrl,
   state: z.enum(["draft", "open", "closed", "merged"]),
   title: z.string().optional(),
 });

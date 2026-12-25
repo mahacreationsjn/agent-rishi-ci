@@ -20,7 +20,7 @@ import {
   readPointer,
 } from "@agent-rishi/server";
 import type { LaunchInfo } from "./launcher";
-import { findRunningServer } from "./running";
+import { homeServer } from "./running";
 
 const MARK: Record<SetupCheck["state"], string> = {
   ok: "ok",
@@ -111,10 +111,7 @@ export async function doctor(
 ): Promise<number> {
   const paths = homePaths(home);
   const installed = opts.install ? await installClaudeSupport(paths.deps) : true;
-  const [status, server] = await Promise.all([
-    checkSetup({ home }),
-    findRunningServer(paths.serverLock),
-  ]);
+  const [status, server] = await Promise.all([checkSetup({ home }), homeServer(paths)]);
   const runner = readLiveRunnerLock(paths.runnerLock);
   const rows: Array<[string, string, string]> = [
     ["ok", "Agent Rishi", AGENT_RISHI_VERSION],
@@ -122,9 +119,11 @@ export async function doctor(
     [existsSync(home) ? "ok" : "--", "Data directory", home],
     backupRow(home),
     [
-      server ? "ok" : "--",
+      server.kind === "running" ? "ok" : "--",
       "Server",
-      server ? `running on port ${server.port} (pid ${server.pid})` : "not running",
+      server.kind === "none"
+        ? "not running"
+        : `${server.kind === "running" ? "running" : "doesn't answer as this home's server"} on port ${server.lock.port} (pid ${server.lock.pid})`,
     ],
     [
       runner ? "ok" : "--",

@@ -8,8 +8,9 @@ import { stateIn, switchValue } from "@/lib/automations";
 import { ago, until } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { OriginBadges } from "./detail-actions";
+import { LevelBadge, namedLevel, startsSessions } from "./level";
 import { describeTrigger, RUN_STATUS, SKIP_REASON } from "./meta";
-import type { useAutomationActions } from "./use-automation-actions";
+import type { useAutomationListActions } from "./use-list-actions";
 
 export const triggerIcon = { cron: Clock, event: Zap, manual: Hand };
 
@@ -22,7 +23,7 @@ export function AutomationRow({
 }: {
   item: AutomationListItem;
   projectId: string;
-  actions: ReturnType<typeof useAutomationActions>;
+  actions: ReturnType<typeof useAutomationListActions>;
   compact?: boolean;
 }) {
   const a = item.automation;
@@ -71,6 +72,9 @@ export function AutomationRow({
         )}
         <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-3xs text-muted-foreground">
           <span>{describeTrigger(a.trigger)}</span>
+          {startsSessions(a.action) && (
+            <LevelBadge level={namedLevel(a.action)} fallback={actions.fallback} />
+          )}
           {state?.nextRunAt && (
             <span className="text-foreground/70">
               · next {until(state.nextRunAt)}
@@ -105,13 +109,13 @@ export function AutomationRow({
         className="text-muted-foreground"
         disabled={actions.run.isPending || a.action.type === "triage"}
         title={a.action.type === "triage" ? "Triage runs when an issue opens" : "Run now"}
-        onClick={() => actions.run.mutate({ id: a.id, name: a.name })}
+        onClick={() => actions.runNow(item)}
       >
         <Play /> Run
       </Button>
       <Switch
         checked={on}
-        onCheckedChange={(enabled) => actions.toggle.mutate({ item, enabled })}
+        onCheckedChange={(enabled) => actions.switchTo(item, enabled)}
         aria-label={`Enable ${a.name}`}
       />
     </div>

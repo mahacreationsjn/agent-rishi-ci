@@ -40,6 +40,7 @@ export function findImageSource(here: string = import.meta.dirname): ImageSource
         existsSync(join(c.distDir, "runner.js")) &&
         existsSync(join(c.distDir, "cli.js")) &&
         existsSync(c.dockerfile) &&
+        existsSync(lockfileOf(c)) &&
         existsSync(c.packageJson),
     ) ?? null
   );
@@ -67,18 +68,23 @@ export function imagePackageJson(pkg: Record<string, unknown>, version: string):
   )}\n`;
 }
 
+/** The lockfile of those dependencies, next to the Dockerfile. */
+const lockfileOf = (source: Pick<ImageSource, "dockerfile">) =>
+  join(dirname(source.dockerfile), "package-lock.json");
+
 /** One file of the build context, by its path inside the context. */
 interface ContextFile {
   path: string;
   data: Buffer;
 }
 
-/** The build context: the Dockerfile, `agent-rishi/package.json` and `agent-rishi/dist/*`. */
+/** The build context: the Dockerfile, `agent-rishi/package.json`, its lockfile and `dist/*`. */
 function contextFiles(source: ImageSource, version: string): ContextFile[] {
   const pkg = JSON.parse(readFileSync(source.packageJson, "utf8")) as Record<string, unknown>;
   return [
     { path: "Dockerfile", data: readFileSync(source.dockerfile) },
     { path: "agent-rishi/package.json", data: Buffer.from(imagePackageJson(pkg, version)) },
+    { path: "agent-rishi/package-lock.json", data: readFileSync(lockfileOf(source)) },
     ...bundleFiles(source.distDir).map((name) => ({
       path: `agent-rishi/dist/${name}`,
       data: readFileSync(join(source.distDir, name)),

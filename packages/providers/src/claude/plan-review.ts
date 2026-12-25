@@ -1,4 +1,4 @@
-import type { ItemOf, RuntimeResponse } from "@agent-rishi/contracts";
+import { type ItemOf, NO_PLAN_REASON, type RuntimeResponse } from "@agent-rishi/contracts";
 import type { PermissionMode, PermissionResult } from "@anthropic-ai/claude-agent-sdk";
 import { str } from "../util/text";
 import { approvalTitle, PLAN_TOOL } from "./tools";
@@ -26,7 +26,7 @@ export function planApprovalItem(requestId: string, input: Input): ItemOf<"appro
     requestId,
     action: "plan",
     title: approvalTitle(PLAN_TOOL, input),
-    reason: "The agent finished planning",
+    reason: planText(input) ? "The agent finished planning" : NO_PLAN_REASON,
     toolName: PLAN_TOOL,
     options: ["allow_once", "deny"],
   };

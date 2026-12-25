@@ -5,6 +5,7 @@ import type {
 } from "@agent-rishi/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { toast } from "sonner";
 import { NumberField } from "@/components/common/number-field";
 import { StatusDot } from "@/components/common/status-dot";
 import { Button } from "@/components/ui/button";
@@ -53,20 +54,18 @@ export function ImageSettings() {
   const override: ImageGenerationOverride | undefined = projectId
     ? ig.projects[projectId]
     : undefined;
-  // Settings PATCHes deep-merge, so clearing one field replaces the whole override.
-  const setOverride = async (patch: ImageGenerationOverride | null) => {
-    const patchOf = (value: ImageGenerationOverride | null) =>
-      ({ imageGeneration: { projects: { [projectId]: value } } }) as SettingsPatch;
-    const next = patch === null ? {} : { ...override, ...patch };
-    for (const k of Object.keys(next) as (keyof ImageGenerationOverride)[]) {
-      if (next[k] === undefined) delete next[k];
-    }
-    const clearing = patch !== null && Object.values(patch).some((v) => v === undefined);
-    if (patch === null || clearing || Object.keys(next).length === 0) {
-      await client.updateSettings(patchOf(null));
-    }
-    if (Object.keys(next).length > 0) await client.updateSettings(patchOf(next));
-  };
+  // One write: a cleared field is `null`, and the others (a cap, say) hold all the while.
+  const save = useMutation({
+    mutationFn: (patch: ImageGenerationOverride | null) => {
+      const fields =
+        patch &&
+        Object.fromEntries(Object.entries(patch).map(([key, value]) => [key, value ?? null]));
+      const projects = { [projectId]: fields };
+      return client.updateSettings({ imageGeneration: { projects } } as unknown as SettingsPatch);
+    },
+    onError: (e) => toast.error("Couldn't save the setting", { description: e.message }),
+  });
+  const setOverride = (patch: ImageGenerationOverride | null) => save.mutate(patch);
   const active = engines.data?.active;
 
   return (
@@ -202,7 +201,7 @@ export function ImageSettings() {
                 label="Project image engine"
                 inherit
                 value={override?.engine ?? "inherit"}
-                onChange={(v) => void setOverride({ engine: v === "inherit" ? undefined : v })}
+                onChange={(v) => setOverride({ engine: v === "inherit" ? undefined : v })}
               />
             </SettingRow>
             <SettingRow
@@ -219,7 +218,7 @@ export function ImageSettings() {
                 aria-label="Project daily cap"
                 placeholder="global"
                 value={override?.dailyCap}
-                onChange={(dailyCap) => void setOverride({ dailyCap: dailyCap ?? undefined })}
+                onChange={(dailyCap) => setOverride({ dailyCap: dailyCap ?? undefined })}
                 wrapperClassName="w-24"
                 className="h-8 text-xs"
               />
@@ -229,7 +228,7 @@ export function ImageSettings() {
                 size="sm"
                 variant="outline"
                 disabled={!override}
-                onClick={() => void setOverride(null)}
+                onClick={() => setOverride(null)}
               >
                 Use global settings
               </Button>

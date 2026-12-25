@@ -46,6 +46,6 @@ export {
 } from "./services/updates/app-dir";
 export { type InstallAppOptions, installAppVersion } from "./services/updates/installer";
 export { type UpdateResult, writeUpdateResult } from "./services/updates/last-result";
-export { fetchLatestVersion, updateRegistry } from "./services/updates/registry";
+export { fetchLatestVersion, selfUpdateOn, updateRegistry } from "./services/updates/registry";
 export { type SelfUpdateHost, UpdateService } from "./services/updates/service";
 export { ensureInstallToken, generateToken } from "./token";

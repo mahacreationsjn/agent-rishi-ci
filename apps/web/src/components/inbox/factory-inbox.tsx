@@ -5,6 +5,7 @@ import { Factory, FileCheck, Newspaper, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
 import { FactoryFailureActions } from "@/components/factory/failure-actions";
 import { SpecDecision } from "@/components/factory/spec-approval";
+import { SpecText } from "@/components/factory/spec-text";
 import { Markdown } from "@/components/thread/markdown";
 import { Button } from "@/components/ui/button";
 import { useClient } from "@/lib/api";
@@ -138,7 +139,7 @@ function SpecCard({ item }: { item: InboxItem }) {
         <h2 className="text-[14px] font-medium">{item.title.replace(/^Approve the spec: /, "")}</h2>
         {item.body && (
           <div className="max-h-80 overflow-y-auto rounded-lg border border-border bg-surface px-3 py-2 text-[13px] scroll-thin">
-            <Markdown>{item.body}</Markdown>
+            <SpecText>{item.body}</SpecText>
           </div>
         )}
         {/* The factory raises it with the spec's version as its `updatedAt`. */}

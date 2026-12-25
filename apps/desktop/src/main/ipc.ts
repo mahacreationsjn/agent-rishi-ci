@@ -79,7 +79,7 @@ export function registerBridge(host: BridgeHost): void {
     return ok;
   };
 
-  const local = (event: IpcMainInvokeEvent): boolean => {
+  const local = (event: IpcMainEvent | IpcMainInvokeEvent): boolean => {
     const origin = host.localOrigin();
     return trusted(event) && origin !== null && isServerUrl(event.senderFrame?.url ?? "", origin);
   };
@@ -94,13 +94,15 @@ export function registerBridge(host: BridgeHost): void {
 
   ipcMain.handle(CHANNELS.info, (event) => (trusted(event) ? host.info() : null));
 
+  // Folders and browser views are this computer's: another server's page has no use for them.
   ipcMain.handle(CHANNELS.pickFolder, async (event, raw) => {
-    if (!trusted(event)) return null;
+    if (!local(event)) return null;
     const opts = PickFolder.parse(raw ?? {});
     const win = BrowserWindow.fromWebContents(event.sender) ?? host.window();
     const options = {
       title: opts.title ?? "Choose a folder",
-      defaultPath: opts.defaultPath,
+      // Showing a folder on another computer would sign in there with the user's account.
+      defaultPath: /^[\\/]{2}/.test(opts.defaultPath ?? "") ? undefined : opts.defaultPath,
       properties: ["openDirectory", "createDirectory"] as Array<
         "openDirectory" | "createDirectory"
       >,
@@ -145,22 +147,22 @@ export function registerBridge(host: BridgeHost): void {
 
   // Native browser views: the UI only places them; tabs and navigation go through the server.
   ipcMain.on(CHANNELS.browserShow, (event, raw) => {
-    if (!trusted(event)) return;
+    if (!local(event)) return;
     const show = NativeBrowserShow.safeParse(raw);
     if (show.success) host.browser.show(show.data.sessionId, show.data.bounds);
   });
   ipcMain.on(CHANNELS.browserHide, (event, raw) => {
-    if (!trusted(event)) return;
+    if (!local(event)) return;
     const sessionId = Id.safeParse(raw);
     if (sessionId.success) host.browser.hide(sessionId.data);
   });
   ipcMain.handle(CHANNELS.browserCapture, (event, raw) => {
-    if (!trusted(event)) return null;
+    if (!local(event)) return null;
     const sessionId = Id.safeParse(raw);
     return sessionId.success ? host.browser.capture(sessionId.data) : null;
   });
   ipcMain.on(CHANNELS.browserInspect, (event, raw) => {
-    if (!trusted(event)) return;
+    if (!local(event)) return;
     const sessionId = Id.safeParse(raw);
     if (sessionId.success) host.browser.inspect(sessionId.data);
   });
@@ -181,11 +183,16 @@ export function registerBridge(host: BridgeHost): void {
   });
   ipcMain.handle(CHANNELS.serversRemove, (event, raw) => managed(event).remove(Id.parse(raw)));
   ipcMain.handle(CHANNELS.serversTest, (event, raw) => managed(event).test(Id.parse(raw)));
-  ipcMain.handle(CHANNELS.serversSwitch, (event, raw) => {
+  ipcMain.handle(CHANNELS.serversSwitch, async (event, raw) => {
     if (!trusted(event) || !host.servers) {
       throw new Error("Unauthorized");
     }
     const id = Id.parse(raw);
-    return host.servers.switchTo(id);
+    const own = local(event);
+    const result = await host.servers.switchTo(id);
+    // Why it failed names hosts, ports and users of this computer's saved servers.
+    return own || result.error === null
+      ? result
+      : { ...result, error: "Couldn't connect to that server" };
   });
 }

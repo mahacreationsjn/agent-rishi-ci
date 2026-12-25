@@ -25,6 +25,10 @@ describe("ClaudePolicy", () => {
     });
     expect(p.gate("Read", { file_path: "a.ts" }).ask).toBe(false);
     expect(p.needsUser("mcp__x__y", {}).ask).toBe(true);
+    // "Always allow" says what it covers: a tool by its name, a command or a file by itself.
+    expect(p.sessionNote("mcp__x__y")).toBe("Always allow covers every later mcp__x__y call");
+    expect(p.sessionNote("Read")).toContain("every later Read");
+    for (const exact of ["Bash", "Edit"]) expect(p.sessionNote(exact)).toBeUndefined();
     p.allowForSession("Bash", { command: "ls" });
     expect(p.gate("Bash", { command: "ls" }).ask).toBe(false);
     expect(p.gate("Bash", { command: "pwd" }).ask).toBe(true);

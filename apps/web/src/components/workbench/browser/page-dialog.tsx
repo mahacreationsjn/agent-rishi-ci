@@ -118,7 +118,7 @@ export function PageDialog({
         className="w-full max-w-sm rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-lg"
       >
         <h2 id={`${ids}-title`} className="text-sm font-medium">
-          {leave ? "Leave this page?" : `${origin(tab?.url)} says`}
+          {leave ? "Leave this page?" : `${dialog.url ? origin(dialog.url) : "This page"} says`}
         </h2>
         {!active && tab && (
           <p className="mt-0.5 truncate text-2xs text-muted-foreground">

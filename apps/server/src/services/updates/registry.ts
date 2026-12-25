@@ -14,6 +14,20 @@ export function updateRegistry(env: NodeJS.ProcessEnv = process.env): string {
 }
 
 /**
+ * Whether this process looks for and installs packages: only when asked for, from a registry named
+ * for it. The public one has no Agent Rishi package of ours, so one of that name there is somebody
+ * else's program.
+ */
+export function selfUpdateOn(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.AGENT_RISHI_UPDATE_CHECK !== "1") return false;
+  try {
+    return !/(?:^|\.)npmjs\.(?:org|com)\.?$/i.test(new URL(updateRegistry(env)).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * `dist-tags.latest` of the `agent-rishi` package. Only the package name goes out: no ids, no
  * machine details, no usage data.
  */

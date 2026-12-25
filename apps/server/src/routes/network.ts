@@ -199,6 +199,8 @@ export function authRoutes(ctx: NetworkRouteContext) {
       const id = remoteSessionId(c, ctx);
       if (id) network.store.revoke(id);
       network.sockets.closeEnded();
+      // Drafts too: the device may be somebody else's next. (Browsers do it over https.)
+      c.header("Clear-Site-Data", '"storage"');
       deleteCookie(c, ctx.sessionCookie(), { path: "/" });
       return c.json({ ok: true as const });
     });

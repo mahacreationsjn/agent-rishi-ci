@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import type { ItemOf } from "@agent-rishi/contracts";
+import { type ItemOf, NO_PLAN_REASON } from "@agent-rishi/contracts";
 import { describe, expect, it } from "vitest";
 import { validateEventStream } from "../src/replay/validate";
 import {
@@ -226,6 +226,18 @@ describe("Cursor session over ACP", () => {
         answers: [{ questionId: "q1", selectedOptionIds: ["sqlite"] }],
       },
     });
+  });
+
+  it("says so when the plan to approve holds no text", async () => {
+    const plan = { request: "cursor/create_plan", params: { toolCallId: "plan-0" } };
+    const { reader } = await open([plan], { planMode: true });
+    let reason: string | undefined;
+    reader.answer = (item) => {
+      reason = (item as ItemOf<"approval_request">).reason;
+      return { kind: "approval", decision: "deny" };
+    };
+    await reader.turn("Plan it");
+    expect(reason).toBe(NO_PLAN_REASON);
   });
 
   it("plans in Cursor's plan mode and leaves it when the user approves the plan", async () => {

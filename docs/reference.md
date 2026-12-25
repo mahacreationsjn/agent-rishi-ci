@@ -74,6 +74,7 @@ Options:
 ```
 
 - Running `agent-rishi` while it's already running prints the URL and opens it again.
+- Before it trusts a server on the port, or stops one, the command has it prove that it knows the install token. When the answer isn't clear, it says so and changes nothing.
 - **Ctrl+C** stops the server; agents keep running in the runner. `agent-rishi stop` stops both.
 - `agent-rishi doctor` exits non-zero when Agent Rishi can't run a session, and prints the one command that fixes each problem.
 - Claude Code support (the Claude Agent SDK) isn't part of the package: it installs from npm into `~/.agent-rishi/deps/` the first time it's needed, or with `agent-rishi doctor --install`.
@@ -92,6 +93,6 @@ Agent Rishi checks npm for a new version when it starts and every 6 hours (only 
 - **Roll back** from **Settings > About** as well.
 - **If it can't restart itself** (for example when started some other way), the banner says "Update installed, restart Agent Rishi to finish" with the command to run.
 - **Running from source** (a clone of this repository) never switches versions: pull and rebuild (`git pull && pnpm install && pnpm build`).
-- **Never install it from npm.** Agent Rishi isn't published there, so a package with its name is somebody else's.
+- **Never install it from npm.** Agent Rishi isn't published there, so a package with its name is somebody else's. Self-update refuses the public npm registry for the same reason.
 - **The desktop app** updates itself from GitHub Releases with the same banner and the same setting; see [The desktop app](desktop.md#updates).
 

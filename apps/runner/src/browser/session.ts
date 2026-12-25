@@ -330,7 +330,7 @@ export class BrowserSession {
     const page = dialog.page();
     const state =
       page && !this.closed ? (this.byPage.get(page) ?? this.register(page, false)) : null;
-    if (state) this.dialogs.opened(state.tabId, dialog);
+    if (state) this.dialogs.opened(state.tabId, dialog, page?.url());
     else void dialog.dismiss().catch(() => undefined);
   }
 

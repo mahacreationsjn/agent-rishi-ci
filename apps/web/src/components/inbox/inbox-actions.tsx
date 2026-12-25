@@ -7,6 +7,7 @@ import { SPOT_CHECKS_ANCHOR } from "@/components/factory/spot-checks";
 import { ChecksBadge, ReviewDecisionBadge } from "@/components/github/github-bits";
 import { Button } from "@/components/ui/button";
 import { useClient } from "@/lib/api";
+import { mergeBlock, useSeenHead } from "@/lib/merge-pr";
 import { platform } from "@/lib/platform";
 import { useLayoutStore } from "@/stores/layout";
 import { BudgetStopActions } from "./budget-stop-actions";
@@ -18,15 +19,21 @@ import { TeamApprovalActions } from "./team-approval-actions";
 const prIdOf = (item: InboxItem) =>
   item.projectId && item.pr ? githubPrId(item.projectId, item.pr.number) : null;
 
-/** Live checks and review state of a `pr_review` item's PR. */
-export function PrReviewStatus({ item }: { item: InboxItem }) {
+/** The pull request a `pr_review` item is about, as GitHub has it. */
+function useItemPr(item: InboxItem) {
   const client = useClient();
-  const prId = prIdOf(item);
-  const { data } = useQuery({
+  const prId = item.kind === "pr_review" ? prIdOf(item) : null;
+  return useQuery({
     queryKey: ["github", "pr", prId],
     queryFn: () => client.github.pr(prId ?? ""),
     enabled: Boolean(prId),
+    refetchInterval: 30_000,
   });
+}
+
+/** Live checks and review state of a `pr_review` item's PR. */
+export function PrReviewStatus({ item }: { item: InboxItem }) {
+  const { data } = useItemPr(item);
   if (!data) return null;
   return (
     <div className="mt-2 flex flex-wrap items-center gap-2 text-2xs text-muted-foreground">
@@ -60,11 +67,14 @@ export function InboxActions({ item }: { item: InboxItem }) {
     onError: fail,
     onSuccess: () => toast.success("New worktrees run these setup commands from now on"),
   });
+  // Merged is what was shown here, never what was pushed since.
+  const pr = useItemPr(item).data;
+  const seen = useSeenHead(pr);
+  const mergeBlocked = pr ? mergeBlock(pr, seen.moved) : "Reading the pull request…";
   const merge = useMutation({
     mutationFn: async () => {
-      const prId = prIdOf(item);
-      if (!prId) throw new Error("This item has no pull request");
-      const res = await client.github.merge(prId, { method: "squash" });
+      if (!pr || !seen.head) throw new Error("This item has no pull request");
+      const res = await client.github.merge(pr.id, { method: "squash", sha: seen.head });
       if (!res.merged) throw new Error("GitHub did not merge the pull request");
       return res;
     },
@@ -125,9 +135,19 @@ export function InboxActions({ item }: { item: InboxItem }) {
       };
       return (
         <>
-          <Button size="sm" onClick={() => merge.mutate()} disabled={busy || !prIdOf(item)}>
+          <Button
+            size="sm"
+            onClick={() => merge.mutate()}
+            disabled={busy || mergeBlocked !== null}
+            title={mergeBlocked ?? "Squash and merge"}
+          >
             <GitMerge /> {merge.isPending ? "Merging…" : "Merge"}
           </Button>
+          {seen.moved && (
+            <Button size="sm" variant="outline" onClick={seen.look}>
+              New commits were pushed: I've looked
+            </Button>
+          )}
           <Button size="sm" variant="outline" onClick={openPr}>
             <GitPullRequest /> Open PR
           </Button>

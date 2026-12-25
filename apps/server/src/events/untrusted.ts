@@ -47,6 +47,27 @@ function ownWords(sessionId: string, item: Item): Item {
   return rest as Item;
 }
 
+/** What the CLIs' own notices are called; every other code is the server's. */
+const CLI_NOTICES = new Set([
+  "retrying",
+  "compacting",
+  "context_compacted",
+  "compact_failed",
+  "queued_messages_cancelled",
+  "enteredReviewMode",
+  "exitedReviewMode",
+]);
+
+/**
+ * A notice that is only its text. Agent Rishi's own notices are shown as its cards, with links that
+ * open at a click: one that comes from a runner here is no such card.
+ */
+function plainNotice(item: Item): Item {
+  if (item.kind !== "notice" || !item.code || CLI_NOTICES.has(item.code)) return item;
+  const { code: _code, data: _data, ...rest } = item;
+  return rest as Item;
+}
+
 function agentEvent(sessionId: string, event: AgentEvent): AgentEvent {
   if ("error" in event && event.error) {
     return { ...event, error: marked(event.error) } as AgentEvent;
@@ -54,7 +75,9 @@ function agentEvent(sessionId: string, event: AgentEvent): AgentEvent {
   if ("usage" in event && event.usage) {
     return { ...event, usage: plausibleUsage(event.usage) } as AgentEvent;
   }
-  if ("item" in event) return { ...event, item: ownWords(sessionId, event.item) } as AgentEvent;
+  if ("item" in event) {
+    return { ...event, item: plainNotice(ownWords(sessionId, event.item)) } as AgentEvent;
+  }
   return event;
 }
 

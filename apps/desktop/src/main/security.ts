@@ -31,13 +31,22 @@ const ALLOWED = new Set([
   "fullscreen",
 ]);
 
-/** Grant a permission request only to the server's own pages, and only from the list above. */
+/** Granted only to this computer's own server; for the microphone another one's page is asked about. */
+const OWN_ONLY = new Set(["clipboard-read", "media"]);
+
+/**
+ * Grant a permission request only to the server's own pages, and only from the list above. What
+ * hears or reads what the user does elsewhere (`OWN_ONLY`) is for this computer's own server
+ * (`own`): a saved server on another computer decides itself what its page does.
+ */
 export function allowPermission(
   permission: string,
   requestingUrl: string,
   serverOrigin: string,
   mediaTypes: readonly string[] = [],
+  own = true,
 ): boolean {
+  if (!own && OWN_ONLY.has(permission)) return false;
   if (!ALLOWED.has(permission) || !isServerUrl(requestingUrl, serverOrigin)) return false;
   // Dictation needs the microphone, never the camera.
   if (permission === "media")
