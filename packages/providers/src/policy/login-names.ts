@@ -9,6 +9,7 @@
  * - Codex: `auth.json` in `.codex` (or `CODEX_HOME`).
  * - Gemini CLI: `oauth_creds.json`, `google_accounts.json` and `mcp-oauth-tokens*.json` in
  *   `.gemini`, and any credential-like name there (its file keychain).
+ * - Antigravity CLI: `antigravity-oauth-token` in `.gemini/antigravity-cli`.
  * - OpenCode: `auth.json`, `mcp-auth.json` and the `opencode.db` database (which holds the
  *   logins from version 2) in its data folder, `opencode`.
  * - Cursor CLI: `auth.json` in a `cursor` config folder, and any credential-like name in
@@ -23,6 +24,7 @@ const ANYWHERE = [
   /^oauth_creds\.json$/,
   /^google_accounts\.json$/,
   /^mcp-oauth-tokens/,
+  /^antigravity-oauth-token/,
 ];
 
 /** Each login folder's file names. Compared lowercased. */
@@ -43,7 +45,7 @@ const IN_FOLDER: Record<string, RegExp> = {
 export const CREDENTIAL_LIKE = /auth|cred|token|secret|oauth|account|keychain/;
 
 /** Dot folders whose credential-like files are logins, wherever they are. */
-const DOT_FOLDERS = new Set([".claude", ".codex", ".gemini", ".cursor"]);
+const DOT_FOLDERS = new Set([".claude", ".codex", ".gemini", ".cursor", "antigravity-cli"]);
 
 /** The known login file names, for wildcards (`cat ~/.codex/*.json` reaches `auth.json`). */
 export const LOGIN_FILE_NAMES = [
@@ -53,6 +55,7 @@ export const LOGIN_FILE_NAMES = [
   "oauth_creds.json",
   "google_accounts.json",
   "mcp-oauth-tokens.json",
+  "antigravity-oauth-token",
   "mcp-auth.json",
   "opencode.db",
   "hosts.yml",

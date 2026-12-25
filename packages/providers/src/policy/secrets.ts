@@ -1,4 +1,7 @@
+import { CD } from "./command-words";
+import { fromFileUrl } from "./path-forms";
 import { isSecretPath } from "./paths";
+import { readFd, readFind } from "./search-runs";
 import { parseSearch, SEARCHES, type SearchWord } from "./search-words";
 import type { WordPaths } from "./shell";
 
@@ -16,12 +19,25 @@ import type { WordPaths } from "./shell";
  * `-LiteralPath:x`.
  */
 export function asPath(arg: string): string | undefined {
-  const value = arg.replace(/^-+[a-z-]*=/i, "").replace(/^-[a-z][a-z-]*:(?=.)/i, "");
-  if (!value || /[\n\r{}()<>|;=`]/.test(value.replace(/\$\{(?:env:)?\w+\}/gi, ""))) {
+  const value = fromFileUrl(
+    arg
+      .replace(/^-+[a-z-]*=/i, "")
+      .replace(/^-[a-z][a-z-]*:(?=.)/i, "")
+      // `dd if=.env`; and what stands for a folder: `$(pwd)/.env`.
+      .replace(/^if=/, "")
+      .replace(HERE, "."),
+    false,
+  );
+  // A variable in braces and a class in a pattern (`[[=x=]]`) are parts of a path.
+  const plain = value.replace(/\$\{(?:env:)?\w+\}|\[([:=.])\w*\1\]/gi, "");
+  if (!value || /[\n\r{}()<>|;=`]/.test(plain)) {
     return undefined;
   }
   return value;
 }
+
+/** The current folder or the repository's top one, in front of a file of theirs. */
+const HERE = /^(?:\$\(\s*(?:pwd|git rev-parse --show-toplevel)\s*\)|`\s*pwd\s*`)(?=\/)/;
 
 /** Commands whose words are data or only checked for existence (`echo .env >> .gitignore`). */
 export const DATA = new Set(["echo", "printf", "write-output", "write-host", "test", "[", "[["]);
@@ -41,10 +57,8 @@ export const LISTS = new Set([
 
 /** `find -exec cat {}` and `fd -x cat`: a listing that runs a command on what it finds. */
 export function runsOnFound(bin: string, args: readonly string[]): boolean {
-  return (
-    (bin === "find" || bin === "fd") &&
-    args.some((a) => /^-(exec|execdir|ok|okdir|x|X|-exec|-exec-batch)$/.test(a))
-  );
+  if (bin === "find") return readFind([...args]).runs.length > 0;
+  return bin === "fd" && readFd([...args]).runs.length > 0;
 }
 
 /**
@@ -61,7 +75,8 @@ export function secretArgument(
   isSecret: (path: string) => boolean = isSecretPath,
   paths: WordPaths = (word, from) => [word.slice(from)],
 ): string | undefined {
-  if (DATA.has(bin)) return undefined;
+  // Moving into a folder reads nothing in it.
+  if (DATA.has(bin) || CD.has(bin)) return undefined;
   if (LISTS.has(bin) && !runsOnFound(bin, args)) return undefined;
   const words: Pick<SearchWord, "text" | "arg" | "from" | "pattern">[] = SEARCHES.has(bin)
     ? parseSearch(bin, args)
@@ -86,7 +101,7 @@ export function secretArgument(
  * without its option, field name and `@`. Unchanged when it has no `@`.
  */
 function uploaded(word: string): string {
-  return word.replace(/^(-+[a-z-]*=)?([\w.-]*=)?@(?=.)/i, "");
+  return word.replace(/^(-+[a-z-]*=|-[a-zA-Z])?([\w.-]*=[@<]|@)(?=.)/i, "");
 }
 
 /** The most words one argument's brace expansion is followed to. */

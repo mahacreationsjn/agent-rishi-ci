@@ -5,6 +5,7 @@ import type { PathContext } from "./paths";
 import { programDenial } from "./read-only";
 import type { SimpleCommand } from "./shell";
 import { shellReadings } from "./shell-readings";
+import { overworked, type Work } from "./work";
 
 /**
  * Commands a command line runs through braces and functions (§11.2): a PowerShell script block
@@ -19,6 +20,8 @@ export type FunctionTable = ReadonlyMap<string, SimpleCommand[]>;
 
 /** A context that carries the functions defined so far. */
 export interface WithFunctions {
+  /** How much of the line has been looked at (`./work`). */
+  work?: Work;
   /** Set by the classifier as it reads a command line; callers leave it out. */
   functions?: FunctionTable;
 }
@@ -26,7 +29,7 @@ export interface WithFunctions {
 const NO_COMMAND: SimpleCommand = { words: [], writes: [], nested: [] };
 
 /** The header of a POSIX function definition: `f()`, or `f(){` written together. */
-const HEADER = /^([A-Za-z_][\w-]*)\(\)\{?$/;
+const HEADER = /^([^\s()$[\]]+)\(\)\{?$/;
 
 /** The function `cmd` starts to define: its name, and how many words its header takes. */
 function definition(cmd: SimpleCommand): { name: string; header: number } | undefined {
@@ -110,6 +113,9 @@ export function ranLists<T extends WithFunctions>(
   return out;
 }
 
+/** How many strings evaluated inside each other are followed. */
+const MAX_NESTED = 4;
+
 /** The programs that run a string in the shell itself, so its folder changes stay. */
 const EVALS = new Set(["eval", "iex", "invoke-expression"]);
 
@@ -131,14 +137,18 @@ function evaluated(cmd: SimpleCommand, ctx: PathContext): SimpleCommand[][] {
 export function locationsThrough<T extends PathContext & WithFunctions>(
   cmd: SimpleCommand,
   ctxs: readonly T[],
+  depth = 0,
 ): T[] {
   let out = locationsAfter(cmd, ctxs);
   for (const here of ctxs) {
-    const strings = evaluated(cmd, here).map((list) => ({ list, ctx: here }));
+    if (overworked(here)) return out;
+    // A string nested deeper than this asks by itself (`./ran-scripts`' `tooDeep`).
+    const given = depth < MAX_NESTED ? evaluated(cmd, here) : [];
+    const strings = given.map((list) => ({ list, ctx: here }));
     for (const ran of [...ranLists(cmd, here), ...strings]) {
       let inner: T[] = [ran.ctx];
       for (const one of ran.list) {
-        inner = locationsThrough(one, inner);
+        inner = locationsThrough(one, inner, strings.includes(ran) ? depth + 1 : depth);
         if (inner.length > MAX_LOCATIONS) return [...out, ...inner];
       }
       // Back with the functions the outer list knows.

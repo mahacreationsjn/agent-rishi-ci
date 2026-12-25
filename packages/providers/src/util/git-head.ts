@@ -42,3 +42,34 @@ export function currentGitBranch(dir: string): string | undefined {
     return undefined;
   }
 }
+
+/**
+ * The branch on the remote that `branch` follows, as the repository at `dir` has it set
+ * (`branch.<name>.merge`). Undefined when it follows none, or on any error. Reads files only.
+ */
+export function upstreamBranch(dir: string, branch: string): string | undefined {
+  try {
+    const marker = path.join(dir, ".git");
+    let gitDir = marker;
+    if (statSync(marker).isFile()) {
+      const pointer = /^gitdir:\s*(.+)$/m.exec(readFileSync(marker, "utf8"))?.[1]?.trim();
+      if (!pointer) return undefined;
+      gitDir = path.resolve(dir, pointer);
+    }
+    // A worktree shares the settings of the repository it belongs to.
+    const common = path.join(gitDir, "commondir");
+    if (existsSync(common)) gitDir = path.resolve(gitDir, readFileSync(common, "utf8").trim());
+    let section = "";
+    for (const line of readFileSync(path.join(gitDir, "config"), "utf8").split(/\r?\n/)) {
+      const header = /^\s*\[(.*)\]\s*$/.exec(line)?.[1];
+      if (header !== undefined) section = header;
+      else if (section === `branch "${branch}"`) {
+        const merge = /^\s*merge\s*=\s*refs\/heads\/(.+?)\s*$/.exec(line)?.[1];
+        if (merge) return merge;
+      }
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}

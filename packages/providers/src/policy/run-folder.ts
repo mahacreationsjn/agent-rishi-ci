@@ -46,9 +46,32 @@ const FOLDER_OPTIONS = new Map<string, FolderOptions>([
   ["yarn", { long: ["--cwd"] }],
   ["bun", { long: ["--cwd"] }],
   ["go", { short: "C" }],
+  // A file in the other project says which it is as well as its folder does.
+  ["cargo", { short: "C", also: ["--manifest-path", "--target-dir"] }],
+  ["gradle", { short: "p", valued: "bcgIPDx", long: ["--project-dir"], also: ["--build-file"] }],
+  ["gradlew", { short: "p", valued: "bcgIPDx", long: ["--project-dir"] }],
+  ["mvn", { short: "f", valued: "DPlsTt", long: ["--file"] }],
+  ["mvnw", { short: "f", valued: "DPlsTt", long: ["--file"] }],
+  ["terraform", { also: ["-chdir"] }],
+  ["tofu", { also: ["-chdir"] }],
+  ["uv", { long: ["--directory"], also: ["--project"] }],
+  ["poetry", { short: "C", long: ["--directory"], also: ["--project"] }],
+  ["pdm", { short: "p", long: ["--project"] }],
+  ["just", { short: "d", valued: "f", long: ["--working-directory"], also: ["--justfile"] }],
+  ["bundle", { also: ["--gemfile"] }],
+  ["composer", { short: "d", long: ["--working-dir"] }],
+
   ["ninja", { short: "C", valued: "fjklt" }],
   ["tar", { short: "C", valued: "fbFgHIKLNTVX", long: ["--directory"], keepsBase: true }],
 ]);
+
+/** Long options that name another folder to work in, whatever the program. */
+const ANY_PROGRAM: FolderOptions = {
+  also: [
+    ...["--manifest-path", "--directory", "--cwd", "--chdir", "-chdir", "--project-dir"],
+    ...["--project-directory", "--working-dir", "--working-directory", "--workdir"],
+  ],
+};
 
 /** The variables that move git elsewhere (`GIT_DIR=../x/.git git reset --hard`). */
 const GIT_FOLDER_VARS = /^(GIT_DIR|GIT_WORK_TREE)=(.*)$/s;
@@ -79,10 +102,13 @@ function folderWords(bin: string, args: readonly string[], options: FolderOption
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i] as string;
     if (arg === "--") break;
-    if (arg.startsWith("--")) {
+    if (arg.startsWith("--") || arg.startsWith("-chdir")) {
       const [name = "", ...rest] = arg.split("=");
-      const long = options.long?.some((o) => matchesLong(name, o));
-      const also = options.also?.some((o) => matchesLong(name, o));
+      // Only the whole name for a program that isn't known: `--dir` may mean anything there.
+      const fits = (o: string) =>
+        options === ANY_PROGRAM ? name === o : name === o || matchesLong(name, o);
+      const long = options.long?.some(fits);
+      const also = options.also?.some(fits);
       if (!long && !also) continue;
       const word = rest.length > 0 ? rest.join("=") : args[++i];
       out.push({ word: word ?? FROM_INPUT, moves: long === true });
@@ -134,7 +160,7 @@ export function runFolders(cmd: SimpleCommand, ctx: PathContext): string[] {
   for (const [k, token] of tokens.entries()) {
     const bin = binName(token);
     if (bin === "find") out.push(...findFolders(tokens.slice(k + 1), base));
-    const options = FOLDER_OPTIONS.get(bin);
+    const options = FOLDER_OPTIONS.get(bin) ?? (k === 0 ? ANY_PROGRAM : undefined);
     if (!options) continue;
     let here = base;
     for (const { word, moves } of folderWords(bin, tokens.slice(k + 1), options)) {
@@ -146,6 +172,16 @@ export function runFolders(cmd: SimpleCommand, ctx: PathContext): string[] {
   for (const assign of assigns) {
     const git = GIT_FOLDER_VARS.exec(assign);
     if (git) out.push(at(moveTo(git[2] as string, base)));
+  }
+  // Also set earlier on the line: `export GIT_DIR=…`, `$env:GIT_DIR = …`.
+  if (binName(tokens[0]) === "git") {
+    for (const name of ["GIT_DIR", "GIT_WORK_TREE"]) {
+      for (const key of [name, `ps:${name.toLowerCase()}`]) {
+        const values = cmd.scope?.get(key);
+        if (values === undefined) continue;
+        for (const value of values ?? [FROM_INPUT]) out.push(at(moveTo(value, base)));
+      }
+    }
   }
   return moved ? out : [at(base), ...out];
 }

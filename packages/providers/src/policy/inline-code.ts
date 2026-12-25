@@ -42,7 +42,7 @@ const ATTACHED = new Map<string, RegExp>([
 ]);
 
 /** `python3`, `python3.12`, `py`, `pypy3`, `nodejs` and the like, by their plain name. */
-function interpreter(bin: string): string | undefined {
+export function interpreter(bin: string): string | undefined {
   if (/^(python|pypy)[\d.]*$|^py$/.test(bin)) return "python";
   if (bin === "nodejs") return "node";
   return CODE_FLAGS.has(bin) ? bin : undefined;
@@ -95,7 +95,7 @@ const NOT_A_PATH = /^\/\/|:\/\/|^\/\s|[<>|*?"^$\n]|\s{2}/;
  * They are left out before the literals are read.
  */
 const TEXT_CALLS =
-  /(?:\.(?:replace(?:All)?|split|join|startsWith|endsWith|startswith|endswith|includes|indexOf|g?sub|strip\w*|trim\w*)|\b(?:print|puts|echo|console\.\w+))\s*\((?:[^()]|\([^()]*\))*\)/g;
+  /\.(?:replace(?:All)?|split|join|startsWith|endsWith|startswith|endswith|includes|indexOf|g?sub|strip\w*|trim\w*)\s*\((?:[^()]|\([^()]*\))*\)/g;
 
 /**
  * The paths `code` may write: its rooted string literals, when it uses a writing call. Perl's
@@ -104,7 +104,8 @@ const TEXT_CALLS =
 export function inlineCodeWrites(code: string): string[] {
   if (!WRITES.test(code)) return [];
   const out: string[] = [];
-  const read = code.replace(TEXT_CALLS, "");
+  // A `print` handed more than plain text may hold the writing call (`print(open(…).write(…))`).
+  const read = code.replace(TEST_OR_PRINT, "").replace(TEXT_CALLS, "");
   for (const match of read.matchAll(LITERAL)) {
     const text = unquoted(match[2] as string).replace(/^\+?>>?\s*/, "");
     if (!ROOTED.test(text) || NOT_A_PATH.test(text)) continue;

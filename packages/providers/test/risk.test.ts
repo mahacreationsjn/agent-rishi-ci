@@ -16,6 +16,8 @@ const posix: RiskContext = {
   platform: "linux",
   home: "/home/me",
   tempRoots: ["/tmp"],
+  // `$TMPDIR` is the temp folder only where it is set.
+  env: { TMPDIR: "/tmp" },
 };
 const win: RiskContext = {
   cwd: "C:\\work\\repo",

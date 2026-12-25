@@ -80,6 +80,8 @@ const REDEFINES = [
   new RegExp(`${AT_COMMAND}(?:alias|unalias|enable|source|\\.|eval|sal|nal|ipmo|iex)(?=\\s)`, "im"),
   /\b(?:set-alias|new-alias|import-module|invoke-expression)\b/i,
   /\b(?:function|alias):/i,
+  // `PWD=/other`, `read PWD`, `$PWD = …`: the name then holds another folder.
+  /(?:^|[\s;&|({])PWD\+?=|\b(?:read|unset)\b[^;\n]*\bPWD\b|\$PWD\s*=/,
 ];
 
 /**

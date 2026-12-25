@@ -23,6 +23,7 @@ import { loginRisk, touchesProviderLogin } from "./provider-logins";
 import { braceAlternatives } from "./secrets";
 import type { ShellDialect } from "./shell";
 import type { Input } from "./stdin-scripts";
+import type { Work } from "./work";
 
 /**
  * What the risk classifier (`./risk`) judges besides command lines (§11.2): a file written or
@@ -42,6 +43,8 @@ export interface RiskContext extends PathContext {
   functions?: FunctionTable;
   /** What the commands being read get on their input (`./stdin-scripts`); callers leave it out. */
   stdin?: Input;
+  /** How much of the line has been looked at (`./work`); callers leave it out. */
+  work?: Work;
 }
 
 /**
@@ -83,7 +86,8 @@ export function classifyRead(target: string, ctx: RiskContext): RiskAssessment {
   const access = agentRishiAccess(target, forReading(ctx));
   if (access) return credentialsRisk(`Reads ${AGENT_RISHI_WHAT[access]}: ${target}`);
   if (touchesProviderLogin(target, ctx)) return loginRisk(`Reads an agent CLI's login: ${target}`);
-  if (isSecretPath(target)) return risky("secrets", `Reads the secrets file ${target}`);
+  if (isSecretPath(target) || isSecretPath(resolveAgainst(target, ctx).replaceAll("\0", "")))
+    return risky("secrets", `Reads the secrets file ${target}`);
   return SAFE;
 }
 

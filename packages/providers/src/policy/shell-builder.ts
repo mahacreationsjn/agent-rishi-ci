@@ -1,9 +1,12 @@
-import { atCommandWord } from "./command-words";
+import { atCommandWord, DISCARD } from "./command-words";
 import { dropAssignments } from "./ps-assignments";
 import { type EscapeMode, escapedWord } from "./shell-escapes";
 
-/** Which quoting rules to apply. `auto` is for callers that cannot tell the shell. */
-export type ShellDialect = "posix" | "powershell" | "auto";
+/**
+ * Which quoting rules to apply. `auto` is for callers that cannot tell the shell. `cmd` is read
+ * by `./shell-readings`, which rewrites it for the lexer.
+ */
+export type ShellDialect = "posix" | "powershell" | "cmd" | "auto";
 
 /** One simple command, such as `git commit -m msg` or `pnpm build > log`. */
 export interface SimpleCommand {
@@ -16,7 +19,8 @@ export interface SimpleCommand {
   writes: string[];
   /**
    * Items a PowerShell variable on a drive reads (`${C:\Users\me\.ssh\id_rsa}` as a value, or
-   * inside a double-quoted string or `@"…"@` here-string; `./ps-variables`).
+   * inside a double-quoted string or `@"…"@` here-string; `./ps-variables`), and the files input
+   * redirects name (`< f`).
    */
   reads?: string[];
   /** Command lists inside substitutions and subshells (`$(…)`, `(…)`, `<(…)`), in order. */
@@ -30,6 +34,10 @@ export interface SimpleCommand {
   blocks?: SimpleCommand[][];
   /** True when a block in it never closes, so what it runs can't be read. */
   unparsed?: boolean;
+  /** Why the line this command is on can't be read for sure (`./unclear`); it has no words. */
+  unclear?: string;
+  /** Its shell refuses that line as a whole, so nothing of it runs. */
+  refused?: true;
   /** Here-string words (`<<< text`), which the command reads on its input. */
   input?: string[];
   /**
@@ -84,7 +92,7 @@ export function wordPaths(cmd: SimpleCommand, word: string, from = 0): string[] 
   return [text, ...elements.filter(Boolean)];
 }
 
-type Target = "word" | "write" | "heredoc" | "skip";
+type Target = "word" | "write" | "heredoc" | "skip" | "input";
 
 /** A heredoc whose body follows the line: its delimiter, and the command that reads it. */
 export interface PendingHeredoc {
@@ -161,6 +169,11 @@ export class Builder {
     this.quoted = true;
   }
 
+  /** The word being read when it is written plainly: no quote, escape or variable in it. */
+  get plainWord(): string | undefined {
+    return this.inWord && !this.quoted && !this.escaped && !this.live ? this.word : undefined;
+  }
+
   /** Drop the word being read: a file descriptor before a redirect (`2>`). */
   dropWord(): void {
     this.word = "";
@@ -187,9 +200,9 @@ export class Builder {
     }
     if (this.target === "write") this.cmd.writes.push(text);
     else if (this.target === "heredoc") {
-      // `<<\EOF` and `<<'EOF'` both end at a line reading `EOF`.
+      // `<<\EOF` and `<<'EOF'` both end at a line reading `EOF`; `<<"E\OF"` keeps its backslash.
       this.heredocs.push({
-        delim: this.word.replace(/\\/g, ""),
+        delim: this.plain,
         strip: this.heredocStrip,
         quoted: this.heredocQuoted,
         owner: this.cmd,
@@ -197,6 +210,10 @@ export class Builder {
     } else if (this.target === "word") {
       this.cmd.words.push(text);
       if (commas.length) this.addList(text, commas);
+    } else if (this.target === "input") {
+      // `sh < <(…)`: the substitution's commands are read as its own.
+      if (text.startsWith("<(")) this.cmd.words.push(text);
+      else if (!DISCARD.test(text)) this.read(text);
     } else if (this.target === "skip") this.cmd.input = [...(this.cmd.input ?? []), text];
     this.target = "word";
     this.dropWord();
@@ -223,7 +240,7 @@ export class Builder {
     if (this.dialect !== "posix") dropAssignments(cmd);
     // An empty command keeps its state, so `curl … |` then `sh` on the next line stays piped (and
     // `$x =` then a command on the next line assigns that command, as in PowerShell).
-    if (!cmd.words.length && !cmd.writes.length && !cmd.nested.length) return;
+    if (!cmd.words.length && !cmd.writes.length && !cmd.nested.length && !cmd.reads?.length) return;
     this.out.push(cmd);
     this.cmd = { words: [], writes: [], nested: [] };
   }

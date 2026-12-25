@@ -46,13 +46,17 @@ const SAME_SHELL = new Set(["eval", "iex", "invoke-expression", "trap", "alias",
 
 /** True when `cmd` runs a script nested deeper than is followed, so what it runs isn't read. */
 export function tooDeep(cmd: SimpleCommand, ctx: RiskContext, depth: number, feed: Feed): boolean {
-  return depth >= MAX_DEPTH && scriptsOf(cmd, ctx, 0, feed).length > 0;
+  if (depth < MAX_DEPTH) return false;
+  return scriptsOf(cmd, ctx, 0, feed).length > 0 || codeScripts(cmd, ctx, 0, feed).length > 0;
 }
 
 /** The ways `script` may be read (`./shell-readings`), or its commands when it gives them. */
 export function readings(script: InlineScript, ctx: RiskContext): SimpleCommand[][] {
   if (script.commands) return [script.commands];
-  return shellReadings(script.text, script.dialect, ctx, script.scope);
+  // A script its shell refuses runs nothing: only the line itself asks for that.
+  return shellReadings(script.text, script.dialect, ctx, script.scope).map((list) =>
+    list.filter((cmd) => !cmd.refused),
+  );
 }
 
 /**

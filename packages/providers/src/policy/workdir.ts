@@ -1,7 +1,7 @@
 import { AGENT_RISHI_WHAT } from "./agent-rishi-command";
 import { agentRishiAccess, credentialsRisk, forReading } from "./agent-rishi-home";
 import { type RiskAssessment, risky, SAFE } from "./assessment";
-import { binName, DISCARD } from "./command-words";
+import { binName, isDiscard } from "./command-words";
 import { inlineScripts, scriptFlag } from "./inline-scripts";
 import { isTempRoot, isUnknownDir, isWritable, type PathContext, resolveAgainst } from "./paths";
 import { readOnlyCommandDenial } from "./read-only";
@@ -154,7 +154,7 @@ function readsOnly(
   if (list.length !== 1 || !cmd) return false;
   if (cmd.nested.length > 0 || cmd.blocks?.length || cmd.reads?.length) return false;
   if (cmd.input?.length) return false;
-  if (cmd.writes.some((target) => !DISCARD.test(target))) return false;
+  if (cmd.writes.some((target) => !isDiscard(target, dialect))) return false;
   const [first, ...args] = cmd.words;
   const bin = binName(first);
   if (!WRAPPERS.has(bin) || !plainOptions(bin, args)) return false;

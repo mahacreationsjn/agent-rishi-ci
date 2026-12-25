@@ -254,7 +254,8 @@ describe("commands run outside the worktree (#614)", () => {
     // A `.git` file that points nowhere: git fails, and `cd` with no folder goes home.
     writeFileSync(join(broken, ".git"), "nothing here");
     // No temp roots, so only the worktree makes these folders writable.
-    const ctx: RiskContext = { cwd: repo, dir: join(repo, "apps", "web"), tempRoots: [] };
+    const dir = join(repo, "apps", "web");
+    const ctx: RiskContext = { cwd: repo, dir, tempRoots: [], shell: "posix" };
     for (const cmd of [
       "cd $(git rev-parse --show-toplevel) && pnpm test",
       'cd "$(git rev-parse --show-toplevel)/packages/x" && pnpm build',

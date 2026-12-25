@@ -1,4 +1,5 @@
 import { readFileSync, statSync } from "node:fs";
+import { gitCommand } from "./git-options";
 import { isInTemp, type PathContext, resolveAgainst } from "./paths";
 
 /**
@@ -43,18 +44,27 @@ function extracts(bin: string, args: readonly string[]): boolean {
   }
 }
 
+/** A name as git writes it when it holds unusual characters: `"b/cli\\056json"`. */
+function unquotedName(name: string): string {
+  const quoted = /^"(.*)"$/s.exec(name)?.[1];
+  if (quoted === undefined) return name;
+  return quoted.replace(/\\([0-7]{1,3}|.)/g, (_, c: string) =>
+    /^[0-7]/.test(c) ? String.fromCharCode(Number.parseInt(c, 8)) : c,
+  );
+}
+
 /** The file paths a unified or git patch writes, each with its leading folders also stripped. */
 export function patchPaths(text: string): string[] {
   const found = new Set<string>();
   const add = (raw: string | undefined) => {
-    const path = raw?.replace(/\t.*$/, "").trim();
+    const path = unquotedName(raw?.replace(/\t.*$/, "").trim() ?? "");
     if (!path || path === "/dev/null") return;
     const parts = path.split(/[\\/]+/);
     // `-p<n>` strips any number of leading folders, so each shorter path is a target too.
     for (let i = 0; i < parts.length; i += 1) found.add(parts.slice(i).join("/"));
   };
   for (const line of text.split(/\r?\n/)) {
-    const git = /^diff --git (\S+) (\S+)$/.exec(line);
+    const git = /^diff --git ("(?:[^"\\]|\\.)*"|\S+) ("(?:[^"\\]|\\.)*"|\S+)$/.exec(line);
     if (git) {
       add(git[1]);
       add(git[2]);
@@ -79,7 +89,7 @@ function readPatch(file: string, ctx: PathContext): string[] | undefined {
 /** The patch files named: `git apply x.diff`, `patch -i x.diff`, `patch orig x.diff`. */
 function patchFiles(bin: string, args: readonly string[]): string[] | undefined {
   const positional = args.filter((a) => !a.startsWith("-"));
-  if (bin === "git") return positional.slice(1);
+  if (bin === "git") return gitCommand(args).rest.filter((a) => !a.startsWith("-"));
   const input = args.findIndex((a) => a === "-i" || a.startsWith("--input"));
   if (input >= 0) {
     const value = args[input]?.includes("=") ? args[input]?.split("=")[1] : args[input + 1];
@@ -88,33 +98,34 @@ function patchFiles(bin: string, args: readonly string[]): string[] | undefined 
   return positional.slice(1, 2);
 }
 
-/** The folder an extraction writes into, or undefined for the current one. */
-function destination(bin: string, args: readonly string[]): string | undefined {
-  const at = (flags: string[]) => {
-    const i = args.findIndex((a) => flags.includes(a.toLowerCase()));
-    return i >= 0 ? args[i + 1] : undefined;
-  };
-  const joined = (prefix: RegExp) => {
-    const arg = args.find((a) => prefix.test(a));
-    return arg?.replace(prefix, "");
-  };
-  if (bin === "unzip") return at(["-d"]);
+/** The folders an extraction writes into; none for the current one. */
+function destinations(bin: string, args: readonly string[]): string[] {
+  const after = (flags: string[]) =>
+    args.flatMap((a, i) => (flags.includes(a.toLowerCase()) ? (args[i + 1] ?? []) : []));
+  const joined = (prefix: RegExp) =>
+    args.filter((a) => prefix.test(a)).map((a) => a.replace(prefix, ""));
+  if (bin === "unzip") return after(["-d"]);
   if (bin === "expand-archive") {
-    return at(["-destinationpath"]) ?? args.filter((a) => !a.startsWith("-"))[1];
+    const named = after(["-destinationpath"]);
+    return named.length > 0 ? named : args.filter((a) => !a.startsWith("-")).slice(1, 2);
   }
   if (bin.startsWith("7z")) return joined(/^-o/);
-  return at(["-c", "--directory"]) ?? joined(/^--directory=/);
+  return [...after(["-c", "--directory"]), ...joined(/^--directory=/), ...joined(/^-C(?=.)/)];
 }
 
 /** What `bin args` writes from its data, if it is a patch or an extraction. */
 export function dataWrites(bin: string, args: readonly string[], ctx?: PathContext): DataWrites {
   if (extracts(bin, args)) {
-    // No agent reads its rules from a temp folder.
-    const dest = destination(bin, args);
-    return ctx && dest !== undefined && isInTemp(dest, ctx) ? undefined : "unknown";
+    // No agent reads its rules from a temp folder. `tar -P` also writes outside the folder given.
+    const folders = destinations(bin, args);
+    const anywhere = args.some((a) => /^-[a-zA-Z]*P|^--absolute-n/.test(a));
+    const temp = ctx && folders.length > 0 && folders.every((dest) => isInTemp(dest, ctx));
+    return temp && !anywhere ? undefined : "unknown";
   }
-  const sub = bin === "git" ? args.find((a) => !a.startsWith("-")) : undefined;
+  const sub = bin === "git" ? gitCommand(args).sub : undefined;
   if (bin !== "patch" && !(bin === "git" && (sub === "apply" || sub === "am"))) return undefined;
+  // What ran before it on the line may have written another patch in its place.
+  if (ctx?.changed) return "unknown";
   const files = patchFiles(bin, args);
   if (!files || files.length === 0 || !ctx) return "unknown";
   const paths: string[] = [];
@@ -123,5 +134,10 @@ export function dataWrites(bin: string, args: readonly string[], ctx?: PathConte
     if (!found) return "unknown";
     paths.push(...found);
   }
+  // `git apply --directory=dir` puts every file below `dir`.
+  const below = args.flatMap((a, i) =>
+    a === "--directory" ? (args[i + 1] ?? []) : (/^--directory=(.+)$/s.exec(a)?.[1] ?? []),
+  );
+  if (bin === "git") paths.push(...below.flatMap((dir) => paths.map((p) => `${dir}/${p}`)));
   return { paths };
 }

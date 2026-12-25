@@ -141,13 +141,24 @@ export function itemWrites(
     paths = [...paths, ...(source ? listedPaths(source, ctx) : ["."])];
   }
   const name = cmdlet.creates ? valuesOf(named, "name")[0] : undefined;
-  let targets = name ? paths.map((p) => `${p.replace(/[\\/]+$/, "")}\\${name}`) : paths;
+  let targets = name
+    ? paths.map((p) => `${p.replace(/[\\/]+$/, "")}${p.includes("\\") ? "\\" : "/"}${name}`)
+    : paths;
   const type = valuesOf(named, "itemtype")[0] ?? valuesOf(named, "type")[0];
   if (cmdlet.folder || (cmdlet.creates && /^["']?d/i.test(type ?? ""))) {
     // A temp folder itself already exists: making it changes nothing.
     targets = targets.filter((t) => !isTempRoot(t, ctx));
   }
-  if (cmdlet.moves) return { targets, words: [] };
+  if (cmdlet.moves) {
+    // The new name is in the folder of the old one (`Rename-Item .cursor/x cli.json`).
+    const renamed = valuesOf(named, "newname")[0] ?? positional[1];
+    const folder = (p: string) => /^.*[\\/]/s.exec(p)?.[0] ?? "";
+    const plain = renamed !== undefined && !isScriptBlock(renamed);
+    return {
+      targets: plain ? [...targets, ...paths.map((p) => folder(p) + renamed)] : targets,
+      words: [],
+    };
+  }
   return { targets, words: name ? [...words, name] : words };
 }
 

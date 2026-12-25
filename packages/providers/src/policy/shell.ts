@@ -9,12 +9,10 @@ import { decodeAnsiC, type EscapeMode, readsPosix } from "./shell-escapes";
 
 /**
  * A small shell lexer for the risk classifier (§11.2). It splits a command line into simple
- * commands the way a shell would, so quoted text, heredoc bodies and PowerShell here-strings
- * stay data instead of being read as commands, and output redirections are only found
- * outside quotes. A heredoc's body is kept with the command that reads it, and the substitutions
- * an unquoted one runs (`$(…)`, backticks) are read as that command's. It covers POSIX shells and PowerShell well enough to classify commands;
- * it is not a full parser. The command being built is `./shell-builder`'s; how escapes are read,
- * `./shell-escapes`'.
+ * commands the way a shell would, so quoted text, heredoc bodies and here-strings stay data. It
+ * covers POSIX shells and PowerShell well enough for ordinary lines, not all of either: what it
+ * would read wrongly, `./unclear` finds. The command being built is `./shell-builder`'s; how
+ * escapes are read, `./shell-escapes`'.
  */
 
 export type { ShellDialect, SimpleCommand, WordPaths } from "./shell-builder";
@@ -35,10 +33,7 @@ export function parseShell(
 /** Placeholder for heredoc and here-string bodies, which are data, never commands. */
 const BODY = "<body>";
 
-/**
- * When the shell is unknown, a `${…}` that may be a PowerShell drive item: up to the first `}`,
- * with no `$`, backtick or line break in its name (bash's `${x:-$(cmd)}` runs a command instead).
- */
+/** In an unknown shell, a `${…}` that may be a PowerShell drive item (not bash's `${x:-$(cmd)}`). */
 const BRACED_NAME = /\$\{([^}`$\n\r]*)\}/y;
 
 type Closer = ")" | "`" | "}";
@@ -47,7 +42,7 @@ class Lexer {
   private i = 0;
   /** Where the block being read again as plain words ends (`block`). */
   private blockEnd = 0;
-  /** True when the list just read ran to the end of the input without its closer. */
+  /** The list just read ran out without its closer. */
   private open = false;
 
   constructor(
@@ -55,6 +50,10 @@ class Lexer {
     private readonly dialect: ShellDialect,
     private readonly escapes: EscapeMode,
   ) {}
+  /** PowerShell's `<# … #>`. */
+  private blockComment(): void {
+    this.i = `${this.src}#>`.indexOf("#>", this.i + 2) + 2;
+  }
 
   /** Read simple commands until `closer` (`)`, `}` or a backtick) or the end of the input. */
   list(closer: Closer | null): SimpleCommand[] {
@@ -71,7 +70,8 @@ class Lexer {
         this.open = false;
         return out;
       }
-      if (c === "\n" || c === "\r") {
+      if (c === "<" && next === "#" && this.dialect !== "posix" && !b.inWord) this.blockComment();
+      else if (c === "\n" || c === "\r") {
         b.endCommand();
         this.i += c === "\r" && next === "\n" ? 2 : 1;
         this.skipHeredocs(b.heredocs.splice(0));
@@ -98,14 +98,13 @@ class Lexer {
       } else if (c === ">" || c === "<") {
         this.redirect(b, c);
       } else if (c === "$" && next === "'" && this.ansiC()) {
-        // Bash's `$'…'`: a string with C escapes (`$'\x2e\x2e'` is `..`).
         b.add(decodeAnsiC(this.readAnsi()));
       } else if (c === "'" || c === '"') {
         b.quotes();
-        if (b.inWord && b.word.endsWith("@") && this.lineEndsAt(this.i + 1)) {
+        if (b.word === "@" && this.dialect !== "posix" && this.lineEndsAt(this.i + 1)) {
           const body = this.skipHereString(c);
           // `@"…"@` expands its variables; `@'…'@` doesn't.
-          if (c === '"' && this.dialect !== "posix") {
+          if (c === '"') {
             for (const item of itemsIn(body, this.dialect === "auto")) b.read(item);
           }
           b.add(BODY);
@@ -190,8 +189,9 @@ class Lexer {
   /** `>`, `>>`, `>|`, `2>`, `*>`, `2>&1`, `<`, `<<EOF`, `<<-EOF`, `<<<`, `<(…)`, `>(…)`. */
   private redirect(b: Builder, c: ">" | "<"): void {
     const { src } = this;
-    // A file descriptor written right before the operator (`2>`, `*>`) is not a word.
-    if (b.inWord && /^(\d+|\*)$/.test(b.word)) b.dropWord();
+    // A descriptor right before the operator (`2>`, `{fd}>`, PowerShell's `*>`) is not a word.
+    const descriptor = this.dialect === "posix" ? /^(\d+|\{\w+\})$/ : /^(\d+|\*|\{\w+\})$/;
+    if (b.plainWord !== undefined && descriptor.test(b.plainWord)) b.dropWord();
     else b.endWord();
     const next = src[this.i + 1];
     if (next === "(") {
@@ -212,8 +212,9 @@ class Lexer {
         b.heredocQuoted = /^[ \t]*[^\s'"\\]*['"\\]/.test(src.slice(this.i, this.i + 80));
         b.target = "heredoc";
       } else {
-        // Input redirect: the file stays an argument, so secrets checks still see it.
-        this.i += 1;
+        // Input redirect: a file the command reads, whatever it does with it.
+        b.target = "input";
+        this.i += next === "&" ? 2 : 1;
       }
       return;
     }
@@ -221,7 +222,7 @@ class Lexer {
     if (src[j] === ">") j += 1;
     if (src[j] === "|") j += 1;
     if (src[j] === "&") {
-      const dup = /^&(\d+|-)/.exec(src.slice(j));
+      const dup = /^&(\d+|-)(?=[\s;|&()<>]|$)/.exec(src.slice(j, j + 24));
       if (dup) {
         this.i = j + dup[0].length;
         return;
@@ -232,10 +233,7 @@ class Lexer {
     this.i = j;
   }
 
-  /**
-   * PowerShell escapes the next character; POSIX starts a command substitution. (A closing
-   * backtick never gets here: `list` checks for its closer first.)
-   */
+  /** PowerShell escapes the next character; POSIX starts a command substitution. */
   private backtick(b: Builder): void {
     const { src } = this;
     const next = src[this.i + 1];
@@ -277,7 +275,11 @@ class Lexer {
       const next = src[this.i + 1];
       if (c === '"') {
         this.i += 1;
-        return text;
+        // PowerShell writes a quote in one twice.
+        if (next !== '"' || this.dialect !== "powershell") return text;
+        text += '"';
+        this.i += 1;
+        continue;
       }
       if (c === "\\" && this.dialect !== "powershell" && next && '"\\$`\n'.includes(next)) {
         // Read as written (PowerShell, cmd), `\\` stays: `"\\?\C:\x"` is a device path there.
@@ -349,8 +351,7 @@ class Lexer {
 
   /** True when only spaces or tabs remain before the end of the line at `j`. */
   private lineEndsAt(j: number): boolean {
-    const rest = /^[ \t]*(\r?\n|$)/.exec(this.src.slice(j));
-    return rest !== null;
+    return /^[ \t]*(\r?\n|$)/.test(this.src.slice(j));
   }
 
   /** Skip a PowerShell here-string (`@'` … `'@`) whose opening quote is at `this.i`; its body. */
@@ -386,13 +387,12 @@ class Lexer {
     }
   }
 
-  /** The command lists the substitutions of an unquoted heredoc body run: `$(…)` and backticks. */
+  /** What an unquoted heredoc's body runs: `$(…)` and backticks. */
   ran(): SimpleCommand[][] {
-    const { src } = this;
     const out: SimpleCommand[][] = [];
-    while (this.i < src.length) {
-      const c = src[this.i];
-      const open = c === "$" && src[this.i + 1] === "(" ? ")" : c === "`" ? "`" : undefined;
+    while (this.i < this.src.length) {
+      const c = this.src[this.i];
+      const open = c === "$" && this.src[this.i + 1] === "(" ? ")" : c === "`" ? "`" : undefined;
       this.i += open === ")" || c === "\\" ? 2 : 1;
       if (open) out.push(this.list(open));
     }

@@ -11,7 +11,8 @@ import {
   reachesThroughFolder,
 } from "./agent-rishi-search";
 import type { RiskAssessment } from "./assessment";
-import { binName, CD, DISCARD, unwrap } from "./command-words";
+import { binName, CD, isDiscard, unwrap } from "./command-words";
+import { moveTo } from "./locations";
 import type { PathContext } from "./paths";
 import { onlyReads } from "./read-only";
 import { secretArgument } from "./secrets";
@@ -42,26 +43,28 @@ export const pathsOf =
  */
 export function agentRishiCommand(
   cmd: SimpleCommand,
-  ctx: PathContext,
+  given: PathContext,
   feeds: boolean,
 ): RiskAssessment | undefined {
-  const { tokens } = unwrap(cmd.words);
+  const { tokens, chdir } = unwrap(cmd.words);
   const bin = binName(tokens[0]);
   const args = tokens.slice(1);
   for (const target of cmd.writes) {
-    const access = DISCARD.test(target) ? undefined : agentRishiAccess(target, ctx);
+    const access = isDiscard(target, given.shell) ? undefined : agentRishiAccess(target, given);
     if (access) return credentialsRisk(`Writes ${AGENT_RISHI_WHAT[access]}: ${target}`);
   }
   for (const word of cmd.input ?? []) {
-    const access = agentRishiAccess(word, ctx);
+    const access = agentRishiAccess(word, given);
     if (access) return credentialsRisk(`Passes ${AGENT_RISHI_WHAT[access]}: ${word}`);
   }
   // A file PowerShell's variable syntax reads (`${C:\Users\me\.agent-rishi\agent-rishi.db}`).
   for (const item of cmd.reads ?? []) {
-    const access = agentRishiAccess(item, feeds ? ctx : forReading(ctx));
+    const access = agentRishiAccess(item, feeds ? given : forReading(given));
     if (access) return credentialsRisk(`Reads ${AGENT_RISHI_WHAT[access]}: ${item}`);
   }
   if (CD.has(bin)) return undefined;
+  // Where `env -C dir` or `sudo -D dir` runs it.
+  const ctx = chdir.reduce((at, dir) => moveTo(dir, at), given);
   const paths = pathsOf(cmd);
   const reads = (a: string) => touchesAgentRishiCredentials(a, ctx);
   const touched = secretArgument(bin, args, [], reads, paths);

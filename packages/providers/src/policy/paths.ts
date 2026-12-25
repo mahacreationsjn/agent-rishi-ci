@@ -2,6 +2,7 @@ import os from "node:os";
 import path from "node:path";
 import { currentFolderLength } from "./current-folder";
 import { fromDevicePath } from "./device-paths";
+import { fromFileUrl, fromGitBash, windowsName } from "./path-forms";
 import { realpath, staysInside } from "./real-paths";
 import type { ShellDialect } from "./shell-builder";
 
@@ -43,6 +44,10 @@ export interface PathContext {
    * function or an alias, or switches a builtin (`./current-folder`).
    */
   redefines?: boolean;
+  /** True once a command earlier on the line may have changed files. */
+  changed?: boolean;
+  /** Links the line made earlier to places outside the worktree. */
+  links?: readonly string[];
   /** The shell the command runs in, for how it names where it is (`./current-folder`). */
   shell?: ShellDialect;
   /** Extra writable roots (SessionOptions.additionalDirectories). */
@@ -106,12 +111,17 @@ function tempRootsOf(ctx: PathContext): readonly string[] {
   return ctx.tempRoots ?? osTempRoots(ctx.platform);
 }
 
+/** The temp folder, at the start of a value `./variables` worked out. */
+export const TEMP_MARK = "\0temp";
+
 /**
  * Home variables. Matched in any case: PowerShell's `$home` is the home directory too. PowerShell
  * also writes `$env:X` in braces, `${env:X}`.
  */
 const HOME_VARS =
   /^(\$HOME|\$\{HOME\}|\$env:USERPROFILE|\$\{env:USERPROFILE\}|%USERPROFILE%)(?=$|[\\/])/i;
+/** `$env:X` and `%X%`, which are ordinary text to a POSIX shell. */
+const OTHER_SHELLS = /^(?:\$env:|\$\{env:|%)/i;
 /**
  * Temp variables. Shell names are case-sensitive, so `$tmp` (a common name for what `mktemp`
  * printed) is not the temp directory; PowerShell's and cmd's names are not.
@@ -131,24 +141,13 @@ const AGENT_RISHI_HOME_VARS = [
 ];
 
 /**
- * Git Bash paths on Windows: `/c/Users/x` is `C:\Users\x`, and `/tmp` is the user's temp
- * directory. WSL's mounts of the same drives (`/mnt/c/Users/x`, as `wsl` hands a Linux command
- * its paths) are read the same way.
- */
-function fromGitBash(value: string, temp: string | undefined): string {
-  if (temp && /^\/tmp(?=$|\/)/.test(value)) return temp + value.slice(4);
-  const drive = /^(?:\/mnt)?\/([a-z])(?=$|\/)/i.exec(value);
-  if (drive?.[1]) return `${drive[1].toUpperCase()}:\\${value.slice(drive[0].length + 1)}`;
-  return value;
-}
-
-/**
  * `target` with its quotes taken off and `~`, the home, temp and Agent Rishi home variables and where
  * the shell is (`$(pwd)`, `$PWD`, `(Get-Location)`, `hereLength`) at its start expanded; on
  * Windows, a device path (`\\?\C:\x`) or a Git Bash path (`/c/x`, `/tmp/x`) as a Windows path.
  */
 function expand(target: string, ctx: PathContext): string {
   let value = target.trim().replace(/^["']|["']$/g, "");
+  value = fromFileUrl(value, isWin(ctx));
   if (isWin(ctx)) value = fromDevicePath(value);
   const here = hereLength(value, ctx);
   if (here > 0) value = (ctx.dir ?? ctx.cwd) + value.slice(here);
@@ -156,12 +155,14 @@ function expand(target: string, ctx: PathContext): string {
   if (value === "~" || value.startsWith("~/") || value.startsWith("~\\")) {
     value = home + value.slice(1);
   }
+  const temp = tempRootsOf(ctx)[0];
+  if (temp && value.startsWith(TEMP_MARK)) value = temp + value.slice(TEMP_MARK.length);
+  if (ctx.shell === "posix" && OTHER_SHELLS.test(value)) return value;
   value = value.replace(HOME_VARS, home);
   const agentRishi = ctx.agentRishiHome;
   if (agentRishi) for (const vars of AGENT_RISHI_HOME_VARS) value = value.replace(vars, agentRishi);
-  const temp = tempRootsOf(ctx)[0];
   if (temp) for (const vars of TEMP_VARS) value = value.replace(vars, temp);
-  return isWin(ctx) ? fromGitBash(value, temp) : value;
+  return isWin(ctx) ? fromGitBash(value, temp, ctx.shell) : value;
 }
 
 /**
@@ -229,7 +230,8 @@ export function resolveAgainst(target: string, ctx: PathContext): string {
     const parts = value.split(/[\\/]+/).filter((s) => s && s !== "." && s !== "..");
     return p.join(isWin(ctx) ? UNKNOWN_ROOT.win32 : UNKNOWN_ROOT.posix, ...parts);
   }
-  return p.resolve(isWin(ctx) ? fromGitBash(base, tempRootsOf(ctx)[0]) : base, value);
+  if (!isWin(ctx)) return p.resolve(base, value);
+  return windowsName(p.resolve(fromGitBash(base, tempRootsOf(ctx)[0]), value));
 }
 
 /** True when `target` resolves inside `root` (or equals it). Case-insensitive on Windows. */
@@ -336,7 +338,6 @@ export function isTempRoot(target: string, ctx: PathContext): boolean {
   return tempRootsOf(ctx).some((root) => relative(root, abs, ctx) === "");
 }
 
-/** True when `target` is inside one of the agent's notes folders. */
 export function isInNotes(target: string, ctx: PathContext): boolean {
   if (!ctx.notesRoots?.length) return false;
   const abs = resolveAgainst(target, ctx);
@@ -348,6 +349,10 @@ export function isInNotes(target: string, ctx: PathContext): boolean {
  * notes folders.
  */
 export function isWritable(target: string, ctx: PathContext): boolean {
+  if (ctx.links?.length) {
+    const abs = resolveAgainst(target, ctx);
+    if (ctx.links.some((link) => isInside(abs, link, ctx))) return false;
+  }
   return isInWorkspace(target, ctx) || isInTemp(target, ctx) || isInNotes(target, ctx);
 }
 

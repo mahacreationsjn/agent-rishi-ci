@@ -143,7 +143,9 @@ An agent could switch Agent Rishi's approvals off by writing its own allow-list.
 
 - Cursor: `.cursor/cli.json`, and `cli-config.json` in `.cursor` (your `~/.cursor`) or a `cursor` config folder.
 - Gemini CLI: `settings.json` and `trustedFolders.json` in `.gemini` (the project's or your `~/.gemini`), the system `settings.json` and `system-defaults.json` in `gemini-cli`, and any policy file in `.gemini/policies` or `gemini-cli/policies`.
-- Copying or moving something into a `.cursor` or `.gemini` folder.
+- Claude Code: `settings.json` and `settings.local.json` in `.claude` (the project's or your `~/.claude`). Their hooks run commands and their rules allow them.
+- OpenCode: `opencode.json` or `opencode.jsonc` in any folder, and everything in an `.opencode` folder, whose plugins are code its server runs.
+- Copying or moving something into a `.cursor`, `.gemini` or `.opencode` folder.
 
 This covers the agent's edit tools and shell writes: redirects (`>`, `>>`), `tee`, `cp`, `mv`, `ln`, `dd of=`, `sed -i`, `git checkout`/`restore`/`mv`, PowerShell's `Set-Content`, `Out-File`, `Copy-Item`, `New-Item` and `[IO.File]` calls, and inline code (`node -e`, `python -c`) that names one. A path with a wildcard or a variable asks when it could be one (`.cur*r/cli.json`, `$D/cli.json`). A patch (`git apply`, `patch`) is read for the files it writes, and one from standard input asks; so does unpacking an archive (`tar -x`, `unzip`, `Expand-Archive`) anywhere but a temp folder, since what it holds can't be seen from the command. Reading, searching, diffing, staging or deleting them doesn't ask.
 
@@ -180,6 +182,19 @@ Changing the level while a session runs is saved on the session and sent to the 
 **Plan** in the composer (in a new session too, before its first message) has the agent plan before it builds. While it plans, Agent Rishi refuses file edits and writing commands at **every** level, Full included, with the same command rules as Read-only: the agent can read, search and run the project's checks, and write only its own plan notes (Claude's plans folder), at Read-only too (under Supervised that write still asks). Claude Code's own plan mode would otherwise send edits to Agent Rishi's approval policy, which Auto and Full approve, so Agent Rishi enforces it itself. The plan ends in a **Plan ready** card: approving lets the agent implement at the session's permission level, and **Keep planning** sends your note back so it revises the plan. Turning Plan off without approving returns the session to its permission level straight away.
 
 Cursor and Gemini CLI plan in their own `plan` modes, with the same refusals from Agent Rishi. If one leaves that mode without your approval, Agent Rishi puts it back. Gemini CLI's plan ends when it asks to leave plan mode (`exit_plan_mode`): Agent Rishi shows its plan file and the **Plan ready** card. Gemini CLI can't take a note with **Keep planning**, so send what to change as your next message. While planning, any other tool Gemini CLI asks about that Agent Rishi can't identify goes to you at every level.
+
+### Commands Agent Rishi can't read
+
+At Auto and Full, a command asks when it does something risky. To tell, Agent Rishi reads the command line as its shell does. What it can't read for sure could hide anything, so that **asks too**, at both levels, and the approval says why. Examples:
+
+- braces, patterns or variables in the place of a program's name (`{rm,-rf,x}`, `*m x`), and braces that could name a file outside the worktree;
+- a here-document or an expansion written in an unusual way, a carriage return in a Bash line, or typographic quotes that PowerShell reads as quotes;
+- a write or delete whose path is only known when the command runs, such as `$TMPDIR/x` where `TMPDIR` isn't set;
+- a line so long or so nested that judging it would take too long.
+
+The shell syntax of ordinary work (loops, functions, here-documents, substitutions) is read and doesn't ask. Also asked about: commands that set up something to run later (`crontab`, `schtasks`, `systemd-run`, `launchctl`), tools pointed at another project (`cargo --manifest-path ../other/Cargo.toml`), and moving files out of a folder outside the worktree.
+
+This judges commands; it is not a sandbox. A program the agent runs, such as a script it wrote or a tool Agent Rishi doesn't know that starts another command, can do more than its command line shows. See [the sandbox](#the-agent-sandbox) for a limit the system enforces.
 
 ## Automations
 

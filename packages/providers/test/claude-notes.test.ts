@@ -95,7 +95,8 @@ describe("ClaudePolicy with notes folders", () => {
       ]) {
         expect(p.gate("Write", { file_path }), `${level}: ${file_path}`).toMatchObject({
           ask: true,
-          action: "outside_worktree",
+          // Claude's own settings can hold hooks, which ask as an agent's permissions.
+          action: file_path.endsWith("settings.json") ? "file_change" : "outside_worktree",
         });
       }
     }

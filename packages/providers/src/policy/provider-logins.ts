@@ -2,6 +2,7 @@ import os from "node:os";
 import path from "node:path";
 import type { RiskAssessment } from "./assessment";
 import { binName, unwrap } from "./command-words";
+import { moveTo } from "./locations";
 import { isLoginFileName, isLoginInProviderFolder, LOGIN_FILE_NAMES } from "./login-names";
 import { homeOf, isWin, type PathContext, pathApi, resolveAgainst, samePath } from "./paths";
 import { secretArgument } from "./secrets";
@@ -73,6 +74,7 @@ export function providerLoginFolders(ctx: PathContext): string[] {
     ...under("CODEX_HOME"),
     ...under("CLAUDE_CONFIG_DIR"),
     ...under("GEMINI_CLI_HOME", ".gemini"),
+    ...under("GEMINI_CLI_HOME", ".gemini", "antigravity-cli"),
     ...under("XDG_DATA_HOME", "opencode"),
     ...under("GH_CONFIG_DIR"),
     ...under("XDG_CONFIG_HOME", "gh"),
@@ -192,14 +194,15 @@ export function providerLoginCommand(
   // A file PowerShell's variable syntax reads (`${C:\Users\me\.codex\auth.json}`).
   const item = cmd.reads?.find((r) => touchesProviderLogin(r, ctx));
   if (item) return loginRisk(`Reads an agent CLI's login: ${item}`);
-  const { tokens } = unwrap(cmd.words);
+  const { tokens, chdir } = unwrap(cmd.words);
   const bin = binName(tokens[0]);
   if (NO_READ.has(bin)) return undefined;
+  const here = chdir.reduce((at, dir) => moveTo(dir, at), ctx);
   const found = secretArgument(
     bin,
     tokens.slice(1),
     [],
-    (path) => touchesProviderLogin(path, ctx),
+    (path) => touchesProviderLogin(path, here),
     (word, from) => wordPaths(cmd, word, from),
   );
   return found ? loginRisk(`Accesses an agent CLI's login: ${found}`) : undefined;

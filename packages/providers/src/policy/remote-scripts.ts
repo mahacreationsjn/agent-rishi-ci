@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import { binName, unwrap } from "./command-words";
 import type { SimpleCommand } from "./shell";
 
@@ -75,6 +76,12 @@ const NODE: Interpreter = {
     ].includes(f),
 };
 
+/** `deno run -` and `bun run -` read the program from stdin; without `-` they run no program. */
+const RUNS_FILE: Interpreter = {
+  program: (f) => f === "-e" || f === "--eval" || f === "-p",
+  valued: () => false,
+};
+
 const PERL: Interpreter = {
   program: (f) => /^-[acnpstuvwlTUW0-9]*[eE]$/.test(f),
   valued: (f) => f === "-I" || f === "-M" || f === "-m",
@@ -117,11 +124,14 @@ const POWERSHELL: Interpreter = {
 const SOURCE: Interpreter = { program: () => false, valued: () => false };
 
 const INTERPRETERS = new Map<string, Interpreter>([
-  ...["sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "fish"].map(
+  ...["sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "fish", "csh", "tcsh", "rbash"].map(
     (b) => [b, SHELL] as [string, Interpreter],
   ),
   ["node", NODE],
   ["nodejs", NODE],
+  ["deno", RUNS_FILE],
+  ["bun", RUNS_FILE],
+  ["tsx", NODE],
   ["perl", PERL],
   ["ruby", RUBY],
   ["php", PHP],
@@ -136,7 +146,9 @@ const interpreter = (bin: string): Interpreter | undefined =>
 
 /** A program argument that means "read the program from stdin". */
 const isStdin = (arg: string | undefined): boolean =>
-  arg === undefined || arg === "-" || arg === "/dev/stdin" || arg === "/proc/self/fd/0";
+  arg === undefined ||
+  arg === "-" ||
+  /^\/(?:dev\/(?:stdin|fd\/0)|proc\/[^/]+\/fd\/0)$/.test(posix.normalize(arg));
 
 /**
  * True when the command runs what it reads on stdin as code: an interpreter given no program
@@ -157,6 +169,7 @@ export function runsStdin(cmd: SimpleCommand): boolean {
   const spec = interpreter(bin);
   if (!spec) return false;
   const args = tokens.slice(1);
+  if (spec === RUNS_FILE) return args[0] === "run" && args.slice(1).some((a) => isStdin(a));
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i] as string;
     if (arg === "--") return isStdin(args[i + 1]);
