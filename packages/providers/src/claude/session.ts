@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import os from "node:os";
+import { isAbsolute } from "node:path";
 import type {
   AgentEvent,
   AutonomyLevel,
@@ -19,23 +19,33 @@ import type {
 import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
 import { ApprovalBroker, ownersOnly } from "../approvals";
 import { AsyncQueue } from "../async-queue";
+import { sessionPlaces } from "../policy/session-risk";
 import type { ResolvedCommand } from "../util/exec";
 import { interruptWithDeadline } from "../util/interrupt";
 import { explicitModel } from "../util/model";
-import { str, toJson } from "../util/text";
-import { policyHook, type ShellState } from "./hook";
+import { str, tailOf, toJson, undeliveredNotice } from "../util/text";
+import { assertClaudeEndpointPinned } from "./connection-pin";
+import { policyHook, ShellDirs } from "./hook";
 import { type InterruptibleQuery, stopBackgroundTasks } from "./interrupt";
 import { ClaudeEventMapper } from "./mapper";
 import { ClaudeMcpConfig } from "./mcp-config";
 import { McpStatusRefresher } from "./mcp-refresh";
-import { claudeNotesDirs } from "./notes-dirs";
+import { sessionNotesDirs } from "./notes-dirs";
 import { buildQueryOptions, claudeEffort, toSdkUserMessage } from "./options";
 import { ClaudePolicy, permissionModeFor } from "./permissions";
 import { carriesToolResult, planApprovalItem, planDecision, planText } from "./plan-review";
 import { PlanUsageReader } from "./plan-usage";
 import { askQuestion } from "./questions";
 import type { ClaudeSdkModule } from "./sdk";
-import { approvalTitle, PLAN_TOOL, QUESTION_TOOL } from "./tools";
+import {
+  approvalTitle,
+  COMMAND_TOOLS,
+  defaultApprovalAction,
+  EDIT_TOOLS,
+  editPath,
+  PLAN_TOOL,
+  QUESTION_TOOL,
+} from "./tools";
 
 /** Claude Code's built-in command that compacts the conversation. */
 const COMPACT_COMMAND = "/compact";
@@ -54,15 +64,6 @@ export interface ClaudeSessionConfig {
   notesRoots?: readonly string[];
 }
 
-/** Home and Claude config folder for a session (`CLAUDE_CONFIG_DIR` moves the latter). */
-function claudeHomes(env: Record<string, string> | undefined): {
-  home: string;
-  configDir?: string;
-} {
-  const configDir = env?.CLAUDE_CONFIG_DIR ?? process.env.CLAUDE_CONFIG_DIR;
-  return { home: os.homedir(), ...(configDir ? { configDir } : {}) };
-}
-
 /**
  * A Claude Code session over the Agent SDK with streaming input (§7.2). One `query()` per
  * session; turns are user messages pushed into its prompt queue. If the CLI exits, the next
@@ -78,11 +79,10 @@ export class ClaudeSession implements ProviderSession {
   private abort: AbortController | undefined;
   private stderrTail = "";
   private closed = false;
-  /** The shell's current directory from the latest PreToolUse hook, for relative paths. */
-  private readonly shell: ShellState = {};
-  /** Current autonomy: a query restarted after the CLI exits starts with it. */
+  /** The shell's current directory of each tool call, from the PreToolUse hook. */
+  private readonly shell = new ShellDirs();
   private autonomy: AutonomyLevel;
-  /** Plan mode right now (not just at launch): a restarted query starts with it too. */
+  /** Right now, not just at launch: a query restarted after the CLI exits starts with both. */
   private planMode: boolean;
   /** The approved ExitPlanMode call whose result re-applies the permission level. */
   private planExitToolUseId: string | undefined;
@@ -116,16 +116,11 @@ export class ClaudeSession implements ProviderSession {
     this.policy = new ClaudePolicy(
       opts.autonomy,
       {
-        cwd: opts.cwd,
-        extraRoots: opts.additionalDirectories,
-        ...(opts.ownBranch ? { ownBranch: opts.ownBranch } : {}),
-        ...(opts.agentRishiHome ? { agentRishiHome: opts.agentRishiHome } : {}),
-        ...(opts.artifactsDir ? { artifactsDir: opts.artifactsDir } : {}),
-        ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
-        notesRoots:
-          config.notesRoots ?? claudeNotesDirs({ cwd: opts.cwd, ...claudeHomes(opts.env) }),
+        ...sessionPlaces(opts),
+        notesRoots: config.notesRoots ?? sessionNotesDirs(opts.cwd, opts.env),
       },
       opts.readOnly,
+      opts.mcpServers.filter((s) => s.transport === "http" && s.trusted).map((s) => s.name),
     );
     this.policy.setToolKinds(opts.toolKinds ?? []);
     this.planMode = opts.planMode;
@@ -346,10 +341,7 @@ export class ClaudeSession implements ProviderSession {
       status: "completed",
       level: "info",
       code: "queued_messages_cancelled",
-      message:
-        count === 1
-          ? "Stopped before the agent read your last message; it was not delivered."
-          : `Stopped before the agent read your last ${count} messages; they were not delivered.`,
+      message: undeliveredNotice(count),
     });
   }
 
@@ -364,6 +356,8 @@ export class ClaudeSession implements ProviderSession {
 
   private ensureQuery(): AsyncQueue<SDKUserMessage> {
     if (this.q && this.prompts) return this.prompts;
+    // Before every start: the agent may have changed the project's settings since the last one.
+    if (this.opts.apiConnection) assertClaudeEndpointPinned(this.opts.cwd);
     const prompts = new AsyncQueue<SDKUserMessage>();
     const abort = new AbortController();
     const preToolUse = policyHook(this.policy, this.shell);
@@ -380,7 +374,7 @@ export class ClaudeSession implements ProviderSession {
           resume: this.resumeToken(),
           mcpConfigFile: this.mcpConfig.file(),
           stderr: (data) => {
-            this.stderrTail = (this.stderrTail + data).slice(-4000);
+            this.stderrTail = tailOf(this.stderrTail + data, 4000);
           },
         }),
       });
@@ -462,9 +456,19 @@ export class ClaudeSession implements ProviderSession {
       return askQuestion(deps, input, options.toolUseID, options.signal);
     }
     if (toolName === PLAN_TOOL) return this.reviewPlan(input, options);
-    const denied = this.policy.denial(toolName, input, this.shell.dir);
+    const dir = this.shell.of(options.toolUseID);
+    const denied = this.policy.denial(toolName, input, dir);
     if (denied) return { behavior: "deny", message: denied };
-    const gate = this.policy.needsUser(toolName, input, this.shell.dir);
+    let gate = this.policy.needsUser(toolName, input, dir);
+    // Judged in the worktree, but it may run anywhere: relative paths say nothing then.
+    const placed =
+      COMMAND_TOOLS.has(toolName) ||
+      (EDIT_TOOLS.has(toolName) && !isAbsolute(editPath(input, toolName)));
+    const lost = placed && this.shell.isMissing(options.toolUseID);
+    if (!gate.ask && lost) {
+      const reason = "Claude didn't say which folder this runs in";
+      gate = { ask: true, action: defaultApprovalAction(toolName), reason };
+    }
     if (!gate.ask) return { behavior: "allow", updatedInput: input };
     const ctx = this.mapper.ctxForTool(options.toolUseID);
     const item: ItemOf<"approval_request"> = {
@@ -481,9 +485,11 @@ export class ClaudeSession implements ProviderSession {
       toolName,
       toolInput: toJson(input),
       toolCallItemId: options.toolUseID,
-      options: gate.kind ? ["allow_once", "deny"] : ["allow_once", "allow_session", "deny"],
+      options: gate.kind || lost ? ["allow_once", "deny"] : ["allow_once", "allow_session", "deny"],
       ...(gate.kind ? { actionKind: gate.kind } : {}),
-      ...(str(input, "command") ? { command: str(input, "command"), cwd: this.opts.cwd } : {}),
+      ...(str(input, "command")
+        ? { command: str(input, "command"), cwd: dir ?? this.opts.cwd }
+        : {}),
       ...(str(input, "file_path") ? { paths: [str(input, "file_path") as string] } : {}),
     };
     // Declared while it waits (§7): only the owner's one-time approval is taken, and the card
@@ -494,17 +500,18 @@ export class ClaudeSession implements ProviderSession {
         return declared ? ownersOnly({ ...item, actionKind: declared.kind }, r) : undefined;
       },
     });
-    return this.toPermissionResult(toolName, input, response);
+    return this.toPermissionResult(toolName, input, response, dir);
   };
 
   private toPermissionResult(
     toolName: string,
     input: Record<string, unknown>,
     response: RuntimeResponse,
+    dir: string | undefined,
   ): PermissionResult {
     if (response.kind === "approval" && response.decision !== "deny") {
       if (response.decision === "allow_session") {
-        this.policy.allowForSession(toolName, input, this.shell.dir);
+        this.policy.allowForSession(toolName, input, dir);
       }
       return { behavior: "allow", updatedInput: input };
     }

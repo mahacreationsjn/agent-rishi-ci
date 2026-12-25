@@ -24,6 +24,7 @@ export interface ApprovalDeps {
 
 /** Told to the agent when Agent Rishi or the user refuses a call; OpenCode then carries on. */
 const DENIED = "The user denied this action.";
+const UNJUDGED = "Agent Rishi couldn't judge this action, so it was refused.";
 
 /**
  * Answer an OpenCode permission request (§11.2): Agent Rishi's policy approves or refuses it on
@@ -36,8 +37,18 @@ export async function handlePermission(
   req: OcPermissionRequest,
   deps: ApprovalDeps,
 ): Promise<void> {
-  const tool = deps.mapper.tool(req.source?.id);
-  deps.mapper.noteDiffs(req.source?.id, req.metadata);
+  try {
+    await answerPermission(req, deps);
+  } catch {
+    // Nothing judged it, so it doesn't run; and a request must never end the runner.
+    await reply(deps, req, { decision: "reject", message: UNJUDGED });
+  }
+}
+
+async function answerPermission(req: OcPermissionRequest, deps: ApprovalDeps): Promise<void> {
+  // The call's own input, when it is this session's: a model may repeat a call id elsewhere.
+  const tool = deps.mapper.tool(req.source?.id, req.sessionID);
+  deps.mapper.noteDiffs(req.source?.id, req.sessionID, req.metadata);
   const call: PermissionCall = {
     request: req,
     ...(tool ? { toolName: tool.name, toolInput: tool.input } : {}),
@@ -50,7 +61,7 @@ export async function handlePermission(
   if (!ctx) return reply(deps, req, { decision: "reject", message: "No turn is running." });
   // A declared tool (§7) takes only the owner's one-time approval, even if declared while the
   // card is open; any other answer is refused and the card stays open.
-  const item = approvalItem(call, decision, deps.cwd);
+  const item = approvalItem(call, decision, deps.cwd, deps.policy.rememberable(call));
   const response = await deps.broker.request(ctx, item, undefined, {
     problem: (r) => {
       const declared = deps.policy.kindOf(call);
@@ -85,6 +96,8 @@ export function approvalItem(
   call: PermissionCall,
   decision: Extract<PolicyDecision, { kind: "ask" }>,
   cwd: string,
+  /** An approval can be remembered for the session. */
+  rememberable = true,
 ): ItemOf<"approval_request"> {
   const { request } = call;
   const base = {
@@ -98,7 +111,7 @@ export function approvalItem(
     ...(call.toolInput ? { toolInput: toJson(call.toolInput) } : {}),
     ...(request.source?.id ? { toolCallItemId: request.source.id } : {}),
     // A declared tool (§7) is the owner's alone, one call at a time.
-    options: (decision.actionKind
+    options: (decision.actionKind || !rememberable
       ? ["allow_once", "deny"]
       : ["allow_once", "allow_session", "deny"]) as ItemOf<"approval_request">["options"],
     ...(decision.actionKind ? { actionKind: decision.actionKind } : {}),
@@ -132,6 +145,8 @@ export function approvalItem(
       return { ...base, title: `Fetch ${shorten(request.resources[0] ?? "", 100)}` };
     case "read":
       return { ...base, title: `Read ${request.resources.join(", ")}`, paths: request.resources };
+    case "grep":
+      return { ...base, title: `Search for ${shorten(request.resources.join(", "), 100)}` };
     default:
       return {
         ...base,

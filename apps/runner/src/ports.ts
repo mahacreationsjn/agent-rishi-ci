@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { connect } from "node:net";
 import type { RunnerCommandResult } from "@agent-rishi/contracts";
+import { windowsTool } from "@agent-rishi/providers";
 import { type ProcessRow, runsInside, withDescendants } from "./process/inside";
 import { processTable } from "./process/table";
 import { listDescendants } from "./process/tree";
@@ -57,7 +58,7 @@ function exec(file: string, args: string[]): Promise<string> {
 export async function listeningSockets(): Promise<ListeningSocket[]> {
   const all =
     process.platform === "win32"
-      ? parseNetstat(await exec("netstat", ["-ano"]))
+      ? parseNetstat(await exec(windowsTool("netstat.exe"), ["-ano"]))
       : parseLsof(await exec("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pn"]));
   return all.filter((s) => LOCAL.has(s.address));
 }

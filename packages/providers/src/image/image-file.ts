@@ -1,6 +1,7 @@
-import { randomUUID } from "node:crypto";
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { createPending } from "../util/pending-file";
+import { workspaceRelative, workspaceTarget } from "../util/workspace-guard";
 import { ImageGenerationError } from "./errors";
 import { imageFileNames } from "./paths";
 import type { ImageEngineId } from "./types";
@@ -76,13 +77,13 @@ const EXTENSION: Record<ImageFormat, string> = {
 /**
  * Write generated images as `<stem><ext>`, `<stem>-2<ext>`, ... in `outputDir` (created if
  * missing; existing files with the same names are replaced). The extension follows the actual
- * bytes, so a JPEG is never saved as `.png`.
+ * bytes, so a JPEG is never saved as `.png`. An engine takes minutes, and an agent works in the
+ * same folders meanwhile, so where `outputDir` leads is checked here, against `outputRoot`.
  */
 export async function writeImages(
   engine: ImageEngineId,
   images: readonly Uint8Array[],
-  outputDir: string,
-  fileStem: string,
+  to: { outputDir: string; outputRoot: string; fileStem: string },
 ): Promise<string[]> {
   const formats = images.map((image) => {
     const meta = imageInfo(image);
@@ -96,26 +97,28 @@ export async function writeImages(
     return meta.format;
   });
   const names = imageFileNames(
-    fileStem,
-    formats.map((f) => EXTENSION[f]),
+    to.fileStem,
+    formats.map((format) => EXTENSION[format]),
   );
   try {
-    await mkdir(outputDir, { recursive: true });
-    const files: string[] = [];
-    for (const [i, image] of images.entries()) {
-      const file = path.join(outputDir, names[i] as string);
-      // Beside it and renamed over it: a link an agent left under that name is replaced, never
-      // followed to a file outside the folder.
-      const temp = path.join(outputDir, `.${randomUUID()}.tmp`);
-      try {
-        await writeFile(temp, image, { flag: "wx" });
-        await rename(temp, file);
-      } finally {
-        await rm(temp, { force: true });
-      }
-      files.push(file);
+    const root = realpathSync.native(to.outputRoot);
+    const { real: folder } = workspaceTarget(to.outputRoot, root, to.outputDir);
+    if (/(^|\/)\.git(\/|$)/i.test(workspaceRelative(root, folder))) {
+      throw new Error("the folder is inside .git");
     }
-    return files;
+    return images.map((image, index) => {
+      const name = names[index] as string;
+      // Beside it and moved over it: a link an agent left under that name is replaced, never
+      // followed to a file outside the folder.
+      const file = createPending(root, folder, name, { createDirs: true });
+      try {
+        writeFileSync(file.fd, image);
+        file.commit();
+      } finally {
+        file.discard();
+      }
+      return path.join(folder, name);
+    });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new ImageGenerationError("io", engine, `Could not write the image: ${message}`, {

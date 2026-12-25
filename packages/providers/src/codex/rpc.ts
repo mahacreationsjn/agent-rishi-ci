@@ -1,6 +1,7 @@
 import type { ChildProcess } from "node:child_process";
-import { createInterface } from "node:readline";
 import { killTree } from "../util/exec";
+import { readLines } from "../util/lines";
+import { tailOf } from "../util/text";
 import type { ClientRequest, RequestId, ServerNotification, ServerRequest } from "./protocol";
 
 /** A JSON-RPC error returned by the app-server. */
@@ -45,9 +46,9 @@ export class CodexRpc {
   ) {
     const stdout = child.stdout;
     if (!stdout || !child.stdin) throw new Error("codex app-server needs piped stdio");
-    createInterface({ input: stdout }).on("line", (line) => this.onLine(line));
+    readLines(stdout, (line) => this.onLine(line));
     child.stderr?.setEncoding("utf8").on("data", (d: string) => {
-      this.stderrTail = (this.stderrTail + d).slice(-4000);
+      this.stderrTail = tailOf(this.stderrTail + d, 4000);
     });
     child.stdin.on("error", () => {});
     child.on("exit", (code) => this.onExit(code));
@@ -110,6 +111,7 @@ export class CodexRpc {
     } catch {
       return;
     }
+    if (!msg || typeof msg !== "object") return;
     const hasId = msg.id !== undefined && msg.id !== null;
     if (hasId && typeof msg.method === "string") {
       void this.answer(msg as unknown as ServerRequest);

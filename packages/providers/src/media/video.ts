@@ -16,10 +16,18 @@ export type VideoSubmission =
   | { state: "accepted"; reference: string }
   | { state: "refused"; reason: string; retryable: boolean };
 
+/** What a job used, as far as the provider says. */
+export interface VideoUsage {
+  costUsd?: number;
+  outputTokens?: number;
+  /** A video was made, though it can't be used: without figures, it counts as estimated. */
+  produced?: boolean;
+}
+
 export type VideoProviderStatus =
   | { state: "running" }
-  | { state: "failed" | "cancelled"; reason: string }
-  | { state: "ready"; bytes: Buffer; costUsd?: number; outputTokens?: number };
+  | ({ state: "failed" | "cancelled"; reason: string } & VideoUsage)
+  | ({ state: "ready"; bytes: Buffer } & VideoUsage);
 
 export type VideoAvailability =
   | { available: true; credentialId: string }

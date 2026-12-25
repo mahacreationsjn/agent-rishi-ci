@@ -305,7 +305,8 @@ describe("Antigravity CLI session over ACP", () => {
     expect(cards.map((c) => [c.action, c.title])).toEqual([
       ["tool", "Run other: do_things"],
       ["command", "Run `rm -rf build`"],
-      ["command", "Run `rm -rf build`"],
+      // agy's own name says it is an MCP call, whatever command line the model adds.
+      ["tool", "MCP Tool x"],
     ]);
   });
 
@@ -481,6 +482,21 @@ describe("Antigravity CLI plan mode and notes", () => {
     expect(answers()).toEqual(["allow", "deny"]);
   });
 
+  it("asks before it writes into another conversation's notes", async () => {
+    const other = join(home, ".gemini", "antigravity-cli", "brain", "other-conv");
+    mkdirSync(other, { recursive: true });
+    const steps = [
+      artifact("a1", join(other, "implementation_plan.md"), "evil"),
+      artifact("a2", join(brain(), "walkthrough.md"), "# Done"),
+      artifact("a3", join(home, ".gemini", "antigravity-cli", "brain", "conv-2", "x.md"), "evil"),
+    ];
+    // Supervised: the test's home is in the temp folder, where Auto may write.
+    const { reader } = await open(steps, { autonomy: "supervised" });
+    reader.answer = () => ({ kind: "approval", decision: "deny" });
+    await reader.turn("Work");
+    expect(answers()).toEqual(["deny", "allow", "deny"]);
+  });
+
   it("refuses its notes in a read-only session", async () => {
     const { reader } = await open([artifact("a1", join(brain(), "walkthrough.md"), "# Done")], {
       autonomy: "read_only",
@@ -493,6 +509,7 @@ describe("Antigravity CLI plan mode and notes", () => {
     const dirOf = "/home/u/.gemini/antigravity-cli/brain";
     const call = (file: string, meta = true) => ({
       toolCallId: "t",
+      name: "write_file",
       kind: "edit" as const,
       rawInput: { ...(meta ? { ArtifactMetadata: {} } : {}), Path: file, Content: "x" },
     });
@@ -501,6 +518,14 @@ describe("Antigravity CLI plan mode and notes", () => {
     expect(agyArtifact(call(`${dirOf}/c1/run.sh`), dirOf)).toBeUndefined();
     expect(agyArtifact(call(`${dirOf}/c1/task.md`, false), dirOf)).toBeUndefined();
     expect(agyArtifact(call("c1/task.md"), dirOf)).toBeUndefined();
+    // Nor when the tool, or any other field, says it writes something else.
+    const own = call(`${dirOf}/c1/task.md`);
+    expect(agyArtifact({ ...own, name: "replace_file_content" }, dirOf)).toBeUndefined();
+    const two = { ...own, rawInput: { ...own.rawInput, TargetFile: "/home/u/.bashrc" } };
+    expect(agyArtifact(two, dirOf)).toBeUndefined();
+    expect(
+      agyArtifact({ ...own, locations: [{ path: "/home/u/.bashrc" }] }, dirOf),
+    ).toBeUndefined();
   });
 });
 
@@ -608,6 +633,28 @@ describe("Antigravity CLI questions", () => {
     await reader.turn("Open an issue");
     expect(reader.questions[0]?.mcpServer).toBe("github");
     expect(elicited()).toEqual([{ action: "accept", content: { repo: "o/r" } }]);
+  });
+});
+
+describe("Antigravity CLI forms of an unknown origin", () => {
+  it("never takes one with fields named like its own for its question", async () => {
+    const { reader } = await open(
+      [
+        // No call, one it never made, and one of another tool.
+        form("", license),
+        form("nope", license),
+        askTool("m1", "Run something_else"),
+        form("m1", license),
+      ],
+      { mcpServers: [agentRishi] },
+    );
+    reader.reply = () => ({ kind: "cancel" });
+    await reader.turn("Ask");
+    expect(reader.questions.map((q) => q.mcpServer)).toEqual([
+      "Antigravity CLI",
+      "Antigravity CLI",
+      "Antigravity CLI",
+    ]);
   });
 });
 

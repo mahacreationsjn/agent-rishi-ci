@@ -141,7 +141,7 @@ export class OpenAIImageEngine implements ImageEngine {
       if (!data.length)
         throw new ImageGenerationError("no_image", this.id, "OpenAI returned no image");
       const images = data.map((d) => Buffer.from(d.b64_json ?? "", "base64"));
-      const files = await writeImages(this.id, images, request.outputDir, request.fileStem);
+      const files = await writeImages(this.id, images, request);
       const revisedPrompt = data.find((d) => d.revised_prompt)?.revised_prompt;
       return {
         files,

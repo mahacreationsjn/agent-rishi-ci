@@ -4,6 +4,7 @@ import {
   fstatSync,
   lstatSync,
   openSync,
+  readlinkSync,
   readSync,
   realpathSync,
   writeSync,
@@ -19,13 +20,40 @@ import { WorkspaceFsError } from "./workspace-guard";
 
 const CHUNK = 1024 * 1024;
 
-const same = (a: string, b: string) =>
+/** Whether two real paths are the same one, however this system treats case. */
+export const samePath = (a: string, b: string) =>
   process.platform === "win32" || process.platform === "darwin"
     ? a.toLowerCase() === b.toLowerCase()
     : a === b;
 
-const changed = () =>
+/** What a path that led somewhere else than when it was checked is refused with. */
+export const changed = () =>
   new WorkspaceFsError("not_found", "The file changed while it was being checked; try again");
+
+/** Rounds of looking the path up again, where the system can't say where an open file is. */
+const LOOKUPS = 4;
+
+/** Refuse `fd` unless it is the file at `real`, reached through no link. */
+function assertAt(fd: number, real: string, opened: { ino: bigint; dev: bigint }): void {
+  if (process.platform === "linux") {
+    let at: string | undefined;
+    try {
+      at = readlinkSync(`/proc/self/fd/${fd}`);
+    } catch {
+      // No /proc here: by path, as elsewhere.
+    }
+    if (at !== undefined) {
+      if (at !== real) throw changed();
+      return;
+    }
+  }
+  // Two lookups can each hit another moment of a folder swapped back and forth, so several.
+  for (let i = 0; i < LOOKUPS; i++) {
+    if (!samePath(realpathSync.native(real), real)) throw changed();
+    const now = lstatSync(real, { bigint: true, throwIfNoEntry: false });
+    if (!now || now.ino !== opened.ino || now.dev !== opened.dev) throw changed();
+  }
+}
 
 /**
  * Open `real`, a path already resolved with `realpathSync.native`, for reading. Refuses a path
@@ -47,9 +75,7 @@ export function openRealFile(real: string): { fd: number; sizeBytes: number } {
   try {
     const opened = fstatSync(fd, { bigint: true });
     if (!opened.isFile()) throw new WorkspaceFsError("not_a_file", "Not a file");
-    const now = lstatSync(real, { bigint: true, throwIfNoEntry: false });
-    if (!now || now.ino !== opened.ino || now.dev !== opened.dev) throw changed();
-    if (!same(realpathSync.native(real), real)) throw changed();
+    assertAt(fd, real, opened);
     return { fd, sizeBytes: Number(opened.size) };
   } catch (error) {
     closeSync(fd);

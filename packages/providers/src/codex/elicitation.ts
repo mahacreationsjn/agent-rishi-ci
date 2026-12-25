@@ -8,6 +8,7 @@ import {
   formContent,
   formFields,
   formQuestions,
+  isOversizedForm,
 } from "../util/elicitation-form";
 import { shorten, toJson } from "../util/text";
 import {
@@ -121,6 +122,7 @@ async function fillForm(
   where: Where,
   ac: ApprovalContext,
 ): Promise<Response> {
+  if (isOversizedForm(p.requestedSchema)) return DECLINED;
   const fields = formFields(p.requestedSchema);
   const requestId = newRequestId();
   const confirmed = (answers: Record<string, string[]>) =>

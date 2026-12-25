@@ -2,13 +2,22 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { ProviderStatus } from "@agent-rishi/contracts";
 import { describe, expect, it } from "vitest";
+import { denyServerRequest } from "../../src/codex/restricted";
 import {
   buildCodexImagePrompt,
   CodexImageEngine,
   codexUnavailableReason,
 } from "../../src/image/codex";
-import { codexImageConfig, denyServerRequest, runCodexImageTurn } from "../../src/image/codex-turn";
-import { agentMessage, fakeCodex, fakePng, imageItem, tempDir, turnCompleted } from "./helpers";
+import { codexImageConfig, runCodexImageTurn } from "../../src/image/codex-turn";
+import {
+  agentMessage,
+  fakeCodex,
+  fakePng,
+  imageItem,
+  into,
+  tempDir,
+  turnCompleted,
+} from "./helpers";
 
 const status = (patch: Partial<ProviderStatus> = {}): ProviderStatus => ({
   providerId: "codex",
@@ -50,7 +59,7 @@ describe("Codex image prompt and config", () => {
   });
 
   it("turns off MCP servers, plugins and other tools", () => {
-    const config = codexImageConfig(["vidiq", "node_repl", "bad name"]);
+    const config = codexImageConfig(["vidiq", "node_repl"]);
     expect(config).toMatchObject({
       "features.image_generation": true,
       "features.plugins": false,
@@ -59,7 +68,9 @@ describe("Codex image prompt and config", () => {
       "mcp_servers.vidiq.enabled": false,
       "mcp_servers.node_repl.enabled": false,
     });
-    expect(config).not.toHaveProperty("mcp_servers.bad name.enabled");
+    expect(config).toMatchObject({ "features.shell_tool": false, "features.unified_exec": false });
+    // One that can't be named in an override would stay on.
+    expect(() => codexImageConfig(["bad name"])).toThrow(/bad name.*can't be turned off/);
   });
 
   it("denies approvals and questions", async () => {
@@ -72,7 +83,7 @@ describe("Codex image prompt and config", () => {
       answers: {},
     });
     await expect(denyServerRequest({ method: "item/tool/call" } as never)).rejects.toThrow(
-      /do not handle/,
+      /does not handle/,
     );
   });
 
@@ -167,8 +178,27 @@ describe("runCodexImageTurn", () => {
       }),
     ).rejects.toMatchObject({
       code: "no_image",
-      message: expect.stringContaining("I cannot draw that."),
+      // The model's words answer to the prompt, so they don't go back to whoever wrote it.
+      message: expect.not.stringContaining("I cannot draw that."),
     });
+  });
+
+  it("stops when the model reaches for another tool", async () => {
+    const fake = fakeCodex(({ threadId }) => [
+      {
+        method: "item/started",
+        params: { threadId, turnId: "t", item: { type: "commandExecution", id: "c" } },
+      } as never,
+      turnCompleted(threadId),
+    ]);
+    await expect(
+      runCodexImageTurn(fake.connect, {
+        prompt: "p",
+        referenceImages: [],
+        count: 1,
+        signal: signal(),
+      }),
+    ).rejects.toMatchObject({ code: "provider_error" });
   });
 
   it("maps usage limits and turn errors", async () => {
@@ -237,6 +267,7 @@ describe("CodexImageEngine", () => {
       prompt: "a fox",
       count: 2,
       outputDir: out,
+      outputRoot: path.dirname(out),
       fileStem: "fox",
     });
     expect(result.files.map((f) => path.basename(f))).toEqual(["fox.png", "fox-2.png"]);
@@ -253,7 +284,7 @@ describe("CodexImageEngine", () => {
     await expect(
       engine.generate({
         prompt: "x",
-        outputDir: tempDir(),
+        ...into(tempDir()),
         referenceImages: [path.join(tempDir(), "no.png")],
       }),
     ).rejects.toMatchObject({ code: "io" });
@@ -264,7 +295,7 @@ describe("CodexImageEngine", () => {
     const fake = fakeCodex(() => []);
     const engine = new CodexImageEngine({ connect: fake.connect });
     await expect(
-      engine.generate({ prompt: "x", outputDir: tempDir(), timeoutMs: 20 }),
+      engine.generate({ prompt: "x", ...into(tempDir()), timeoutMs: 20 }),
     ).rejects.toMatchObject({
       code: "timeout",
     });
@@ -308,5 +339,32 @@ describe("CodexImageEngine", () => {
       available: false,
       reason: expect.stringContaining("spawn failed"),
     });
+  });
+
+  it("gives Codex private copies of the reference images, and removes them", async () => {
+    const dir = tempDir();
+    const original = path.join(dir, "me.png");
+    writeFileSync(original, fakePng(3, 3));
+    let sent: string[] = [];
+    const engine = new CodexImageEngine({
+      connect: async () => ({
+        close: async () => {},
+        request: async (method: string, params: unknown) => {
+          if (method === "config/read") return { config: {} } as never;
+          if (method === "thread/start") return { thread: { id: "t" }, model: "m" } as never;
+          const { input } = params as { input: { type: string; path?: string }[] };
+          sent = input.flatMap((part) => (part.path ? [part.path] : []));
+          // The agent changes its file once Codex is running: the copy is what was checked.
+          writeFileSync(original, "changed");
+          expect(readFileSync(sent[0] as string).equals(fakePng(3, 3))).toBe(true);
+          throw new Error("enough");
+        },
+      }),
+    });
+    const request = { prompt: "x", ...into(dir), referenceImages: [original] };
+    await expect(engine.generate(request)).rejects.toThrow("enough");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).not.toContain(dir);
+    expect(existsSync(path.dirname(sent[0] as string))).toBe(false);
   });
 });

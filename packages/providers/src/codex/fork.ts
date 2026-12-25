@@ -1,8 +1,10 @@
 import { FORK_POINT_MISSING, ProviderSessionError } from "../adapter";
 import type { ResolvedCommand } from "../util/exec";
+import { scratchFolder } from "../util/scratch-folder";
 import { archiveThread, unarchiveThread } from "./history";
 import { startAppServer } from "./process";
 import type { ThreadForkParams, ThreadForkResponse, ThreadTurnsListResponse } from "./protocol/v2";
+import { denyServerRequest } from "./restricted";
 import { type CodexRpc, CodexRpcError } from "./rpc";
 
 /** Turns listed per `thread/turns/list` page, and the most pages read to find a turn. */
@@ -32,17 +34,20 @@ const MISSING = /\bno rollout found\b|\b(thread|turn|rollout) not found\b/i;
 export async function forkCodexThread(
   exe: ResolvedCommand,
   threadId: string,
-  opts: { cwd: string; upTo?: string },
+  opts: { upTo?: string },
 ): Promise<string> {
+  const cwd = scratchFolder();
   const { rpc } = await startAppServer(
     exe,
     {
       onNotification: () => {},
       // No turn runs here, so nothing should ask; decline anything that does.
-      onRequest: async () => ({ decision: "decline" }),
+      onRequest: denyServerRequest,
       onExit: () => {},
     },
-    { cwd: opts.cwd },
+    // Not in the project's folder: Codex would load the config there and start its MCP servers,
+    // outside the session's sandbox. The session that resumes the copy sets its own folder.
+    { cwd },
   );
   // Agent Rishi keeps idle threads archived (`./history`), and Codex forks no archived thread.
   const unarchived = await unarchiveThread(rpc, threadId);
@@ -55,7 +60,7 @@ export async function forkCodexThread(
     }
     const params: ThreadForkParams = {
       threadId,
-      cwd: opts.cwd,
+      cwd,
       excludeTurns: true,
       ...(opts.upTo ? { lastTurnId: opts.upTo } : {}),
     };

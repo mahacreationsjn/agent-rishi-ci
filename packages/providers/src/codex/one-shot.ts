@@ -5,13 +5,15 @@ import { type OneShotRequest, oneShotSignal, type UtilityModel } from "../utilit
 import { startAppServer } from "./process";
 import type { ServerNotification } from "./protocol";
 import type { ThreadStartResponse } from "./protocol/v2";
+import { configuredServers, denyServerRequest, toolsOff } from "./restricted";
 
 /** Empty string = the user's configured Codex model. */
 export const CODEX_UTILITY_MODEL = "";
 
 /**
  * One-shot Codex call for the utility model: an ephemeral thread in a read-only sandbox with
- * approvals off, low reasoning effort, and no MCP servers. Returns the final agent message.
+ * approvals off, low reasoning effort, and no tools (`toolsOff`): the text it reads may come from
+ * anyone. Returns the final agent message.
  */
 export class CodexUtilityModel implements UtilityModel {
   readonly providerId = "codex";
@@ -57,7 +59,7 @@ export class CodexUtilityModel implements UtilityModel {
         exe,
         {
           onNotification,
-          onRequest: async () => ({ decision: "decline" }),
+          onRequest: denyServerRequest,
           onExit: (code) => fail(new Error(`codex app-server exited (code ${code ?? "unknown"})`)),
         },
         // A stalled handshake ends with the job: app-server is closed on abort.
@@ -82,13 +84,20 @@ export class CodexUtilityModel implements UtilityModel {
     try {
       live();
       const model = explicitModel(request.model ?? CODEX_UTILITY_MODEL);
+      // Fails the call when Codex can't say what to turn off.
+      const servers = await configuredServers(
+        (m, p) => rpc.request(m, p as never),
+        scratchFolder(),
+      );
+      const config = { ...toolsOff(servers), "features.image_generation": false };
+      live();
       const thread = await rpc.request<ThreadStartResponse>("thread/start", {
         cwd: scratchFolder(),
         ephemeral: true,
         approvalPolicy: "never",
         sandbox: "read-only",
         ...(model ? { model } : {}),
-        config: { mcp_servers: {} },
+        config,
         ...(request.system ? { baseInstructions: request.system } : {}),
       });
       threadId = thread.thread.id;

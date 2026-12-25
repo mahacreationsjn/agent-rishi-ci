@@ -1,8 +1,10 @@
-import type { ImageGenerationItem, ServerNotification, ServerRequest } from "../codex/protocol";
+import type { ImageGenerationItem, ServerNotification } from "../codex/protocol";
 import type { JsonValue } from "../codex/protocol/serde_json/JsonValue";
 import type { ThreadStartResponse } from "../codex/protocol/v2";
-import { CodexRpcError, type CodexRpcHandlers } from "../codex/rpc";
+import { configuredServers, denyServerRequest, toolsOff } from "../codex/restricted";
+import type { CodexRpcHandlers } from "../codex/rpc";
 import { scratchFolder } from "../util/scratch-folder";
+import { tailOf } from "../util/text";
 import { ImageGenerationError, toImageError } from "./errors";
 
 /** The slice of `CodexRpc` an image turn needs; tests pass a fake. */
@@ -44,51 +46,15 @@ export const CODEX_IMAGE_INSTRUCTIONS =
   "shape and count exactly. When the images are done, reply with the single word: done.";
 
 /**
- * Config overrides that leave the image generation tool as the only useful tool: the user's
- * MCP servers, plugins, apps, browser/computer use, web search, hooks and subagents are off,
- * and the turn runs in a read-only sandbox with approvals off.
+ * Config overrides that leave the image generation tool as the only one (`toolsOff`); the turn runs
+ * in a read-only sandbox with approvals off.
  */
 export function codexImageConfig(mcpServerNames: readonly string[]): Record<string, JsonValue> {
-  const config: Record<string, JsonValue> = {
-    "features.image_generation": true,
-    "features.apps": false,
-    "features.plugins": false,
-    "features.remote_plugin": false,
-    "features.tool_suggest": false,
-    "features.skill_search": false,
-    "features.browser_use": false,
-    "features.computer_use": false,
-    "features.code_mode_host": false,
-    "features.multi_agent": false,
-    "features.goals": false,
-    "features.hooks": false,
-    web_search: "disabled",
-  };
-  for (const name of mcpServerNames) {
-    if (/^[\w-]+$/.test(name)) config[`mcp_servers.${name}.enabled`] = false;
-  }
-  return config;
+  return { ...toolsOff(mcpServerNames), "features.image_generation": true };
 }
 
-/** Deny anything the model asks for; an image turn never needs approvals or input. */
-export async function denyServerRequest(request: ServerRequest): Promise<unknown> {
-  switch (request.method) {
-    case "item/commandExecution/requestApproval":
-    case "item/fileChange/requestApproval":
-      return { decision: "decline" };
-    case "item/permissions/requestApproval":
-      return { permissions: {}, scope: "turn" };
-    case "item/tool/requestUserInput":
-      return { answers: {} };
-    case "mcpServer/elicitation/request":
-      return { action: "decline", content: null, _meta: null };
-    case "execCommandApproval":
-    case "applyPatchApproval":
-      return { decision: { denied: { rejection: "Image generation turns cannot run tools" } } };
-    default:
-      throw new CodexRpcError(-32601, `Image turns do not handle ${request.method}`);
-  }
-}
+/** Items that mean the model runs something else than the image tool. */
+const OTHER_TOOLS = new Set(["commandExecution", "fileChange", "mcpToolCall", "webSearch"]);
 
 function usageLimitError(
   failure: NonNullable<ImageGenerationItem["failure"]>,
@@ -140,12 +106,18 @@ export async function runCodexImageTurn(
   let connecting: Promise<ImageTurnRpc> | undefined;
   const images: CodexImage[] = [];
   let threadId: string | undefined;
-  let lastText = "";
   const onNotification = (n: ServerNotification) => {
     if (!threadId || !("threadId" in n.params) || n.params.threadId !== threadId) return;
-    if (n.method === "item/completed") {
+    if (n.method === "item/started" && OTHER_TOOLS.has(n.params.item.type)) {
+      fail(
+        new ImageGenerationError(
+          "provider_error",
+          "codex",
+          "Codex tried to use another tool than its image generation, so the turn was stopped",
+        ),
+      );
+    } else if (n.method === "item/completed") {
       const item = n.params.item;
-      if (item.type === "agentMessage" && item.text.trim()) lastText = item.text.trim();
       if (item.type !== "imageGeneration") return;
       if (item.failure?.type === "usageLimitExceeded") return fail(usageLimitError(item.failure));
       if (!item.result) return;
@@ -179,7 +151,7 @@ export async function runCodexImageTurn(
             new ImageGenerationError(
               "provider_error",
               "codex",
-              `codex app-server exited (code ${code ?? "unknown"})${stderr.trim() ? `: ${stderr.trim().slice(-300)}` : ""}`,
+              `codex app-server exited (code ${code ?? "unknown"})${stderr.trim() ? `: ${tailOf(stderr.trim(), 300)}` : ""}`,
             ),
           ),
       },
@@ -187,9 +159,7 @@ export async function runCodexImageTurn(
     );
     rpc = await race(connecting);
     const servers = await race(
-      rpc
-        .request<{ config: Record<string, unknown> }>("config/read", { cwd })
-        .then((r) => Object.keys((r.config.mcp_servers as Record<string, unknown> | null) ?? {}))
+      configuredServers((method, params) => (rpc as ImageTurnRpc).request(method, params), cwd)
         // Unknown servers can't be turned off, and nobody approves what the turn would do with them.
         .catch((error: unknown) => {
           throw new ImageGenerationError(
@@ -226,7 +196,8 @@ export async function runCodexImageTurn(
       throw new ImageGenerationError(
         "no_image",
         "codex",
-        `Codex finished without generating an image${lastText ? `: ${lastText.slice(0, 300)}` : ""}`,
+        // Not the model's own words: they answer to the prompt, which may ask for anything.
+        "Codex finished without generating an image",
       );
     }
     return { images: images.slice(0, params.count), model: thread.model, threadId };

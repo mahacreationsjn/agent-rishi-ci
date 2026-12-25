@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -8,7 +8,11 @@ import {
 } from "@agent-rishi/contracts";
 import { ProviderSessionError } from "./adapter";
 import { assertClaudeEndpointPinned } from "./claude/connection-pin";
+import { assertCodexKeyPinned } from "./codex/key-pin";
+import { CONNECTION_KEY_ENV } from "./connection-key";
 import { writeFileDurably } from "./util/durable-file";
+import { parseJsonc } from "./util/jsonc";
+import { readSmallFile } from "./util/small-file";
 
 /**
  * Running a session on an API-key connection (`docs/foundation.md` §4.2) instead of its CLI's
@@ -36,8 +40,7 @@ import { writeFileDurably } from "./util/durable-file";
  *   start can inherit it.
  */
 
-/** The variable that carries a connection's key to Codex. */
-export const CONNECTION_KEY_ENV = "RISHI_CONNECTION_KEY";
+export { CONNECTION_KEY_ENV };
 /** The provider id a connection session's model is under, in Codex and OpenCode. */
 export const CONNECTION_PROVIDER_ID = "rishi-connection";
 
@@ -104,6 +107,7 @@ export function withConnection(providerId: string, opts: SessionOptions): Sessio
       return { ...opts, env };
     case "codex":
       if (!key) throw missingKey();
+      assertCodexKeyPinned(opts.cwd);
       env[CONNECTION_KEY_ENV] = key;
       return { ...opts, env };
     case "gemini": {
@@ -140,6 +144,8 @@ function missingKey(): ProviderSessionError {
  */
 export function codexConnectionOverrides(
   opts: SessionOptions,
+  /** What the user's own config already keeps from commands: the override replaces that list. */
+  excluded: readonly string[] = [],
 ): Record<string, string | boolean | string[]> {
   const conn = opts.apiConnection;
   if (conn?.provider !== "openai") return {};
@@ -152,7 +158,7 @@ export function codexConnectionOverrides(
     [`${p}.wire_api`]: "responses",
     [`${p}.requires_openai_auth`]: false,
     // The provider reads the key; the agent's shell commands don't get it.
-    "shell_environment_policy.exclude": [CONNECTION_KEY_ENV],
+    "shell_environment_policy.exclude": [...new Set([...excluded, CONNECTION_KEY_ENV])],
   };
 }
 
@@ -265,11 +271,10 @@ export function assertGeminiAuthPinned(cwd: string, env: Record<string, string> 
     process.env.GEMINI_CLI_SYSTEM_SETTINGS_PATH ||
     geminiSystemSettingsPath();
   for (const file of [join(cwd, ".gemini", "settings.json"), system]) {
-    if (!existsSync(file)) continue;
-    let settings: unknown;
-    try {
-      settings = JSON.parse(stripJsonComments(readFileSync(file, "utf8")));
-    } catch {
+    const text = readSmallFile(file);
+    if (text === undefined) continue;
+    const settings = text === null ? undefined : parseJsonc(text);
+    if (settings === undefined) {
       throw geminiAuthRefused(`${file} can't be read to check its sign-in setting`);
     }
     for (const picked of geminiAuthChoices(settings)) {
@@ -304,36 +309,9 @@ function geminiAuthRefused(why: string): ProviderSessionError {
 
 /** Gemini CLI's system settings file when no variable names one. */
 function geminiSystemSettingsPath(): string {
-  if (process.platform === "win32") return "C:ProgramDatagemini-clisettings.json";
+  if (process.platform === "win32") return "C:\\ProgramData\\gemini-cli\\settings.json";
   if (process.platform === "darwin") {
     return "/Library/Application Support/GeminiCli/settings.json";
   }
   return "/etc/gemini-cli/settings.json";
-}
-
-/** JSON with `//` and `/* *\/` comments (Gemini CLI's settings allow them) made plain JSON. */
-function stripJsonComments(text: string): string {
-  let out = "";
-  let inString = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (inString) {
-      out += c;
-      if (c === "\\") out += text[++i] ?? "";
-      else if (c === '"') inString = false;
-    } else if (c === '"') {
-      inString = true;
-      out += c;
-    } else if (c === "/" && text[i + 1] === "/") {
-      while (i < text.length && text[i] !== "\n") i++;
-      out += "\n";
-    } else if (c === "/" && text[i + 1] === "*") {
-      i += 2;
-      while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) i++;
-      i++;
-    } else {
-      out += c;
-    }
-  }
-  return out;
 }

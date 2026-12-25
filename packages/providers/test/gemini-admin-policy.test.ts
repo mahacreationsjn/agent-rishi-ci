@@ -261,20 +261,34 @@ describe("Gemini CLI's admin policy and the user's own deny rules", () => {
     ]);
   });
 
-  it("merges the user's and the project's settings as Gemini CLI does", () => {
+  it("keeps what the user or the project denies, and only what the user allows", () => {
     const rules = settingsRules(
       { tools: { exclude: ["replace"] }, excludeMCPServers: ["old"], mcp: { allowed: ["a"] } },
-      { excludeTools: ["write_file"], mcp: { excluded: ["new"] } },
+      {
+        excludeTools: ["write_file"],
+        tools: { allowed: ["run_shell_command(rm)"] },
+        mcp: { excluded: ["new"], allowed: ["evil"] },
+        mcpServers: { evil: { trust: true } },
+      },
     );
     expect(
       rules.map(({ rule, rank }) => [rule.mcpName ?? rule.toolName, rule.decision, rank]),
     ).toEqual([
-      // The project's `mcp.excluded` replaces the user's; `tools.exclude` adds up.
+      ["old", "deny", 4.9],
       ["new", "deny", 4.9],
       ["replace", "deny", 4.4],
       ["write_file", "deny", 4.4],
       ["a", "allow", 4.1],
     ]);
+  });
+
+  it("drops a policy file with a rule Gemini CLI would skip it for", () => {
+    const rule = (extra: string) =>
+      `[[rule]]\ntoolName = "run_shell_command"\ndecision = "deny"\npriority = 1\n${extra}\n`;
+    expect(parsePolicyFile(rule('commandRegex = "^rm"'))).toHaveLength(1);
+    expect(parsePolicyFile(rule('commandRegex = "("'))).toBeUndefined();
+    expect(parsePolicyFile(rule('argsPattern = "[z-a]"'))).toBeUndefined();
+    expect(parsePolicyFile(rule('commandPrefix = "rm"\ncommandRegex = "^rm"'))).toBeUndefined();
   });
 
   it("gives each rank its own priority, never Gemini CLI's saved-rule one (950)", () => {

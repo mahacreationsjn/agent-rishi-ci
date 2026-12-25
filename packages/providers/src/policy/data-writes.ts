@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from "node:fs";
+import { readSmallFile } from "../util/small-file";
 import { gitCommand } from "./git-options";
 import { isInTemp, type PathContext, resolveAgainst } from "./paths";
 
@@ -79,8 +79,8 @@ export function patchPaths(text: string): string[] {
 function readPatch(file: string, ctx: PathContext): string[] | undefined {
   try {
     const path = resolveAgainst(file, ctx);
-    if (statSync(path).size > MAX_PATCH) return undefined;
-    return patchPaths(readFileSync(path, "utf8"));
+    const text = readSmallFile(path, MAX_PATCH);
+    return typeof text === "string" ? patchPaths(text) : undefined;
   } catch {
     return undefined;
   }

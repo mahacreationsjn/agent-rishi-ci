@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { readdir, readFile, readlink } from "node:fs/promises";
+import { windowsPowerShell } from "@agent-rishi/providers";
 import type { ProcessRow } from "./inside";
 
 /** Run a command for its output. With `partial`, a non-zero exit still returns what it printed. */
@@ -65,7 +66,7 @@ export function parseWindowsTable(json: string): ProcessRow[] {
  */
 async function windowsTable(): Promise<ProcessRow[]> {
   const args = ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_QUERY];
-  return parseWindowsTable(await run("powershell.exe", args));
+  return parseWindowsTable(await run(windowsPowerShell(), args));
 }
 
 /** Linux: everything from /proc (entries of other users' processes may be unreadable). */

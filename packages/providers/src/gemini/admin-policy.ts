@@ -112,16 +112,21 @@ function nextPriority(priority: number): number {
  * priorities from 999 down in that order, so the same rule wins; rules of the same rank share one.
  * `allow` becomes `ask_user`, so an allow-list never skips Agent Rishi's approvals; `deny` and
  * `ask_user` stay. Asks after the last deny are dropped: Agent Rishi's own rules already ask there.
- * Pure.
+ * With `of`, only the user's rules or only the project's, at the priorities they have among all of
+ * them: each goes to a file of its own, since Gemini CLI skips a whole file for one rule it
+ * can't read, and the project's must never take the user's with them. Pure.
  */
-export function geminiUserRulesPolicy(rules: readonly RankedRule[]): string | undefined {
+export function geminiUserRulesPolicy(
+  rules: readonly RankedRule[],
+  of?: "user" | "project",
+): string | undefined {
   const sorted = rules
     .map((ranked, index) => ({ ...ranked, index }))
     .sort((a, b) => b.rank - a.rank || a.index - b.index);
-  const out: GeminiPolicyRule[] = [];
+  const out: (GeminiPolicyRule & { project?: true })[] = [];
   let priority = 1000;
   let lastRank: number | undefined;
-  for (const { rule, rank } of sorted) {
+  for (const { rule, rank, project } of sorted) {
     const parts = scopedRule(rule);
     if (!parts.length) continue;
     if (rank !== lastRank) priority = nextPriority(priority);
@@ -131,16 +136,22 @@ export function geminiUserRulesPolicy(rules: readonly RankedRule[]): string | un
         ...part,
         decision: part.decision === "allow" ? "ask_user" : part.decision,
         priority,
+        ...(project ? { project } : {}),
       });
     }
   }
   const lastDeny = out.findLastIndex((rule) => rule.decision === "deny");
   if (lastDeny < 0) return undefined;
+  const kept = out
+    .slice(0, lastDeny + 1)
+    .filter((rule) => !of || (of === "project") === (rule.project === true))
+    .map(({ project: _, ...rule }) => rule);
+  if (!kept.length) return undefined;
   return `# Written by Agent Rishi for its Gemini CLI sessions: your own Gemini CLI rules for commands,
 # edits and MCP tools, in Gemini CLI's order, so what they deny stays denied. Their allow
 # rules ask instead, and Agent Rishi decides. Edit your own rules, not this file.
 
-${stringify({ rule: out.slice(0, lastDeny + 1) })}`;
+${stringify({ rule: kept })}`;
 }
 
 let privateDir: string | undefined;
@@ -185,7 +196,7 @@ function writeIfChanged(file: string, text: string): string {
 
 /**
  * Write the admin policy files for a session and return their paths, Agent Rishi's own first. The
- * user's rules go to a file named by its content, so sessions with different rules (another
+ * user's rules and the project's each go to a file named by its content, so sessions with different rules (another
  * worktree) never rewrite each other's; none is written when they deny nothing Agent Rishi asks
  * about. Throws when Agent Rishi's own file can't be written: a session never starts without it.
  * Rules that can't be read or written leave just that file, as before Agent Rishi kept them.
@@ -196,10 +207,14 @@ export function writeGeminiAdminPolicies(
 ): string[] {
   const file = writeIfChanged(geminiAdminPolicyPath(agentRishiHome), GEMINI_ADMIN_POLICY);
   try {
-    const rules = geminiUserRulesPolicy(geminiUserRules(sources));
-    if (!rules) return [file];
-    const hash = createHash("sha256").update(rules).digest("hex").slice(0, 16);
-    return [file, writeIfChanged(path.join(path.dirname(file), `user-rules-${hash}.toml`), rules)];
+    const all = geminiUserRules(sources);
+    const written = (["user", "project"] as const).flatMap((of) => {
+      const rules = geminiUserRulesPolicy(all, of);
+      if (!rules) return [];
+      const hash = createHash("sha256").update(rules).digest("hex").slice(0, 16);
+      return [writeIfChanged(path.join(path.dirname(file), `${of}-rules-${hash}.toml`), rules)];
+    });
+    return [file, ...written];
   } catch {
     return [file];
   }

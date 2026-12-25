@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { windowsTool } from "@agent-rishi/providers";
 import type { Exec } from "../exec";
 
 export interface BrowserFound {
@@ -65,7 +66,7 @@ async function fromRegistry(exec: Exec): Promise<BrowserFound | null> {
   for (const [exe, name] of keys) {
     for (const hive of ["HKLM", "HKCU"]) {
       const result = await exec(
-        "reg",
+        windowsTool("reg.exe"),
         [
           "query",
           `${hive}\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\${exe}`,

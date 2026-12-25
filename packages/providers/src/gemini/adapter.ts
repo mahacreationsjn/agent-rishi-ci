@@ -1,3 +1,4 @@
+import path from "node:path";
 import type {
   ModelInfo,
   ProviderCapabilities,
@@ -23,7 +24,7 @@ import type { ResolvedCommand } from "../util/exec";
 import { findExecutable, type LocateOptions } from "../util/locate";
 import { geminiSessionArgs, writeGeminiAdminPolicies } from "./admin-policy";
 import { geminiAllowListNotice } from "./allow-list";
-import { type GeminiAuth, readGeminiAuth } from "./auth";
+import { type GeminiAuth, geminiDir, readGeminiAuth } from "./auth";
 import {
   detectGemini,
   GEMINI_MIN_VERSION,
@@ -54,7 +55,17 @@ export const GEMINI_AGENT: AcpAgentSpec = {
   extensions: geminiExtensions,
   allowListNotice: geminiAllowListNotice,
   connectionAuth: geminiConnectionAuth,
+  mcpConfigFiles: (cwd) => [
+    path.join(cwd, ".gemini", "settings.json"),
+    path.join(geminiDir(), "settings.json"),
+  ],
+  shell: geminiShell,
 };
+
+/** Gemini CLI runs commands with bash, on Windows with PowerShell. */
+function geminiShell(platform: NodeJS.Platform = process.platform): "posix" | "powershell" {
+  return platform === "win32" ? "powershell" : "posix";
+}
 
 /**
  * Honest flags (Principle 5). Approvals and the read-only level go through Gemini CLI's

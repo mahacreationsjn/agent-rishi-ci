@@ -1,5 +1,6 @@
-import { rm, rmdir } from "node:fs/promises";
-import { homedir } from "node:os";
+import { writeFileSync } from "node:fs";
+import { mkdtemp, rm, rmdir } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import type { ProviderStatus } from "@agent-rishi/contracts";
 import { detectCodex } from "../codex/detect";
@@ -158,15 +159,23 @@ export class CodexImageEngine implements ImageEngine {
       request.timeoutMs ?? this.opts.timeoutMs ?? 300_000,
       request.signal,
     );
+    let copies: string | undefined;
     try {
       if (!this.opts.connect && !(this.opts.executable ?? quickLocate("codex"))) {
         throw new ImageGenerationError("unavailable", this.id, "Codex is not installed");
       }
-      // Validate up front; Codex reads the files itself from the paths.
-      await readReferenceImages(this.id, request.referenceImages);
+      // Codex reads the files itself, later: it gets copies of what was checked here.
+      const references = await readReferenceImages(this.id, request.referenceImages);
+      if (references.length) copies = await mkdtemp(path.join(tmpdir(), "agent-rishi-images-"));
+      const referenceImages = references.map(({ mimeType, data }, index) => {
+        const extension = mimeType.slice("image/".length);
+        const file = path.join(copies as string, `reference-${index + 1}.${extension}`);
+        writeFileSync(file, data, { flag: "wx", mode: 0o600 });
+        return file;
+      });
       const turn = await runCodexImageTurn(this.connect, {
         prompt: buildCodexImagePrompt(request),
-        referenceImages: request.referenceImages,
+        referenceImages,
         count: request.count,
         ...(this.defaultModel ? { model: this.defaultModel } : {}),
         signal,
@@ -174,8 +183,7 @@ export class CodexImageEngine implements ImageEngine {
       const files = await writeImages(
         this.id,
         turn.images.map((i) => i.data),
-        request.outputDir,
-        request.fileStem,
+        request,
       );
       if (this.opts.removeCodexCopies !== false) {
         await this.removeCopies(turn.images.map((i) => i.savedPath));
@@ -191,6 +199,7 @@ export class CodexImageEngine implements ImageEngine {
       throw toImageError(error, this.id, signal);
     } finally {
       dispose();
+      if (copies) await rm(copies, { recursive: true, force: true }).catch(() => {});
     }
   }
 

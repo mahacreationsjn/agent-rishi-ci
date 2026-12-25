@@ -49,7 +49,7 @@ export function agentPermissionPath(target: string, ctx: PathContext): Permissio
   const base = parts.at(-1) ?? "";
   const parent = parts.at(-2);
   const file = (owner: Owner) => ({ owner, folder: false });
-  if (parent === ".cursor" && (base === "cli.json" || base === "cli-config.json")) {
+  if (parent === ".cursor" && /^(cli|cli-config|hooks)\.json$/.test(base)) {
     return file("Cursor");
   }
   if (parent === "cursor" && base === "cli-config.json") return file("Cursor");
@@ -76,6 +76,7 @@ export function agentPermissionPath(target: string, ctx: PathContext): Permissio
 const KNOWN: [string, Owner, boolean][] = [
   [".cursor/cli.json", "Cursor", false],
   [".cursor/cli-config.json", "Cursor", false],
+  [".cursor/hooks.json", "Cursor", false],
   ["cursor/cli-config.json", "Cursor", false],
   [".gemini/settings.json", "Gemini CLI", false],
   [".gemini/trustedfolders.json", "Gemini CLI", false],

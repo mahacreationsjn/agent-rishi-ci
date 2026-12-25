@@ -231,7 +231,7 @@ describe("OpenCode models", () => {
     expect(fallbackOpenCodeModels("down")[0]).toMatchObject({ id: "default", isDefault: true });
   });
 
-  it("sums a turn's usage; reasoning counts as output; zero cost is left out", () => {
+  it("sums a turn's usage; reasoning counts as output; a cost for only a part is left out", () => {
     const usage = new TurnUsage(1000);
     const t = { input: 100, output: 20, reasoning: 5, cache: { read: 10, write: 2 } };
     usage.add(t, 0);
@@ -245,8 +245,20 @@ describe("OpenCode models", () => {
       reasoningTokens: 10,
       contextTokens: 137,
       contextWindow: 1000,
-      costUsd: 0.01,
     });
+    const priced = new TurnUsage();
+    priced.add(t, 0.01);
+    priced.add(t, 0.02, false);
+    expect(priced.snapshot().costUsd).toBe(0.03);
+  });
+
+  it("takes cached tokens out of the input only for the session's own model", () => {
+    const big = { input: 1500, output: 1, reasoning: 0, cache: { read: 1200, write: 0 } };
+    const usage = new TurnUsage(1000);
+    usage.add(big, 0);
+    expect(usage.snapshot().inputTokens).toBe(300);
+    usage.add(big, 0, false);
+    expect(usage.snapshot().inputTokens).toBe(1800);
   });
 });
 

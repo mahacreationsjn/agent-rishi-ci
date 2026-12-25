@@ -1,14 +1,7 @@
-import {
-  closeSync,
-  linkSync,
-  lstatSync,
-  openSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { lstatSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { PlanningRun } from "@agent-rishi/contracts";
-import { DiskWorkspace, tempPathFor } from "@agent-rishi/providers";
+import { DiskWorkspace, readRealFile } from "@agent-rishi/providers";
 import { approvedPlanningInputs } from "./planning-state";
 
 type ApprovedInputs = NonNullable<ReturnType<typeof approvedPlanningInputs>>;
@@ -55,28 +48,22 @@ export function savePlanningDocument(run: PlanningRun, root: string, home: strin
   const path = `plans/${run.id}.md`;
   const bytes = documentMarkdown(inputs);
   const workspace = new DiskWorkspace(root, home);
-  const target = workspace.writable(path, true);
-  const temp = tempPathFor(target);
-  const fd = openSync(temp, "wx");
+  const file = workspace.create(path, true);
   try {
-    try {
-      writeFileSync(fd, bytes, { flush: true });
-    } finally {
-      closeSync(fd);
-    }
-    linkSync(temp, target);
+    writeFileSync(file.fd, bytes, { flush: true });
+    file.commit({ replace: false });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     const prior = workspace.readable(path);
     if (
-      !lstatSync(target).isFile() ||
+      !lstatSync(join(root, path)).isFile() ||
       prior.sizeBytes !== bytes.length ||
-      !readFileSync(prior.real).equals(bytes)
+      !readRealFile(prior.real, bytes.length).equals(bytes)
     ) {
       throw new Error("A different file already exists at the plan path");
     }
   } finally {
-    rmSync(temp, { force: true });
+    file.discard();
   }
   return path;
 }

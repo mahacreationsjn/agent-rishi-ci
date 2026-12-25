@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { promptBlocks, withInstructions } from "../src/acp/items";
+import { promptBlocks, withInstructions } from "../src/acp/prompt";
 
 // ACP agents take no system prompt, so Agent Rishi's goes in front of the first prompt. That is why
 // they don't declare `capabilities.systemPrompt` and get no token saver note (#602).

@@ -1,14 +1,9 @@
 import type { AgentEvent, ItemOf, ItemStatus, SubagentStats } from "@agent-rishi/contracts";
 import type { ItemCtx } from "../approvals";
-import { shorten } from "../util/text";
 import { type CollabItem, FINAL_AGENT_STATUSES } from "./collab";
 import type { ServerNotification } from "./protocol";
-import type {
-  CollabAgentState,
-  CollabAgentStatus,
-  RateLimitSnapshot,
-  ThreadTokenUsage,
-} from "./protocol/v2";
+import type { RateLimitSnapshot, ThreadTokenUsage } from "./protocol/v2";
+import { agentStatusOf, CONTINUES, spawnDetails, statusOf } from "./subagent-status";
 import {
   type AgentItem,
   CodexThreadMapper,
@@ -115,6 +110,11 @@ export class CodexSubagents implements ThreadLinks {
       if (item.kind === "started") {
         const name = item.agentPath.split("/").filter(Boolean).pop();
         this.bind(this.claim(from, turnId, item.id, { description: name }), item.agentThreadId);
+      } else if (item.kind === "interacted") {
+        if (!this.byThread.has(item.agentThreadId)) {
+          const name = item.agentPath.split("/").filter(Boolean).pop();
+          this.bind(this.claim(from, turnId, item.id, { description: name }), item.agentThreadId);
+        }
       } else if (item.kind === "completed" || item.kind === "interrupted") {
         // Codex says the agent is done: the card closes even if its turn's end is still coming.
         const run = this.byThread.get(item.agentThreadId);
@@ -123,6 +123,7 @@ export class CodexSubagents implements ThreadLinks {
       return true;
     }
     if (item.tool !== "spawnAgent") {
+      if (CONTINUES.has(item.tool)) this.takeUp(from, turnId, item);
       if (phase === "completed") this.noteStates(item.agentsStates);
       return false;
     }
@@ -137,6 +138,20 @@ export class CodexSubagents implements ThreadLinks {
       this.settle(run, "failed", message ?? "Could not start the agent");
     } else this.noteStates(item.agentsStates);
     return true;
+  }
+
+  /**
+   * An agent this process didn't see spawned gets work again: one from before the session was
+   * resumed. It gets a card of its own, so what it does shows, counts and can be stopped.
+   */
+  private takeUp(from: CodexThreadMapper, turnId: string, item: CollabItem): void {
+    for (const [i, codexThreadId] of item.receiverThreadIds.entries()) {
+      if (this.byThread.has(codexThreadId)) continue;
+      this.bind(
+        this.claim(from, turnId, `${item.id}-agent-${i + 1}`, spawnDetails(item)),
+        codexThreadId,
+      );
+    }
   }
 
   /** Agent Rishi thread and turn for a request from a sub-agent's Codex thread, if it is one. */
@@ -379,27 +394,4 @@ export class CodexSubagents implements ThreadLinks {
       ...(run.tokens ? { usage: [subagentUsage(run.tokens, run.model)] } : {}),
     };
   }
-}
-
-function spawnDetails(item: CollabItem): { description?: string; prompt?: string } {
-  if (!item.prompt) return {};
-  return { description: shorten(item.prompt, 60), prompt: item.prompt };
-}
-
-function statusOf(outcome: TurnOutcome): ItemStatus {
-  return outcome.type === "completed"
-    ? "completed"
-    : outcome.type === "failed"
-      ? "failed"
-      : "cancelled";
-}
-
-const AGENT_STATUS: Partial<Record<CollabAgentStatus, ItemStatus>> = {
-  completed: "completed",
-  errored: "failed",
-  notFound: "failed",
-};
-
-function agentStatusOf(state: CollabAgentState): ItemStatus {
-  return AGENT_STATUS[state.status] ?? "cancelled";
 }

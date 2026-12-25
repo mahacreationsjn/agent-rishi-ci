@@ -10,9 +10,9 @@ import {
   readReferenceImages,
   requestedRatio,
 } from "../../src/image/request";
-import { fakePng, tempDir } from "./helpers";
+import { fakePng, into, tempDir } from "./helpers";
 
-const base = { prompt: "a cat", outputDir: path.resolve("/tmp/out") };
+const base = { prompt: "a cat", ...into(path.resolve("/tmp/out")) };
 
 describe("request validation", () => {
   it("applies defaults", () => {

@@ -1,3 +1,4 @@
+import { headOf } from "../util/text";
 import { ImageGenerationError, toImageError } from "./errors";
 import { type ApiKeySource, type FetchLike, postJson, readApiKey } from "./http";
 import { writeImages } from "./image-file";
@@ -119,7 +120,7 @@ export function parseGeminiImages(response: GeminiResponse): Buffer[] {
   throw new ImageGenerationError(
     "no_image",
     "gemini",
-    `Gemini returned no image${text ? `: ${text.slice(0, 300)}` : reason ? ` (${reason})` : ""}`,
+    `Gemini returned no image${text ? `: ${headOf(text, 300)}` : reason ? ` (${reason})` : ""}`,
   );
 }
 
@@ -182,7 +183,7 @@ export class GeminiImageEngine implements ImageEngine {
         ),
       );
       const images = replies.map((r) => parseGeminiImages(r)[0] as Buffer);
-      const files = await writeImages(this.id, images, request.outputDir, request.fileStem);
+      const files = await writeImages(this.id, images, request);
       return { files, engine: this.id, model: this.model };
     } catch (error) {
       throw toImageError(error, this.id, signal);

@@ -121,7 +121,9 @@ describe("OpenCode subagents in the background", () => {
     const { feed, m } = launched();
     feed(toolInput("call-shell", "shell", CHILD), ended(ROOT));
     expect(m.ctxFor(CHILD)).toEqual({ threadId: `s1:thread-${CALL}`, turnId: `${CALL}-turn` });
-    expect(m.tool("call-shell")?.name).toBe("shell");
+    expect(m.tool("call-shell", CHILD)?.name).toBe("shell");
+    // The same id in another session is another call.
+    expect(m.tool("call-shell", ROOT)).toBeUndefined();
     expect(m.backgroundSessions).toEqual([CHILD]);
     feed(ended(CHILD));
     expect(m.ctxFor(CHILD)).toBeUndefined();
@@ -163,6 +165,46 @@ describe("OpenCode subagents in the background", () => {
     feed(ended(ROOT));
     m.stop({ type: "interrupted" });
     expect(cards(events)).toMatchObject([{ status: "cancelled" }]);
+    expect(validateEventStream(events)).toEqual([]);
+  });
+
+  it("count and can be stopped when their session works again after its run was over", () => {
+    const { m, events, feed } = launched();
+    feed(ended(ROOT), ended(CHILD));
+    expect(m.backgroundSessions).toEqual([]);
+    const turns = () => events.filter((e) => e.type === "turn.started").length;
+    const before = turns();
+    feed({ type: "session.execution.started", data: { sessionID: CHILD } });
+    expect(turns()).toBe(before + 1);
+    expect(m.backgroundSessions).toEqual([CHILD]);
+    expect(m.ctxFor(CHILD)?.turnId).toBe(`${CALL}-turn-2`);
+    feed(step(CHILD, "msg-child-3"));
+    expect(events.at(-1)).toMatchObject({ type: "usage.updated", turnId: "turn-a" });
+    feed(ended(CHILD));
+    expect(m.backgroundSessions).toEqual([]);
+    expect(validateEventStream(events)).toEqual([]);
+  });
+
+  it("stay their call's when a later call that names their session fails", () => {
+    const { m, events, feed } = launched();
+    feed(
+      toolInput("call-2", "subagent", ROOT),
+      called("call-2", { agent: "nope", sessionID: CHILD }),
+    );
+    feed({
+      type: "session.tool.failed",
+      data: {
+        sessionID: ROOT,
+        assistantMessageID: "msg-root",
+        id: "call-2",
+        error: { type: "unknown", message: "Unknown agent" },
+      },
+    } as unknown as OcEvent);
+    feed(ended(ROOT));
+    expect(m.backgroundSessions).toEqual([CHILD]);
+    feed(step(CHILD, "msg-child-4"));
+    expect(events.at(-1)).toMatchObject({ type: "usage.updated", turnId: "turn-a" });
+    feed(ended(CHILD));
     expect(validateEventStream(events)).toEqual([]);
   });
 });

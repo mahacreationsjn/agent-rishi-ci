@@ -112,6 +112,7 @@ export function sandboxMismatch(
 export function codexConfigOverrides(
   opts: SessionOptions,
   tempRoots: readonly string[] = osTempRoots(),
+  excluded: readonly string[] = [],
 ): Record<string, JsonValue> {
   const { networkAccess } = codexPolicy(opts.autonomy, opts.readOnly);
   const config: Record<string, JsonValue> = {
@@ -121,7 +122,7 @@ export function codexConfigOverrides(
   if (roots.length) config["sandbox_workspace_write.writable_roots"] = roots;
   for (const server of opts.mcpServers) Object.assign(config, mcpOverride(server));
   // A session on an OpenAI API-key connection: its own model provider, no OpenAI sign-in.
-  Object.assign(config, codexConnectionOverrides(opts));
+  Object.assign(config, codexConnectionOverrides(opts, excluded));
   return config;
 }
 

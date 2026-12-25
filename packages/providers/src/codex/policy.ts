@@ -77,22 +77,31 @@ export function patchRisk(
 }
 
 /**
- * Risk of extra permissions Codex asks for: network access (not restricted, as for Claude,
- * while no host list applies) and folders to read or write. Patterns and special folders can't
- * be judged, so they need the user.
+ * Risk of extra permissions Codex asks for: network access and folders to read or write. The
+ * network is asked about under Auto: granted, the turn's later commands run in Codex's sandbox
+ * with it on, and none of them reaches the classifier any more. Patterns and special folders
+ * can't be judged, so they need the user.
  */
 export function permissionsRisk(
   permissions: RequestPermissionProfile,
   ctx: RiskContext,
 ): RiskAssessment {
+  const network: RiskAssessment = permissions.network?.enabled
+    ? {
+        risky: true,
+        action: "network",
+        reason: "Turns the network on for every command Codex runs next, without asking about them",
+      }
+    : { risky: false };
   const fs = permissions.fileSystem;
-  if (!fs) return { risky: false };
+  if (!fs) return network;
   const unknown: RiskAssessment = {
     risky: true,
     action: "outside_worktree",
     reason: "Asks for access to folders by pattern",
   };
   const checks: RiskAssessment[] = [
+    network,
     ...(fs.write ?? []).map((p) => classifyWrite(p, ctx)),
     ...(fs.read ?? []).map((p) => classifyRead(p, ctx)),
     ...(fs.entries ?? []).map((entry) => {

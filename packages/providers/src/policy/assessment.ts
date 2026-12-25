@@ -42,6 +42,13 @@ export const asksAtEveryLevel = (risk: RiskAssessment): boolean =>
   risk.risky && (risk.agentRishi === true || risk.always === true);
 
 /**
+ * True for a verdict on a command that a read-only session refuses though the command only reads:
+ * what every level asks about, and a secrets file. The same for every provider's shell tool.
+ */
+export const refusedReadOnly = (risk: RiskAssessment): boolean =>
+  asksAtEveryLevel(risk) || (risk.risky && risk.action === "secrets");
+
+/**
  * How severe a verdict is: the highest permission level that still asks about it. Agent Rishi's own
  * credentials (every level asks, and read-only sessions are refused) come before what else every
  * level asks about, then a write outside the worktree, which Full asks about, then the risks only

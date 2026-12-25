@@ -1,3 +1,5 @@
+import { homedir } from "node:os";
+import path from "node:path";
 import type {
   ModelInfo,
   ProviderCapabilities,
@@ -32,6 +34,7 @@ export const CURSOR_AGENT: AcpAgentSpec = {
   modes: { agent: "agent", plan: "plan", readOnly: "ask" },
   extensions: cursorExtensions,
   allowListNotice: cursorAllowListNotice,
+  mcpConfigFiles: (cwd) => [cwd, homedir()].map((dir) => path.join(dir, ".cursor", "mcp.json")),
 };
 
 /**

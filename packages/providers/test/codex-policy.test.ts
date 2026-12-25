@@ -249,9 +249,11 @@ describe("Codex requests under Agent Rishi's policy (§11.2)", () => {
         permissions: p,
       },
     });
-    expect(
-      await decide(permissions({ network: { enabled: true }, fileSystem: null }), "auto"),
-    ).toMatchObject({
+    // Granted, later commands of the turn would use the network without reaching the policy; at
+    // Full the sandbox has it anyway.
+    const network = permissions({ network: { enabled: true }, fileSystem: null });
+    expect((await decide(network, "auto")).asked).toBe(true);
+    expect(await decide(network, "full")).toMatchObject({
       result: { permissions: { network: { enabled: true } }, scope: "turn" },
       asked: false,
     });

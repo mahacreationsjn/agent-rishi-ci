@@ -47,6 +47,22 @@ export function noticeEvent(threadId: string, turnId: string, notice: SessionNot
   };
 }
 
+/** Warnings for the next turn, each once per session, also after a server restart. */
+export class SessionNotices {
+  private readonly pending: SessionNotice[] = [];
+  private readonly shown = new Set<string>();
+
+  add(code: string, message: string): void {
+    if (this.shown.has(message)) return;
+    this.shown.add(message);
+    this.pending.push({ code, message });
+  }
+
+  take(threadId: string, turnId: string): AgentEvent[] {
+    return this.pending.splice(0).map((notice) => noticeEvent(threadId, turnId, notice));
+  }
+}
+
 /** What is known about one tool call while it runs and when it ends. */
 export interface ToolState {
   id: string;

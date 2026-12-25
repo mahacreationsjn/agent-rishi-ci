@@ -16,13 +16,14 @@ export {
   type AcpToolState,
   mcpOf,
   mergeToolCall,
-  promptBlocks,
   toolCallItem,
 } from "./items";
 export { AcpEventMapper, planTodos, todoStatus } from "./mapper";
 export { AcpPolicy } from "./policy";
 export { clientCapabilities, startAgent } from "./process";
+export { promptBlocks } from "./prompt";
 export * from "./protocol";
 export { AcpRpc, AcpRpcError, METHOD_NOT_FOUND } from "./rpc";
 export { AcpSession } from "./session";
-export { AcpSubagents, type AcpTaskReport, agentTypeOf } from "./subagents";
+export { agentTypeOf } from "./subagent-updates";
+export { AcpSubagents, type AcpTaskReport } from "./subagents";

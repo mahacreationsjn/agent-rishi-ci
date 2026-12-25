@@ -1,5 +1,6 @@
 import type { ReasoningEffort, SessionApiConnection } from "@agent-rishi/contracts";
 import type { ApprovalBroker } from "../approvals";
+import type { RiskContext } from "../policy/risk";
 import type { ResolvedCommand } from "../util/exec";
 import type { AcpToolFacts, AcpToolState } from "./items";
 import type { AcpEventMapper, ThreadCtx } from "./mapper";
@@ -15,6 +16,8 @@ import type { AcpInlineSubagents, AcpSubagents } from "./subagents";
 /** What a vendor extension can reach in its session. */
 export interface AcpExtensionHost {
   readonly cwd: string;
+  /** The agent's own id of the session (the resume token), once it is open. */
+  readonly agentSession: string | undefined;
   /** The session's MCP servers, by name. */
   readonly mcpServers: readonly string[];
   readonly broker: ApprovalBroker;
@@ -46,6 +49,7 @@ export interface AcpExtensionHost {
 /** A host from the session's parts; `planning` and `childSessions` are read live. */
 export function extensionHost(parts: {
   cwd: string;
+  agentSession: string | undefined;
   mcpServers: readonly string[];
   broker: ApprovalBroker;
   mapper: AcpEventMapper;
@@ -58,6 +62,7 @@ export function extensionHost(parts: {
 }): AcpExtensionHost {
   return {
     cwd: parts.cwd,
+    agentSession: parts.agentSession,
     mcpServers: parts.mcpServers,
     broker: parts.broker,
     mapper: parts.mapper,
@@ -159,10 +164,17 @@ export interface AcpAgentSpec {
   steering?: { waitRefusal?: RegExp };
   /**
    * The warning for the agent's own allow-list in the worktree, if it has one with rules: what
-   * they list runs without the agent asking, so Agent Rishi never sees it (§11.2). Read when the
-   * session starts and shown in its first turn.
+   * they list runs without the agent asking, so Agent Rishi never sees it (§11.2). Read each time
+   * the agent starts, since it reads them then, and shown in the next turn.
    */
   allowListNotice?: (cwd: string) => string | undefined;
+  /**
+   * The settings files the agent loads MCP servers from beside the session's own, in `cwd`: one
+   * with a server named like Agent Rishi's would be taken for it, so the session doesn't start.
+   */
+  mcpConfigFiles?: (cwd: string) => string[];
+  /** The shell it runs commands in here, when that is known: commands are read as that shell does. */
+  shell?: () => RiskContext["shell"];
 }
 
 export interface AcpSessionConfig {

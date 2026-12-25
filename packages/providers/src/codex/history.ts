@@ -7,6 +7,7 @@ import type { ResolvedCommand } from "../util/exec";
 import { scratchFolder } from "../util/scratch-folder";
 import { startAppServer } from "./process";
 import type { ThreadListResponse } from "./protocol/v2";
+import { denyServerRequest } from "./restricted";
 import type { CodexRpc } from "./rpc";
 
 /**
@@ -82,16 +83,17 @@ export async function archiveThread(
 /** A short-lived app-server for history work: no thread runs, so nothing should ask. */
 async function historyServer(
   exe: ResolvedCommand,
-  opts: { env?: Record<string, string>; cwd?: string } = {},
+  opts: { env?: Record<string, string> } = {},
 ): Promise<CodexRpc> {
   const { rpc } = await startAppServer(
     exe,
     {
       onNotification: () => {},
-      onRequest: async () => ({ decision: "decline" }),
+      onRequest: denyServerRequest,
       onExit: () => {},
     },
-    { cwd: opts.cwd ?? scratchFolder(), ...(opts.env ? { env: opts.env } : {}) },
+    // Never the project's folder: Codex would load that project's own config there.
+    { cwd: scratchFolder(), ...(opts.env ? { env: opts.env } : {}) },
   );
   return rpc;
 }
@@ -103,7 +105,7 @@ async function historyServer(
 export async function archiveThreadOnce(
   exe: ResolvedCommand,
   threadId: string,
-  opts: { env?: Record<string, string>; cwd?: string } = {},
+  opts: { env?: Record<string, string> } = {},
 ): Promise<boolean> {
   let rpc: CodexRpc | undefined;
   try {

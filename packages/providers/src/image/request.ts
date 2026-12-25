@@ -1,5 +1,6 @@
-import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
+import { readRealFile } from "../util/real-file";
+import { WorkspaceFsError } from "../util/workspace-guard";
 import { ImageGenerationError } from "./errors";
 import { imageInfo } from "./image-file";
 import {
@@ -44,6 +45,7 @@ export function normalizeRequest(
     throw bad(`size must look like 1024x1024 or 2K, got ${request.size}`);
   }
   if (!path.isAbsolute(request.outputDir)) throw bad("outputDir must be an absolute path");
+  if (!path.isAbsolute(request.outputRoot)) throw bad("outputRoot must be an absolute path");
   const referenceImages = request.referenceImages ?? [];
   if (referenceImages.length > MAX_REFERENCE_IMAGES) {
     throw bad(`At most ${MAX_REFERENCE_IMAGES} reference images are supported`);
@@ -60,7 +62,10 @@ export interface ReferenceImage {
   data: Buffer;
 }
 
-/** Read and type-check reference images. Throws `invalid_request` / `io`. */
+/**
+ * Read and type-check reference images. The paths are real ones that were checked before; one that
+ * leads through a link by now is refused. Throws `invalid_request` / `io`.
+ */
 export async function readReferenceImages(
   engine: ImageEngineId,
   paths: readonly string[],
@@ -69,18 +74,15 @@ export async function readReferenceImages(
   for (const file of paths) {
     let data: Buffer;
     try {
-      const st = await stat(file);
-      if (!st.isFile()) throw new Error("not a file");
-      if (st.size > MAX_REFERENCE_BYTES) {
+      data = readRealFile(file, MAX_REFERENCE_BYTES);
+    } catch (error) {
+      if (error instanceof WorkspaceFsError && error.code === "too_large") {
         throw new ImageGenerationError(
           "invalid_request",
           engine,
           `Reference image is larger than ${MAX_REFERENCE_BYTES / 1024 / 1024} MB: ${file}`,
         );
       }
-      data = await readFile(file);
-    } catch (error) {
-      if (error instanceof ImageGenerationError) throw error;
       throw new ImageGenerationError("io", engine, `Cannot read reference image ${file}`, {
         cause: error,
       });

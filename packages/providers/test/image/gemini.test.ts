@@ -8,7 +8,7 @@ import {
   parseGeminiImages,
 } from "../../src/image/gemini";
 import { imageInfo } from "../../src/image/image-file";
-import { fakePng, tempDir } from "./helpers";
+import { fakePng, into, tempDir } from "./helpers";
 
 type Call = { url: string; init: RequestInit };
 
@@ -116,7 +116,7 @@ describe("GeminiImageEngine", () => {
   it("is unavailable without a key", async () => {
     const engine = new GeminiImageEngine();
     expect(await engine.detect()).toMatchObject({ available: false });
-    await expect(engine.generate({ prompt: "x", outputDir: tempDir() })).rejects.toMatchObject({
+    await expect(engine.generate({ prompt: "x", ...into(tempDir()) })).rejects.toMatchObject({
       code: "unavailable",
     });
     const keyed = new GeminiImageEngine({ apiKey: async () => "k" });
@@ -135,6 +135,7 @@ describe("GeminiImageEngine", () => {
       aspectRatio: "1:1",
       referenceImages: [ref],
       outputDir: path.join(dir, "out"),
+      outputRoot: dir,
       fileStem: "robot",
     });
     expect(result.engine).toBe("gemini");
@@ -161,7 +162,7 @@ describe("GeminiImageEngine", () => {
         }),
     );
     const engine = new GeminiImageEngine({ apiKey: "k", fetch: limited.fetch });
-    const error = await engine.generate({ prompt: "x", outputDir: tempDir() }).catch((e) => e);
+    const error = await engine.generate({ prompt: "x", ...into(tempDir()) }).catch((e) => e);
     expect(error).toMatchObject({
       code: "rate_limited",
       retryable: true,
@@ -174,7 +175,7 @@ describe("GeminiImageEngine", () => {
     await expect(
       new GeminiImageEngine({ apiKey: "k", fetch: denied.fetch }).generate({
         prompt: "x",
-        outputDir: tempDir(),
+        ...into(tempDir()),
       }),
     ).rejects.toMatchObject({ code: "auth" });
   });
@@ -189,13 +190,13 @@ describe("GeminiImageEngine", () => {
     const controller = new AbortController();
     const pending = engine.generate({
       prompt: "x",
-      outputDir: tempDir(),
+      ...into(tempDir()),
       signal: controller.signal,
     });
     controller.abort();
     await expect(pending).rejects.toMatchObject({ code: "aborted" });
     await expect(
-      engine.generate({ prompt: "x", outputDir: tempDir(), timeoutMs: 10 }),
+      engine.generate({ prompt: "x", ...into(tempDir()), timeoutMs: 10 }),
     ).rejects.toMatchObject({ code: "timeout" });
   });
 });

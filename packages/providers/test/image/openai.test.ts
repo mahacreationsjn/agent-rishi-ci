@@ -7,7 +7,7 @@ import {
   OpenAIImageEngine,
   openAiSize,
 } from "../../src/image/openai";
-import { fakeJpeg, fakePng, tempDir } from "./helpers";
+import { fakeJpeg, fakePng, into, tempDir } from "./helpers";
 
 describe("OpenAI request shaping", () => {
   it("passes exact sizes to gpt-image-2 and maps the rest", () => {
@@ -74,7 +74,7 @@ describe("OpenAIImageEngine", () => {
     const result = await engine.generate({
       prompt: "a fox",
       count: 2,
-      outputDir: dir,
+      ...into(dir),
       fileStem: "fox",
     });
     expect(result).toMatchObject({
@@ -104,7 +104,7 @@ describe("OpenAIImageEngine", () => {
     const dir = tempDir();
     const ref = path.join(dir, "ref.png");
     writeFileSync(ref, fakePng(2, 2));
-    await engine.generate({ prompt: "make it blue", referenceImages: [ref], outputDir: dir });
+    await engine.generate({ prompt: "make it blue", referenceImages: [ref], ...into(dir) });
     expect(url).toBe("http://127.0.0.1:9/v1/images/edits");
     expect((body.images as { image_url: string }[])[0]?.image_url).toMatch(
       /^data:image\/png;base64,/,
@@ -119,7 +119,7 @@ describe("OpenAIImageEngine", () => {
         new Response(JSON.stringify({ error: { message: "bad key" } }), { status: 401 }),
       ).generate({
         prompt: "x",
-        outputDir: dir,
+        ...into(dir),
       }),
     ).rejects.toMatchObject({ code: "auth", message: expect.stringContaining("bad key") });
     await expect(
@@ -127,15 +127,15 @@ describe("OpenAIImageEngine", () => {
         new Response(JSON.stringify({ error: { message: "Rejected by the safety system" } }), {
           status: 400,
         }),
-      ).generate({ prompt: "x", outputDir: dir }),
+      ).generate({ prompt: "x", ...into(dir) }),
     ).rejects.toMatchObject({ code: "content_policy" });
     await expect(
-      reply(Response.json({ data: [] })).generate({ prompt: "x", outputDir: dir }),
+      reply(Response.json({ data: [] })).generate({ prompt: "x", ...into(dir) }),
     ).rejects.toMatchObject({
       code: "no_image",
     });
     await expect(
-      reply(new Response("oops", { status: 500 })).generate({ prompt: "x", outputDir: dir }),
+      reply(new Response("oops", { status: 500 })).generate({ prompt: "x", ...into(dir) }),
     ).rejects.toMatchObject({ code: "provider_error", retryable: true });
   });
 

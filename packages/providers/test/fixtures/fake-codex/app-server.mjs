@@ -222,6 +222,16 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     }
     case "model/list":
       return modelList(msg);
+    case "config/read":
+      return send({
+        id: msg.id,
+        result: {
+          config: {
+            mcp_servers: { docs: { command: "docs" } },
+            shell_environment_policy: { exclude: ["MY_SECRET"] },
+          },
+        },
+      });
     case "turn/start": {
       // Archiving unloads a thread: a turn on it fails until it is unarchived and resumed.
       if (archived().has(msg.params?.threadId) || turnMode === "lost") {

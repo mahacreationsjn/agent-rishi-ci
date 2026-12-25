@@ -1,4 +1,4 @@
-import { hideFragments, hideValues, type NewEvent, redactDeep } from "@agent-rishi/contracts";
+import { hideCut, hideFragments, type NewEvent, redactDeep } from "@agent-rishi/contracts";
 
 /**
  * Keeping Vault values out of stored text (`docs/foundation.md` §3.4). The event log is
@@ -19,7 +19,7 @@ export {
 /** One event with every known value hidden; the same event when there was none. */
 export function redactEvent(event: NewEvent, values: readonly string[]): NewEvent {
   if (values.length === 0) return event;
-  let payload = redactDeep(event.payload as unknown, (s) => hideValues(s, values));
+  let payload = redactDeep(event.payload as unknown, (s) => hideCut(s, values));
   if (event.type === "agent.item.delta") {
     const { delta } = payload as { delta: Record<string, unknown> };
     const field = delta.type === "tool_input" ? "partialJson" : "text";

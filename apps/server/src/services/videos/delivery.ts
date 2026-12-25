@@ -40,6 +40,10 @@ export function videoDelivery(deps: DeliveryDeps) {
     staged(job: StoredVideoJob) {
       return deps.artifacts.find(job.jobId)?.sessionId === job.sessionId;
     },
+    recordUsage(job: StoredVideoJob) {
+      const session = deps.session(job.sessionId);
+      if (session) recordUsage(deps, job, session);
+    },
     async deliver(job: StoredVideoJob) {
       const artifact = deps.artifacts.get(job.jobId);
       const session = deps.session(job.sessionId);

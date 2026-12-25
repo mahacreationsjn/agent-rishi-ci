@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { basename, extname, isAbsolute, join, relative, resolve } from "node:path";
 import type {
   Artifact,
@@ -19,6 +19,7 @@ import {
   type ImageEngineRegistry,
   ImageGenerationError,
   type ImageQuality,
+  readRealFile,
   resolveImageOutput,
 } from "@agent-rishi/providers";
 import type { SettingsStore } from "../../settings-store";
@@ -31,6 +32,9 @@ import type { WorkspaceFs } from "../workspace-fs/workspace-fs";
 import { referencePath } from "./reference";
 import { deliverImage, stageReferences } from "./remote-workspace";
 import { ImageUsageStore } from "./usage";
+
+/** Larger than any image an engine makes. */
+const MAX_IMAGE_BYTES = 100 * 1024 * 1024;
 
 const MEDIA_TYPES: Record<string, string> = {
   ".png": "image/png",
@@ -214,7 +218,7 @@ export class ImageService {
     remote: WorkspaceFs | undefined,
     staging: string | null,
   ): Promise<GenerateImagesResult> {
-    const cwd = remote ? null : realpathSync(sessionWorkdir(session));
+    const cwd = remote ? null : realpathSync.native(sessionWorkdir(session));
     // Agents write into their worktree; PMs and the orchestrator never write project files.
     const root =
       staging ??
@@ -252,6 +256,7 @@ export class ImageService {
         count,
         referenceImages: references,
         outputDir: target.outputDir,
+        outputRoot: root,
         fileStem: target.fileStem,
         signal: req.signal,
       });
@@ -310,6 +315,7 @@ export class ImageService {
         quality: "low",
         count: 1,
         outputDir,
+        outputRoot: outputDir,
         fileStem: `test-${Date.now()}`,
       });
       const file = result.files[0];
@@ -355,7 +361,8 @@ export class ImageService {
 
   private saveArtifact(file: string, projectId: string | null, sessionId: string | null) {
     return this.deps.artifacts.save({
-      bytes: readFileSync(file),
+      // The agent may have put something else there by now.
+      bytes: readRealFile(file, MAX_IMAGE_BYTES),
       name: basename(file),
       mediaType: MEDIA_TYPES[extname(file).toLowerCase()] ?? "image/png",
       kind: "image",
@@ -366,14 +373,14 @@ export class ImageService {
 
   private ensureDir(dir: string): string {
     mkdirSync(dir, { recursive: true });
-    return realpathSync(dir);
+    return realpathSync.native(dir);
   }
 
   /** The nearest existing ancestor of the output folder must resolve inside the root. */
   private assertNoEscape(root: string, outputDir: string): void {
     let dir = outputDir;
     while (!existsSync(dir) && dir !== resolve(dir, "..")) dir = resolve(dir, "..");
-    if (!isInside(root, realpathSync(dir))) {
+    if (!isInside(root, realpathSync.native(dir))) {
       throw badRequest("The output path must stay inside your worktree", "invalid_output_path");
     }
   }

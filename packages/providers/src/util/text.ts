@@ -10,10 +10,36 @@ export function toolOutput(text: string, max = TOOL_OUTPUT_PREVIEW_CHARS): ToolO
   return { text: `${text.slice(0, max)}\n...`, truncated: true, totalBytes };
 }
 
-/** One-line summary for titles: first line, trimmed and shortened. */
+/**
+ * One-line summary for titles: first line, trimmed and shortened. The `…` where text is left out
+ * also tells the redactors that a secret may be cut there (`hideCut` in contracts).
+ */
 export function shorten(text: string, max = 80): string {
-  const line = text.trim().split(/\r?\n/)[0] ?? "";
-  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+  const whole = text.trim();
+  const line = whole.split(/\r?\n/)[0] ?? "";
+  return line.length > max || line.length < whole.length ? `${line.slice(0, max - 1)}…` : line;
+}
+
+/** The first `max` characters of a text, with a `…` when cut. */
+export function headOf(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+/** The last `max` characters of a text, such as what a process printed, with a `…` when cut. */
+export function tailOf(text: string, max: number): string {
+  return text.length > max ? `…${text.slice(1 - max)}` : text;
+}
+
+/** What the transcript says when a Stop dropped messages the agent never got. */
+export function undeliveredNotice(count: number): string {
+  return count === 1
+    ? "Stopped before the agent read your last message; it was not delivered."
+    : `Stopped before the agent read your last ${count} messages; they were not delivered.`;
+}
+
+/** What an error says. */
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 /** Coerce an arbitrary value to JSON (drops functions/undefined, breaks cycles). */

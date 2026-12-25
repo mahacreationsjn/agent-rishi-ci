@@ -26,6 +26,58 @@ export function hideValues(text: string, values: readonly string[]): string {
   return out;
 }
 
+/**
+ * What stands where text was left out: `shorten`, `headOf`, `tailOf` and `toolOutput` of the
+ * providers, the runner's page snapshots and its setup output.
+ */
+const CUTS = ["…", "\n...", "\n# ... truncated", "\n[output truncated]"] as const;
+
+/**
+ * `hideValues` for text that may have been cut before it got here (titles, errors, long output): a
+ * value's start right before a cut, or its end right after one, is hidden too, from
+ * `FRAGMENT_MIN` characters on.
+ */
+export function hideCut(text: string, values: readonly string[]): string {
+  let out = hideValues(text, values);
+  if (!CUTS.some((cut) => out.includes(cut))) return out;
+  for (const value of values) {
+    if (value.length > FRAGMENT_MIN) out = hideAfterCut(hideBeforeCut(out, value), value);
+  }
+  return out;
+}
+
+function hideBeforeCut(text: string, value: string): string {
+  const head = value.slice(0, FRAGMENT_MIN);
+  let out = "";
+  let from = 0;
+  for (let at = text.indexOf(head); at !== -1; at = text.indexOf(head, Math.max(from, at + 1))) {
+    let end = at + FRAGMENT_MIN;
+    while (end - at < value.length && text[end] === value[end - at]) end += 1;
+    if (!CUTS.some((cut) => text.startsWith(cut, end))) continue;
+    out += text.slice(from, at) + REDACTED;
+    from = end;
+  }
+  return out + text.slice(from);
+}
+
+function hideAfterCut(text: string, value: string): string {
+  const tail = value.slice(-FRAGMENT_MIN);
+  let out = "";
+  let from = 0;
+  for (let at = text.indexOf(tail); at !== -1; at = text.indexOf(tail, at + 1)) {
+    let start = at;
+    let left = value.length - FRAGMENT_MIN;
+    while (left > 0 && start > from && text[start - 1] === value[left - 1]) {
+      start -= 1;
+      left -= 1;
+    }
+    if (start <= from || text[start - 1] !== "…") continue;
+    out += text.slice(from, start) + REDACTED;
+    from = at + FRAGMENT_MIN;
+  }
+  return out + text.slice(from);
+}
+
 /** Where `text` ends with the start of `value` (at least `FRAGMENT_MIN` long), or -1. */
 function tailStart(text: string, value: string): number {
   const head = value.slice(0, FRAGMENT_MIN);
@@ -177,7 +229,7 @@ export class DeltaRedactor {
         out.push(withDeltaText(redactDeep(h.event, hide), text));
       }
     }
-    out.push(redactDeep(event, hide));
+    out.push(redactDeep(event, (s) => hideCut(s, this.values)));
     return out;
   }
 }

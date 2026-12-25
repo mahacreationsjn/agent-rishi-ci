@@ -146,6 +146,14 @@ export class CodexEventMapper {
     return this.subagents.any();
   }
 
+  /** Every running turn, the session's own and its sub-agents', as Codex names them. */
+  runningTurns(): { threadId: string; turnId: string }[] {
+    const { currentTurnId: turnId, codexThreadId: threadId } = this;
+    const own = turnId && threadId ? [{ threadId, turnId }] : [];
+    const agents = this.runningSubagentTurns();
+    return [...own, ...agents.map((t) => ({ threadId: t.codexThreadId, turnId: t.turnId }))];
+  }
+
   /** Running sub-agent turns. */
   runningSubagentTurns(): { codexThreadId: string; turnId: string }[] {
     return this.subagents.runningTurns();
