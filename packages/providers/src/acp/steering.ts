@@ -1,3 +1,4 @@
+import type { UserInput } from "@agent-rishi/contracts";
 import type { AcpPromptResult } from "./protocol";
 import { AcpRpcError } from "./rpc";
 
@@ -129,3 +130,6 @@ export function addUsage(
   }
   return out as AcpPromptResult["usage"];
 }
+
+/** A message `send()` took while the agent was starting; `stopped` once Stop ended its turn. */
+export type StartingSend = { turnId: string; input: UserInput; stopped: boolean };

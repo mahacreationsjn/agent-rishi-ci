@@ -7,7 +7,8 @@ export class PendingNotices {
       this.waiting.push({ message, code });
   }
 
-  take(): { message: string; code: string }[] {
-    return this.waiting.splice(0);
+  /** Hand each to `to`, once. */
+  show(to: (message: string, code: string) => void): void {
+    for (const { message, code } of this.waiting.splice(0)) to(message, code);
   }
 }

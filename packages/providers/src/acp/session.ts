@@ -36,7 +36,7 @@ import type {
 import { type AcpRpc, AcpRpcError, METHOD_NOT_FOUND } from "./rpc";
 import { agentStartOptions, assertServerNamesFree, sessionIdOf, switchMode } from "./session-start";
 import { currentMode, openOrLoad, setModel, setOption } from "./setup";
-import { AcpPromptChain } from "./steering";
+import { AcpPromptChain, type StartingSend } from "./steering";
 import { AcpSubagents } from "./subagents";
 
 /**
@@ -78,6 +78,7 @@ export class AcpSession implements ProviderSession {
   private nextEffort: ReasoningEffort | null | undefined;
   private instructions: string | undefined;
   private mode: string | undefined;
+  private modeReports = 0; // How often the agent itself said its mode.
   private planning: boolean;
   /** Warnings for the next turn's transcript (a notice needs a turn to sit in). */
   private readonly notices = new PendingNotices();
@@ -441,10 +442,12 @@ export class AcpSession implements ProviderSession {
     const want = plan ?? readOnly ?? modes.agent;
     const rpc = this.rpc;
     if (!rpc || !this.acpSession || want === this.mode) return;
+    const reports = this.modeReports;
     const next = await switchMode(rpc, this.acpSession, this.setup, want, this.config.spec);
     if (!next) return;
     this.setup = next;
-    this.mode = want;
+    // What the agent said since is newer: it may have left the mode again.
+    if (reports === this.modeReports) this.mode = want;
   }
 
   private async applyModelChange(rpc: AcpRpc): Promise<void> {
@@ -483,6 +486,7 @@ export class AcpSession implements ProviderSession {
    */
   private onAgentMode(mode: string): void {
     this.mode = mode;
+    this.modeReports++;
     const { modes } = this.config.spec;
     if (!(this.planning && modes.plan) && !(this.policy.isReadOnly && modes.readOnly)) return;
     void this.applyMode().catch((error: unknown) => {
@@ -615,8 +619,7 @@ export class AcpSession implements ProviderSession {
   }
 
   private flushNotice(): void {
-    for (const { message, code } of this.notices.take())
-      this.mapper.notice("warning", message, code);
+    this.notices.show((message, code) => this.mapper.notice("warning", message, code));
   }
 
   private onExit(rpc: AcpRpc, code: number | null, stderr: string): void {
@@ -627,6 +630,3 @@ export class AcpSession implements ProviderSession {
     this.turnPending = false;
   }
 }
-
-/** A message `send()` took while the agent was starting; `stopped` once Stop ended its turn. */
-type StartingSend = { turnId: string; input: UserInput; stopped: boolean };
