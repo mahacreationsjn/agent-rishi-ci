@@ -35,16 +35,19 @@ export function useAutomationActions(projectId: string) {
 
   const toggle = useMutation({
     mutationFn: (v: { item: AutomationListItem; enabled: boolean }) =>
-      client.automations.setEnabled(
-        v.item.automation.id,
-        v.enabled,
-        v.item.automation.target.type === "all_projects" ? projectId : undefined,
-      ),
+      client.automations.setEnabled(v.item.automation.id, v.enabled, {
+        projectId: v.item.automation.target.type === "all_projects" ? projectId : undefined,
+        // Yes to what this page shows, not to what it was changed to meanwhile.
+        revision: v.item.revision,
+      }),
     onSuccess: (_d, v) => {
       toast.success(`${v.item.automation.name} ${v.enabled ? "on" : "off"}`);
       refresh();
     },
-    onError: fail("Couldn't change the automation"),
+    onError: (e) => {
+      fail("Couldn't change the automation")(e);
+      refresh();
+    },
   });
 
   const pause = useMutation({
@@ -87,10 +90,13 @@ export function useAutomationActions(projectId: string) {
   };
 
   const run = useMutation({
-    mutationFn: (v: { id: string; name: string; conflict?: ConflictDecision }) =>
-      client.automations.run(v.id, { projectId, conflict: v.conflict }),
+    mutationFn: (v: { id: string; name: string; revision?: string; conflict?: ConflictDecision }) =>
+      client.automations.run(v.id, { projectId, conflict: v.conflict, revision: v.revision }),
     onSuccess: (res, v) => onRun(res, v),
-    onError: fail("Couldn't run the automation"),
+    onError: (e) => {
+      fail("Couldn't run the automation")(e);
+      refresh();
+    },
   });
 
   const cancelRun = useMutation({

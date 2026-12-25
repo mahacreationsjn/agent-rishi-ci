@@ -142,8 +142,10 @@ export class BrowserManager {
   ): Promise<BrowserSession> {
     const previous = this.sessions.get(sessionId);
     this.sessions.delete(sessionId);
-    await previous?.close();
-    const session = await this.ensureSession(sessionId);
+    const session = await this.openOnce(sessionId, async () => {
+      await previous?.close();
+      return this.openRunner(sessionId);
+    });
     for (const cookie of toPlaywrightCookies(cookies)) {
       // One at a time: a cookie Chromium refuses shouldn't cost the others.
       await session.context.addCookies([cookie]).catch(() => undefined);
@@ -163,8 +165,9 @@ export class BrowserManager {
     return session;
   }
 
-  /** Close a session's browser; native views close too. */
+  /** Close a session's browser, also one that is still opening; native views close too. */
   async closeSession(sessionId: string): Promise<void> {
+    await this.opening.get(sessionId)?.catch(() => undefined);
     const session = this.sessions.get(sessionId);
     this.sessions.delete(sessionId);
     await session?.close({ closeTabs: true });
@@ -195,11 +198,19 @@ export class BrowserManager {
   ): Promise<BrowserSession> {
     const existing = this.sessions.get(sessionId);
     if (existing && !existing.isClosed) return existing;
+    return this.openOnce(sessionId, () =>
+      relay ? this.openNative(sessionId, relay) : this.openRunner(sessionId),
+    );
+  }
+
+  /** One browser at a time opens for a session: whoever asks meanwhile gets that one. */
+  private openOnce(
+    sessionId: string,
+    open: () => Promise<BrowserSession>,
+  ): Promise<BrowserSession> {
     let pending = this.opening.get(sessionId);
     if (!pending) {
-      pending = (relay ? this.openNative(sessionId, relay) : this.openRunner(sessionId)).finally(
-        () => this.opening.delete(sessionId),
-      );
+      pending = open().finally(() => this.opening.delete(sessionId));
       this.opening.set(sessionId, pending);
     }
     return pending;
@@ -212,7 +223,8 @@ export class BrowserManager {
       this.lastViewport.get(sessionId) ?? fitViewport(this.opts.viewport ?? DEFAULT_VIEWPORT);
     // No Playwright viewport: the session emulates size and scale itself over CDP, so one
     // override owns the metrics (Playwright fixes the scale factor per context).
-    const context = await browser.newContext({ viewport: null });
+    // Nothing here uses downloads, and a page could fill the disk with them.
+    const context = await browser.newContext({ viewport: null, acceptDownloads: false });
     const session = new BrowserSession({
       sessionId,
       context,

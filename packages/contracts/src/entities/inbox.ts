@@ -196,6 +196,9 @@ export function inboxResolvedByPm(item: Pick<InboxItem, "status" | "resolution">
   return item.status === "dismissed" && InboxPmResolution.safeParse(item.resolution).success;
 }
 
+/** Id prefix of the notices that a change switched an automation off, for the user to review. */
+export const AUTOMATION_CHANGED_INBOX = "inbox:automation-changed:";
+
 /**
  * Why a project manager may not dismiss `item` from project `projectId`'s inbox, or null when it
  * may (§11.1). Only open items of its own project, and only triage decisions and informational
@@ -203,12 +206,15 @@ export function inboxResolvedByPm(item: Pick<InboxItem, "status" | "resolution">
  * answers stay with the user, as do messages that wait on them (`inboxWaitsOnYou`).
  */
 export function pmResolveRefusal(
-  item: Pick<InboxItem, "kind" | "status" | "projectId" | "priority" | "notify">,
+  item: Pick<InboxItem, "id" | "kind" | "status" | "projectId" | "priority" | "notify">,
   projectId: string,
 ): string | null {
   if (item.projectId !== projectId) return "That item belongs to another project.";
   if (item.status !== "open") return `That item was already ${item.status}.`;
   if (item.kind === "triage") return null;
+  if (item.id.startsWith(AUTOMATION_CHANGED_INBOX)) {
+    return "The user reviews what changed in an automation; leave it to them.";
+  }
   if (item.kind === "message") {
     return inboxWaitsOnYou(item) ? "That message waits on the user; leave it to them." : null;
   }

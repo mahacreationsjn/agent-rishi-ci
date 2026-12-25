@@ -1,4 +1,5 @@
-import { type UiClientMessage, UiServerMessage } from "@agent-rishi/contracts";
+import { pageSocketProtocols, type UiClientMessage, UiServerMessage } from "@agent-rishi/contracts";
+import { pageKey } from "@/lib/page-key";
 import type { TranscriptWatchMessage } from "./client";
 
 export type ConnectionState = "connecting" | "open" | "closed";
@@ -89,7 +90,7 @@ export class RealtimeSocket {
   private connect(): void {
     this.timer = undefined;
     this.setState("connecting");
-    const ws = new WebSocket(this.url);
+    const ws = new WebSocket(this.url, pageSocketProtocols(pageKey()));
     this.ws = ws;
     ws.onopen = () => {
       this.delay = 500;

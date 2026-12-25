@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { defineTool, ToolError } from "../../define";
+import { assertKeepsMemoryPrivate } from "../memory";
 import { inGithubProject } from "./available";
 
 /** `comment_on_issue` (§8.3): a comment on an issue or a PR conversation. */
@@ -14,7 +15,9 @@ export const commentOnIssueTool = defineTool({
     number: z.int().positive().optional().describe("Issue or PR number"),
     body: z.string().min(1).max(60_000),
   }),
-  handler: async (input, { services, projectId, sessionId }) => {
+  handler: async (input, ctx) => {
+    const { services, projectId, sessionId } = ctx;
+    assertKeepsMemoryPrivate(ctx, input.body);
     const session = sessionId ? services.sessionRepo.find(sessionId)?.session : undefined;
     const number = input.number ?? session?.issue?.number ?? session?.pr?.number;
     if (!number) throw new ToolError("Pass the issue or PR number");

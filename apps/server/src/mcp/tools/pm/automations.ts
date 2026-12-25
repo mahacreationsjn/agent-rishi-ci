@@ -1,8 +1,9 @@
 import { AutomationTestRunRequest, ConflictDecision, TriageReport } from "@agent-rishi/contracts";
 import { z } from "zod";
-import { defineTool } from "../../define";
+import { defineTool, ToolError } from "../../define";
 import { inGithubProject } from "../github/available";
-import { githubProject } from "../shared/helpers";
+import { githubProject, projectFor } from "../shared/helpers";
+import { userAskedThisTurn } from "./issue-trust";
 
 /** `list_automations` (§8.3): this project's automations with their state. */
 export const listAutomations = defineTool({
@@ -42,15 +43,26 @@ export const listAutomations = defineTool({
 export const runAutomation = defineTool({
   name: "run_automation",
   description:
-    "Run one of this project's automations now (even if it is disabled or paused). If matching work is already running or queued, nothing starts and the result is 'conflict' with the existing work: choose the resolution yourself and call again with conflict = {resolution: 'wait'}, {resolution: 'skip'}, {resolution: 'join', sessionId} or {resolution: 'force', reason}.",
+    "Run one of this project's automations now (also a paused one). One that is off runs only in a turn the user's own message started. If matching work is already running or queued, nothing starts and the result is 'conflict' with the existing work: choose the resolution yourself and call again with conflict = {resolution: 'wait'}, {resolution: 'skip'}, {resolution: 'join', sessionId} or {resolution: 'force', reason}.",
   roles: ["pm"],
   scope: "project",
   input: z.object({
     automationId: z.string().min(1),
     conflict: ConflictDecision.optional(),
   }),
-  handler: async ({ automationId, conflict }, { services, projectId }) =>
-    services.automations.run(automationId, { projectId, conflict }),
+  handler: async ({ automationId, conflict }, { services, projectId, sessionId, caller }) => {
+    // Off, nobody approved what it does now: it may be one a stranger's text had you write.
+    if (
+      projectFor(services, projectId).kind === "github" &&
+      !services.automations.isOn(automationId, projectId) &&
+      !userAskedThisTurn(services, { caller, sessionId })
+    ) {
+      throw new ToolError(
+        "Not run: this automation is off, so the user hasn't approved what it does now, and this turn wasn't started by the user's own message. The user can run it or switch it on in Automations.",
+      );
+    }
+    return services.automations.run(automationId, { projectId, conflict });
+  },
 });
 
 /** `test_automation`: simulate an automation with a sample trigger without side effects. */

@@ -56,7 +56,7 @@ export interface AutomationsApi {
   setEnabled(
     automationId: string,
     enabled: boolean,
-    projectId?: string,
+    opts?: { projectId?: string; revision?: string },
   ): Promise<AutomationListItem>;
   /** Run now; a `conflict` result means nothing was recorded yet. */
   run(automationId: string, req: RunAutomationRequest): Promise<RunAutomationResponse>;
@@ -112,8 +112,8 @@ export function httpAutomationsApi(http: Fetcher): AutomationsApi {
     async remove(id) {
       await call("DELETE", path(id));
     },
-    setEnabled: (id, enabled, projectId) =>
-      post(`${path(id)}/${enabled ? "enable" : "disable"}`, projectId ? { projectId } : {}, one),
+    setEnabled: (id, enabled, opts = {}) =>
+      post(`${path(id)}/${enabled ? "enable" : "disable"}`, opts, one),
     run: (id, req) => post(`${path(id)}/run`, req, (v) => RunAutomationResponse.parse(v)),
     testRun: (id, req) =>
       post(`${path(id)}/test-run`, req, (v) => AutomationTestRunResponse.parse(v)),

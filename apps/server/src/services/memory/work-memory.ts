@@ -108,6 +108,8 @@ export class WorkMemory {
     const { projectId } = session;
     if (!this.on() || !projectId || session.role !== "agent") return 0;
     if (item && (item.trust !== "trusted" || item.builderSessionId !== session.id)) return 0;
+    // Outside the factory nobody checked who wrote the issue or pull request it works on.
+    if (!item && (session.issue || /^(issue|pr):/.test(session.workKey))) return 0;
     let kept = 0;
     try {
       this.deps.sync(projectId);

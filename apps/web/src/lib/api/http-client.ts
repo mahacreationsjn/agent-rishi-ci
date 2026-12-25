@@ -52,6 +52,7 @@ import {
   WaitingViewResponse,
   WslDiscoveryResponse,
 } from "@agent-rishi/contracts";
+import { pageKeyHeaders } from "@/lib/page-key";
 import { httpAutomationsApi } from "./automations-api";
 import type { AgentRishiClient, SendMode } from "./client";
 import { httpFactoryApi } from "./factory-api";
@@ -347,7 +348,11 @@ async function fetchStart(origin: string, input: unknown): Promise<StartSessionR
   const res = await fetch(`${origin}/api/sessions`, {
     method: "POST",
     credentials: "include",
-    headers: { "content-type": "application/json", accept: "application/json" },
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json",
+      ...pageKeyHeaders(),
+    },
     body: JSON.stringify(input),
   });
   const json: unknown = await res.json().catch(() => null);

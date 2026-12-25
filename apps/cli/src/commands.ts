@@ -3,6 +3,7 @@
  * `stop`, `backup`, `restore`, `password` and `network`. `main.ts` loads this module only for them, so
  * `runner-link` never loads the server.
  */
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { AGENT_RISHI_VERSION } from "@agent-rishi/contracts";
 import {
@@ -64,8 +65,15 @@ export async function runCommand(args: string[], parsed: ParsedCli): Promise<num
   }
 
   const paths = ensureHome(home);
-  const token = ensureInstallToken(paths.token);
   const running = await findRunningServer(paths.serverLock);
+  if (running && !existsSync(paths.token)) {
+    // Someone took the token away to replace it: the server would keep taking the old one.
+    console.error(
+      "The install token was removed, but the running server still uses the old one. Run `agent-rishi stop`, then start it again: it makes a new token, and every browser signs in again.",
+    );
+    return 1;
+  }
+  const token = ensureInstallToken(paths.token);
   if (running) {
     const url = `http://127.0.0.1:${running.port}/?token=${token}`;
     console.log(`Agent Rishi is already running: ${url}`);

@@ -16,7 +16,7 @@ import { errorMessage, safely } from "../errors";
 import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
 import { changesBehaviour } from "./approval";
-import { fileChangeInbox } from "./pm-change-notice";
+import { changedAgainInbox, fileChangeInbox, pmChangeInboxId } from "./pm-change-notice";
 import type { ScheduleStore } from "./schedule-store";
 import {
   findTemplatesDir,
@@ -163,11 +163,22 @@ export class AutomationSources {
       });
       paths.set(base.id, file.path);
     };
+    /** The files of a folder; of two whose names mean the same automation, the first. */
+    const distinct = (files: ReturnType<typeof readAutomationDir>["files"]) => {
+      const seen = new Map<string, string>();
+      return files.filter(({ path, parsed }) => {
+        const first = seen.get(parsed.id);
+        if (first === undefined) seen.set(parsed.id, path);
+        else errors.push({ path, message: `Same automation as ${basename(first)}: rename one` });
+        return first === undefined;
+      });
+    };
 
     const global = readAutomationDir(this.deps.globalDir);
     errors.push(...global.errors);
-    this.globalTemplates = global.files.map((f) => toTemplate(f, "global_file"));
-    for (const file of global.files) {
+    const globalFiles = distinct(global.files);
+    this.globalTemplates = globalFiles.map((f) => toTemplate(f, "global_file"));
+    for (const file of globalFiles) {
       add(file, {
         id: `global:${file.parsed.id}`,
         source: "global_file",
@@ -179,9 +190,9 @@ export class AutomationSources {
       if (project.archivedAt) continue;
       const dir = join(project.path, PROJECT_AUTOMATIONS_DIR);
       dirs.push(dir);
-      const local = readAutomationDir(dir);
+      const local = readAutomationDir(dir, { fromRepository: true });
       errors.push(...local.errors);
-      for (const file of local.files) {
+      for (const file of distinct(local.files)) {
         add(file, {
           id: `project:${project.id}:${file.parsed.id}`,
           source: "project_file",
@@ -214,6 +225,7 @@ export class AutomationSources {
     );
     const events: NewEvent[] = [];
     const switchedOff: Array<{ before: Automation; after: Automation }> = [];
+    const again: Automation[] = [];
     for (const next of found) {
       const prev = existing.get(next.id);
       existing.delete(next.id);
@@ -228,15 +240,23 @@ export class AutomationSources {
           ...(prev.approvedAutonomy ? { approvedAutonomy: prev.approvedAutonomy } : {}),
         };
         if (off) switchedOff.push({ before: prev, after: automation });
+        else if (!this.isOn(prev) && changesBehaviour(prev, next)) again.push(automation);
       }
       events.push({ type: "automation.saved", sessionId: null, payload: { automation } });
     }
     for (const gone of existing.keys()) {
       events.push({ type: "automation.deleted", sessionId: null, payload: { automationId: gone } });
     }
+    const removed = [...existing.keys()];
     if (events.length === 0) return false;
     this.deps.store.append(events);
+    // A file that comes back is a new automation, which nobody switched on in any project.
+    for (const id of removed) this.deps.schedules?.removeAutomation(id);
     for (const { before, after } of switchedOff) this.switchedOff(before, after, now);
+    for (const after of again) {
+      const open = this.deps.inbox?.find(pmChangeInboxId(after.id));
+      if (open?.status === "open") this.deps.inbox?.put(changedAgainInbox(open, after, now));
+    }
     this.deps.onChange?.();
     return true;
   }

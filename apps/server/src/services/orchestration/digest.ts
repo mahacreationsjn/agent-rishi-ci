@@ -77,7 +77,8 @@ export function buildProjectStatus(input: ProjectStatusInput): ProjectStatus {
       items: input.inbox.slice(0, 8).map((i) => ({
         id: i.id,
         kind: i.kind,
-        title: i.title,
+        // A triage decision's title has the issue's, which anyone can write.
+        title: i.kind === "triage" && i.issue ? `#${i.issue.number}` : i.title,
         sessionId: i.sessionId,
       })),
     },
@@ -147,7 +148,7 @@ export function clipKeepingEnd(text: string, max = FINAL_MESSAGE_MAX): string {
   return `${head}${gap}${tail}`;
 }
 
-const short = (id: string) => id.slice(0, 8);
+export const short = (id: string) => id.slice(0, 8);
 const quote = (text: string, max = 100) =>
   `"${text.length > max ? `${text.slice(0, max - 3)}...` : text}"`;
 
@@ -163,7 +164,17 @@ function workLine(w: WorkSummary, now: number): string {
   return parts.filter(Boolean).join(" · ");
 }
 
-function projectLines(s: ProjectStatus, now: number, indent = ""): string[] {
+export interface DigestOptions {
+  /** `false`: without what agents wrote about their finished work. */
+  summaries?: boolean;
+}
+
+function projectLines(
+  s: ProjectStatus,
+  now: number,
+  indent = "",
+  opts: DigestOptions = {},
+): string[] {
   const lines: string[] = [];
   const push = (line: string) => lines.push(`${indent}${line}`);
   if (s.project.isGitRepo === false)
@@ -209,7 +220,7 @@ function projectLines(s: ProjectStatus, now: number, indent = ""): string[] {
   if (s.recent.length) {
     push("Recent (24h):");
     for (const r of s.recent) {
-      const summary = r.summary ? ` · ${quote(r.summary, 140)}` : "";
+      const summary = opts.summaries !== false && r.summary ? ` · ${quote(r.summary, 140)}` : "";
       push(`- ${r.outcome} ${r.workKey} ${quote(r.purpose)} ${age(r.at, now)} ago${summary}`);
     }
   }
@@ -225,7 +236,7 @@ const OWN_TAG = /<(\/?agent_rishi_(?:status|memory|updates))/gi;
 const neutralizeTags = (line: string) => line.replace(OWN_TAG, "‹$1");
 
 /** A tagged block: the opening tag, the escaped lines, the closing tag. */
-function block(open: string, close: string, lines: string[]): string {
+export function block(open: string, close: string, lines: string[]): string {
   return [open, ...lines.map(neutralizeTags), close].join("\n");
 }
 
@@ -243,11 +254,12 @@ export function renderProjectDigest(
   s: ProjectStatus,
   now = Date.now(),
   timeZone = machineTimezone(),
+  opts: DigestOptions = {},
 ): string {
   return block(
     `<agent_rishi_status project=${quote(neutralizeTags(s.project.name))} mode="${s.project.mode}" ${clock(now, timeZone)}>`,
     "</agent_rishi_status>",
-    projectLines(s, now),
+    projectLines(s, now, "", opts),
   );
 }
 
@@ -256,12 +268,13 @@ export function renderOverviewDigest(
   o: Overview,
   now = Date.now(),
   timeZone = machineTimezone(),
+  opts: DigestOptions = {},
 ): string {
   const lines: string[] = [];
   if (o.projects.length === 0) lines.push("No projects yet.");
   for (const p of o.projects) {
     lines.push(`## ${p.project.name} (${p.project.id})`);
-    lines.push(...projectLines(p, now));
+    lines.push(...projectLines(p, now, "", opts));
   }
   if (o.sharedWork.length) {
     lines.push(
@@ -284,11 +297,17 @@ export function renderOverviewDigest(
  * `<agent_rishi_updates>`. A notice can quote several paragraphs (a PM message), so the tags,
  * not a blank line, mark where the injected part ends and the sender's own text begins.
  */
-export function renderNotices(list: Notice[], projectName?: (id: string) => string): string {
+export function renderNotices(
+  list: Notice[],
+  projectName?: (id: string) => string,
+  /** What to say of a notice instead of its text, if anything. */
+  instead: (n: Notice) => string | undefined = () => undefined,
+): string {
   const lines = ["Updates since your last turn:"];
   for (const n of list) {
     const where = n.projectId && projectName ? ` [${projectName(n.projectId)}]` : "";
-    lines.push(`- (${n.type})${where} ${n.title}${noticeDetail(n)}`);
+    const text = instead(n) ?? ` ${n.title}${noticeDetail(n)}`;
+    lines.push(`- (${n.type})${where}${text}`);
   }
   return block("<agent_rishi_updates>", "</agent_rishi_updates>", lines);
 }
@@ -304,7 +323,7 @@ function noticeDetail(n: Notice): string {
     case "pr.opened":
       return ` · ${n.data.pr.url}`;
     case "pr.checks_failed":
-      return ` · ${n.data.pr.url} · failed: ${n.data.failedChecks.join(", ") || "unknown"}`;
+      return ` · ${n.data.pr.url} · failed: ${n.data.failedChecks.join(", ") || "see the pull request"}`;
     case "pr.checks_passed":
       return ` · ${n.data.pr.url}`;
     case "pr.merged":
@@ -333,7 +352,9 @@ function noticeDetail(n: Notice): string {
 }
 
 /** Who a "needs input" notice waits on, and whether the PM can answer it. */
-function needsInputNote(data: Extract<Notice, { type: "session.needs_input" }>["data"]): string {
+export function needsInputNote(
+  data: Extract<Notice, { type: "session.needs_input" }>["data"],
+): string {
   if (data.kind !== "question") return "waiting for the user's approval";
   if (data.mcpServer) {
     return `inbox item ${data.inboxItemId}: a form from the ${data.mcpServer} MCP server, waiting for the user (its answers go to that server as data, so like an approval it stays with the user)`;

@@ -178,7 +178,7 @@ export function buildShortTermHandoff(
           : `Project decision: ${clip(m.content, 160)}`,
       );
     }
-    const notes = new ProjectNotes(deps.projects).read(project.id).trim();
+    const notes = new ProjectNotes(deps.projects).confirmed(project.id).trim();
     if (notes) {
       baselineChars += notes.length;
       const decisions = notes

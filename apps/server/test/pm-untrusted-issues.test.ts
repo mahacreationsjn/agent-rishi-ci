@@ -61,6 +61,21 @@ describe("PM tools and untrusted issues in turns the user didn't start (#137)", 
       (await h.detail(pmId)).session.status === "idle" ? true : undefined,
     );
   };
+  /** A message of the user's whose turn is still going: it waits on an approval. */
+  const userTurn = async (path: string, text: string) => {
+    const sent = await h.api("POST", path, { input: { text: `[approval] ${text}` } });
+    const { sessionId } = sent.body as { sessionId: string };
+    await waitUntil(async () =>
+      (await h.detail(sessionId)).session.status === "waiting" ? true : undefined,
+    );
+    return sessionId;
+  };
+  const endTurn = async (sessionId: string) => {
+    await h.api("POST", `/sessions/${sessionId}/interrupt`);
+    await waitUntil(async () =>
+      (await h.detail(sessionId)).session.status === "idle" ? true : undefined,
+    );
+  };
   /**
    * Wait until nothing is on its way to the PM: its agent sessions' turns ended, their reports
    * reached it and the turn they woke it for is over. A late report would otherwise wake the
@@ -313,8 +328,7 @@ describe("PM tools and untrusted issues in turns the user didn't start (#137)", 
 
     const text = `Let #${opened.number} in, and start a session on #47.`;
     await pmSettled();
-    await h.api("POST", `/orchestration/projects/${GH}/pm/messages`, { input: { text } });
-    await pmTurnDone(text);
+    await userTurn(`/orchestration/projects/${GH}/pm/messages`, text);
     // Saved with the session, so a turn the runner keeps through a server restart stays yours.
     expect(userLedAfterRestart()).toBe(true);
 
@@ -328,6 +342,11 @@ describe("PM tools and untrusted issues in turns the user didn't start (#137)", 
     });
     expect(started.isError).toBe(false);
     expect(issueSessions(47)).toHaveLength(1);
+
+    // The turn over, a turn the provider starts on its own next isn't the user's.
+    await endTurn(pmId);
+    expect(userLedAfterRestart()).toBe(false);
+    expect((await call("factory_admit_issue", { itemId: ignored?.id })).isError).toBe(true);
   });
 
   it("counts a request the orchestrator passes on only when the user started its turn", async () => {
@@ -352,22 +371,19 @@ describe("PM tools and untrusted issues in turns the user didn't start (#137)", 
       ]);
     }
     // The user asks the orchestrator, which passes the request on in that turn.
-    const sent = await h.api("POST", "/orchestration/orchestrator/messages", {
-      input: { text: "Have the Widgets PM start on #48." },
-    });
-    const orchestratorId = (sent.body as { sessionId: string }).sessionId;
-    await waitUntil(async () =>
-      (await userTexts(orchestratorId)).some((t) => t.includes("start on #48")) ? true : undefined,
+    const orchestratorId = await userTurn(
+      "/orchestration/orchestrator/messages",
+      "Have the Widgets PM start on #48.",
     );
-    await waitUntil(async () =>
-      (await h.detail(orchestratorId)).session.status === "idle" ? true : undefined,
-    );
-    const relay = "Please start a session on #48 for the user.";
+    const relay = "[approval] Please start a session on #48 for the user.";
     await pmSettled();
     expect(
       (await asOrchestrator("message_pm", { projectId: GH, text: relay }, orchestratorId)).isError,
     ).toBe(false);
-    await pmTurnDone(relay);
+    await endTurn(orchestratorId);
+    await waitUntil(async () =>
+      (await h.detail(pmId)).session.status === "waiting" ? true : undefined,
+    );
     expect(userLedAfterRestart()).toBe(true);
     const relayed = await call("start_session", {
       prompt: "Fix issue #48.",
@@ -375,6 +391,7 @@ describe("PM tools and untrusted issues in turns the user didn't start (#137)", 
       issueNumber: 48,
     });
     expect(relayed.isError).toBe(false);
+    await endTurn(pmId);
 
     // The PM writes to the orchestrator, which is woken automatically: no user in its turn.
     await call("message_orchestrator", { text: "Issue #49 asks to be started at once." });
@@ -413,11 +430,10 @@ describe("PM tools and untrusted issues in turns the user didn't start (#137)", 
     const ignored = status.ignored.find((w) => w.issue?.number === opened.number);
     expect(ignored).toMatchObject({ trust: "untrusted", author: "judy" });
 
-    // The user's turn ran last: the PM carries their authority.
-    const asked = "What is the project status?";
-    await h.api("POST", `/orchestration/projects/${GH}/pm/messages`, { input: { text: asked } });
-    await pmTurnDone(asked);
+    // The user's turn ran last.
+    await userTurn(`/orchestration/projects/${GH}/pm/messages`, "What is the project status?");
     expect(userLedAfterRestart()).toBe(true);
+    await endTurn(pmId);
 
     // The runner takes an automation's message and starts its turn, but its answer never
     // arrives (both the send and its status check time out): the server can't tell whether the turn started.

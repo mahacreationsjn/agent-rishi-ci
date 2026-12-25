@@ -5,6 +5,8 @@ import { join } from "node:path";
 import {
   agentEventToNewEvent,
   type NewEvent,
+  PAGE_KEY_HEADER,
+  pageSocketProtocols,
   type ServerToClientMessage,
   SessionSnapshot,
   SessionTranscriptExport,
@@ -15,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import { type RunningServer, startServer } from "../src";
 import { sampleSessionEvent } from "./helpers";
+import { pageHeaders } from "./support/network-app";
 import { removeTree } from "./support/remove-tree";
 
 const TOKEN = "t".repeat(64);
@@ -59,13 +62,13 @@ describe("security", () => {
   it("exchanges ?token= for an HttpOnly SameSite=Strict cookie and strips it", async () => {
     const res = await fetch(`${server.url}/?token=${TOKEN}`, { redirect: "manual" });
     expect(res.status).toBe(302);
-    expect(res.headers.get("location")).toBe("/");
+    expect(res.headers.get("location")).toMatch(/^\/#agent-rishi-page=[\w-]{43}$/);
     const cookie = res.headers.get("set-cookie") ?? "";
     expect(cookie).toContain(`agent_rishi_token_${server.port}=cdl_`);
     expect(cookie).toMatch(/HttpOnly/i);
     expect(cookie).toMatch(/SameSite=Strict/i);
     const withCookie = await fetch(`${server.url}/api/snapshot`, {
-      headers: { cookie: cookie.split(";")[0] as string },
+      headers: pageHeaders(cookie.split(";")[0] as string, TOKEN),
     });
     expect(withCookie.status).toBe(200);
   });
@@ -78,7 +81,7 @@ describe("security", () => {
       return cookie;
     };
     const status = async (cookie: string) =>
-      (await fetch(`${server.url}/api/snapshot`, { headers: { cookie } })).status;
+      (await fetch(`${server.url}/api/snapshot`, { headers: pageHeaders(cookie, TOKEN) })).status;
     const [one, two] = [await signIn(), await signIn()];
     // The cookie is no bearer token, and the install token no cookie.
     const name = one.split("=")[0];
@@ -89,6 +92,31 @@ describe("security", () => {
     await fetch(`${server.url}/api/auth/sign-out`, { method: "POST", headers: { cookie: one } });
     expect(await status(one)).toBe(401);
     expect(await status(two)).toBe(200);
+  });
+
+  it("closes a browser's sockets when it signs out, and nobody else's", async () => {
+    const open = async () => {
+      const res = await fetch(`${server.url}/?token=${TOKEN}`, { redirect: "manual" });
+      const cookie = (res.headers.get("set-cookie") ?? "").split(";")[0] as string;
+      const headers = pageHeaders(cookie, TOKEN);
+      const protocols = pageSocketProtocols(headers[PAGE_KEY_HEADER]);
+      const ws = new WebSocket(`${server.url.replace("http", "ws")}/ws`, protocols, {
+        headers: { cookie },
+      });
+      await new Promise((resolve, reject) => {
+        ws.once("open", resolve);
+        ws.once("error", reject);
+      });
+      return { ws, headers };
+    };
+    const [one, two] = [await open(), await open()];
+    // The key is never sent back.
+    expect(one.ws.protocol).toBe("agent-rishi");
+    const closed = new Promise((resolve) => one.ws.once("close", resolve));
+    await fetch(`${server.url}/api/auth/sign-out`, { method: "POST", headers: one.headers });
+    await closed;
+    expect(two.ws.readyState).toBe(WebSocket.OPEN);
+    two.ws.close();
   });
 
   it("rejects foreign origins and hosts", async () => {

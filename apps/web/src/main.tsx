@@ -1,4 +1,5 @@
 import "@/lib/zod-jitless";
+import "@/lib/page-key-start";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";

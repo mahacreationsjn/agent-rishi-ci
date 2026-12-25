@@ -24,7 +24,13 @@ import {
   describeProviderParam,
   fallbackProvider,
 } from "../shared/provider-choices";
-import { assertMayStartOnIssues, handoffIssues, issuesNamed, mayCarryMemory } from "./issue-trust";
+import {
+  assertMayStartOnIssues,
+  assertMaySteer,
+  handoffIssues,
+  issuesNamed,
+  mayCarryMemory,
+} from "./issue-trust";
 import { ChecksOptions } from "./second-opinion";
 
 const ENDED = new Set(["completed", "failed", "stopped"]);
@@ -203,7 +209,12 @@ export const startSession = defineTool({
     }
     const handoffBuilt = input.handoff
       ? buildShortTermHandoff(
-          await handoffDeps(services, project, { ...input, ...input.handoff }),
+          await handoffDeps(services, project, {
+            ...input,
+            ...input.handoff,
+            joinedSessionId:
+              input.conflict?.resolution === "join" ? input.conflict.sessionId : undefined,
+          }),
           {
             projectId,
             task: input.prompt ?? input.purpose,
@@ -320,8 +331,13 @@ export const messageSession = defineTool({
     text: z.string().min(1).max(50_000),
     whenBusy: z.enum(["queue", "steer"]).optional(),
   }),
-  handler: async ({ sessionId, text, whenBusy }, { services, projectId }) => {
+  handler: async (
+    { sessionId, text, whenBusy },
+    { services, projectId, sessionId: pmId, caller },
+  ) => {
     const session = agentSessionOf(services, sessionId, projectId);
+    const project = projectFor(services, projectId);
+    await assertMaySteer(services, { caller, sessionId: pmId }, project, session);
     const res = await services.sessions.send(
       session.id,
       {

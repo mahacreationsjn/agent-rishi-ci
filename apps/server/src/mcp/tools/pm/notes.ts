@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { NOTES_PATH } from "../../../services/orchestration/notes";
 import { defineTool, ToolError } from "../../define";
+import { projectFor } from "../shared/helpers";
+import { userAskedThisTurn } from "./issue-trust";
 
 /** `read_project_notes` (§8.3): the PM's durable memory for the project. */
 export const readProjectNotes = defineTool({
@@ -18,15 +20,27 @@ export const readProjectNotes = defineTool({
 /** `update_project_notes` (§8.3): written by the server; the PM has no write access. */
 export const updateProjectNotes = defineTool({
   name: "update_project_notes",
-  description: `Update your notes for this project (${NOTES_PATH}). mode 'append' (default) adds a section; 'replace' rewrites them. Keep them short and current.`,
+  description: `Update your notes for this project (${NOTES_PATH}). mode 'append' (default) adds a section; 'replace' rewrites them. Keep them short and current. In a turn the user's own message didn't start you can only append, and what you add goes under "Unconfirmed": the memory leaves it out until you move it up in a turn of the user's.`,
   roles: ["pm"],
   scope: "project",
   input: z.object({
     content: z.string().min(1).max(100_000),
     mode: z.enum(["append", "replace"]).optional(),
   }),
-  handler: async ({ content, mode }, { services, projectId }) => {
-    const next = services.orchestration.notes.write(projectId, content, mode ?? "append");
+  handler: async ({ content, mode }, { services, projectId, sessionId, caller }) => {
+    const { notes } = services.orchestration;
+    // Only a GitHub project has outside authors whose text could end up here.
+    const theirs =
+      projectFor(services, projectId).kind !== "github" ||
+      userAskedThisTurn(services, { caller, sessionId });
+    if (!theirs && mode === "replace") {
+      throw new ToolError(
+        "Not saved: the notes are rewritten only in a turn the user's own message started. Use mode 'append'.",
+      );
+    }
+    const next = theirs
+      ? notes.write(projectId, content, mode ?? "append")
+      : notes.addUnconfirmed(projectId, content);
     return `Notes saved (${Buffer.byteLength(next, "utf8")} bytes).`;
   },
 });

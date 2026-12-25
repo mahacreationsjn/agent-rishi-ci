@@ -1,12 +1,14 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import {
   type AutomationAction,
   type AutomationFileError,
   AutomationFileFrontmatter,
   AutomationGuards,
   type AutomationTemplate,
+  AUTOMATION_IMPORT_LIMITS as LIMITS,
 } from "@agent-rishi/contracts";
+import { readRealFile, WorkspaceFsError } from "@agent-rishi/providers";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 
@@ -57,6 +59,9 @@ export function fileStemToId(fileName: string): string {
 export function parseAutomationMarkdown(text: string, id: string): ParsedAutomationFile {
   const match = FRONTMATTER.exec(text);
   if (!match) throw new Error("Missing YAML frontmatter (the file must start with ---)");
+  if ((match[1]?.length ?? 0) > MAX_FRONTMATTER_CHARS) {
+    throw new Error(`The frontmatter is longer than ${MAX_FRONTMATTER_CHARS / 1024} KB`);
+  }
   let raw: unknown;
   try {
     raw = parseYaml(match[1] ?? "");
@@ -102,14 +107,51 @@ function buildAction(fm: AutomationFileFrontmatter, body: string): AutomationAct
   }
 }
 
-/** Every `*.md` file in `dir` (sorted), parsed; invalid files become errors. */
-export function readAutomationDir(dir: string): {
+/** Most of an automation file that is read, and of its frontmatter: YAML takes far longer to
+ * parse than to read, and these are read again every minute. */
+const MAX_FILE_BYTES = LIMITS.maxFileChars;
+const MAX_FRONTMATTER_CHARS = 16 * 1024;
+const MAX_FILES = 200;
+
+/**
+ * One automation file's text. Only a plain file of a normal size: a device or a pipe would never
+ * end. In a repository (`noLinks`) also none reached through a link, which can point anywhere.
+ */
+function readAutomationFile(path: string, noLinks: boolean): string {
+  const info = noLinks ? lstatSync(path) : statSync(path);
+  if (info.isSymbolicLink()) throw new Error("A link: put the file itself here");
+  if (!info.isFile()) throw new Error("Not a plain file");
+  const real = noLinks
+    ? join(realpathSync.native(dirname(path)), basename(path))
+    : realpathSync.native(path);
+  try {
+    return readRealFile(real, MAX_FILE_BYTES).toString("utf8");
+  } catch (error) {
+    if (error instanceof WorkspaceFsError && error.code === "too_large") {
+      throw new Error(`Larger than ${MAX_FILE_BYTES / 1024} KB`);
+    }
+    throw error;
+  }
+}
+
+/**
+ * Every `*.md` file in `dir` (sorted), parsed; invalid files become errors. `fromRepository`: a
+ * project's folder, which whoever writes to the repository fills, so links are refused.
+ */
+export function readAutomationDir(
+  dir: string,
+  opts: { fromRepository?: boolean } = {},
+): {
   files: { path: string; parsed: ParsedAutomationFile }[];
   errors: AutomationFileError[];
 } {
   const files: { path: string; parsed: ParsedAutomationFile }[] = [];
   const errors: AutomationFileError[] = [];
   if (!existsSync(dir)) return { files, errors };
+  const noLinks = opts.fromRepository === true;
+  if (noLinks && [dirname(dir), dir].some((d) => lstatSync(d).isSymbolicLink())) {
+    return { files, errors: [{ path: dir, message: "A link: put the folder itself here" }] };
+  }
   let names: string[];
   try {
     names = readdirSync(dir).filter((n) => n.toLowerCase().endsWith(".md"));
@@ -117,12 +159,16 @@ export function readAutomationDir(dir: string): {
     errors.push({ path: dir, message: error instanceof Error ? error.message : String(error) });
     return { files, errors };
   }
-  for (const name of names.sort()) {
+  names.sort();
+  if (names.length > MAX_FILES) {
+    errors.push({ path: dir, message: `Only the first ${MAX_FILES} files are read` });
+  }
+  for (const name of names.slice(0, MAX_FILES)) {
     const path = join(dir, name);
     try {
       files.push({
         path,
-        parsed: parseAutomationMarkdown(readFileSync(path, "utf8"), fileStemToId(name)),
+        parsed: parseAutomationMarkdown(readAutomationFile(path, noLinks), fileStemToId(name)),
       });
     } catch (error) {
       errors.push({ path, message: error instanceof Error ? error.message : String(error) });

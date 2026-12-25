@@ -15,22 +15,18 @@ import type {
 import type { Db } from "../../db/client";
 import type { EventStore } from "../../events/store";
 import type { SettingsStore } from "../../settings-store";
-import { conflict, errorMessage, notFound } from "../errors";
+import { errorMessage, notFound } from "../errors";
 import type { InboxService } from "../inbox-service";
 import type { OrchestrationService } from "../orchestration/orchestration-service";
 import type { AutomationPort } from "../orchestration/ports";
 import type { ProjectService } from "../projects/project-service";
 import type { SessionRepo } from "../sessions/repo";
 import type { SessionService } from "../sessions/session-service";
-import { runAutonomy } from "./approval";
+import { assertSeen, revisionOf, runAutonomy } from "./approval";
+import type { TriageGithub } from "./author-trust";
 import { automationTimezone, effectiveTimezone } from "./cron";
 import { AutomationDefinitions } from "./definitions";
-import {
-  factoryOwnsIntake,
-  startedByAutomation,
-  triggerEvents,
-  triggerMatches,
-} from "./event-triggers";
+import { EventRuns } from "./event-runs";
 import { AutomationExecutor, type FireRequest } from "./executor";
 import { withHygieneReport } from "./hygiene-report";
 import { baseVars, type TemplateVars } from "./prompt";
@@ -39,7 +35,8 @@ import { ScheduleStore } from "./schedule-store";
 import { CronScheduler, type SchedulePair } from "./scheduler";
 import { AutomationSources, type AutomationSourcesDeps } from "./sources";
 import { simulateAutomationRun } from "./test-run";
-import { type TriageGithub, TriageService } from "./triage";
+import { TriageService } from "./triage";
+import { WaitingRuns } from "./waiting-runs";
 
 export interface AutomationServiceDeps {
   db: Db;
@@ -88,8 +85,12 @@ export class AutomationService implements AutomationPort {
   readonly triage: TriageService;
   readonly executor: AutomationExecutor;
   readonly scheduler: CronScheduler;
+  private readonly waiting: WaitingRuns;
+  private readonly events: EventRuns;
   /** Session id -> the active run that tracks it. */
   private readonly sessionRuns = new Map<string, string>();
+  /** The pauses the PMs set (`<automation>\n<project>`). */
+  private readonly pmPauses = new Set<string>();
   private unsubscribe: (() => void) | undefined;
   private readonly now: () => Date;
 
@@ -128,7 +129,7 @@ export class AutomationService implements AutomationPort {
       projects: deps.projects,
       orchestration: deps.orchestration,
       github: deps.github,
-      triageAutomation: (projectId) => this.triageAutomation(projectId),
+      triageAutomation: (projectId, opts) => this.triageAutomation(projectId, opts),
       sessionAutonomy: (automation, project) => this.runAutonomy(automation, project),
       reported: (projectId, issueNumber, decision) =>
         this.executor.completeTriage(projectId, issueNumber, decision),
@@ -141,6 +142,34 @@ export class AutomationService implements AutomationPort {
       triage: this.triage,
       lastTurnStatus: (session) => lastTurnStatus(deps.db, session),
       now: this.now,
+      log: deps.log,
+    });
+    const project = (id: string | null) => deps.projects.list().find((p) => p.id === id);
+    this.waiting = new WaitingRuns({
+      ...deps,
+      runs: this.runs,
+      executor: this.executor,
+      triage: this.triage,
+      automation: (id) => this.definitions.find(id),
+      project,
+      targets: (a, p) => this.targets(a).some((t) => t.id === p.id),
+      active: (a, p) => this.active(a, p),
+      firesOnItsOwn: (p) => this.firesOnItsOwn(p),
+      autonomy: (a, p) => this.runAutonomy(a, p) ?? this.defaultAutonomy(p),
+      admitted: (response, a) => this.track(response, a),
+      dropped: (sessionId) => this.sessionRuns.delete(sessionId),
+      now: this.now,
+    });
+    this.events = new EventRuns({
+      automations: () => this.definitions.all(),
+      projects: () => deps.projects.list(),
+      session: (id) => deps.repo.find(id)?.session,
+      fires: (a, p) =>
+        this.targets(a).some((t) => t.id === p.id) && this.active(a, p) && this.firesOnItsOwn(p),
+      request: (a, p, event) => this.fireRequest(a, p, "event", event.vars),
+      fire: (req) => this.fire(req),
+      executor: this.executor,
+      triage: this.triage,
       log: deps.log,
     });
     this.scheduler = new CronScheduler({
@@ -192,6 +221,13 @@ export class AutomationService implements AutomationPort {
     return this.switchedOn(automation, project);
   }
 
+  /** Enabled in the project, and not paused there. */
+  private active(automation: Automation, project: Project): boolean {
+    return (
+      this.isEnabled(automation, project) && !this.schedules.get(automation.id, project.id)?.paused
+    );
+  }
+
   /** The automation's own switch, or its override in this project (automations for all projects). */
   private switchedOn(automation: Automation, project: Project): boolean {
     if (automation.target.type === "project") return automation.enabled;
@@ -202,7 +238,7 @@ export class AutomationService implements AutomationPort {
   /** The permission level of a run's session in this project, capped at the approved one. */
   runAutonomy(automation: Automation, project: Project, byPerson = false) {
     return runAutonomy(automation, {
-      fallback: project.autonomy ?? this.deps.settings.get().autonomy.default,
+      fallback: this.defaultAutonomy(project),
       on: this.switchedOn(automation, project),
       byPerson,
     });
@@ -232,8 +268,7 @@ export class AutomationService implements AutomationPort {
       const trigger = automation.trigger;
       if (trigger.type !== "cron") continue;
       for (const project of this.targets(automation)) {
-        if (!this.isEnabled(automation, project) || !this.firesOnItsOwn(project)) continue;
-        if (this.schedules.get(automation.id, project.id)?.paused) continue;
+        if (!this.active(automation, project) || !this.firesOnItsOwn(project)) continue;
         out.push({
           automation,
           project,
@@ -258,6 +293,7 @@ export class AutomationService implements AutomationPort {
         lastRun: this.runs.latest(automation.id, projectId),
         path: this.sources.pathOf(automation.id),
         readOnly: automation.source !== "database",
+        revision: revisionOf(automation),
       });
     }
     return { automations, errors: this.sources.fileErrors() };
@@ -306,81 +342,49 @@ export class AutomationService implements AutomationPort {
     );
   }
 
-  async pause(automationId: string, projectId: string): Promise<void> {
+  /** Whether it is switched on in that project (its own switch, or the project's override). */
+  isOn(automationId: string, projectId: string): boolean {
+    const { automation, project } = this.inProject(automationId, projectId);
+    return this.switchedOn(automation, project);
+  }
+
+  /** Whether the PM set the pause it has now. Not kept over a restart: then the user decides. */
+  pausedByPm(automationId: string, projectId: string): boolean {
+    return this.pmPauses.has(`${automationId}\n${projectId}`);
+  }
+
+  async pause(automationId: string, projectId: string, by: "user" | "pm" = "user"): Promise<void> {
     this.inProject(automationId, projectId);
+    const key = `${automationId}\n${projectId}`;
+    if (by === "user") this.pmPauses.delete(key);
+    else if (!this.schedules.get(automationId, projectId)?.paused) this.pmPauses.add(key);
     this.schedules.upsert(automationId, projectId, { paused: true });
     this.scheduler.refresh();
   }
 
-  async resume(automationId: string, projectId: string): Promise<void> {
+  async resume(automationId: string, projectId: string, by: "user" | "pm" = "user"): Promise<void> {
     this.inProject(automationId, projectId);
+    this.pmPauses.delete(`${automationId}\n${projectId}`);
     this.schedules.upsert(automationId, projectId, {
       paused: false,
       nextRunAt: null,
-      skipAt: null,
+      // A run the user skipped stays skipped when the PM lifts its own pause.
+      ...(by === "user" ? { skipAt: null } : {}),
     });
     this.scheduler.refresh();
   }
 
   /** Budget, reconnect and queue wakes re-admit pending runs through the current definition. */
-  async releaseHeld(): Promise<void> {
-    for (const run of this.runs.pendingAdmission()) {
-      if (
-        this.executor.managed.isAdmitting(run.id) ||
-        this.deps.sessions.isRecovering(run.sessionId ?? undefined)
-      )
-        continue;
-      const project = this.deps.projects.list().find((p) => p.id === run.projectId);
-      if (project?.archivedAt) continue;
-      const automation = this.definitions.find(run.automationId);
-      const manualQueue = run.triggeredBy === "manual" && run.status === "queued";
-      if (
-        !project ||
-        !automation ||
-        !this.targets(automation).some((target) => target.id === project.id) ||
-        (!manualQueue &&
-          (!this.isEnabled(automation, project) ||
-            this.schedules.get(automation.id, project.id)?.paused))
-      ) {
-        await this.cancelPending(run);
-        continue;
-      }
-      const response = await this.executor.managed.admit(run);
-      this.track(response, automation);
-    }
-    await this.triage.releaseHeldStarts();
-  }
-
-  private async cancelPending(run: import("@agent-rishi/contracts").AutomationRun): Promise<void> {
-    if (run.intent?.kind === "start") {
-      const session = this.deps.repo.forAutomationRun(run.id);
-      if (session?.status === "queued") await this.deps.sessions.stop(session.id);
-    }
-    if (run.intent) this.deps.sessions.cancelAutomationMessage(run.id);
-    this.runs.save({
-      ...run,
-      status: "cancelled",
-      intent: null,
-      finishedAt: this.now().toISOString(),
-    });
+  releaseHeld(): Promise<void> {
+    return this.waiting.release();
   }
 
   async cancelQueuedRun(runId: string, projectId: string): Promise<void> {
-    const run = this.runs.get(runId);
-    if (run.projectId !== projectId)
-      throw notFound(`No automation run ${runId}`, "automation_run_not_found");
-    if (
-      (run.status !== "queued" && run.status !== "held") ||
-      this.executor.managed.isAdmitting(run.id)
-    ) {
-      throw conflict("Only waiting runs can be cancelled", "not_queued");
-    }
-    if (run.intent) return this.cancelPending(run);
-    this.runs.save({ ...run, status: "cancelled", finishedAt: this.now().toISOString() });
-    if (run.sessionId) {
-      this.sessionRuns.delete(run.sessionId);
-      await this.deps.sessions.stop(run.sessionId);
-    }
+    await this.waiting.cancel(runId, projectId);
+  }
+
+  private defaultAutonomy(project: Project) {
+    return project.autonomy ?? this.deps.settings.get().autonomy.default;
   }
 
   /**
@@ -394,6 +398,7 @@ export class AutomationService implements AutomationPort {
     opts: { byPerson?: boolean } = {},
   ): Promise<RunAutomationResponse> {
     const { automation, project } = this.inProject(automationId, req.projectId);
+    assertSeen(automation, req.revision);
     const fire = this.fireRequest(automation, project, "manual", req.context);
     const autonomy = this.runAutonomy(automation, project, opts.byPerson);
     return this.fire({ ...fire, conflict: req.conflict, autonomy });
@@ -475,7 +480,11 @@ export class AutomationService implements AutomationPort {
     this.executor.recordSkipped(this.executor.newRun(req), "skipped_by_pm");
   }
 
-  private triageAutomation(projectId: string): Automation | undefined {
+  /** The project's triage automation that is on; also a paused one only when asked for. */
+  private triageAutomation(
+    projectId: string,
+    opts: { evenPaused?: boolean } = {},
+  ): Automation | undefined {
     const project = this.deps.projects.list().find((p) => p.id === projectId);
     if (!project) return undefined;
     return this.definitions
@@ -484,7 +493,7 @@ export class AutomationService implements AutomationPort {
         (a) =>
           a.action.type === "triage" &&
           this.targets(a).some((p) => p.id === projectId) &&
-          this.isEnabled(a, project),
+          (opts.evenPaused ? this.isEnabled(a, project) : this.active(a, project)),
       );
   }
 
@@ -500,7 +509,7 @@ export class AutomationService implements AutomationPort {
         this.scheduler.refresh();
       }
       this.syncSessions(events);
-      this.dispatch(events);
+      this.events.dispatch(events);
     } catch (error) {
       this.deps.log?.(`automations: ${errorMessage(error)}`);
     }
@@ -520,36 +529,6 @@ export class AutomationService implements AutomationPort {
       }
       const next = this.executor.syncFromSession(run, session) ?? run;
       if (next.status !== "queued" && next.status !== "running") this.sessionRuns.delete(sessionId);
-    }
-  }
-
-  /** Fire event-triggered automations for matching events. */
-  private dispatch(events: RawEventEnvelope[]): void {
-    const session = (id: string) => this.deps.repo.find(id)?.session;
-    const triggers = triggerEvents(events, session);
-    if (triggers.length === 0) return;
-    const all = this.definitions.all().filter((a) => a.trigger.type === "event");
-    for (const event of triggers) {
-      const project = this.deps.projects.list().find((p) => p.id === event.projectId);
-      if (!project) continue;
-      for (const automation of all) {
-        if (!triggerMatches(automation, event)) continue;
-        if (!this.targets(automation).some((p) => p.id === project.id)) continue;
-        if (!this.isEnabled(automation, project) || !this.firesOnItsOwn(project)) continue;
-        if (this.schedules.get(automation.id, project.id)?.paused) continue;
-        if (startedByAutomation(automation, event, session)) continue;
-        const req = {
-          ...this.fireRequest(automation, project, "event", event.vars),
-          occurrence: `event:${event.occurrenceSeq}`,
-        };
-        if (factoryOwnsIntake(automation, event, project)) {
-          this.executor.recordSkipped(this.executor.newRun(req), "factory_intake");
-          continue;
-        }
-        void this.fire({ ...req, issue: event.issue }).catch((error) =>
-          this.deps.log?.(`automations: event run of ${automation.id}: ${errorMessage(error)}`),
-        );
-      }
     }
   }
 }

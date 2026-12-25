@@ -24,6 +24,10 @@ test("without the launch token the server stays locked", async ({ page }) => {
 test("an expired cookie shows the open-from-terminal screen", async ({ page, context }) => {
   await page.goto(launchUrl());
   await expect(page).toHaveURL(/\/setup$/);
+  // Let the first detection finish: a late call would swap the screen before the click.
+  const checklist = page.getByTestId("setup-checklist");
+  await expect(checklist.locator("[data-check=git]")).toBeVisible();
+  await expect(checklist.getByText("Checking…")).toHaveCount(0, { timeout: 60_000 });
   await context.clearCookies();
   // Any API call now answers 401, and the app swaps to the friendly screen.
   await page.getByRole("button", { name: "Re-check" }).click();
@@ -38,7 +42,8 @@ test("M1 flow with the Fake provider", async ({ page }) => {
     const checklist = page.getByTestId("setup-checklist");
     await expect(checklist.locator("[data-check=git]")).toBeVisible();
     await expect(checklist.getByText("Checking…")).toHaveCount(0, { timeout: 60_000 });
-    for (const id of ["claude", "codex", "opencode", "gh", "git", "browser"]) {
+    // Provider rows come from the adapters that are loaded; this server has only the Fake one.
+    for (const id of ["gh", "git", "browser"]) {
       await expect(checklist.locator(`[data-check=${id}]`)).toBeVisible();
     }
     await page.getByRole("button", { name: "Skip setup" }).click();

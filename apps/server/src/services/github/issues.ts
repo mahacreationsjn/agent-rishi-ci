@@ -85,6 +85,22 @@ export async function createIssue(
   return project(deps, projectId, raw);
 }
 
+/**
+ * Hidden marker on an issue the project manager wrote in a turn the user didn't start. The issue
+ * is by the account Agent Rishi uses, which is trusted, but its text may repeat a stranger's: so
+ * nothing starts work on it by itself, as on a stranger's own issue. Only that account and the
+ * repository's maintainers can edit it away.
+ */
+const UNATTENDED_ISSUE_MARKER = "<!-- agent-rishi:unattended-issue -->";
+
+export function markUnattended(body: string): string {
+  return isUnattendedIssue(body) ? body : `${body}\n\n${UNATTENDED_ISSUE_MARKER}`;
+}
+
+export function isUnattendedIssue(body: string | null | undefined): boolean {
+  return body?.includes(UNATTENDED_ISSUE_MARKER) ?? false;
+}
+
 /** Comment on an issue or a PR conversation (PRs are issues for comments). */
 /**
  * Hidden marker on every comment Agent Rishi posts, so the sync can tell them apart from people's

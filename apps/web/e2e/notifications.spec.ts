@@ -143,13 +143,13 @@ test("an approval chimes, badges the favicon and keeps a sticky toast until reso
       document.hasFocus = () => false;
       window.dispatchEvent(new Event("blur"));
     });
-    await expect(page).toHaveTitle(/^\(\d+\) ⏳ Waiting on you · AgentRishi$/);
-    await expect(page).toHaveTitle(/^\(\d+\) AgentRishi$/);
+    await expect(page).toHaveTitle(/^\(\d+\) ⏳ Waiting on you · Agent Rishi$/);
+    await expect(page).toHaveTitle(/^\(\d+\) Agent Rishi$/);
     await page.evaluate(() => {
       document.hasFocus = () => true;
       window.dispatchEvent(new Event("focus"));
     });
-    await expect(page).toHaveTitle(/^\(\d+\) AgentRishi$/);
+    await expect(page).toHaveTitle(/^\(\d+\) Agent Rishi$/);
   });
 
   await test.step("resolving it elsewhere dismisses the toast and restores the favicon", async () => {

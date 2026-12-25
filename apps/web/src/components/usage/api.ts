@@ -36,7 +36,7 @@ export interface UsageApi {
   /** Answer a budget that stopped work (an Inbox `budget_stop` item). */
   answerBudgetStop(itemId: string, answer: BudgetStopAnswer): Promise<InboxItem>;
   /** URL of the CSV export for a query (downloaded by the browser with the auth cookie). */
-  csvUrl(q: UsageQuery): string;
+  csv(q: UsageQuery): Promise<Blob>;
 }
 
 function queryString(q: UsageQuery): string {
@@ -71,7 +71,7 @@ export function createHttpUsageApi(origin: string): UsageApi {
       ),
     answerBudgetStop: (itemId, answer) =>
       http.call("POST", `/inbox/${enc(itemId)}/budget`, answer, (v) => InboxItem.parse(v)),
-    csvUrl: (q) => `${origin}/api/usage/export.csv?${queryString(q)}`,
+    csv: async (q) => (await http.raw("GET", `/usage/export.csv?${queryString(q)}`)).blob(),
   };
 }
 

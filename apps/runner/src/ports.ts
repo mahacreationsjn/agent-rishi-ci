@@ -1,6 +1,8 @@
 import { execFile } from "node:child_process";
 import { connect } from "node:net";
 import type { RunnerCommandResult } from "@agent-rishi/contracts";
+import { type ProcessRow, runsInside, withDescendants } from "./process/inside";
+import { processTable } from "./process/table";
 import { listDescendants } from "./process/tree";
 
 type PortList = RunnerCommandResult<"ports.list">["ports"];
@@ -78,16 +80,37 @@ export function probePort(port: number, timeoutMs = 2_000): Promise<boolean> {
 }
 
 /**
+ * The processes that run in `cwd`, and everything they started. Windows doesn't tell a process's
+ * working folder: there, one counts by its program and command line.
+ */
+export function runningIn(
+  cwd: string,
+  rows: readonly ProcessRow[],
+  windows = process.platform === "win32",
+): Set<number> {
+  const inside = rows.filter((row) => runsInside(cwd, row, windows)).map((row) => row.pid);
+  return withDescendants(inside, rows);
+}
+
+/**
  * Dev-server discovery (§12.2): listening localhost ports owned by processes this runner
  * started (terminals, setup scripts, agents and their children), plus any `probe` ports
- * (e.g. the `devServer.port` from `.agent-rishi/project.json`) that accept connections.
+ * (e.g. the `devServer.port` from `.agent-rishi/project.json`) that accept connections. With
+ * `cwd`, only what runs in that folder: one session's servers.
  */
-export async function listPorts(probe: number[] = []): Promise<PortList> {
-  const [sockets, descendants] = await Promise.all([
+export async function listPorts(probe: number[] = [], cwd?: string): Promise<PortList> {
+  const [sockets, ours] = await Promise.all([
     listeningSockets(),
-    listDescendants(process.pid).catch(() => [] as number[]),
+    cwd === undefined
+      ? listDescendants(process.pid).then(
+          (pids) => new Set(pids),
+          () => new Set<number>(),
+        )
+      : processTable().then(
+          (rows) => runningIn(cwd, rows),
+          () => new Set<number>(),
+        ),
   ]);
-  const ours = new Set(descendants);
   const byPort = new Map<number, number | null>();
   for (const s of sockets) if (ours.has(s.pid) && !byPort.has(s.port)) byPort.set(s.port, s.pid);
   for (const port of probe) {

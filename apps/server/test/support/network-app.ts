@@ -2,12 +2,13 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { NetworkStatus, SignInError } from "@agent-rishi/contracts";
-import { uiContentSecurityPolicy } from "@agent-rishi/contracts";
+import { PAGE_KEY_HEADER, uiContentSecurityPolicy } from "@agent-rishi/contracts";
 import { Hono } from "hono";
 import { afterEach, beforeEach } from "vitest";
 import { NetworkAccess } from "../../src/network/access";
 import type { BindHost, HttpListener } from "../../src/network/listener";
 import { LocalSessions } from "../../src/network/local-sessions";
+import { pageKeyFor } from "../../src/network/page-keys";
 import { RemoteAccessStore } from "../../src/network/store";
 import { authRoutes, networkRoutes } from "../../src/routes/network";
 import { errorResponse } from "../../src/routes/validate";
@@ -99,7 +100,7 @@ function build() {
         trustedOrigins: () => network.store.trustedOrigins,
         port: () => PORT,
         sessionCookieName: ctx.sessionCookie,
-        verifySession: (t) => network.store.verifySession(t),
+        sessions: network.store,
       },
     }),
   );
@@ -107,6 +108,7 @@ function build() {
     .onError((e, c) => errorResponse(e, c))
     .get("/health", (c) => c.json({ ok: true }))
     .get("/snapshot", (c) => c.json({ snapshot: true }))
+    .get("/artifacts/:id", (c) => c.text("image"))
     .route("/network", networkRoutes(ctx))
     .route("/auth", authRoutes(ctx));
   app.route("/api", api);
@@ -172,3 +174,8 @@ export async function signIn(password = GOOD, peer = PHONE): Promise<Response> {
 }
 export const cookieOf = (res: Response) =>
   (res.headers.get("set-cookie") ?? "").split(";")[0] as string;
+/** What Agent Rishi's own page sends for a cookie: the cookie, and the page key made for it. */
+export const pageHeaders = (cookie: string, installToken = TOKEN) => ({
+  cookie,
+  [PAGE_KEY_HEADER]: pageKeyFor(installToken, cookie.slice(cookie.indexOf("=") + 1)),
+});

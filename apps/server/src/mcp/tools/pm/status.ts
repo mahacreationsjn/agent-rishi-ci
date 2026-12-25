@@ -2,6 +2,7 @@ import { z } from "zod";
 import { renderProjectDigest } from "../../../services/orchestration/digest";
 import { defineTool, ToolError } from "../../define";
 import { statusOnce } from "../shared/unchanged";
+import { userAskedThisTurn } from "./issue-trust";
 
 /** `why_waiting`: single view of waiting runs, last completed step, blocker, and what clears it. */
 export const whyWaiting = defineTool({
@@ -72,7 +73,7 @@ export const pauseAutomation = defineTool({
   alwaysLoad: true,
   input: z.object({ automationId: z.string().min(1) }),
   handler: async ({ automationId }, { services, projectId }) => {
-    await services.orchestration.automation.pause(automationId, projectId);
+    await services.orchestration.automation.pause(automationId, projectId, "pm");
     return "Automation paused.";
   },
 });
@@ -80,13 +81,21 @@ export const pauseAutomation = defineTool({
 /** `resume_automation` (§8.4, always loaded). */
 export const resumeAutomation = defineTool({
   name: "resume_automation",
-  description: "Resume a paused automation in this project.",
+  description:
+    "Resume an automation of this project that you paused. One the user paused, only in a turn the user's own message started.",
   roles: ["pm"],
   scope: "project",
   alwaysLoad: true,
   input: z.object({ automationId: z.string().min(1) }),
-  handler: async ({ automationId }, { services, projectId }) => {
-    await services.orchestration.automation.resume(automationId, projectId);
+  handler: async ({ automationId }, { services, projectId, sessionId, caller }) => {
+    const { automation } = services.orchestration;
+    const asked = userAskedThisTurn(services, { caller, sessionId });
+    if (!asked && !automation.pausedByPm(automationId, projectId)) {
+      throw new ToolError(
+        "Not resumed: you didn't pause this automation, and this turn wasn't started by the user's own message. The user resumes it in Automations.",
+      );
+    }
+    await automation.resume(automationId, projectId, asked ? "user" : "pm");
     return "Automation resumed.";
   },
 });

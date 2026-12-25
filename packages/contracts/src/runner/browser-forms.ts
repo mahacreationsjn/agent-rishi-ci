@@ -48,12 +48,14 @@ export const BrowserFormCommands = [
    * Set files on the file input behind `ref` (also a hidden one, or a label of one), or click
    * `ref` (a "Browse" button, a drop zone) and answer the file chooser it opens with them.
    * `paths` are absolute paths of files on the runner's machine; the server has checked them.
+   * With `root`, the workspace they are in, the runner uploads copies it makes of those very files.
    */
   z.object({
     name: z.literal("browser.upload"),
     ...TabTarget,
     ref: BrowserElementRef,
     paths: z.array(z.string().min(1).max(4_096)).min(1).max(MAX_UPLOAD_FILES),
+    root: z.string().optional(),
   }),
 ] as const;
 

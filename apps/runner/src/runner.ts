@@ -207,7 +207,7 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
   const terminals = new TerminalHost({ supervisor, emit, stream });
   // Chromium launches lazily on the first `browser.*` command (§12.2).
   const browserManager = opts.browser ?? new BrowserManager({ stream, log });
-  const browser = createBrowserCommandHandlers({ manager: browserManager });
+  const browser = createBrowserCommandHandlers({ manager: browserManager, home: opts.home });
   const files = new WorkspaceFsHost(opts.home);
   const finish = async (exitCode = 0) => {
     try {

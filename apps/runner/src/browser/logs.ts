@@ -49,7 +49,7 @@ export class BrowserLogs {
         tabId,
         level: message.type(),
         text: clip(message.text()),
-        ...(location.url ? { url: location.url, line: location.lineNumber } : {}),
+        ...(location.url ? { url: clip(location.url), line: location.lineNumber } : {}),
         ts: new Date().toISOString(),
       });
     });
@@ -66,7 +66,7 @@ export class BrowserLogs {
       const entry: BrowserNetworkEntry = {
         id: this.nextId++,
         tabId,
-        method: request.method(),
+        method: clip(request.method()),
         url: clip(request.url()),
         resourceType: request.resourceType(),
         status: null,

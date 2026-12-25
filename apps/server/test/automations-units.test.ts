@@ -294,8 +294,9 @@ describe("event triggers", () => {
     projectId: "p1",
     vars: {},
     labels: ["bug"],
-    branch: null,
+    branches: [],
     author: "octocat",
+    outside: null,
     sessionId: null,
     ...patch,
   });
@@ -308,7 +309,9 @@ describe("event triggers", () => {
     expect(triggerMatches(onLabel({ labels: ["BUG"] }), event())).toBe(true);
     expect(triggerMatches(onLabel({ labels: ["feature"] }), event())).toBe(false);
     expect(triggerMatches(onLabel({ authors: ["someone"] }), event())).toBe(false);
-    expect(triggerMatches(onLabel({ branches: ["main"] }), event({ branch: "main" }))).toBe(true);
+    expect(triggerMatches(onLabel({ branches: ["main"] }), event({ branches: ["main"] }))).toBe(
+      true,
+    );
   });
 
   it("turns comments and review requests into triggers, never Agent Rishi's own comments", () => {
@@ -381,7 +384,8 @@ describe("event triggers", () => {
     );
     expect(requested).toMatchObject({
       event: "pr.review_requested",
-      branch: "feat",
+      // A fork names its branch as it likes: only the base counts.
+      branches: ["main"],
       vars: { "pr.reviewers": "lee, acme/core" },
     });
   });
@@ -414,32 +418,22 @@ describe("issue intake ownership (§10.1)", () => {
     updatedAt: "2026-11-07T10:00:00.000Z",
     archivedAt: null,
   });
-  const event = (name: TriggerEvent["event"]): TriggerEvent => ({
-    occurrenceSeq: 1,
-    event: name,
-    projectId: "p1",
-    vars: {},
-    labels: [],
-    branch: null,
-    author: null,
-    sessionId: null,
-  });
   const triage = automation({ action: { type: "triage" } as Automation["action"] });
   const start = automation();
   const message = automation({ action: { type: "message_pm", message: "New issue" } });
 
   it("gives issue events to the factory in the software and dark factory", () => {
     for (const mode of ["software_factory", "dark_factory"] as const) {
-      expect(factoryOwnsIntake(triage, event("issue.opened"), project(mode))).toBe(true);
-      expect(factoryOwnsIntake(start, event("issue.labeled"), project(mode))).toBe(true);
-      expect(factoryOwnsIntake(message, event("issue.opened"), project(mode))).toBe(false);
-      expect(factoryOwnsIntake(triage, event("pr.opened"), project(mode))).toBe(false);
+      expect(factoryOwnsIntake(triage, "issue.opened", project(mode))).toBe(true);
+      expect(factoryOwnsIntake(start, "issue.labeled", project(mode))).toBe(true);
+      expect(factoryOwnsIntake(message, "issue.opened", project(mode))).toBe(false);
+      expect(factoryOwnsIntake(triage, "pr.opened", project(mode))).toBe(false);
     }
   });
 
   it("leaves intake to automations in manual and assisted", () => {
     for (const mode of ["manual", "assisted"] as const) {
-      expect(factoryOwnsIntake(triage, event("issue.opened"), project(mode))).toBe(false);
+      expect(factoryOwnsIntake(triage, "issue.opened", project(mode))).toBe(false);
     }
   });
 });

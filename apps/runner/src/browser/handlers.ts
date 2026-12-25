@@ -1,9 +1,12 @@
+import { relative, resolve } from "node:path";
 import type {
   RunnerCommand,
   RunnerCommandName,
   RunnerCommandOf,
   RunnerCommandResult,
 } from "@agent-rishi/contracts";
+import { DiskWorkspace, uploadCopy, WorkspaceFsError } from "@agent-rishi/providers";
+import { CommandError } from "../errors";
 import * as agent from "./agent";
 import * as forms from "./forms";
 import type { BrowserManager } from "./manager";
@@ -18,6 +21,35 @@ type Handlers = {
 
 export interface BrowserCommandDeps {
   manager: BrowserManager;
+  /** Agent Rishi's data folder on this machine, where copies of uploaded files go. */
+  home?: string;
+}
+
+/**
+ * Copies of the workspace files the server checked, for the browser to open instead: what an agent
+ * puts in a file's place after the check is never uploaded. A path that no longer leads to the
+ * file it named (a link took its place) is refused.
+ */
+export function copiesToUpload(
+  root: string,
+  paths: readonly string[],
+  home: string | undefined,
+): string[] {
+  if (!home) throw new CommandError("unavailable", "This runner has no folder for uploads");
+  try {
+    const workspace = new DiskWorkspace(root, home);
+    return paths.map((path) => {
+      const { real } = workspace.readable(path);
+      const inside = relative(resolve(root), resolve(path));
+      if (relative(workspace.realRoot, real) !== inside) {
+        throw new CommandError("file_not_found", `The file changed after it was checked: ${path}`);
+      }
+      return uploadCopy(real, home);
+    });
+  } catch (error) {
+    if (error instanceof WorkspaceFsError) throw new CommandError(error.code, error.message);
+    throw error;
+  }
 }
 
 /** True for `browser.*` runner commands. */
@@ -111,7 +143,11 @@ export function createBrowserCommandHandlers(deps: BrowserCommandDeps): BrowserC
     "browser.mouse": ({ name: _name, sessionId, ...command }) =>
       pointer.mouse(manager.get(sessionId), command),
     "browser.select": (c) => forms.select(manager.get(c.sessionId), c.ref, c.values, c.tabId),
-    "browser.upload": (c) => forms.upload(manager.get(c.sessionId), c.ref, c.paths, c.tabId),
+    "browser.upload": async (c) => {
+      const session = manager.get(c.sessionId);
+      const paths = c.root ? copiesToUpload(c.root, c.paths, deps.home) : c.paths;
+      return forms.upload(session, c.ref, paths, c.tabId);
+    },
     "browser.screenshot": (c) =>
       agent.screenshot(manager.get(c.sessionId), c.path, {
         tabId: c.tabId,
@@ -142,7 +178,7 @@ export function createBrowserCommandHandlers(deps: BrowserCommandDeps): BrowserC
       return handler(command);
     },
     async closeSession(sessionId) {
-      if (manager.has(sessionId)) await manager.closeSession(sessionId).catch(() => undefined);
+      await manager.closeSession(sessionId).catch(() => undefined);
     },
   };
 }

@@ -7,7 +7,7 @@ import { autoOrder } from "../../../services/sessions/provider-order";
 import { defineTool, ToolError } from "../../define";
 import { agentSessionOf, projectFor } from "../shared/helpers";
 import { assertProviderLoaded, describeProviderParam } from "../shared/provider-choices";
-import { assertTrustedIssues } from "./issue-trust";
+import { assertMayStartOnIssues, assertTrustedIssues } from "./issue-trust";
 
 /** Start options of "keep going until checks pass" (§9), as `start_session` takes them. */
 export const ChecksOptions = {
@@ -39,10 +39,11 @@ async function sourceFor(
   services: AppServices,
   id: string,
   caller: { projectId: string; sessionId: string | null; caller: "mcp" | "ui" },
+  check = assertTrustedIssues,
 ): Promise<Session> {
   const source = agentSessionOf(services, id, caller.projectId);
   const project = projectFor(services, caller.projectId);
-  await assertTrustedIssues(services, caller, project, source.issue ? [source.issue.number] : []);
+  await check(services, caller, project, source.issue ? [source.issue.number] : []);
   return source;
 }
 
@@ -131,7 +132,9 @@ export const handOffSession = defineTool({
       .describe("What to do next; left out, it continues where the old session left off."),
   }),
   handler: async ({ sessionId: id, ...req }, { services, projectId, sessionId, caller }) => {
-    const source = await sourceFor(services, id, { projectId, sessionId, caller });
+    // It starts a session that may write, with a brief of the PM's: the rule for start_session.
+    const by = { projectId, sessionId, caller };
+    const source = await sourceFor(services, id, by, assertMayStartOnIssues);
     if (req.provider === "auto") throw new ToolError("Name the provider that takes over.");
     await assertProviderLoaded(services, req.provider);
     if (services.factory.data.itemForSession(projectId, source.id)) {

@@ -11,6 +11,7 @@ import { DialogKeeper } from "./dialogs";
 import { InputForwarder } from "./input";
 import { BrowserLogs } from "./logs";
 import { type FrameStream, Screencast } from "./screencast";
+import { MAX_TABS, siteOf, type TabState, titleOf, withTimeout } from "./tab-state";
 import { normalizeUrl } from "./urls";
 import {
   deviceMetricsParams,
@@ -48,24 +49,6 @@ const nativeFrame = () => framePixels(fitViewport({ width: 3840, height: 2400 })
 
 /** Measuring a native view gives up after this long (the page may be stuck in a script). */
 const NATIVE_MEASURE_TIMEOUT_MS = 2_000;
-
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  return Promise.race([
-    promise,
-    new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`timed out after ${ms}ms`)), ms);
-    }),
-  ]).finally(() => clearTimeout(timer));
-}
-
-interface TabState {
-  tabId: string;
-  page: Page;
-  cdp?: Promise<CDPSession>;
-  /** Settles once the session's viewport is emulated on the tab. */
-  sized: Promise<void>;
-}
 
 /**
  * One Agent Rishi session's isolated browser context (§12.2): its tabs, the active tab the
@@ -122,7 +105,9 @@ export class BrowserSession {
     void this.screencast.setFrameSize(frame, this.viewport);
     // Pages opened by the page itself (popups, target=_blank) become tabs too.
     this.context.on("page", (page) => {
-      if (!this.byPage.has(page)) this.register(page, false);
+      const full = this.tabs.size >= MAX_TABS;
+      if (this.byPage.has(page)) return;
+      void (full ? page.close().catch(() => undefined) : this.register(page, false));
     });
     // A relay announces the views the app already has (the runner reconnected).
     for (const page of this.context.pages()) if (!this.byPage.has(page)) this.register(page, true);
@@ -153,6 +138,9 @@ export class BrowserSession {
   /** Open a new tab (optionally at `url`) and make it active. */
   async openTab(url?: string): Promise<BrowserTab> {
     this.assertOpen();
+    if (this.tabs.size >= MAX_TABS) {
+      throw new CommandError("too_many_tabs", `${MAX_TABS} tabs are open; close one first`);
+    }
     const page = await this.context.newPage();
     const state = this.byPage.get(page) ?? this.register(page, true);
     await this.activate(state.tabId);
@@ -296,7 +284,12 @@ export class BrowserSession {
 
   private register(page: Page, quiet: boolean): TabState {
     const tabId = `t${this.nextTab++}`;
-    const state: TabState = { tabId, page, sized: Promise.resolve() };
+    const state: TabState = {
+      tabId,
+      page,
+      site: siteOf(page.url()),
+      sized: Promise.resolve(),
+    };
     this.tabs.set(tabId, state);
     this.byPage.set(page, state);
     this.logs.attach(page, tabId);
@@ -344,7 +337,14 @@ export class BrowserSession {
   private async refreshTitle(page: Page): Promise<void> {
     const state = this.byPage.get(page);
     if (!state || page.isClosed()) return;
-    this.titles.set(state.tabId, await page.title().catch(() => ""));
+    // First without the last site's title: a dialog of the new page must not pass for that one's.
+    const site = siteOf(page.url());
+    if (site !== state.site) this.titles.delete(state.tabId);
+    state.site = site;
+    this.publishTabs();
+    const title = await titleOf(page);
+    if (title === undefined || page.isClosed() || siteOf(page.url()) !== site) return;
+    this.titles.set(state.tabId, title);
     this.publishTabs();
   }
 

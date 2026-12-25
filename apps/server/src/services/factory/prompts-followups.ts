@@ -49,7 +49,7 @@ export function tooLargePrompt(item: FactoryItem, detail: string, failed: MergeC
       ? `It also failed: ${others.map((c) => `${c.name} (${c.detail ?? "failed"})`).join("; ")}.`
       : "Every other check that ran passed.",
     "Decide now; don't ask the user:",
-    "- If the work can be split, open the parts as smaller issues with `create_issue` (each under the limit, with acceptance criteria); the factory picks them up. Then close the oversized pull request on GitHub.",
+    `- If the work can be split, open the parts as smaller issues with \`create_issue\` (each under the limit, with acceptance criteria${item.issue ? `, and \`partOf: ${item.issue.number}\`` : ""}); the factory picks them up. Then close the oversized pull request on GitHub.`,
     `- If it can't be split (an initial scaffold, a stack migration), call \`factory_allow_large_change\` with item ${item.id} and the reason. The checks run again${others.length > 0 ? ", the builder gets a revise round for the other failures," : ""} and it moves on once the rest pass.`,
   ].join("\n");
 }

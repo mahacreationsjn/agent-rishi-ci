@@ -148,15 +148,16 @@ export function simulateAutomationRun(
       vars,
       issue: sampleIssue,
       labels: sample.labels ?? [],
-      branch: sample.branch ?? null,
+      branches: sample.branch ? [sample.branch] : [],
       author: sample.author ?? sample.issueAuthor ?? null,
+      outside: null,
       sessionId: null,
     };
     triggerMatched = triggerMatches(automation, triggerEvent);
     if (!triggerMatched) {
       skipReason ??= "filter_mismatch";
       issues.push("Sample trigger did not match the event filter.");
-    } else if (factoryOwnsIntake(automation, triggerEvent, project)) {
+    } else if (factoryOwnsIntake(automation, triggerEvent.event, project)) {
       skipReason ??= "factory_intake";
       issues.push("Project is in a factory mode; the factory loop owns issue intake.");
     }

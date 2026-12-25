@@ -421,8 +421,9 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
         trustedOrigins: () => network.store.trustedOrigins,
         port: () => port,
         sessionCookieName: sessionCookie,
-        verifySession: (token) => network.store.verifySession(token),
+        sessions: network.store,
       },
+      sockets: network.sockets,
     }),
   );
   const api = createApi({

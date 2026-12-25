@@ -5,7 +5,12 @@ import {
   AutomationTrigger,
 } from "@agent-rishi/contracts";
 import { z } from "zod";
-import { pmChangeInbox } from "../../../services/automations/pm-change-notice";
+import { changesBehaviour } from "../../../services/automations/approval";
+import {
+  changedAgainInbox,
+  pmChangeInbox,
+  pmChangeInboxId,
+} from "../../../services/automations/pm-change-notice";
 import { defineTool, ToolError } from "../../define";
 
 const fields = {
@@ -88,6 +93,11 @@ export const updateAutomation = defineTool({
       switchOffOnChange: true,
     });
     services.automations.refresh();
+    const open = services.inbox.find(pmChangeInboxId(updated.id));
+    if (!updated.enabled && open?.status === "open" && changesBehaviour(current, updated)) {
+      services.inbox.put(changedAgainInbox(open, updated, new Date().toISOString()));
+      return { updated: summary(updated), note: "It stays off: the user reviews it first." };
+    }
     if (!current.enabled || updated.enabled) return { updated: summary(updated) };
     services.inbox.put(
       pmChangeInbox(current, updated, { projectId, sessionId }, new Date().toISOString()),

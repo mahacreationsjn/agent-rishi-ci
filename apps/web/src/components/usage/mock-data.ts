@@ -321,5 +321,5 @@ export const mockUsageApi: UsageApi = {
   answerBudgetStop: async () => {
     throw new Error("The sample data has no budget stops");
   },
-  csvUrl: () => "data:text/csv,timestamp",
+  csv: async () => new Blob(["timestamp"], { type: "text/csv" }),
 };

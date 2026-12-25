@@ -103,9 +103,9 @@ Each project page shows a **Now / Next** strip: what's running and the upcoming 
 
 ## Memory
 
-Tell the orchestrator to remember something ("remember that I want answers in Telugu", "remember that the shop's prices are in rupees") and it and the project managers know it in every later conversation. Say whether it is for one project or for all; ask "what do you remember?" to see it, and "forget that" to erase it. Only your own message can change it. Passwords and keys are refused.
+Tell the orchestrator to remember something ("remember that I want answers in Telugu", "remember that the shop's prices are in rupees") and it and the project managers know it in every later conversation. Say whether it is for one project or for all; ask "what do you remember?" to see it, and "forget that" to erase it. Only your own message can change it. Passwords and keys are refused. What you had remembered is private: in turns you didn't start, a project manager can't look it up or quote it on GitHub, and isn't given it when such a turn is about what strangers wrote there.
 
-A project manager also gets the lines of its notes (`.agent-rishi/notes.md`) and the factory's lessons that are about your message, without having to look them up.
+A project manager also gets the lines of its notes (`.agent-rishi/notes.md`) and the factory's lessons that are about your message, without having to look them up. In a GitHub project, what it notes in a turn you didn't start goes under **Unconfirmed** at the end of the file and stays out of the memory until it is moved up.
 
 **Settings → Memory** lists everything you asked to remember; add, change or forget entries there, or turn the memory off. A project's own entries are also on **project page → Settings**, with its notes and lessons: change those where they are kept, or keep one out of the memory.
 

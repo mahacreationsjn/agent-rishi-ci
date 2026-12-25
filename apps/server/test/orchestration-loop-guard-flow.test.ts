@@ -81,17 +81,21 @@ describe("orchestration loop guard (§8.2) with a real runner", () => {
 
     // The user asks the orchestrator, which hands the task to the PM in that turn.
     const sent = await h.api("POST", "/orchestration/orchestrator/messages", {
-      input: { text: "Assign the login bug to the project" },
+      input: { text: "[approval] Assign the login bug to the project" },
     });
     orchestratorId = (sent.body as { sessionId: string }).sessionId;
-    await received(orchestratorId, "Assign the login bug to the project");
-    await idle(orchestratorId);
+    // Still in that turn: it waits on an approval.
+    await waitUntil(async () =>
+      (await h.detail(orchestratorId)).session.status === "waiting" ? true : undefined,
+    );
     const res = await pmMessage("Please fix the login bug");
     expect(res.isError).toBe(false);
     expect(res.text).toContain("Message sent to the PM");
     expect(res.text).not.toContain("loop guard");
     await received(pmId, "Please fix the login bug");
     await idle(pmId);
+    await h.api("POST", `/sessions/${orchestratorId}/interrupt`);
+    await idle(orchestratorId);
     // The user's request reset the PM's counts: its sessions' next reports wake it again.
     expect(h.server.services.orchestration.wakes.allowed(`pm:${h.projectId}`)).toBe(true);
   });

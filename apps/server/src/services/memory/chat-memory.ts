@@ -51,6 +51,9 @@ interface Conversation {
   turns: number;
 }
 
+/** Shortest remembered text that counts as quoted; shorter ones are words anybody writes. */
+const QUOTE_MIN = 12;
+
 /**
  * The memory in the orchestrator's and the PMs' conversations (§8.5). The orchestrator gets all
  * the user asked to remember for every project, with no token limit. A PM gets that, what they
@@ -79,15 +82,18 @@ export class ChatMemory {
     return this.deps.on?.() ?? true;
   }
 
-  /** What to add to a role session's turn about `text`. Never throws. */
-  forTurn(session: Session, text: string): GivenMemory {
+  /**
+   * What to add to a role session's turn about `text`. In one that has the role read what people
+   * on GitHub wrote (`outside`), nothing the user asked to remember. Never throws.
+   */
+  forTurn(session: Session, text: string, opts: { outside?: boolean } = {}): GivenMemory {
     try {
       if (!this.on()) {
         // Turned on again, the conversation gets the whole: much may have changed meanwhile.
         this.conversations.delete(session.id);
         return NOTHING;
       }
-      return this.gather(session, text);
+      return this.gather(session, text, opts.outside === true);
     } catch (error) {
       this.deps.log?.(`memory for ${session.role} ${session.id}: ${errorMessage(error)}`);
       return NOTHING;
@@ -206,7 +212,21 @@ export class ChatMemory {
     return { memory: keep ? this.manager.invalidate(id) : this.manager.remove(id), source };
   }
 
-  private gather(session: Session, text: string): GivenMemory {
+  /** What the user asked to remember, word for word somewhere in `text`, if anything is. */
+  saidIn(text: string): AgentMemory | undefined {
+    const plain = (s: string) =>
+      s
+        .toLowerCase()
+        .replace(/[\s\p{P}\p{Cf}]+/gu, " ")
+        .trim();
+    const words = plain(text);
+    return this.manager.listOwned().find((m) => {
+      const said = plain(m.content);
+      return said.length >= QUOTE_MIN && words.includes(said);
+    });
+  }
+
+  private gather(session: Session, text: string, outside: boolean): GivenMemory {
     const projectId = session.role === "pm" ? session.projectId : null;
     if (session.role === "agent" || (session.role === "pm" && !projectId)) return NOTHING;
     if (projectId) this.sync(projectId);
@@ -229,7 +249,9 @@ export class ChatMemory {
       gone.push(title);
       dropped.push(id);
     }
-    for (const m of this.said(scopes)) if (!has(m) && fits([m], [])) entries.push(m);
+    if (!outside) {
+      for (const m of this.said(scopes)) if (!has(m) && fits([m], [])) entries.push(m);
+    }
 
     return {
       text: briefBlock(entries, gone),

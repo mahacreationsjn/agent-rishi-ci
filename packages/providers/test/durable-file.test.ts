@@ -35,6 +35,19 @@ describe("writeFileDurably", () => {
     expect(readdirSync(join(dir, "nested"))).toEqual(["settings.json"]);
   });
 
+  it.skipIf(process.platform === "win32")(
+    "never writes through a link left where it may write",
+    () => {
+      const file = join(fresh(), "notes.md");
+      const outside = join(dir, "outside");
+      writeFileSync(outside, "mine");
+      fs.symlinkSync(outside, `${file}.agent-rishi-${process.pid}.tmp`);
+      writeFileDurably(file, "new");
+      expect(readFileSync(outside, "utf8")).toBe("mine");
+      expect(readFileSync(file, "utf8")).toBe("new");
+    },
+  );
+
   it("replaces an existing file and writes bytes as given", () => {
     const file = join(fresh(), "state.bin");
     writeFileSync(file, "old");

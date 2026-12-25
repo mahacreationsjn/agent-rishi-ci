@@ -113,6 +113,8 @@ export const AutomationListItem = z.object({
   path: z.string().nullable(),
   /** File-based automations are edited in their file; only enable/disable applies here. */
   readOnly: z.boolean(),
+  /** What it does now, as a short key: another trigger, action or guards make another. */
+  revision: z.string().optional(),
 });
 export type AutomationListItem = z.infer<typeof AutomationListItem>;
 
@@ -168,7 +170,11 @@ export type UpdateAutomationRequest = z.infer<typeof UpdateAutomationRequest>;
  * `POST /api/automations/:id/enable|disable`. With `projectId` on an all-projects automation,
  * sets that project's override; otherwise the automation's own switch.
  */
-export const SetAutomationEnabledRequest = z.object({ projectId: Id.optional() });
+export const SetAutomationEnabledRequest = z.object({
+  projectId: Id.optional(),
+  /** The `revision` the person saw: switched on only while it still does that (else 409). */
+  revision: z.string().optional(),
+});
 export type SetAutomationEnabledRequest = z.infer<typeof SetAutomationEnabledRequest>;
 
 /** `POST /api/automations/:id/pause|resume|skip-next|unskip-next`. */
@@ -193,6 +199,8 @@ export const RunAutomationRequest = z.object({
   conflict: ConflictDecision.optional(),
   /** Extra `{{placeholders}}` for the prompt. */
   context: z.record(z.string(), z.string()).optional(),
+  /** The `revision` the person saw: it runs only while it still does that (else 409). */
+  revision: z.string().optional(),
 });
 export type RunAutomationRequest = z.infer<typeof RunAutomationRequest>;
 

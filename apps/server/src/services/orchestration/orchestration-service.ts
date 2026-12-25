@@ -41,7 +41,13 @@ import {
   sharedWork,
 } from "./digest";
 import { deriveGithubNotices, GITHUB_NOTICE_EVENTS } from "./github-notices";
-import { type HeldMessage, LoopGuard, type MessageOrigin, turnOriginsIn } from "./loop-guard";
+import {
+  fromTheUser,
+  type HeldMessage,
+  LoopGuard,
+  type MessageOrigin,
+  turnOriginsIn,
+} from "./loop-guard";
 import { ProjectNotes } from "./notes";
 import {
   deriveNotices,
@@ -150,7 +156,7 @@ export class OrchestrationService {
     this.notes = new ProjectNotes(deps.projects);
     this.memory = new ChatMemory({
       ...deps,
-      notes: (projectId) => this.notes.read(projectId),
+      notes: (projectId) => this.notes.confirmed(projectId),
       lessons: deps.lessons ?? (() => []),
       on: () => deps.settings.get().memory.inConversations,
       inWork: () => deps.settings.get().memory.inAgentWork,
@@ -197,7 +203,7 @@ export class OrchestrationService {
       notices: this.notices,
       cards: this.cards,
       wakes: this.wakes,
-      digestFor: (session) => this.digestFor(session),
+      digestFor: (session, userLed) => this.digestFor(session, userLed),
       memory: this.memory,
       projectName: (id) => this.projectName(id),
       session: (id) => deps.repo.find(id)?.session,
@@ -217,7 +223,10 @@ export class OrchestrationService {
       this.limits.sending(session, input, from);
       try {
         // The status digest and undelivered notices, fresh at send time (§8.4, `NoticeDelivery`).
-        const decorated = this.delivery.decorate(session, input);
+        const decorated = this.delivery.decorate(session, input, {
+          userLed: fromTheUser(from, input),
+          outside: from === "automation",
+        });
         return {
           input: decorated.input,
           delivered: () => {
@@ -289,20 +298,12 @@ export class OrchestrationService {
     return tz && isValidTimezone(tz) ? tz : machineTimezone();
   }
 
-  /** The digest text for a role session's next turn. */
-  digestFor(session: Session): string {
-    if (session.role === "pm" && session.projectId) {
-      return renderProjectDigest(
-        this.projectStatus(session.projectId),
-        Date.now(),
-        this.timezone(),
-      );
-    }
-    return renderOverviewDigest(
-      { ...this.overview(), pmMessages: [] },
-      Date.now(),
-      this.timezone(),
-    );
+  /** The digest text for a role session's next turn (`userLed`: without what agents wrote). */
+  digestFor(session: Session, userLed = false): string {
+    const args = [Date.now(), this.timezone(), { summaries: !userLed }] as const;
+    return session.role === "pm" && session.projectId
+      ? renderProjectDigest(this.projectStatus(session.projectId), ...args)
+      : renderOverviewDigest({ ...this.overview(), pmMessages: [] }, ...args);
   }
 
   // ---------------------------------------------------------------- messaging
@@ -332,9 +333,9 @@ export class OrchestrationService {
     text: string,
     origin: MessageOrigin,
   ): Promise<RoleMessageResponse | HeldMessage> {
-    await this.roles.ensure("pm", projectId);
     const forUser = this.loops.humanLed(origin);
-    if (!this.loops.mayDeliver(projectId, origin)) {
+    await this.roles.ensure("pm", projectId);
+    if (!this.loops.mayDeliver(projectId, forUser)) {
       return { status: "held", until: this.loops.hold(projectId, origin.sessionId, text) };
     }
     return this.sendToRole(
@@ -364,8 +365,8 @@ export class OrchestrationService {
     | HeldMessage
     | { status: "budget_held"; pmSessionId: string; reason: string }
   > {
-    const pm = await this.roles.ensure("pm", projectId);
     const forUser = this.loops.humanLed(opts.origin);
+    const pm = await this.roles.ensure("pm", projectId);
     const probe = opts.statusProbe === true && !forUser;
     const body = [question, "", ASK_ENDING].join("\n");
     if (probe && this.deps.sessions.hasPendingPmProbe(pm.id, body)) {
@@ -375,7 +376,7 @@ export class OrchestrationService {
     const target = { pmSessionId: pm.id, projectId, fromSessionId: opts.origin.sessionId };
     const type = probe ? "Status probe" : "Question";
     const text = `${type} from the orchestrator ${askMarker(askId)}:\n${body}`;
-    if (!this.loops.mayDeliver(projectId, opts.origin)) {
+    if (!this.loops.mayDeliver(projectId, forUser)) {
       this.asks.register(askId, target, { detached: true });
       return { status: "held", until: this.loops.hold(projectId, opts.origin.sessionId, text) };
     }
@@ -472,6 +473,7 @@ export class OrchestrationService {
   private onEvents(events: RawEventEnvelope[]): void {
     this.asks.onEvents(events);
     this.memory.onEvents(events);
+    this.loops.onEvents(events, (id) => this.deps.repo.find(id)?.session);
     const relevant = events.some(
       (e) =>
         e.type === "agent.turn.completed" ||

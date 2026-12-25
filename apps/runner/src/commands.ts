@@ -331,7 +331,7 @@ async function runCommand(core: RunnerCore, command: RunnerCommand): Promise<Any
       return restoreFiles(command.cwd, command.sessionId, command.index, command.paths);
 
     case "ports.list":
-      return { ports: await listPorts(command.probe) };
+      return { ports: await listPorts(command.probe, command.cwd) };
 
     case "mcp.test": {
       // Loaded on first use: the MCP client adds about 300 ms to every runner start otherwise.
