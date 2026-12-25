@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -12,6 +12,9 @@ import { installFromRegistry } from "../../util/registry-install";
 export const CLAUDE_SDK_PACKAGE = "@anthropic-ai/claude-agent-sdk";
 /** The SDK version Agent Rishi is tested with (keep in step with `packages/providers/package.json`). */
 export const CLAUDE_SDK_VERSION = "0.3.330";
+/** The hash of that release, as `pnpm-lock.yaml` has it: no other content is installed. */
+export const CLAUDE_SDK_INTEGRITY =
+  "sha512-7om9Xus6tfkeCUCfzg6ilJuN6Z7okkEvJ0mx+ukXa/Id5U/6BGtPkOYni+3ebedwa3b9SVF7A05+ln+/9EoU/w==";
 
 export type ClaudeSdkModule = typeof import("@anthropic-ai/claude-agent-sdk");
 
@@ -51,6 +54,8 @@ export interface InstallClaudeSdkOptions {
    * sets `registry`), else npm when one is found, else the registry.
    */
   installer?: "npm" | "registry";
+  /** The hash the download must have (tests); default `CLAUDE_SDK_INTEGRITY`. */
+  integrity?: string;
   /** Registry for the `registry` installer (tests); `npm_config_registry` or npmjs.org otherwise. */
   registry?: string;
   fetch?: typeof fetch;
@@ -106,6 +111,7 @@ async function runInstall(opts: InstallClaudeSdkOptions): Promise<void> {
       );
     }
     const installer = chooseInstaller(opts);
+    const integrity = opts.integrity ?? CLAUDE_SDK_INTEGRITY;
     const spec = `${CLAUDE_SDK_PACKAGE}@${CLAUDE_SDK_VERSION}`;
     if (installer.kind === "registry") {
       // No npm (the desktop app): the SDK's JS entry has no runtime dependencies once its
@@ -113,6 +119,7 @@ async function runInstall(opts: InstallClaudeSdkOptions): Promise<void> {
       await installFromRegistry({
         name: CLAUDE_SDK_PACKAGE,
         version: CLAUDE_SDK_VERSION,
+        integrity,
         nodeModules: join(opts.depsDir, "node_modules"),
         registry: opts.registry,
         fetch: opts.fetch,
@@ -131,12 +138,25 @@ async function runInstall(opts: InstallClaudeSdkOptions): Promise<void> {
           "--omit=peer",
           "--no-audit",
           "--no-fund",
+          // It has none to run; one that is there isn't the release this was tested with.
+          "--ignore-scripts",
           "--save-exact",
           "--prefix",
           opts.depsDir,
         ],
         { cwd: opts.depsDir, timeoutMs: opts.timeoutMs ?? 300_000, onLine: progress },
       );
+      // npm checked the download against the registry's hash, and notes that one.
+      if (installedIntegrity(opts.depsDir) !== integrity) {
+        rmSync(join(opts.depsDir, "node_modules", ...CLAUDE_SDK_PACKAGE.split("/")), {
+          recursive: true,
+          force: true,
+          maxRetries: 3,
+        });
+        throw new Error(
+          `What npm downloaded isn't the release of ${spec} Agent Rishi was tested with`,
+        );
+      }
     }
     const version = installedClaudeSdkVersion(opts.depsDir);
     if (version !== CLAUDE_SDK_VERSION) {
@@ -147,6 +167,19 @@ async function runInstall(opts: InstallClaudeSdkOptions): Promise<void> {
     progress(`Installed ${spec}`);
   } finally {
     release();
+  }
+}
+
+/** The hash npm noted for the installed SDK, in `node_modules/.package-lock.json`. */
+function installedIntegrity(depsDir: string): string | undefined {
+  try {
+    const file = join(depsDir, "node_modules", ".package-lock.json");
+    const lock = JSON.parse(readFileSync(file, "utf8")) as {
+      packages?: Record<string, { integrity?: string } | undefined>;
+    };
+    return lock.packages?.[`node_modules/${CLAUDE_SDK_PACKAGE}`]?.integrity;
+  } catch {
+    return undefined;
   }
 }
 

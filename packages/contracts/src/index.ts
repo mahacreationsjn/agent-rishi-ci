@@ -78,6 +78,7 @@ export * from "./projects-api";
 export * from "./provider";
 export * from "./provider-history";
 export * from "./redact";
+export * from "./redact-stream";
 export * from "./redact-values";
 export * from "./role-templates";
 export * from "./routing";

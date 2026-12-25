@@ -9,6 +9,7 @@ import {
   isGithubCommentCredential,
   isGithubIssuesCredential,
   type LocalOwner,
+  StreamTails,
   type UpdateVaultItemRequest,
   type VaultAuditAction,
   type VaultAuditEntry,
@@ -36,7 +37,7 @@ import {
 } from "./crypto";
 import { parseEnvText } from "./env-import";
 import { HiddenValues } from "./hidden-values";
-import { redactEvent } from "./redaction";
+import { redactEvent, redactText } from "./redaction";
 
 /** Where and by whom a value is to be applied, matched against grants (§3.3). */
 export interface VaultUse {
@@ -426,9 +427,13 @@ export class VaultService {
     return this.values.all;
   }
 
+  /** `text` for the server's log file, where an error can quote what it was about. */
+  readonly hide = (text: string): string => redactText(text, this.values.all);
+
   /** Hides every known value in an event before the event log stores it. */
   redactor(): EventRedactor {
-    return (event) => redactEvent(event, this.values.all);
+    const tails = new StreamTails();
+    return (event) => redactEvent(event, this.values.all, tails);
   }
 
   private settle(state: VaultState, reason: string | null): VaultStatus {

@@ -91,6 +91,9 @@ export const shareToChat = defineTool({
       name = input.name ?? `image${extensionFor(mediaType)}`;
       assertNotSecret({ names: [name] }, services.paths.home);
     }
+    // What is shared can be published from there, like a secret file.
+    if (services.vault.knownValues().some((value) => bytes.includes(value)))
+      throw new ToolError("Not shared: it holds a value from the user's Vault.");
     const isImage = mediaType.startsWith("image/");
     const artifact = services.artifacts.save({
       bytes,

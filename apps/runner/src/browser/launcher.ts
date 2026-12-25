@@ -99,8 +99,31 @@ const CHROMIUM_ARGS = [
   `--force-device-scale-factor=${VIEWPORT_LIMITS.maxDeviceScaleFactor}`,
 ];
 
-async function launchTarget(target: Target, headless: boolean): Promise<LaunchedBrowser> {
+/**
+ * With Chromium's own sandbox around each page, which Playwright leaves out unless asked. Some
+ * Linux systems don't allow it (a container, root, no user namespaces): there it runs without.
+ */
+async function launchTarget(
+  target: Target,
+  headless: boolean,
+  log?: (message: string) => void,
+): Promise<LaunchedBrowser> {
+  try {
+    return await launchWith(target, headless, true);
+  } catch (error) {
+    if (process.platform !== "linux" || !/sandbox/i.test(String(error))) throw error;
+    log?.(`browser: ${target.label} can't use its sandbox here; starting it without`);
+    return launchWith(target, headless, false);
+  }
+}
+
+async function launchWith(
+  target: Target,
+  headless: boolean,
+  chromiumSandbox: boolean,
+): Promise<LaunchedBrowser> {
   const browser = await chromium.launch({
+    chromiumSandbox,
     ...(target.channel ? { channel: target.channel } : {}),
     ...(target.executablePath ? { executablePath: target.executablePath } : {}),
     headless,
@@ -141,7 +164,7 @@ export async function launchChromium(opts: LaunchOptions = {}): Promise<Launched
 
   for (const target of targets) {
     try {
-      const launched = await launchTarget(target, headless);
+      const launched = await launchTarget(target, headless, opts.log);
       opts.log?.(`browser: launched ${launched.channel} (pid ${launched.pid})`);
       return launched;
     } catch (error) {
@@ -151,7 +174,7 @@ export async function launchChromium(opts: LaunchOptions = {}): Promise<Launched
 
   if (opts.allowDownloadedChromium) {
     if (!existsSync(chromium.executablePath())) await installChromium(opts.log);
-    return launchTarget({ label: "chromium" }, headless);
+    return launchTarget({ label: "chromium" }, headless, opts.log);
   }
   throw new CommandError(
     "browser_unavailable",

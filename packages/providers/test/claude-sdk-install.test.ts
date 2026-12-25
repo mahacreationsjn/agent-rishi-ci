@@ -44,7 +44,12 @@ describe("Claude SDK on-demand install", () => {
     const dir = depsDir();
     const lines: string[] = [];
     expect(isClaudeSdkInstalled(dir)).toBe(false);
-    await installClaudeSdk({ depsDir: dir, npm: fakeNpm, onProgress: (l) => lines.push(l) });
+    await installClaudeSdk({
+      depsDir: dir,
+      npm: fakeNpm,
+      integrity: "sha512-fake",
+      onProgress: (l) => lines.push(l),
+    });
 
     const [args] = calls(dir);
     expect(args).toEqual(
@@ -57,6 +62,7 @@ describe("Claude SDK on-demand install", () => {
         dir,
       ]),
     );
+    expect(args).toContain("--ignore-scripts");
     expect(installedClaudeSdkVersion(dir)).toBe(CLAUDE_SDK_VERSION);
     expect(lines[0]).toContain("Downloading");
     expect(lines.at(-1)).toContain("Installed");
@@ -65,14 +71,18 @@ describe("Claude SDK on-demand install", () => {
     expect(existsSync(join(dir, ".install.lock"))).toBe(false);
 
     // Already installed: npm is not run again.
-    await installClaudeSdk({ depsDir: dir, npm: fakeNpm });
+    await installClaudeSdk({ depsDir: dir, npm: fakeNpm, integrity: "sha512-fake" });
     expect(calls(dir)).toHaveLength(1);
   });
 
   it("runs npm once for concurrent callers", async () => {
     const dir = depsDir();
     process.env.FAKE_NPM_DELAY_MS = "300";
-    await Promise.all([1, 2, 3].map(() => installClaudeSdk({ depsDir: dir, npm: fakeNpm })));
+    await Promise.all(
+      [1, 2, 3].map(() =>
+        installClaudeSdk({ depsDir: dir, npm: fakeNpm, integrity: "sha512-fake" }),
+      ),
+    );
     expect(calls(dir)).toHaveLength(1);
   });
 
@@ -81,7 +91,12 @@ describe("Claude SDK on-demand install", () => {
     mkdirSync(dir, { recursive: true });
     const release = await acquireInstallLock(join(dir, ".install.lock"));
     const lines: string[] = [];
-    const done = installClaudeSdk({ depsDir: dir, npm: fakeNpm, onProgress: (l) => lines.push(l) });
+    const done = installClaudeSdk({
+      depsDir: dir,
+      npm: fakeNpm,
+      integrity: "sha512-fake",
+      onProgress: (l) => lines.push(l),
+    });
     await new Promise((r) => setTimeout(r, 200));
     expect(lines).toContain("Waiting for another install to finish");
     expect(calls(dir)).toHaveLength(0);
@@ -95,19 +110,19 @@ describe("Claude SDK on-demand install", () => {
     const child = spawn(process.execPath, ["-e", ""]);
     await new Promise((r) => child.on("exit", r));
     writeFileSync(join(dir, ".install.lock"), JSON.stringify({ pid: child.pid, at: "x" }));
-    await installClaudeSdk({ depsDir: dir, npm: fakeNpm });
+    await installClaudeSdk({ depsDir: dir, npm: fakeNpm, integrity: "sha512-fake" });
     expect(isClaudeSdkInstalled(dir)).toBe(true);
   });
 
   it("reports npm's output on failure, releases the lock and can retry", async () => {
     const dir = depsDir();
     process.env.FAKE_NPM_FAIL = "1";
-    await expect(installClaudeSdk({ depsDir: dir, npm: fakeNpm })).rejects.toThrow(
-      "npm install exited with code 1: code E404: 404 Not Found",
-    );
+    await expect(
+      installClaudeSdk({ depsDir: dir, npm: fakeNpm, integrity: "sha512-fake" }),
+    ).rejects.toThrow("npm install exited with code 1: code E404: 404 Not Found");
     expect(existsSync(join(dir, ".install.lock"))).toBe(false);
     delete process.env.FAKE_NPM_FAIL;
-    await installClaudeSdk({ depsDir: dir, npm: fakeNpm });
+    await installClaudeSdk({ depsDir: dir, npm: fakeNpm, integrity: "sha512-fake" });
     expect(isClaudeSdkInstalled(dir)).toBe(true);
   });
 
@@ -134,7 +149,9 @@ describe("Claude SDK on-demand install", () => {
   it("rejects an install that did not produce the tested version", async () => {
     const dir = depsDir();
     process.env.FAKE_NPM_VERSION = "0.0.1";
-    await expect(installClaudeSdk({ depsDir: dir, npm: fakeNpm })).rejects.toThrow(/is not in/);
+    await expect(
+      installClaudeSdk({ depsDir: dir, npm: fakeNpm, integrity: "sha512-fake" }),
+    ).rejects.toThrow(/is not in/);
   });
 
   it("uses the workspace SDK unless the published build or AGENT_RISHI_CLAUDE_SDK says otherwise", () => {
@@ -153,5 +170,13 @@ describe("Claude SDK on-demand install", () => {
     });
     // Without it: the npm shipped next to this Node binary (or npm on PATH).
     expect(resolveNpm({})).toBeDefined();
+  });
+
+  it("keeps nothing whose hash isn't the tested release's", async () => {
+    const dir = depsDir();
+    await expect(installClaudeSdk({ depsDir: dir, npm: fakeNpm })).rejects.toThrow(
+      /isn't the release/,
+    );
+    expect(isClaudeSdkInstalled(dir)).toBe(false);
   });
 });

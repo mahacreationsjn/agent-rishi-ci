@@ -180,6 +180,9 @@ describe("provision", () => {
     expect(flag("--cap-drop")).toBe("ALL");
     expect(flag("--security-opt")).toBe("no-new-privileges");
     expect(flag("--restart")).toBe("unless-stopped");
+    // Its log is outside the volume whose size is limited.
+    expect(flag("--log-driver")).toBe("local");
+    expect(flag("--log-opt")).toBe("max-size=10m");
     expect(flag("--mount")).toBe(`type=volume,source=${ref.volume},target=/data`);
     for (const label of [
       `agent-rishi.session=${spec.sessionId}`,

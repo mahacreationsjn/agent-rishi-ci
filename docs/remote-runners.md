@@ -124,7 +124,7 @@ interface ExecutionBackend {
     - `docker run --detach --init --user 1000:1000 --cpus 2 --memory 4096m --pids-limit 1024 --cap-drop ALL --security-opt no-new-privileges --restart unless-stopped`;
     - the labels `agent-rishi.install` (an id kept in `<home>/install-id`), `agent-rishi.session`, `agent-rishi.project`, `agent-rishi.runner` (the record id) and `agent-rishi.version`.
   - It gets no `-e`, bind mount, published port or `--privileged`.
-  - **Disk limit.** The running containers' volumes are measured every 30 seconds with `du` in a short container of its own (read-only, no network, only the right to read every folder). One over the Docker target's `diskGb` is stopped, and an inbox item says so. Its files stay, and raising the limit starts it again. The limit is 20 GB by default; change it in **Settings › Execution targets › Docker › Edit**.
+  - **Disk limit.** The running containers' volumes are measured every 30 seconds with `du` in a short container of its own (read-only, no network, only the right to read every folder). One over the Docker target's `diskGb`, or that can't be measured three times in a row, is stopped, and an inbox item says so. Its files stay, and raising the limit starts it again. The limit is 20 GB by default; change it in **Settings › Execution targets › Docker › Edit**.
   - The user's git name and email are set with `git config --global` in the container, for commits.
   - A container that fails to start is removed with its volume.
 - **Link.** `docker exec --interactive --user 1000:1000 <container> agent-rishi runner-link --home /data`. The runner record keeps the container's name as `sandboxRef`; the runner is untrusted (§8) and gets MCP over the link (§11).

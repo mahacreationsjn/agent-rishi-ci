@@ -243,6 +243,13 @@ export function runArgs(
     "--read-only",
     "--tmpfs",
     "/tmp:rw,noexec,nosuid,size=512m",
+    // What it prints is on the host's disk, outside the volume whose size is limited.
+    "--log-driver",
+    "local",
+    "--log-opt",
+    "max-size=10m",
+    "--log-opt",
+    "max-file=2",
     ...(opts.networkIsolated ? ["--network", "none"] : []),
     "--restart",
     "unless-stopped",

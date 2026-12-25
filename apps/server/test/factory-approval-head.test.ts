@@ -86,6 +86,44 @@ describe("an approval covers one head commit", () => {
     expect(env.gh.merges.map((m) => m.number)).toEqual([pr.ref.number]);
   });
 
+  it("counts no second approval from the turn that gave the first", async () => {
+    env = createFactoryEnv();
+    await enable();
+    const { id, pr } = await verifying("pending");
+    review(id, APPROVE, true);
+    push(pr, "pushedB");
+    await tick();
+    const reviewer = item(id).reviewerSessionId as string;
+    expect(item(id).note).toContain("waiting for the reviewer to end its turn");
+    expect(lastMessageTo(reviewer)).not.toContain("pushedB");
+    // Submitted again in the same turn: it never saw the new commits.
+    review(id, APPROVE, true);
+    await tick();
+    expect(env.gh.merges).toEqual([]);
+    expect(reviewCheck(id)?.state).toBe("pending");
+    // Its turn over, it is asked; its next approval counts.
+    await env.setStatus(reviewer, "idle");
+    await tick();
+    expect(lastMessageTo(reviewer)).toContain("pushedB");
+    review(id);
+    await tick();
+    expect(env.gh.merges).toHaveLength(1);
+  });
+
+  it("has another reviewer re-check when the first doesn't end its turn", async () => {
+    env = createFactoryEnv();
+    await enable();
+    const { id, pr } = await verifying("pending");
+    review(id, APPROVE, true);
+    const first = item(id).reviewerSessionId;
+    push(pr, "pushedB");
+    await tick();
+    env.clock.offsetMs += 31 * 60_000;
+    await tick();
+    expect(item(id).reviewerSessionId).not.toBe(first);
+    expect(env.starts.at(-1)?.input?.text).toContain("pushedB");
+  });
+
   it("keeps the approval when the merge queue only brings the PR up to date with main", async () => {
     // Under the strict policy the queue brings a PR that is behind up to date (update-branch).
     env = createFactoryEnv({ limits: { mergePolicy: "strict" } });

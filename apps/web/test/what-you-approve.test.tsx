@@ -255,6 +255,16 @@ describe("what somebody else wrote", () => {
     expect(hook({ type: "new", command: "npm test", thing: 1 })).toContain('"thing":1');
   });
 
+  it("says when a diff holds characters nobody sees", () => {
+    const show = (patch: string) =>
+      renderWithClient(<SafePatch path="a.ts" actions={null} patch={patch} options={{}} />);
+    const plain = show("+const a = 1; // తెలుగు");
+    expect(screen.queryByTestId("unseen-note")).toBeNull();
+    plain.unmount();
+    show("+if (user\u202e) return;");
+    expect(screen.getByTestId("unseen-note")).toBeTruthy();
+  });
+
   it("can't take the page down with one diff, or freeze it with one message", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     for (const patch of ["", "broken"]) {

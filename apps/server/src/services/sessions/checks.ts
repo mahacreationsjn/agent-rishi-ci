@@ -134,13 +134,15 @@ export function checksMessage(data: CheckRunData, round: number): string {
     const output = (c.output ?? "").trim();
     const take = Math.min(CHECK_MESSAGE_TAIL, Math.max(0, budget));
     // `slice(-0)` would be the whole output.
-    const tail = take > 0 ? output.slice(-take) : "";
+    const cutOff = output.length > take;
+    // The mark tells the redaction that what follows may be the end of a secret.
+    const tail = take > 1 && cutOff ? `…${output.slice(1 - take)}` : output.slice(0, take);
     if (!tail) {
       lines.push(output ? "(output left out: the message is long enough)" : "(no output)");
       continue;
     }
     budget -= tail.length;
-    const cut = tail.length < output.length ? "The end of its output:" : "Its output:";
+    const cut = cutOff ? "The end of its output:" : "Its output:";
     // A fence longer than any run of backticks in the output, so the output can't close it.
     const fence = "`".repeat(Math.max(3, ...[...tail.matchAll(/`+/g)].map((m) => m[0].length + 1)));
     lines.push(cut, fence, tail, fence);

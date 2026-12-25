@@ -123,12 +123,21 @@ export async function updateSession(
 async function applyLive(repo: SessionRepo, runner: RunnerPort, id: string, live: LiveConfig) {
   try {
     await runner.request({ name: "session.configure", sessionId: id, ...live }, LIVE_TIMEOUT_MS);
-    const done = Object.fromEntries(Object.keys(live).map((key) => [key, undefined]));
-    setPending(repo, id, done);
+    // A later change is still on its way, and settles what it changed itself.
+    const now = levelsOf(repo.get(id), live);
+    const same = Object.entries(live).filter(([key, v]) => now[key as keyof LiveConfig] === v);
+    setPending(repo, id, Object.fromEntries(same.map(([key]) => [key, undefined])));
   } catch {
-    setPending(repo, id, live);
+    // What the session is set to by now, which a later change may have made another than `live`.
+    setPending(repo, id, levelsOf(repo.get(id), live));
   }
 }
+
+/** The session's own values of the settings `live` names. */
+const levelsOf = ({ autonomy, planMode }: Session, live: LiveConfig): LiveConfig => ({
+  ...(live.autonomy !== undefined ? { autonomy } : {}),
+  ...(live.planMode !== undefined ? { planMode: planMode ?? false } : {}),
+});
 
 /** Drop the waiting settings `sent` named, unless they were changed again meanwhile. */
 function settled(repo: SessionRepo, id: string, sent: PendingConfig): void {

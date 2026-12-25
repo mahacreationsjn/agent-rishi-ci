@@ -161,9 +161,11 @@ function setupItem(
   const linked = github
     ? `[${hash}](https://github.com/${github.owner}/${github.repo}/commit/${held.commit})`
     : hash;
-  const commit = held.commit
-    ? ` (commit ${linked}${held.subject ? `: ${codeSpan(held.subject)}` : ""})`
-    : "";
+  // A runner in a sandbox reports it, and it stands in a link here.
+  const commit =
+    held.commit && /^[0-9a-f]{7,64}$/i.test(held.commit)
+      ? ` (commit ${linked}${held.subject ? `: ${codeSpan(held.subject)}` : ""})`
+      : "";
   const body = [
     session
       ? `The setup commands in \`.agent-rishi/project.json\` changed${commit} since a person last saw them. New worktrees run them on this computer, so they did not run in the worktree that found them:`

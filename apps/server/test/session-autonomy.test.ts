@@ -100,6 +100,25 @@ describe("updateSession with autonomy", () => {
     expect(pending()).toBeUndefined();
   });
 
+  it("keeps the newest level when an earlier change is refused late", async () => {
+    const runner = stubRunner();
+    let refuse = () => {};
+    const { request } = runner.port;
+    runner.port.request = ((command: RunnerCommand) =>
+      (command as { autonomy?: string }).autonomy === "full"
+        ? new Promise((_, reject) => {
+            refuse = () => reject(new Error("timed out"));
+          })
+        : request(command as never)) as RunnerPort["request"];
+    const first = updateSession(repo, runner.port, session.id, { autonomy: "full" });
+    const second = updateSession(repo, runner.port, session.id, { autonomy: "read_only" });
+    await second;
+    refuse();
+    await first;
+    expect(repo.get(session.id).autonomy).toBe("read_only");
+    expect(pending()?.autonomy ?? "read_only").toBe("read_only");
+  });
+
   it("retries before the next turn when the runner cannot take it now", async () => {
     const runner = stubRunner();
     runner.state.failWith = "runner_unavailable";

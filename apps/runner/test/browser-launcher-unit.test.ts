@@ -41,6 +41,8 @@ describe("launchChromium arguments", () => {
       // Playwright adds --remote-debugging-pipe itself; dropping its defaults would lose it.
       expect(ignoreDefaultArgs).toBeUndefined();
     }
+    // Playwright's own default is none.
+    expect(launches[0]).toMatchObject({ chromiumSandbox: true });
   });
 
   it("never adds a debugging port for an installed channel either", async () => {

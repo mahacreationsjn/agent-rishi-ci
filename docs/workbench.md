@@ -161,6 +161,8 @@ A tree of the worktree with a syntax-highlighted viewer. Binary files are detect
 
 Terminals are real PTYs (node-pty) owned by the **runner**, so they survive a server restart and keep their scrollback. Each session has a terminal in its worktree, and you can open more. **Ctrl/Cmd+J** toggles a bottom terminal drawer.
 
+Pasted text loses its control characters, which a web page can hide in what you copy. A shell that knows pasted text from typed text waits for Enter as usual. Where the shell would run each pasted line at once, Agent Rishi leaves the last Enter to you, and shows several lines and asks first.
+
 The shell is PowerShell on Windows and your `$SHELL` elsewhere. Set `AGENT_RISHI_SHELL` to use another (for example `pwsh.exe` or `C:\Program Files\Git\bin\bash.exe`).
 
 ![A terminal in the session's worktree](images/terminal.png)

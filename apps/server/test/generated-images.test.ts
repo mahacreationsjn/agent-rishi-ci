@@ -9,6 +9,7 @@ import { rowToItemRecord } from "../src/db/rows";
 import { items } from "../src/db/schema";
 import { EventStore } from "../src/events/store";
 import { ArtifactService } from "../src/services/artifacts";
+import type { RunnerPort } from "../src/services/runner-port";
 import { GeneratedImages } from "../src/services/sessions/generated-images";
 import { SessionRepo } from "../src/services/sessions/repo";
 import { sampleSession } from "./helpers";
@@ -113,6 +114,33 @@ describe("generated images", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it("has another machine's runner read it from the session's folder, not the image's own", async () => {
+    const asked: Array<{ name: string; root?: string; path?: string }> = [];
+    const runner = {
+      remote: () => ({ platform: "linux" }),
+      request: async (command: { name: string; root?: string; path?: string }) => {
+        asked.push(command);
+        throw new Error("stop here");
+      },
+    } as unknown as RunnerPort;
+    const service = new GeneratedImages({
+      db: database.db,
+      store,
+      repo: new SessionRepo(database.db, store),
+      artifacts,
+      runner,
+    });
+    started.push(service);
+    await service.start();
+    // `shots` may be a link to a folder the sandbox hides: only its runner can tell.
+    complete("ig_link", `${sampleSession.cwd}/shots/a.png`);
+    complete("ig_out", "/home/me/private/a.png");
+    await service.idle();
+    expect(asked.map(({ root, path }) => ({ root, path }))).toEqual([
+      { root: sampleSession.cwd, path: "shots/a.png" },
+    ]);
   });
 
   it("stores a finished call's image once and shows it in the call's turn", async () => {

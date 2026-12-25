@@ -55,6 +55,18 @@ export function mergeToolCall(state: AcpToolState, patch: AcpToolCall & { name?:
   if (typeof patch.name === "string" && patch.name) state.name = patch.name;
 }
 
+/**
+ * What is known of the call that `patch` is about. Once a call ended, one that says what it does is
+ * another that reuses its id: nothing known of the ended one holds for it.
+ */
+export function sameCall(
+  known: AcpToolState | undefined,
+  patch: AcpToolCall,
+): AcpToolState | undefined {
+  const ended = known?.status === "completed" || known?.status === "failed";
+  return ended && (patch.kind || patch.rawInput !== undefined) ? undefined : known;
+}
+
 /** The text of a content block (text blocks only). */
 export function blockText(block: AcpContentBlock | undefined): string {
   return block?.type === "text" && typeof block.text === "string" ? block.text : "";
@@ -98,6 +110,10 @@ const hasInput = (input: unknown): boolean =>
  */
 export const saysCommand = (state: Pick<AcpToolCall, "rawInput" | "title">): boolean =>
   hasInput(state.rawInput) ? rawCommand(state.rawInput) !== undefined : !!state.title?.trim();
+
+/** Whether a call's input names a file or a command, whatever kind the agent says it is. */
+export const hasTarget = (state: AcpToolCall, cwd: string) =>
+  rawCommand(state.rawInput) !== undefined || pathsOf(state, cwd).length > 0;
 
 /**
  * The folder an `execute` call runs in: what the agent's vendor fields say, else its raw input's

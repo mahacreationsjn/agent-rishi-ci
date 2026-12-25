@@ -1,5 +1,6 @@
 import { PatchDiff } from "@pierre/diffs/react";
 import type { ReactNode } from "react";
+import { UnseenNote } from "@/components/common/unseen-note";
 import { ErrorBoundary } from "@/components/error-boundary";
 
 /** One file's diff; one that can't be drawn says so, in its own place, and the others stay. */
@@ -20,6 +21,7 @@ export function SafePatch<Annotation>({
   if (!props.patch) return note;
   return (
     <ErrorBoundary key={props.patch} fallback={note}>
+      <UnseenNote text={props.patch} />
       <PatchDiff {...props} />
     </ErrorBoundary>
   );

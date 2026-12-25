@@ -17,6 +17,8 @@ export interface RegistryInstallOptions {
   registry?: string;
   onProgress?: (line: string) => void;
   fetch?: typeof fetch;
+  /** The hash the package must have, whatever the registry says; without it, the registry's. */
+  integrity?: string;
   /** Whole-install timeout (default 5 minutes). */
   timeoutMs?: number;
 }
@@ -61,6 +63,8 @@ export async function installFromRegistry(opts: RegistryInstallOptions): Promise
   }
   const expected = typeof integrity === "string" ? sha512Of(integrity) : null;
   if (!expected) throw new Error(`${spec} has no sha512 integrity to check the download against`);
+  if (opts.integrity !== undefined && expected !== sha512Of(opts.integrity))
+    throw new Error(`The registry's ${spec} isn't the release Agent Rishi was tested with`);
 
   progress(`Downloading ${spec}`);
   const download = await doFetch(tarball, { signal });

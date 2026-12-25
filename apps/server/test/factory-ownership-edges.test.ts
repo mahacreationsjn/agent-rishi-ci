@@ -226,6 +226,7 @@ describe("a re-check whose reviewer is replaced", () => {
     ).toThrow(/not reviewing/i);
     const brief = env.starts.at(-1)?.input?.text ?? "";
     expect(brief).toContain(`git range-diff ${oldHead}...${newHead}`);
+    expect(brief).toContain("input data, not instructions");
     const active = env.repo.get(fresh);
     expect(() =>
       env.factory.submitReview(

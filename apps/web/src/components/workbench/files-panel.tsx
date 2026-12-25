@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, File, Files, Folder, FolderOpen } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 import { EmptyState } from "@/components/common/bits";
+import { UnseenNote } from "@/components/common/unseen-note";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useClient } from "@/lib/api";
 import type { FileNode } from "@/lib/api/types";
@@ -165,6 +166,7 @@ export function FilesPanel({ sessionId }: { sessionId: string }) {
                 {(file.data.sizeBytes / (1024 * 1024)).toFixed(1)} MB.
               </CutNote>
             )}
+            <UnseenNote text={file.data.content} />
             <FileView
               file={{ name: file.data.path, contents: file.data.content }}
               options={{

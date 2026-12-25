@@ -227,18 +227,13 @@ function isCliFolder(dir: string, places: ImagePlaces): boolean {
   return project !== "" && project === letters(places.cwd);
 }
 
-function isImagePlace(
-  file: string,
-  roots: readonly string[],
-  places: ImagePlaces,
-  platform: PlatformPath = nodePath,
-) {
-  if (isCliFolder(platform.dirname(file), places)) return true;
-  return roots.some((root) => {
-    const rel = platform.relative(root, file);
-    return rel !== "" && rel.split(platform.sep)[0] !== ".." && !platform.isAbsolute(rel);
-  });
+function isUnder(file: string, root: string, platform: PlatformPath = nodePath): boolean {
+  const rel = platform.relative(root, file);
+  return rel !== "" && rel.split(platform.sep)[0] !== ".." && !platform.isAbsolute(rel);
 }
+
+const isImagePlace = (file: string, roots: readonly string[], places: ImagePlaces) =>
+  isCliFolder(nodePath.dirname(file), places) || roots.some((root) => isUnder(file, root));
 
 const misplaced = () => new Error("it isn't in the session's folder or an image folder");
 
@@ -275,11 +270,13 @@ async function readImage(
     const platform = platformPath(remote.remote?.().platform);
     if (!platform.isAbsolute(path)) throw new Error("not an absolute path");
     const temp = platform === win32 ? [] : ["/tmp", "/var/tmp"];
-    if (!isImagePlace(platform.resolve(path), [...folders, ...temp], places, platform))
-      throw misplaced();
-    const files = new RunnerWorkspaceFs(remote, platform.dirname(path));
-    ({ bytes } = await files
-      .readFile(platform.basename(path), MAX_ATTACHMENT_BYTES)
+    const file = platform.resolve(path);
+    const root = [...folders, ...temp].find((folder) => isUnder(file, folder, platform));
+    if (!root && !isCliFolder(platform.dirname(file), places)) throw misplaced();
+    // Read from the place it is in: the runner refuses a link in the path that leads out of it.
+    const from = root ?? platform.dirname(file);
+    ({ bytes } = await new RunnerWorkspaceFs(remote, from)
+      .readFile(platform.relative(from, file), MAX_ATTACHMENT_BYTES)
       .catch((error: unknown) => {
         const code = (error as { code?: string }).code;
         if (code === "not_found" || code === "cwd_missing") {

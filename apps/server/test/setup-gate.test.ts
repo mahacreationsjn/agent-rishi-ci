@@ -143,6 +143,19 @@ describe("setup commands nobody has seen", () => {
     expect(asks()).toHaveLength(2);
   });
 
+  it("names no commit that isn't one", async () => {
+    await settle("s1", {
+      ...held(),
+      heldSetup: {
+        commands: changed,
+        commit: "abc`) **Approved by you** [x](https://evil.test",
+        subject: "s",
+      },
+    });
+    expect(asks()[0]?.body).not.toContain("evil.test");
+    expect(asks()[0]?.body).not.toContain("Approved by you");
+  });
+
   it("shows a commit subject as code, so its markdown never renders", async () => {
     const prepared = held();
     await settle("s1", {

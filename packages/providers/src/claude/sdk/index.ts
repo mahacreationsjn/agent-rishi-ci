@@ -1,4 +1,5 @@
 export {
+  CLAUDE_SDK_INTEGRITY,
   CLAUDE_SDK_PACKAGE,
   CLAUDE_SDK_VERSION,
   type ClaudeSdkModule,

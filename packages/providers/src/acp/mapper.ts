@@ -18,6 +18,7 @@ import {
   addFacts,
   blockText,
   mergeToolCall,
+  sameCall,
   toolCallItem,
 } from "./items";
 import type {
@@ -111,17 +112,14 @@ export class AcpEventMapper {
     return this.tools.has(toolCallId) && status !== "completed" && status !== "failed";
   }
 
-  /**
-   * The item id of a tool call: scoped to its turn, since an agent may reuse a call id in a
-   * later turn and item ids are unique per session.
-   */
+  /** A tool call's item id, within its turn: an agent may use the call's id again in a later one. */
   toolItemId(toolCallId: string): string {
     return `${this.turnId ?? "turn"}:${toolCallId}`;
   }
 
   /** What is known about a tool call (for permission requests), merged with `call`. */
   tool(call: AcpToolCall): AcpToolState {
-    const known = this.tools.get(call.toolCallId);
+    const known = sameCall(this.tools.get(call.toolCallId), call);
     const state: AcpToolState = known ? { ...known } : { toolCallId: call.toolCallId };
     mergeToolCall(state, call);
     addFacts(state, this.opts.describeTool?.(call));
@@ -167,7 +165,7 @@ export class AcpEventMapper {
         return;
       case "tool_call":
       case "tool_call_update":
-        this.toolCall(ctx, update as AcpToolCall);
+        this.toolCall(ctx, update as AcpToolCall, kind === "tool_call");
         return;
       case "plan": {
         const entries = (update as { entries?: unknown }).entries;
@@ -377,9 +375,10 @@ export class AcpEventMapper {
     });
   }
 
-  private toolCall(ctx: ThreadCtx, call: AcpToolCall): void {
+  private toolCall(ctx: ThreadCtx, call: AcpToolCall, announced: boolean): void {
     if (typeof call.toolCallId !== "string" || !call.toolCallId) return;
-    const known = this.tools.get(call.toolCallId);
+    const last = this.tools.get(call.toolCallId);
+    const known = announced ? sameCall(last, call) : last;
     const state: AcpToolState = known ?? { toolCallId: call.toolCallId, startedAt: Date.now() };
     mergeToolCall(state, call);
     addFacts(state, this.opts.describeTool?.(call));

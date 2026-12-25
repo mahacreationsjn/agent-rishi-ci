@@ -270,8 +270,14 @@ export function evaluateChecks(i: CheckInputs): { checks: MergeCheck[]; outcome:
   else set("review", "fail", `${i.review.verdict}: ${i.review.summary}`);
 
   const tests = files.filter(isTestFile);
-  const integrity = analyzeTestIntegrity(i.pr.testPatches ?? []);
-  if (!integrity.clean) set("tests", "fail", integrity.summary);
+  const integrity = analyzeTestIntegrity(i.pr.testPatches ?? [], i.review?.tests.note);
+  if (i.pr.diffUnread && tests.length > 0)
+    set(
+      "tests",
+      "pending",
+      "GitHub didn't give the pull request's diff, so its tests weren't checked. Trying again",
+    );
+  else if (!integrity.clean) set("tests", "fail", integrity.summary);
   else if (code.length === 0) set("tests", "pass", "No code changed");
   else if (!i.review)
     set(

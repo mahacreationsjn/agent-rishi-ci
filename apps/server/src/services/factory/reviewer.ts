@@ -9,7 +9,7 @@ import { stoppedSinceNudge } from "./idle";
 import { awaitingStart, awaitingStartNote } from "./late-start";
 import { briefLessons } from "./lessons";
 import { failItem } from "./outcomes";
-import { REVIEWER_NUDGE, reReviewPrompt } from "./prompts";
+import { REVIEWER_NUDGE, reReviewPrompt, untrustedCommentsLine } from "./prompts";
 import { recheckPrompt } from "./prompts-integration";
 import {
   MAX_PROVIDER_RESTARTS,
@@ -25,6 +25,7 @@ import {
   recheckOf,
   recheckSent,
   recheckSentFor,
+  recheckWaitedLong,
   recheckWhy,
   withoutRecheckRequest,
 } from "./recheck";
@@ -101,6 +102,9 @@ async function startReviewer(
   const head = await reviewHead(ctx, project, item, pr, loop.tuning.cleanReview);
   if (head === undefined)
     return { waiting: "Waiting for the pull request head SHA before starting review" };
+  // A re-check's brief stands alone, so it names here whose comments aren't trusted.
+  const lessons = await briefLessons(ctx, item, "reviewer");
+  const strangers = text && untrustedCommentsLine(lessons.untrusted);
   const res = await ctx.sessions.startReviewer(
     item,
     vision,
@@ -108,8 +112,8 @@ async function startReviewer(
     choice.note,
     head,
     mayAutoMerge(item, project.factoryLimits),
-    text,
-    text ? undefined : await briefLessons(ctx, item, "reviewer"),
+    strangers ? `${text}\n${strangers}` : text,
+    text ? undefined : lessons,
     (session) => attach({ sessionId: session.id, provider: session.provider, note: choice.note }),
     text ? "" : formatStaticQualitySection(pr),
   );
@@ -253,8 +257,16 @@ async function requestRecheck(
   const reviewer = item.reviewerSessionId
     ? ctx.repo.find(item.reviewerSessionId)?.session
     : undefined;
+  // Asked in the middle of the turn that gave the verdict, a second "approve" in that turn would
+  // count for commits it never saw. One that doesn't end its turn is replaced.
+  const busy = reviewer !== undefined && isBusy(reviewer);
+  if (busy && !recheckWaitedLong(item, ctx.now())) {
+    const note = `${why}: waiting for the reviewer to end its turn`;
+    return ctx.store.updateItem(item.id, (i) => ({ ...i, note }), { touch: false });
+  }
   if (
     reviewer &&
+    !busy &&
     reviewer.status !== "failed" &&
     !reviewer.archivedAt &&
     canReviewHead(reviewer, pr)

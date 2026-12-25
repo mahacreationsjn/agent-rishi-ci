@@ -11,13 +11,17 @@ export async function prDiffPatches(
   projectId: string,
   number: number,
   files: ReadonlyArray<{ path: string }>,
-): Promise<{ testPatches: TestPatchInput[]; qualityPatches: QualityPatchInput[] }> {
+): Promise<{
+  testPatches: TestPatchInput[];
+  qualityPatches: QualityPatchInput[];
+  diffUnread?: boolean;
+}> {
   const needsDiff = files.some((f) => isTestFile(f.path) || !isNonCodeFile(f.path));
   if (!needsDiff || typeof github.getPrDiff !== "function") {
     return { testPatches: [], qualityPatches: [] };
   }
   const diff = await github.getPrDiff(githubPrId(projectId, number)).catch(() => null);
-  if (!diff) return { testPatches: [], qualityPatches: [] };
+  if (!diff) return { testPatches: [], qualityPatches: [], diffUnread: true };
   return {
     testPatches: diff.files
       .filter((f) => isTestFile(f.path))

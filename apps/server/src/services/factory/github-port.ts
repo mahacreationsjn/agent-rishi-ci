@@ -74,7 +74,8 @@ export interface FactoryPr {
   diffKey?: string | null;
   /** Unified patches for changed test files (`tests` integrity gate). */
   testPatches?: TestPatchInput[];
-  /** Unified patches for changed code files (`static-quality` pre-review gate). */
+  /** GitHub didn't give the diff: the patches are missing, not empty. */
+  diffUnread?: boolean;
   qualityPatches?: QualityPatchInput[];
 }
 

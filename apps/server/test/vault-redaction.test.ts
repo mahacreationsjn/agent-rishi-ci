@@ -1,9 +1,16 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type NewEvent, REDACTED, VaultAuditEntry, VaultStatus } from "@agent-rishi/contracts";
+import {
+  type NewEvent,
+  REDACTED,
+  StreamTails,
+  VaultAuditEntry,
+  VaultStatus,
+} from "@agent-rishi/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type RunningServer, startServer } from "../src";
+import { hideOwnSecret } from "../src/services/vault/own-secrets";
 import {
   hideFragments,
   hideValues,
@@ -65,6 +72,63 @@ describe("hiding Vault values", () => {
     expect(redactEvent(delta, values).payload).toMatchObject({
       itemId: "i1",
       delta: { type: "tool_output", text: `KEY=${REDACTED}` },
+    });
+  });
+});
+
+describe("text that is stored piece by piece", () => {
+  const events = (pieces: string[], make: (text: string, last: boolean) => NewEvent) => {
+    const tails = new StreamTails();
+    return pieces
+      .map((p, i) => JSON.stringify(redactEvent(make(p, i === pieces.length - 1), values, tails)))
+      .join("");
+  };
+  const pieces = VALUE.match(/.{1,3}/g) ?? [];
+
+  it("holds no value: not in small deltas, nor across a setup command's output", () => {
+    const delta = events(
+      pieces,
+      (text) =>
+        ({
+          type: "agent.item.delta",
+          sessionId: "s1",
+          payload: {
+            type: "item.delta",
+            threadId: "t1",
+            turnId: "u1",
+            itemId: "i1",
+            delta: { type: "tool_output", text },
+          },
+        }) as NewEvent,
+    );
+    expect(delta).not.toContain(pieces[4]);
+    const setup = events(
+      [VALUE.slice(0, 9), VALUE.slice(9)],
+      (output, last) =>
+        ({
+          type: "session.setup",
+          sessionId: null,
+          payload: {
+            sessionId: "s1",
+            step: { command: "env", status: last ? "completed" : "running", output },
+          },
+        }) as unknown as NewEvent,
+    );
+    expect(setup).not.toContain(VALUE.slice(0, 9));
+    expect(setup).not.toContain(VALUE.slice(9, 14));
+  });
+
+  it("holds none of Agent Rishi's own tokens", () => {
+    const own = `cdm_${"Ab1-".repeat(10)}xyz`;
+    const install = "0123456789abcdef".repeat(4);
+    hideOwnSecret(install);
+    const event = {
+      type: "message.edited",
+      sessionId: null,
+      payload: { sessionId: "s1", messageId: "m1", text: `${own} ${install} cdm_short`, at: "x" },
+    } as unknown as NewEvent;
+    expect(redactEvent(event, []).payload).toMatchObject({
+      text: `${REDACTED} ${REDACTED} cdm_short`,
     });
   });
 });
@@ -136,6 +200,12 @@ describe("the Vault in a running server", () => {
       "grant.created",
       "item.created",
     ]);
+  });
+
+  it("keeps values and tokens out of the server's log", async () => {
+    await call("POST", "/items", { kind: "env-secret", name: "K", envName: "K", value: VALUE });
+    const { vault } = server.services;
+    expect(vault.hide(`failed: ${VALUE} ${TOKEN}`)).toBe(`failed: ${REDACTED} ${REDACTED}`);
   });
 
   it("refuses short values and unknown fields", async () => {

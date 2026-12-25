@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { WorkspaceFsError } from "@agent-rishi/providers";
+import { classifyWrite, WorkspaceFsError } from "@agent-rishi/providers";
 import { z } from "zod";
 import { assertNotSecret } from "../../services/secret-files";
 import { defineTool, ToolError } from "../define";
@@ -17,6 +17,15 @@ const path = z
   );
 const checksum = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 const activeWrites = new Set<string>();
+
+/**
+ * What an edit asks the user about (Agent Rishi's own project files, an agent's settings, secrets)
+ * isn't written here, where nobody is asked.
+ */
+function assertOrdinary(file: string, cwd: string): void {
+  const risk = classifyWrite(file, { cwd });
+  if (risk.risky) throw new ToolError(`Not written: ${risk.reason}. Ask the user to change it.`);
+}
 
 export const teamReadFile = defineTool({
   name: "team_read_file",
@@ -66,12 +75,14 @@ export const teamWriteFile = defineTool({
       if (services.vault.knownValues().some((value) => input.text.includes(value))) {
         throw new ToolError("A Vault value was found in the proposed content");
       }
+      assertOrdinary(input.path, session.cwd);
       const fs = services.workspaceFs(session);
       let before: string | null = null;
       try {
         const current = await fs.readFile(input.path, MAX_BYTES);
         if (!path.safeParse(current.realPath).success)
           throw new ToolError("The resolved path is protected");
+        assertOrdinary(current.realPath, session.cwd);
         before = checksum(current.bytes);
       } catch (error) {
         if (!(error instanceof WorkspaceFsError) || error.code !== "not_found") throw error;

@@ -112,8 +112,29 @@ export function classifyGlob(
   return reaches ? credentialsRisk(`Lists Agent Rishi's own home: ${pattern}`) : SAFE;
 }
 
-/** Classify a web fetch. Only flagged when the context has an allowlist of hosts. */
+/** `rest`: a `file:` address after its scheme. One on another computer signs in there, so it asks. */
+function classifyFileUrl(rest: string, ctx: RiskContext): RiskAssessment {
+  const [, host = "", path = rest] = /^\/\/([^/\\]*)(.*)$/s.exec(rest) ?? [];
+  if (host && host.toLowerCase() !== "localhost")
+    return risky("network", `Opens a file on another computer: ${host}`);
+  let named = path;
+  try {
+    named = decodeURIComponent(path);
+  } catch {
+    // Read as it is.
+  }
+  if (/^[\\/]{2}/.test(named))
+    return risky("network", `Opens a file on another computer: ${named}`);
+  return classifyRead(named.replace(/^\/([a-z]:)/i, "$1"), ctx);
+}
+
+/**
+ * Classify a web fetch. Flagged when the context has an allowlist of hosts, and for a `file:`
+ * address, which some agents' fetch tools open: that is a read of the file it names.
+ */
 export function classifyFetch(url: string, ctx: RiskContext): RiskAssessment {
+  const file = /^\s*file:(.*)$/is.exec(url)?.[1];
+  if (file !== undefined) return classifyFileUrl(file.trim(), ctx);
   if (!ctx.allowedHosts) return SAFE;
   let host: string;
   try {

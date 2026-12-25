@@ -396,6 +396,15 @@ describe("Cursor session over ACP", () => {
     expect(events).toContainEqual({ type: "session.updated", planMode: false });
   });
 
+  it("stays in ask mode when the agent leaves it in a read-only session", async () => {
+    const leaves = { update: { sessionUpdate: "current_mode_update", currentModeId: "agent" } };
+    const { reader } = await open([leaves, chunk("Done.")], { autonomy: "read_only" });
+    await reader.turn("Look around");
+    await expect
+      .poll(() => logged("session/set_mode").map((m) => m.params.modeId))
+      .toEqual(["ask", "ask"]);
+  });
+
   it("asks about a command titled like Agent Rishi's own tools instead of trusting it", async () => {
     const { reader } = await open(
       [

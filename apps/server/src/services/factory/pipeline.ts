@@ -5,12 +5,18 @@ import type {
   Investigation,
   Session,
 } from "@agent-rishi/contracts";
-import { badRequest, errorMessage } from "../errors";
+import { badRequest } from "../errors";
 import { type FactoryContext, raiseInbox } from "./context";
 import { fixStep, implementStep } from "./prompts";
 import { SPEC_AWAITS_APPROVAL } from "./prompts-spec";
 import { formatSpecScopeMarkdown, pickSpecScope } from "./scope-check";
-import { approvalOnSubmit, raiseSpecInbox, specGateOn, specPending } from "./spec-approval";
+import {
+  approvalOnSubmit,
+  comment,
+  raiseSpecInbox,
+  specGateOn,
+  specPending,
+} from "./spec-approval";
 
 /**
  * The first step of the bug and feature pipelines (§10.1). The builder reproduces the bug or
@@ -37,13 +43,6 @@ function details(...parts: Array<[string, string | undefined]>): string | null {
     .map(([label, v]) => `${label}:\n${v?.trim()}`)
     .join("\n\n");
   return text ? text.slice(0, 12_000) : null;
-}
-
-async function comment(ctx: FactoryContext, item: FactoryItem, body: string): Promise<void> {
-  if (!item.issue) return;
-  await ctx.github
-    .comment(item.projectId, item.issue.number, body)
-    .catch((error: unknown) => ctx.log?.(`factory: comment: ${errorMessage(error)}`));
 }
 
 /** Stop an item after its first step, telling the issue and the user why. */

@@ -53,6 +53,16 @@ export function recheckWhy(cause: RecheckCause, old: string | null, now: string 
     : "Rebased after the review";
 }
 
+/** How long a re-check waits for its reviewer to end the turn it is in. */
+const REVIEWER_TURN_MS = 30 * 60_000;
+
+/** Whether the owed re-check has waited longer than that. */
+export function recheckWaitedLong(item: Pick<FactoryItem, "nudges">, now: Date): boolean {
+  const key = Object.keys(item.nudges).find(isOwed);
+  const since = Date.parse((key && item.nudges[key]) || "");
+  return Number.isFinite(since) && now.getTime() - since > REVIEWER_TURN_MS;
+}
+
 /** Why the owed re-check is owed; null when none is. */
 export function recheckCause(item: Pick<FactoryItem, "nudges">): RecheckCause | null {
   const key = Object.keys(item.nudges).find(isOwed);
