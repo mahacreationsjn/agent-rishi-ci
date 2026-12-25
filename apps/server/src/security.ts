@@ -7,6 +7,7 @@ import { proxiedSockets } from "./network/listener";
 import type { LocalSessions } from "./network/local-sessions";
 import { pageKeyFor, showsPageKey } from "./network/page-keys";
 import type { SessionSockets } from "./network/session-sockets";
+import type { RemoteAccessStore } from "./network/store";
 import { tokensEqual } from "./token";
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
@@ -41,10 +42,8 @@ export interface RemoteAuth {
   port(): number;
   /** Cookie holding a remote session token. */
   sessionCookieName(): string;
-  /** The live session for a token, if any. */
-  verifySession(token: string | undefined): { id: string } | undefined;
-  /** Whether a token's session is still live, without counting as having seen it. */
-  sessionLives(token: string | undefined): boolean;
+  /** The remote sessions, by their tokens. */
+  sessions: Pick<RemoteAccessStore, "verifySession" | "sessionLives">;
 }
 
 export interface SecurityOptions {
@@ -173,19 +172,20 @@ function isShellRequest(c: Context): boolean {
 }
 
 /**
- * The one thing a session's cookie opens without the page key: a stored artifact, which the page
- * loads as an image or a download, where it can't add a header.
+ * What a session's cookie opens without the page key: what the page loads as an image or a
+ * download, where it can't add a header. A stored artifact, and an image the user chose to load
+ * (its random id works once).
  */
-function isArtifactLoad(c: Context): boolean {
+function isFileLoad(c: Context): boolean {
   return (
     (c.req.method === "GET" || c.req.method === "HEAD") &&
-    /^\/api\/artifacts\/[^/]+$/.test(c.req.path)
+    /^\/api\/(artifacts|remote-image)\/[^/]+$/.test(c.req.path)
   );
 }
 
 /** Whether a live session's cookie is enough for this request, or came with its page key. */
 function mayUse(c: Context, opts: SecurityOptions, session: string | undefined): boolean {
-  return isShellRequest(c) || isArtifactLoad(c) || showsPageKey(c, opts.token, session);
+  return isShellRequest(c) || isFileLoad(c) || showsPageKey(c, opts.token, session);
 }
 
 /** Remember an opening WebSocket with the session it belongs to. */
@@ -311,8 +311,8 @@ async function remoteGate(
   }
   const remote = opts.remote;
   const token = remote ? getCookie(c, remote.sessionCookieName()) : undefined;
-  if (remote?.verifySession(token) && mayUse(c, opts, token)) {
-    trackSocket(c, opts, () => remote.enabled() && remote.sessionLives(token));
+  if (remote?.sessions.verifySession(token) && mayUse(c, opts, token)) {
+    trackSocket(c, opts, () => remote.enabled() && remote.sessions.sessionLives(token));
     await next();
     return;
   }

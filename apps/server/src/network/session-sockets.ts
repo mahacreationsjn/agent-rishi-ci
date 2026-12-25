@@ -9,12 +9,13 @@ const SWEEP_MS = 60_000;
  */
 export class SessionSockets {
   private readonly open = new Map<Socket, () => boolean>();
-  private readonly timer = setInterval(() => this.closeEnded(), SWEEP_MS).unref();
+  private timer: NodeJS.Timeout | undefined;
 
   /** Keep `socket` for as long as `live` says that its session is. */
   add(socket: Socket, live: () => boolean): void {
-    if (!this.open.has(socket)) socket.once("close", () => this.open.delete(socket));
+    if (!this.open.has(socket)) socket.once("close", () => this.closed(socket));
     this.open.set(socket, live);
+    this.timer ??= setInterval(() => this.closeEnded(), SWEEP_MS).unref();
   }
 
   /** Close every socket whose session has ended. */
@@ -22,7 +23,10 @@ export class SessionSockets {
     for (const [socket, live] of this.open) if (!live()) socket.destroy();
   }
 
-  stop(): void {
+  private closed(socket: Socket): void {
+    this.open.delete(socket);
+    if (this.open.size > 0) return;
     clearInterval(this.timer);
+    this.timer = undefined;
   }
 }

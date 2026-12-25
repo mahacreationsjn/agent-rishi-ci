@@ -198,8 +198,10 @@ export function deriveNotices(events: RawEventEnvelope[], lookup: NoticeLookup):
     } else if (e.type === "automation_run.updated") {
       const { run } = e.payload as { run: AutomationRun };
       if (run.status !== "skipped" || !run.projectId) continue;
+      // Anyone can comment on a public repository: that alone never costs a turn.
+      const byStranger = run.skipReason === "untrusted_author";
       out.push({
-        wake: true,
+        wake: !byStranger,
         notice: {
           id: `automation.skipped:${run.id}`,
           type: "automation.skipped",

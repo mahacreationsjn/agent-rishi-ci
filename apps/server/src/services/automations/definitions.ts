@@ -18,7 +18,7 @@ import { automations } from "../../db/schema";
 import type { EventStore } from "../../events/store";
 import { badRequest, conflict, notFound } from "../errors";
 import type { ProjectService } from "../projects/project-service";
-import { approved, changesBehaviour } from "./approval";
+import { approved, assertSeen, changesBehaviour } from "./approval";
 import { collectImportFiles, previewFile, previewImport } from "./import";
 import { resolveImportLink } from "./import-link";
 import type { ScheduleStore } from "./schedule-store";
@@ -152,8 +152,9 @@ export class AutomationDefinitions {
    * Enable or disable. With `projectId` on an automation that targets all projects, only that
    * project's override changes; otherwise the automation's own switch.
    */
-  setEnabled(id: string, enabled: boolean, projectId?: string): Automation {
+  setEnabled(id: string, enabled: boolean, projectId?: string, seen?: string): Automation {
     const a = this.get(id);
+    if (enabled) assertSeen(a, seen);
     if (projectId) this.deps.projects.get(projectId);
     if (projectId && a.target.type === "project" && a.target.projectId !== projectId) {
       throw notFound(`Automation ${id} does not belong to that project`, "automation_not_found");

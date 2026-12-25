@@ -1,6 +1,8 @@
 import { StartPlanningRun } from "@agent-rishi/contracts";
 import { z } from "zod";
 import { defineTool, ToolError } from "../../define";
+import { projectFor } from "../shared/helpers";
+import { assertUserStarts } from "./issue-trust";
 
 export const startPlanningRun = defineTool({
   name: "start_planning_run",
@@ -9,7 +11,9 @@ export const startPlanningRun = defineTool({
   roles: ["pm"],
   scope: "project",
   input: StartPlanningRun,
-  handler: async (input, { services, projectId }) => {
+  handler: async (input, { services, projectId, sessionId, caller }) => {
+    const project = projectFor(services, projectId);
+    assertUserStarts(services, { caller, sessionId }, project, "start_planning_run");
     const { id, status } = services.planning.create(projectId, input);
     return { runId: id, status };
   },

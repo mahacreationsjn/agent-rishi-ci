@@ -29,6 +29,8 @@ export function unzipMarkdownBytes(data: Uint8Array): AutomationImportFile[] {
   }
   let entries = 0;
   let total = 0;
+  let packed = 0;
+  let accepted = 0;
   const wanted = (file: UnzipFileInfo) => {
     entries++;
     if (entries > LIMITS.maxZipEntries) {
@@ -38,6 +40,16 @@ export function unzipMarkdownBytes(data: Uint8Array): AutomationImportFile[] {
     if (name.endsWith("/") || name.startsWith("__MACOSX/") || !/\.md$/i.test(name)) return false;
     if (file.originalSize > LIMITS.maxFileChars) {
       throw tooLarge(`${baseName(name)} is larger than ${LIMITS.maxFileChars / 1024} KB`);
+    }
+    // The sizes are the archive's claim. Entries that share their data, or that hold more of it
+    // than what they claim to unpack to, would keep the server unpacking for long.
+    packed += file.size;
+    accepted++;
+    if (packed > data.length || file.size > file.originalSize + 1024) {
+      throw badRequest("Not a readable zip: its entries don't add up", "invalid_zip");
+    }
+    if (accepted > LIMITS.maxFiles) {
+      throw tooLarge(`At most ${LIMITS.maxFiles} automations can be imported at once`);
     }
     total += file.originalSize;
     if (total > LIMITS.maxTotalChars) {
@@ -62,7 +74,10 @@ export function unzipMarkdownBytes(data: Uint8Array): AutomationImportFile[] {
 
 /** The pasted text as a file named after its `name:` (or `pasted.md`). */
 function pastedFile(text: string): AutomationImportFile {
-  const name = /^name:\s*["']?(.+?)["']?\s*$/m.exec(text)?.[1];
+  const name = /^name:(.{1,300})$/m
+    .exec(text)?.[1]
+    ?.trim()
+    .replace(/^["']|["']$/g, "");
   return { name: name ? `${fileStemToId(name)}.md` : "pasted.md", content: text };
 }
 

@@ -52,11 +52,12 @@ describe("loop guard (§8.2): only agent-to-agent loops are paced", () => {
     expect(wakes.allowed("pm:p1")).toBe(false);
     // Session reports are not orchestrator messages: even an automatic one goes through.
     turn(orchestrator, "agent-rishi");
-    expect(guard.mayDeliver("p1", fromOrchestrator)).toBe(true);
+    expect(guard.mayDeliver("p1", guard.humanLed(fromOrchestrator))).toBe(true);
     // The user asks the orchestrator: its message goes through and clears the PM's counts.
     turn(orchestrator, "user");
     expect(guard.humanLed(fromOrchestrator)).toBe(true);
-    for (let i = 0; i < 5; i += 1) expect(guard.mayDeliver("p1", fromOrchestrator)).toBe(true);
+    for (let i = 0; i < 5; i += 1)
+      expect(guard.mayDeliver("p1", guard.humanLed(fromOrchestrator))).toBe(true);
     expect(wakes.allowed("pm:p1")).toBe(true);
     // A tool call made through the UI is the user's own as well.
     expect(guard.humanLed({ caller: "ui", sessionId: null })).toBe(true);
@@ -167,15 +168,15 @@ describe("loop guard (§8.2): only agent-to-agent loops are paced", () => {
   it("holds an orchestrator <-> PM ping-pong back and delivers it once the window allows", async () => {
     const { guard, stored, delivered, turn } = setup();
     turn(orchestrator, "agent-rishi"); // woken by a PM message: no person in this turn
-    expect(guard.mayDeliver("p1", fromOrchestrator)).toBe(true);
+    expect(guard.mayDeliver("p1", guard.humanLed(fromOrchestrator))).toBe(true);
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(guard.mayDeliver("p1", fromOrchestrator)).toBe(true);
-    expect(guard.mayDeliver("p1", fromOrchestrator)).toBe(false);
+    expect(guard.mayDeliver("p1", guard.humanLed(fromOrchestrator))).toBe(true);
+    expect(guard.mayDeliver("p1", guard.humanLed(fromOrchestrator))).toBe(false);
     const until = guard.hold("p1", "orch", "third");
     expect(until).toBe(60_000); // the first message leaves the window
     // A later message waits behind the held one rather than overtaking it.
     await vi.advanceTimersByTimeAsync(10_000);
-    expect(guard.mayDeliver("p1", fromOrchestrator)).toBe(false);
+    expect(guard.mayDeliver("p1", guard.humanLed(fromOrchestrator))).toBe(false);
     guard.hold("p1", "orch", "fourth");
     expect(stored.map((n) => n.type)).toEqual(["orchestrator.message", "orchestrator.message"]);
     await vi.advanceTimersByTimeAsync(40_000);
@@ -188,9 +189,9 @@ describe("loop guard (§8.2): only agent-to-agent loops are paced", () => {
   it("releases held messages as soon as the user writes to the PM", async () => {
     const { guard, delivered, turn } = setup();
     turn(orchestrator, "agent-rishi");
-    guard.mayDeliver("p1", fromOrchestrator);
-    guard.mayDeliver("p1", fromOrchestrator);
-    expect(guard.mayDeliver("p1", fromOrchestrator)).toBe(false);
+    guard.mayDeliver("p1", guard.humanLed(fromOrchestrator));
+    guard.mayDeliver("p1", guard.humanLed(fromOrchestrator));
+    expect(guard.mayDeliver("p1", guard.humanLed(fromOrchestrator))).toBe(false);
     guard.hold("p1", "orch", "held");
     await vi.advanceTimersByTimeAsync(5_000);
     expect(delivered).toEqual([]);

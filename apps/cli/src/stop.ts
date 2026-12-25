@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { stopRunner } from "@agent-rishi/runner";
 import {
   ensureInstallToken,
@@ -29,12 +30,17 @@ export async function stop(home: string): Promise<number> {
     return 0;
   }
   if (server) {
-    const token = ensureInstallToken(paths.token);
-    await fetch(`http://127.0.0.1:${server.port}/api/shutdown`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ stopRunner: true }),
-    }).catch(() => undefined);
+    if (existsSync(paths.token)) {
+      const token = ensureInstallToken(paths.token);
+      await fetch(`http://127.0.0.1:${server.port}/api/shutdown`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ stopRunner: true }),
+      }).catch(() => undefined);
+    } else {
+      // Its token is gone (to be replaced): no request reaches it any more.
+      process.kill(server.pid, "SIGTERM");
+    }
     const exited = await waitForExit(server.pid, 10_000);
     console.log(
       exited ? `Stopped server (pid ${server.pid}).` : `Server (pid ${server.pid}) did not exit.`,

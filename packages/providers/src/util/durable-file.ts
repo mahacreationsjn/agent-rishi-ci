@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { closeSync, fsyncSync, mkdirSync, openSync, renameSync, rmSync, writeSync } from "node:fs";
 import { dirname } from "node:path";
 
@@ -22,10 +23,12 @@ export function writeFileDurably(
 ): void {
   const dir = dirname(file);
   mkdirSync(dir, { recursive: true });
-  const tmp = `${file}.agent-rishi-${process.pid}.tmp`;
+  // A name nobody can guess, made here or not at all: agents work in some of these folders, and a
+  // link waiting at a known name would have the content written where it points.
+  const tmp = `${file}.agent-rishi-${randomBytes(6).toString("hex")}.tmp`;
   const data = typeof content === "string" ? Buffer.from(content, "utf8") : content;
   try {
-    const fd = openSync(tmp, "w", opts.mode ?? 0o666);
+    const fd = openSync(tmp, "wx", opts.mode ?? 0o666);
     try {
       let written = 0;
       while (written < data.length) {

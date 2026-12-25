@@ -1,4 +1,4 @@
-import type { Automation, InboxItem } from "@agent-rishi/contracts";
+import { AUTOMATION_CHANGED_INBOX, type Automation, type InboxItem } from "@agent-rishi/contracts";
 import { structuredPatch } from "diff";
 import { BEHAVIOUR_FIELDS } from "./approval";
 import { automationToMarkdown } from "./markdown";
@@ -11,7 +11,7 @@ const MAX_DIFF_LINES = 80;
  * next change replaces it.
  */
 export function pmChangeInboxId(automationId: string): string {
-  return `inbox:automation-changed:${automationId}`;
+  return `${AUTOMATION_CHANGED_INBOX}${automationId}`;
 }
 
 /** `path: before → after` for each trigger, action and guard setting that differs. */
@@ -118,6 +118,23 @@ export function pmChangeInbox(
     },
     now,
   );
+}
+
+/**
+ * The item once more, when the automation changed again before the user reviewed the change: a
+ * list of steps could hide what they add up to, so it shows all that the automation does now.
+ */
+export function changedAgainInbox(open: InboxItem, after: Automation, now: string): InboxItem {
+  return {
+    ...open,
+    title: `Automation "${shortName(after.name)}" changed again: review it before you turn it on`,
+    body: [
+      "It is off, and changed again since you were told. This is all it does now; switch it on in Automations if you trust it.",
+      "",
+      automationToMarkdown(after),
+    ].join("\n"),
+    updatedAt: now,
+  };
 }
 
 /**

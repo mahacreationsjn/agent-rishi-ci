@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
-import type { MessageSender, Session, UserInput } from "@agent-rishi/contracts";
+import type {
+  AgentEventOf,
+  MessageSender,
+  RawEventEnvelope,
+  Session,
+  UserInput,
+} from "@agent-rishi/contracts";
 import type { SessionRepo } from "../sessions/repo";
 import type { NoticeStore } from "./notices";
 import { type WakeResult, WakeScheduler, type WakeSchedulerOptions } from "./wake-scheduler";
@@ -54,6 +60,17 @@ export interface TurnDelivery {
   failed: (mayHaveStarted: boolean) => void;
 }
 
+/**
+ * Whether input from `from` is the user's own request: they wrote it, or the orchestrator passed
+ * it on from a turn they started.
+ */
+export function fromTheUser(
+  from: MessageSender,
+  input?: Pick<UserInput, "relayedForUser">,
+): boolean {
+  return from === "user" || (from === "orchestrator" && input?.relayedForUser === true);
+}
+
 export interface LoopGuardDeps {
   /** The notice-wake scheduler: a PM and its sessions, PM messages to the orchestrator. */
   wakes: WakeScheduler;
@@ -65,6 +82,12 @@ export interface LoopGuardDeps {
   options?: WakeSchedulerOptions;
   log?: (message: string) => void;
 }
+
+const TURN_ENDS: ReadonlySet<string> = new Set([
+  "agent.turn.completed",
+  "agent.turn.failed",
+  "agent.turn.interrupted",
+]);
 
 const pmKey = (projectId: string | null) => `pm:${projectId ?? ""}`;
 
@@ -125,7 +148,7 @@ export class LoopGuard {
   ): TurnDelivery {
     if (session.role === "agent") return { accepted: () => {}, failed: () => {} };
     const previous = this.originOf(session.id);
-    const fromUser = from === "user" || (from === "orchestrator" && input?.relayedForUser === true);
+    const fromUser = fromTheUser(from, input);
     this.record(session.id, false);
     return {
       accepted: () => {
@@ -137,6 +160,22 @@ export class LoopGuard {
     };
   }
 
+  /**
+   * When a role session's own (root) turn is over, so is the user's authority: a turn the provider
+   * starts next on its own (a background agent reporting back) isn't the user's. To be called at
+   * once: the session's next message may be on its way already.
+   */
+  onEvents(events: RawEventEnvelope[], find: (id: string) => Session | undefined): void {
+    for (const e of events) {
+      if (!TURN_ENDS.has(e.type) || !e.sessionId) continue;
+      const session = find(e.sessionId);
+      if (!session || session.role === "agent") continue;
+      const { threadId } = e.payload as AgentEventOf<"turn.completed">;
+      if (session.rootThreadId && session.rootThreadId !== threadId) continue;
+      this.record(session.id, false);
+    }
+  }
+
   /** A role session's turn started with input from `from` (`beginTurn`, then accepted). */
   turnStarted(session: Session, from: MessageSender, input?: Pick<UserInput, "relayedForUser">) {
     this.beginTurn(session, from, input).accepted();
@@ -146,7 +185,8 @@ export class LoopGuard {
    * Whether a request carries the user's own words: it came through the UI, or from a role
    * session's turn that the user's message started (directly, or relayed by the orchestrator).
    * Turns started by automations, notices, wake-ups and other agents never do, and neither
-   * does a turn whose origin was never recorded or whose input is still being delivered.
+   * does a turn whose origin was never recorded or whose input is still being delivered. To be
+   * asked before anything is awaited: later, the caller may be in another turn.
    */
   humanLed(origin: MessageOrigin): boolean {
     if (origin.caller === "ui") return true;
@@ -155,12 +195,12 @@ export class LoopGuard {
 
   /**
    * Whether an orchestrator message may go to the PM of `projectId` now. The user's requests
-   * always may (and clear the PM's counts); others count against the limit, and wait behind
+   * (`humanLed` when the message was asked for) always may (and clear the PM's counts); others count against the limit, and wait behind
    * messages already held so none overtakes another. When this is false, `hold` the message.
    */
-  mayDeliver(projectId: string, origin: MessageOrigin): boolean {
+  mayDeliver(projectId: string, humanLed: boolean): boolean {
     const key = pmKey(projectId);
-    if (this.humanLed(origin)) {
+    if (humanLed) {
       this.clear(key);
       return true;
     }

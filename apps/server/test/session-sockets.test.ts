@@ -13,16 +13,20 @@ class FakeSocket extends EventEmitter {
 
 describe("the sockets of browser sessions", () => {
   let sockets: SessionSockets;
+  const opened: FakeSocket[] = [];
   beforeEach(() => {
     vi.useFakeTimers();
     sockets = new SessionSockets();
   });
   afterEach(() => {
-    sockets.stop();
+    // Nothing is left to look after: no timer either.
+    for (const socket of opened.splice(0)) socket.destroy();
+    expect(vi.getTimerCount()).toBe(0);
     vi.useRealTimers();
   });
   const open = (live: () => boolean) => {
     const socket = new FakeSocket();
+    opened.push(socket);
     sockets.add(socket as unknown as Socket, live);
     return socket;
   };

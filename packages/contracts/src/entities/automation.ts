@@ -197,10 +197,19 @@ export const AutomationRunStatus = z.enum([
 export type AutomationRunStatus = z.infer<typeof AutomationRunStatus>;
 
 /** Durable work which still needs admission by the automation that requested it. */
+const planned = {
+  /** What the automation did when this was planned (`AutomationListItem.revision`). */
+  definition: z.string().optional(),
+};
 export const AutomationRunIntent = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("start"), request: z.record(z.string(), z.json()) }),
-  z.object({ kind: z.literal("message"), input: UserInput, targetSessionId: Id.optional() }),
-  z.object({ kind: z.literal("triage"), input: UserInput }),
+  z.object({ kind: z.literal("start"), request: z.record(z.string(), z.json()), ...planned }),
+  z.object({
+    kind: z.literal("message"),
+    input: UserInput,
+    targetSessionId: Id.optional(),
+    ...planned,
+  }),
+  z.object({ kind: z.literal("triage"), input: UserInput, ...planned }),
 ]);
 export type AutomationRunIntent = z.infer<typeof AutomationRunIntent>;
 
@@ -226,6 +235,8 @@ export const AutomationRun = z
         "conflict_skip",
         /** An issue-intake run in a software- or dark-factory project: the factory loop owns intake. */
         "factory_intake",
+        /** Text by someone without write access, who isn't a trusted author, would start a session. */
+        "untrusted_author",
       ])
       .nullable(),
     sessionId: Id.nullable(),

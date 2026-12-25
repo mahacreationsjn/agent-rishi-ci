@@ -13,7 +13,6 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { NetworkAccess } from "../network/access";
 import type { LocalSessions } from "../network/local-sessions";
 import { pageKeyFor, showsPageKey } from "../network/page-keys";
-import type { SessionSockets } from "../network/session-sockets";
 import { PasswordRuleError, TrustedOriginError } from "../network/store";
 import { isRemoteRequest, peerAddress, proxyClientOf, trustedOriginOf } from "../security";
 import { badRequest, forbidden, notFound } from "../services/errors";
@@ -27,8 +26,6 @@ export interface NetworkRouteContext {
   browsers: LocalSessions;
   /** The install token, which exports leave out and page keys are made with. */
   token: string;
-  /** The browser sessions' open sockets, closed when one signs out. */
-  sockets: SessionSockets;
 }
 
 /** Session id of a remote caller, from its cookie. */
@@ -195,13 +192,13 @@ export function authRoutes(ctx: NetworkRouteContext) {
       if (!isRemoteRequest(c)) {
         const name = ctx.browsers.cookieName();
         ctx.browsers.revoke(getCookie(c, name));
-        ctx.sockets.closeEnded();
+        network.sockets.closeEnded();
         deleteCookie(c, name, { path: "/" });
         return c.json({ ok: true as const });
       }
       const id = remoteSessionId(c, ctx);
       if (id) network.store.revoke(id);
-      ctx.sockets.closeEnded();
+      network.sockets.closeEnded();
       deleteCookie(c, ctx.sessionCookie(), { path: "/" });
       return c.json({ ok: true as const });
     });

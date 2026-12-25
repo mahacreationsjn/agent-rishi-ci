@@ -1,6 +1,8 @@
 import { StartTeamRun } from "@agent-rishi/contracts";
 import { z } from "zod";
 import { defineTool, ToolError } from "../../define";
+import { projectFor } from "../shared/helpers";
+import { assertUserStarts } from "./issue-trust";
 
 export const listProjectTeams = defineTool({
   name: "list_project_teams",
@@ -22,7 +24,9 @@ export const startTeamRun = defineTool({
   roles: ["pm"],
   scope: "project",
   input: StartTeamRun.extend({ teamId: z.string().min(1) }),
-  handler: async (input, { services, projectId }) => {
+  handler: async (input, { services, projectId, sessionId, caller }) => {
+    const project = projectFor(services, projectId);
+    assertUserStarts(services, { caller, sessionId }, project, "start_team_run");
     const { id, status } = services.teams.create(projectId, input.teamId, input.goal);
     return { runId: id, status };
   },

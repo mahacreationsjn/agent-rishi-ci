@@ -4,6 +4,7 @@ import { type InterfaceMap, listAddresses } from "./addresses";
 import type { BindHost, HttpListener } from "./listener";
 import { generatePassphrase } from "./password";
 import { type SignInGate, SignInLimiter } from "./rate-limit";
+import { SessionSockets } from "./session-sockets";
 import type { RemoteAccessStore } from "./store";
 
 /** Interface addresses are re-read at most this often (Host/Origin checks run per request). */
@@ -39,6 +40,8 @@ export interface NetworkAccessOptions {
  * never involved.
  */
 export class NetworkAccess {
+  /** The browser sessions' open sockets, closed when one ends. */
+  readonly sockets = new SessionSockets();
   readonly store: RemoteAccessStore;
   readonly limiter: SignInLimiter;
   /** One limit for every sign-in that came through the trusted proxy together. */

@@ -21,8 +21,12 @@ export interface TriggerEvent {
   issue?: GithubIssue;
   /** Labels to match `filter.labels` against (an issue's labels, or the ones just added). */
   labels: string[];
-  branch: string | null;
+  /** Branches to match `filter.branches` against: a pull request's base, and its head unless it
+   * is a fork's, which anyone names as they like. */
+  branches: string[];
   author: string | null;
+  /** Where GitHub says who the author is; null for events nobody outside can cause. */
+  outside: { number: number; comment: boolean } | null;
   /** The session the event is about (session.* events, session-owned PRs). */
   sessionId: string | null;
 }
@@ -57,32 +61,34 @@ export function triggerEvents(
         vars: issueVars(issue),
         issue,
         labels: e.type === "issue.labeled" ? (added ?? []) : issue.labels,
-        branch: null,
+        branches: [],
         author: issue.author,
+        outside: { number: issue.number, comment: false },
         sessionId: null,
       });
     } else if (e.type === "issue.commented") {
       const { issue, comments } = e.payload as { issue: GithubIssue; comments: GithubNewComment[] };
       // People's comments only: Agent Rishi's own (triage notes, merge links) never trigger.
-      const human = comments.filter((c) => !c.fromAgentRishi);
-      const latest = human.at(-1);
-      if (!latest) continue;
-      out.push({
-        occurrenceSeq: e.seq,
-        event: "issue.commented",
-        projectId: issue.projectId,
-        vars: {
-          ...issueVars(issue),
-          "comment.author": latest.author ?? "",
-          "comment.body": latest.body,
-          "comment.url": latest.url,
-        },
-        issue,
-        labels: issue.labels,
-        branch: null,
-        author: latest.author,
-        sessionId: null,
-      });
+      // One each: a later comment by somebody else must not hide the one a trigger waits for.
+      for (const comment of comments.filter((c) => !c.fromAgentRishi)) {
+        out.push({
+          occurrenceSeq: e.seq,
+          event: "issue.commented",
+          projectId: issue.projectId,
+          vars: {
+            ...issueVars(issue),
+            "comment.author": comment.author ?? "",
+            "comment.body": comment.body,
+            "comment.url": comment.url,
+          },
+          issue,
+          labels: issue.labels,
+          branches: [],
+          author: comment.author,
+          outside: { number: issue.number, comment: true },
+          sessionId: null,
+        });
+      }
     } else if (e.type === "pr.review_requested") {
       const { pr, reviewers } = e.payload as { pr: GithubPr; reviewers: string[] };
       out.push({
@@ -91,8 +97,9 @@ export function triggerEvents(
         projectId: pr.projectId,
         vars: { ...prVars(pr), "pr.reviewers": reviewers.join(", ") },
         labels: [],
-        branch: pr.headBranch,
+        branches: branchesOf(pr),
         author: pr.author,
+        outside: { number: pr.number, comment: false },
         sessionId: pr.sessionId,
       });
     } else if (PR_EVENTS.has(e.type)) {
@@ -103,8 +110,10 @@ export function triggerEvents(
         projectId: pr.projectId,
         vars: prVars(pr),
         labels: [],
-        branch: pr.headBranch,
+        branches: branchesOf(pr),
         author: pr.author,
+        // Merging it was the decision of someone who may.
+        outside: e.type === "pr.merged" ? null : { number: pr.number, comment: false },
         sessionId: pr.sessionId,
       });
     } else if (e.type === "notice.created") {
@@ -119,13 +128,18 @@ export function triggerEvents(
         projectId: notice.projectId,
         vars: sessionVars(s),
         labels: [],
-        branch: s.branch,
+        branches: s.branch ? [s.branch] : [],
         author: null,
+        outside: null,
         sessionId: s.id,
       });
     }
   }
   return out;
+}
+
+function branchesOf(pr: GithubPr): string[] {
+  return pr.fromFork === false ? [pr.headBranch, pr.baseBranch] : [pr.baseBranch];
 }
 
 /** True when `automation`'s event trigger matches `event` (name and filter). */
@@ -137,7 +151,7 @@ export function triggerMatches(automation: Automation, event: TriggerEvent): boo
     const wanted = new Set(filter.labels.map((l) => l.toLowerCase()));
     if (!event.labels.some((l) => wanted.has(l.toLowerCase()))) return false;
   }
-  if (filter?.branches?.length && !(event.branch && filter.branches.includes(event.branch))) {
+  if (filter?.branches?.length && !event.branches.some((b) => filter.branches?.includes(b))) {
     return false;
   }
   if (filter?.authors?.length && !(event.author && filter.authors.includes(event.author))) {
@@ -168,9 +182,9 @@ export function startedByAutomation(
  */
 export function factoryOwnsIntake(
   automation: Automation,
-  event: TriggerEvent,
+  event: AutomationEventName | null,
   project: Project,
 ): boolean {
-  if (event.event !== "issue.opened" && event.event !== "issue.labeled") return false;
+  if (event !== "issue.opened" && event !== "issue.labeled") return false;
   return automation.action.type !== "message_pm" && isFactoryMode(project.autonomyMode);
 }

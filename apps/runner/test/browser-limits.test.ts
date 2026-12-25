@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BrowserManager, createBrowserCommandHandlers, normalizeUrl } from "../src/browser";
 import { copiesToUpload } from "../src/browser/handlers";
 import { BrowserLogs } from "../src/browser/logs";
-import { MAX_TABS } from "../src/browser/session";
+import { MAX_TABS } from "../src/browser/tab-state";
 import { runningIn } from "../src/ports";
 import type { ProcessRow } from "../src/process/inside";
 

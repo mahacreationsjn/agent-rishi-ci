@@ -9,7 +9,6 @@ import { NetworkAccess } from "../../src/network/access";
 import type { BindHost, HttpListener } from "../../src/network/listener";
 import { LocalSessions } from "../../src/network/local-sessions";
 import { pageKeyFor } from "../../src/network/page-keys";
-import { SessionSockets } from "../../src/network/session-sockets";
 import { RemoteAccessStore } from "../../src/network/store";
 import { authRoutes, networkRoutes } from "../../src/routes/network";
 import { errorResponse } from "../../src/routes/validate";
@@ -83,7 +82,6 @@ function build() {
     sessionCookie: () => `agent_rishi_session_${PORT}`,
     browsers,
     token: TOKEN,
-    sockets: new SessionSockets(),
   };
   const base = new Set(loopbackOrigins(PORT));
   app = new Hono();
@@ -102,8 +100,7 @@ function build() {
         trustedOrigins: () => network.store.trustedOrigins,
         port: () => PORT,
         sessionCookieName: ctx.sessionCookie,
-        verifySession: (t) => network.store.verifySession(t),
-        sessionLives: (t) => network.store.sessionLives(t),
+        sessions: network.store,
       },
     }),
   );

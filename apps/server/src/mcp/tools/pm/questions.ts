@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { wakesPm } from "../../../services/orchestration/notices";
 import { defineTool, ToolError } from "../../define";
-import { agentSessionOf } from "../shared/helpers";
+import { agentSessionOf, projectFor } from "../shared/helpers";
 import { questionItem } from "../shared/session-items";
+import { assertMaySteer } from "./issue-trust";
 
 /**
  * `answer_question` (§8.2 step 5): the PM answers a question one of its project's agent
@@ -26,7 +27,7 @@ export const answerQuestion = defineTool({
       .max(10_000)
       .describe("Your answer: an option's label or free text, with a short reason"),
   }),
-  handler: async ({ inboxItemId, answer }, { services, projectId }) => {
+  handler: async ({ inboxItemId, answer }, { services, projectId, sessionId, caller }) => {
     const item = services.inbox.find(inboxItemId);
     if (!item) throw new ToolError(`No inbox item ${inboxItemId}`);
     if (item.status !== "open") throw new ToolError(`That question was already ${item.status}`);
@@ -50,6 +51,8 @@ export const answerQuestion = defineTool({
         `This is a form from the ${asked.mcpServer} MCP server: its answers go to that server as data, so like an approval it stays with the user. Leave it open; the agent waits for the user.`,
       );
     }
+    const project = projectFor(services, projectId);
+    await assertMaySteer(services, { caller, sessionId }, project, session);
     // Every question of the item gets the answer (an `ask_user` question has one, `q1`).
     const ids = asked?.questions.map((q) => q.id) ?? ["q1"];
     const answers = Object.fromEntries(ids.map((id) => [id, [answer]]));

@@ -1,6 +1,10 @@
+import { realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, resolve } from "node:path";
 import { AutonomyLevel, type Project, ProviderId } from "@agent-rishi/contracts";
 import { z } from "zod";
-import { defineTool, ToolError } from "../../define";
+import { isInside } from "../../../services/files/path-guard";
+import { defineTool, type ServerToolContext, ToolError } from "../../define";
 import { projectFor } from "../shared/helpers";
 import { assertProviderLoaded, describeProviderParam } from "../shared/provider-choices";
 
@@ -10,6 +14,31 @@ const describeDefaultProvider = describeProviderParam(
   "The provider this project's sessions use unless one is named.",
   "An id that isn't loaded is refused while the runner is connected. A session uses it only while it is loaded (one the PM starts without naming a provider, only while it is ready), and otherwise falls back to the Settings default. Pick one that is ready.",
 );
+
+/** Refuse what only the user decides, in a turn their own message didn't start. */
+function assertUserAsked(ctx: ServerToolContext, refusal: string): void {
+  if (ctx.services.orchestration.loops.humanLed(ctx)) return;
+  throw new ToolError(
+    `${refusal}, and this turn wasn't started by the user's own message. Don't try again in this turn; if it matters, suggest it to them in your reply.`,
+  );
+}
+
+/** Refuse a folder that holds more than a project: agents would work in all of it. */
+function assertProjectFolder(path: string, dataHome: string): void {
+  const real = (p: string) => {
+    try {
+      return realpathSync.native(p);
+    } catch {
+      return resolve(p);
+    }
+  };
+  const folder = real(path);
+  const holds = [homedir(), dataHome].some((p) => isInside(folder, real(p)));
+  if (!holds && !isInside(real(dataHome), folder) && dirname(folder) !== folder) return;
+  throw new ToolError(
+    `${path} is not a project folder: it is or holds the user's home folder or Agent Rishi's own data. Name the project's own folder.`,
+  );
+}
 
 function compactProject(p: Project) {
   return {
@@ -62,8 +91,11 @@ export const createProject = defineTool({
     .refine((v) => Boolean(v.path) !== Boolean(v.cloneUrl), {
       message: "Give exactly one of path or cloneUrl",
     }),
-  handler: async (input, { services }) => {
+  handler: async (input, ctx) => {
+    const { services } = ctx;
+    assertUserAsked(ctx, "Not added: only the user adds projects");
     await assertProviderLoaded(services, input.defaultProvider);
+    if (input.path) assertProjectFolder(input.path, services.paths.home);
     const source = input.path
       ? { type: "local" as const, path: input.path }
       : { type: "clone" as const, url: input.cloneUrl as string };
@@ -99,8 +131,12 @@ export const updateProject = defineTool({
         "false: agent sessions opened from now on run without CI=true (only when the user asks, e.g. their Playwright or Yarn setup misbehaves under CI)",
       ),
   }),
-  handler: async ({ projectId, ...patch }, { services }) => {
+  handler: async ({ projectId, ...patch }, ctx) => {
+    const { services } = ctx;
     projectFor(services, projectId);
+    if (patch.autonomy !== undefined) {
+      assertUserAsked(ctx, "Not changed: only the user sets the autonomy level");
+    }
     if (Object.values(patch).every((v) => v === undefined))
       throw new ToolError("Nothing to change");
     await assertProviderLoaded(services, patch.defaultProvider);

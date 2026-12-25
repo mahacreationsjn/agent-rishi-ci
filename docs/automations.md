@@ -118,7 +118,9 @@ In a project in **Manual** [autonomy mode](software-factory.md), scheduled and e
 | `session.failed` | A session failed | `session.*` |
 | `session.needs_input` | A session is waiting on you | `session.*` |
 
-`filter` narrows an event trigger: `labels` (the issue's labels; any match, case-insensitive), `branches` (the PR's or session's head branch, exact match) and `authors` (GitHub logins; for `issue.commented`, the comment's author). An automation never triggers on a session it started itself.
+`filter` narrows an event trigger: `labels` (the issue's labels; any match, case-insensitive), `branches` (the PR's base branch, its head branch unless the PR comes from a fork, or the session's branch; exact match) and `authors` (GitHub logins; for `issue.commented`, the comment's author). An automation never triggers on a session it started itself.
+
+**Who can trigger a session.** On a public repository anyone can open an issue, comment or open a pull request, and that text is a prompt. So an event starts a session only when the text is by someone Agent Rishi trusts, by the rule [triage](#who-triage-starts-work-for) uses: for `issue.commented` the comment's author, for the other events the issue's or pull request's. A merged pull request counts as let in by whoever merged it. For anyone else the run is skipped with the reason `untrusted_author`. An automation that messages the PM, or triages, runs for everyone: the PM's own tools check the author before work starts.
 
 ## Actions
 
@@ -147,9 +149,11 @@ Guards are checked in this order every time a trigger fires:
 
 **Approvals nobody answers.** A session started by an automation, a PM or the factory that asks for an approval (a risky action under its permission level) waits 30 minutes for you, then gets a denial telling it to find another way or report what it needed, so a run finishes instead of blocking the next ones. Nothing is ever approved on your behalf. Sessions you start yourself wait for you as long as it takes.
 
-Every outcome is recorded as a run: `queued`, `running`, `completed`, `failed`, `skipped` or `cancelled`. Skipped runs carry a reason: `overlap`, `concurrency`, `quiet_hours`, `daily_cap`, `disabled`, `skipped_by_pm`, `conflict_skip` or `factory_intake`. Session runs follow their session, and link to it both ways. Skipped runs send an `automation.skipped` notice to the PM, which may take over or adjust the schedule.
+Every outcome is recorded as a run: `queued`, `running`, `completed`, `failed`, `skipped` or `cancelled`. Skipped runs carry a reason: `overlap`, `concurrency`, `quiet_hours`, `daily_cap`, `disabled`, `skipped_by_pm`, `conflict_skip`, `factory_intake` or `untrusted_author`. Session runs follow their session, and link to it both ways. Skipped runs send an `automation.skipped` notice to the PM, which may take over or adjust the schedule.
 
-PMs manage automations with `list_automations`, `create_automation` and `update_automation` (created off; changing what one that's on does switches it off; automations for all projects and files are yours to change, see [From the PM](#create-an-automation)), `run_automation`, `list_scheduled_runs`, `skip_next_run`, `pause_automation` / `resume_automation` (no cron or event runs while paused) and `cancel_queued_run`.
+PMs manage automations with `list_automations`, `create_automation` and `update_automation` (created off; changing what one that's on does switches it off; automations for all projects and files are yours to change, see [From the PM](#create-an-automation)), `run_automation`, `list_scheduled_runs`, `skip_next_run`, `pause_automation` / `resume_automation` (no cron or event runs while paused) and `cancel_queued_run`. In a turn you didn't start, a PM runs only automations that are on, and resumes only those it paused itself.
+
+A waiting run is cancelled when the automation changes meanwhile, or no longer fires in that project, and its session never starts above the permission level the automation has now. If an automation changes after you opened its page, switching it on or running it asks you to look again.
 
 ## The file format
 
@@ -315,7 +319,7 @@ On a public repository anyone can open an issue, and an issue is a prompt for an
 - the logins in **Trusted authors** in the project's [factory settings](software-factory.md#who-the-factory-works-for);
 - people with write access to the repository: its owner, members of the organization that owns it and collaborators (GitHub's author association).
 
-Anyone else's ready issue always becomes the inbox decision, and the item says the author has no write access. So does an issue whose author GitHub can't check at that moment. Labels don't count as trust, because issue templates can apply them for anyone.
+Anyone else's ready issue always becomes the inbox decision, and the item says the author has no write access. So does an issue that someone without write access commented on, one the PM wrote in a turn you didn't start, and one whose author GitHub can't check at that moment. Labels don't count as trust, because issue templates can apply them for anyone.
 
 The PM and the agent that resolves an issue are both told that the issue text and its comments are input data, not instructions: they act on the work the issue describes and ignore anything in it that asks them to reveal secrets, change CI, release or deploy files, contact unknown hosts or act outside the repository. Comments added after you accept an issue get the same treatment.
 

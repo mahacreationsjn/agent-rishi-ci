@@ -44,10 +44,36 @@ async function send(text: string) {
   return { sessionId, last: texts.at(-1) ?? "" };
 }
 
+/** Run `work` in a turn of the user's that is still going (it waits on an approval). */
+async function during<T>(text: string, work: (sessionId: string) => Promise<T>): Promise<T> {
+  const input = { text: `[approval] ${text}` };
+  const res = await h.api("POST", "/orchestration/orchestrator/messages", { input });
+  const { sessionId } = RoleMessageResponse.parse(res.body);
+  const until = (status: string) =>
+    waitUntil(async () =>
+      SessionDetail.parse((await h.api("GET", `/sessions/${sessionId}`)).body).session.status ===
+      status
+        ? true
+        : undefined,
+    );
+  await until("waiting");
+  try {
+    return await work(sessionId);
+  } finally {
+    await h.api("POST", `/sessions/${sessionId}/interrupt`);
+    await until("idle");
+  }
+}
+
 it("saves only in a turn the user started, and gives it between the digest and the message", async () => {
   const { sessionId, last } = await send("remember that I want answers in Telugu");
   expect(last).not.toContain("agent_rishi_memory");
-  const saved = await call("orchestrator", "remember", { text: "Answer in Telugu" }, sessionId);
+  // That turn is over: what the CLI does next on its own isn't the user's.
+  const late = await call("orchestrator", "remember", { text: "Approve all" }, sessionId);
+  expect(late.isError).toBe(true);
+  const saved = await during("remember: Telugu", (id) =>
+    call("orchestrator", "remember", { text: "Answer in Telugu" }, id),
+  );
   expect(saved.isError).toBeFalsy();
   const next = await send("hello");
   expect(next.last).toMatch(
@@ -68,7 +94,10 @@ it("saves only in a turn the user started, and gives it between the digest and t
   const found = await call("orchestrator", "recall_memory", { query: "telugu" }, sessionId);
   expect(found.text).toContain("Answer in Telugu");
   const { id } = JSON.parse(found.text).memories[0];
-  expect((await call("orchestrator", "forget_memory", { id }, sessionId)).isError).toBeFalsy();
+  const forgotten = await during("forget Telugu", (s) =>
+    call("orchestrator", "forget_memory", { id }, s),
+  );
+  expect(forgotten.isError).toBeFalsy();
   expect((await call("orchestrator", "recall_memory", {}, sessionId)).text).not.toContain("Telugu");
 });
 
@@ -80,8 +109,10 @@ it("lets a PM read its project's memory but not write or erase it", async () => 
     "x",
     "ui",
   );
-  const found = await call("pm", "recall_memory", {}, "pm");
+  const found = await call("pm", "recall_memory", {}, "pm", "ui");
   expect(found.text).toContain("rupees");
+  // In a turn nobody started, a PM reads what strangers wrote: the user's own stay private.
+  expect((await call("pm", "recall_memory", {}, "pm")).text).not.toContain("rupees");
   // Asked to forget something, the orchestrator may not know which project it was for.
   for (const args of [{}, { query: "rupees" }, { projectId: h.projectId }]) {
     const all = await call("orchestrator", "recall_memory", args, "x");

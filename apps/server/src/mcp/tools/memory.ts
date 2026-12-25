@@ -17,6 +17,23 @@ function assertUserAsked(ctx: ServerToolContext): void {
   );
 }
 
+/**
+ * Refuse to publish what the user asked to remember. The orchestrator and the PMs know it, and
+ * text on GitHub can ask them to repeat it. In a turn the user started, it is theirs to share.
+ */
+export function assertKeepsMemoryPrivate(
+  ctx: Pick<ServerToolContext, "services" | "role" | "caller" | "sessionId">,
+  ...texts: Array<string | undefined>
+): void {
+  if (ctx.role === "agent" || ctx.services.orchestration.loops.humanLed(ctx)) return;
+  for (const text of texts) {
+    if (!text || !ctx.services.orchestration.memory.saidIn(text)) continue;
+    throw new ToolError(
+      "Not posted: it quotes something the user asked you to remember, which is private. Write it without that.",
+    );
+  }
+}
+
 function assertOn(ctx: ServerToolContext): void {
   if (ctx.services.orchestration.memory.on()) return;
   throw new ToolError("The memory is off. The user can turn it on in Settings › Memory.");
@@ -75,7 +92,10 @@ export const recallMemory = defineTool({
         ? []
         : ctx.services.projects.list();
     const scopes = [OWNER_MEMORY_SCOPE, ...projects.map((p) => p.id)];
-    return { memories: ctx.services.orchestration.memory.recall(scopes, query).map(shown) };
+    const found = ctx.services.orchestration.memory.recall(scopes, query);
+    // What the user said is private, and in other turns a PM reads what strangers wrote.
+    const own = ctx.role === "pm" && !ctx.services.orchestration.loops.humanLed(ctx);
+    return { memories: found.filter((m) => !own || m.trustSource !== "owner").map(shown) };
   },
 });
 

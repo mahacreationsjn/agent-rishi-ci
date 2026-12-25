@@ -390,10 +390,8 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     name: z.literal("checkpoint.list"),
     cwd: z.string(),
     sessionId: Id,
-    /**
-     * First wait for checkpoints the runner is still writing for this session (the one for a
-     * turn that just ended), so the list ends with the state the conversation has reached.
-     */
+    /** First wait for checkpoints the runner is still writing for this session (the one for a
+     * turn that just ended), so the list ends with the state the conversation has reached. */
     settled: z.boolean().optional(),
   }),
   /** Diff between two checkpoints; without `to`, against the current working tree. */
@@ -412,10 +410,7 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     index: CheckpointIndex,
     paths: z.array(z.string()).optional(),
   }),
-  /**
-   * Listening localhost ports of processes started by this runner, plus `probe`d ports; with
-   * `cwd`, only those of processes that run in that folder.
-   */
+  /** Ports of processes this runner started (with `cwd`: in that folder) and `probe`d ones. */
   z.object({
     name: z.literal("ports.list"),
     cwd: z.string().optional(),

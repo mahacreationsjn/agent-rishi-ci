@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { ApprovedAutonomy, Automation, AutonomyLevel } from "@agent-rishi/contracts";
+import { conflict } from "../errors";
 
 /** The fields that decide what an automation does, when and how often. */
 export const BEHAVIOUR_FIELDS = ["trigger", "action", "guards"] as const;
@@ -17,7 +19,35 @@ export function changesBehaviour(
   return BEHAVIOUR_FIELDS.some((key) => !isDeepStrictEqual(before[key], after[key]));
 }
 
+const sorted = (_key: string, value: unknown) =>
+  value && typeof value === "object" && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)))
+    : value;
+
+/** A key for what an automation does now (its name and switch aside). */
+export function revisionOf(a: Pick<Automation, (typeof BEHAVIOUR_FIELDS)[number]>): string {
+  const text = JSON.stringify(
+    BEHAVIOUR_FIELDS.map((key) => a[key]),
+    sorted,
+  );
+  return createHash("sha256").update(text).digest("base64url").slice(0, 22);
+}
+
+/** Refuse a person's yes to something else than they saw (`seen`: absent for older clients). */
+export function assertSeen(a: Automation, seen: string | undefined): void {
+  if (seen === undefined || seen === revisionOf(a)) return;
+  throw conflict(
+    `"${a.name}" changed since you opened this page. Look at what it does now, then try again.`,
+    "automation_changed",
+  );
+}
+
 const RANK: Record<AutonomyLevel, number> = { read_only: 0, supervised: 1, auto: 2, full: 3 };
+
+/** The lower of two permission levels. */
+export function lowerAutonomy(a: AutonomyLevel, b: AutonomyLevel): AutonomyLevel {
+  return RANK[a] <= RANK[b] ? a : b;
+}
 
 /** The permission level an automation's sessions ask for (undefined: the project's default). */
 export function askedAutonomy(a: Pick<Automation, "action">): AutonomyLevel | undefined {

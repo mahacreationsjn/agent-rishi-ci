@@ -6,6 +6,7 @@ import type {
   TriagePolicy,
 } from "@agent-rishi/contracts";
 import { UNTRUSTED_INPUT } from "../factory/prompts";
+import { promptName } from "./prompt";
 
 /**
  * The texts of issue triage (§10): the request a triage run sends to the PM, and the brief of
@@ -26,7 +27,7 @@ export function triageRequestText(opts: {
     .map(([decision, names]) => `  - ${decision}: ${names.length ? names.join(", ") : "(none)"}`)
     .join("\n");
   return [
-    `Issue triage (automation "${automation.name}", run ${run.id}).`,
+    `Issue triage (automation "${promptName(automation)}", run ${run.id}).`,
     `New issue #${issue.number}: ${issue.title ?? ""}`,
     issue.url,
     "",

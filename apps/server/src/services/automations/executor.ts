@@ -1,24 +1,24 @@
 import { createHash, randomUUID } from "node:crypto";
-import {
-  type Automation,
-  type AutomationRun,
-  type AutonomyLevel,
-  type ConflictDecision,
-  type GitHubIssueRef,
-  type GithubIssue,
-  type Project,
-  type RunAutomationResponse,
-  type Session,
-  type SessionStatus,
-  StartSessionRequest,
-  type TurnStatus,
-  type UserInput,
+import type {
+  Automation,
+  AutomationRun,
+  AutonomyLevel,
+  ConflictDecision,
+  GitHubIssueRef,
+  GithubIssue,
+  Project,
+  RunAutomationResponse,
+  Session,
+  SessionStatus,
+  TurnStatus,
+  UserInput,
 } from "@agent-rishi/contracts";
 import { errorMessage } from "../errors";
 import type { OrchestrationService } from "../orchestration/orchestration-service";
 import { findConflicts } from "../sessions/conflicts";
 import type { SessionRepo } from "../sessions/repo";
 import type { SessionService } from "../sessions/session-service";
+import { revisionOf } from "./approval";
 import {
   overConcurrencyCap,
   overlapOutcome,
@@ -27,7 +27,8 @@ import {
   type TriggerKind,
 } from "./guards";
 import { ManagedAutomationRuns, managedResponse } from "./managed-runs";
-import { renderTemplate, renderWorkKey, runHeader, type TemplateVars } from "./prompt";
+import { renderWorkKey, type TemplateVars } from "./prompt";
+import { pmMessage, startRequest } from "./run-request";
 import type { RunStore } from "./runs";
 import type { TriageService } from "./triage";
 
@@ -71,13 +72,6 @@ function runId(req: FireRequest): string {
   return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
 }
 
-const TRIGGER_TEXT: Record<TriggerKind, string> = {
-  cron: "scheduled",
-  catch_up: "catching up a missed schedule",
-  event: "event trigger",
-  manual: "run by hand",
-};
-
 /**
  * The run status a tracked session's status maps to. An idle session finished its turn: the
  * run completed, unless that turn was interrupted (stopped) or failed.
@@ -120,6 +114,9 @@ export const TRIAGE_TIMEOUT_MS = 30 * 60_000;
  */
 export class AutomationExecutor {
   readonly managed: ManagedAutomationRuns;
+
+  /** Runs on their way to being saved: several events of one batch count against the caps. */
+  private readonly starting = new Map<string, number>();
 
   constructor(private readonly deps: ExecutorDeps) {
     this.managed = new ManagedAutomationRuns(deps);
@@ -201,12 +198,14 @@ export class AutomationExecutor {
       run: this.recordSkipped(run, reason),
     });
 
+    const key = `${automation.id}\n${project.id}`;
+    const starting = this.starting.get(key) ?? 0;
     const pre = preflightSkip({
       guards: automation.guards,
       triggeredBy,
       now,
       timezone: req.timezone,
-      runsToday: this.deps.runs.countToday(automation.id, project.id, now, req.timezone),
+      runsToday: this.deps.runs.countToday(automation.id, project.id, now, req.timezone) + starting,
     });
     if (pre) return skip(pre);
 
@@ -218,13 +217,30 @@ export class AutomationExecutor {
     if (overlap.kind === "conflict") return { status: "conflict", existing: overlap.existing };
     if (overlap.kind === "skip") return skip(overlap.reason);
     const decision = overlap.kind === "decide" ? overlap.decision : undefined;
-    const active = this.deps.runs.activeCount(automation.id, project.id);
+    const active = this.deps.runs.activeCount(automation.id, project.id) + starting;
     if (
       overConcurrencyCap(automation.guards, triggeredBy, active, decision?.resolution === "wait")
     ) {
       return skip("concurrency");
     }
 
+    this.starting.set(key, starting + 1);
+    try {
+      return await this.perform(req, run, decision);
+    } finally {
+      const left = (this.starting.get(key) ?? 1) - 1;
+      if (left > 0) this.starting.set(key, left);
+      else this.starting.delete(key);
+    }
+  }
+
+  /** Do what the automation does, once its guards let it; a failure is recorded on the run. */
+  private async perform(
+    req: FireRequest,
+    run: AutomationRun,
+    decision: ConflictDecision | undefined,
+  ): Promise<RunAutomationResponse> {
+    const { automation, project } = req;
     try {
       if (this.deps.sessions.factoryBudgetAdmissionEnabled?.()) {
         return await this.beginManaged(req, run, decision);
@@ -233,17 +249,15 @@ export class AutomationExecutor {
         case "start_session":
           return await this.startSession(req, run, decision);
         case "message_pm": {
-          const text = renderTemplate(automation.action.message, req.vars);
-          const res = await this.deps.orchestration().sendToRole(
-            "pm",
-            project.id,
-            {
-              text: `Automation "${automation.name}" (${TRIGGER_TEXT[triggeredBy]}):\n\n${text}`,
-              attachments: [],
-            },
-            "queue",
-            "automation",
-          );
+          const res = await this.deps
+            .orchestration()
+            .sendToRole(
+              "pm",
+              project.id,
+              { text: pmMessage(req, automation.action.message), attachments: [] },
+              "queue",
+              "automation",
+            );
           return this.finished(run, res.sessionId);
         }
         case "triage": {
@@ -253,7 +267,7 @@ export class AutomationExecutor {
           const waiting = this.deps.runs.save({
             ...run,
             sessionId: pmId,
-            progress: { text: "Waiting for the PM's triage decision", at: now.toISOString() },
+            progress: { text: "Waiting for the PM's triage decision", at: run.startedAt },
           });
           return { status: "started", run: waiting, sessionId: pmId };
         }
@@ -277,16 +291,14 @@ export class AutomationExecutor {
       case "start_session":
         intent = {
           kind: "start",
-          request: JSON.parse(JSON.stringify(this.startRequest(req, run, decision))),
+          request: JSON.parse(JSON.stringify(startRequest(req, run, decision))),
         };
         break;
       case "message_pm":
         intent = {
           kind: "message",
           input: {
-            text: `Automation "${automation.name}" (${TRIGGER_TEXT[req.triggeredBy]}):
-
-${renderTemplate(automation.action.message, req.vars)}`,
+            text: pmMessage(req, automation.action.message),
             attachments: [],
             from: "automation",
           } satisfies UserInput,
@@ -300,6 +312,7 @@ ${renderTemplate(automation.action.message, req.vars)}`,
         };
         break;
     }
+    intent = { ...intent, definition: revisionOf(automation) };
     // Save the request before any await. The cron cursor and release sweep can recover it.
     return this.managed.admit(this.deps.runs.save({ ...run, status: "queued", intent }));
   }
@@ -332,44 +345,12 @@ ${renderTemplate(automation.action.message, req.vars)}`,
     return { status: "started", run: saved, sessionId };
   }
 
-  private startRequest(
-    req: FireRequest,
-    run: AutomationRun,
-    decision: ConflictDecision | undefined,
-  ) {
-    const { automation, project } = req;
-    if (automation.action.type !== "start_session") throw new Error("not a session action");
-    const action = automation.action;
-    const prompt = renderTemplate(action.prompt, req.vars);
-    return StartSessionRequest.parse({
-      projectId: project.id,
-      role: "agent",
-      provider: action.provider,
-      model: action.model,
-      effort: action.effort,
-      autonomy: req.autonomy,
-      purpose: run.purpose,
-      workKey: run.workKey,
-      startedBy: run.startedBy,
-      title: action.title ? renderTemplate(action.title, req.vars) : automation.name,
-      issue: req.issue
-        ? { number: req.issue.number, url: req.issue.url, title: req.issue.title }
-        : undefined,
-      input: {
-        text: `${runHeader(automation, run.id, TRIGGER_TEXT[req.triggeredBy])}\n\n${prompt}`,
-        attachments: [],
-        from: "automation",
-      },
-      conflict: decision,
-    });
-  }
-
   private async startSession(
     req: FireRequest,
     run: AutomationRun,
     decision: ConflictDecision | undefined,
   ): Promise<RunAutomationResponse> {
-    const start = this.startRequest(req, run, decision);
+    const start = startRequest(req, run, decision);
     const res = await this.deps.sessions.start(start);
     switch (res.status) {
       case "conflict":

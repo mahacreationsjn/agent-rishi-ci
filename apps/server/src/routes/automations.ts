@@ -133,8 +133,8 @@ export function automationRoutes(s: AppServices) {
       return c.json({ ok: true as const });
     })
     .post("/:id/enable", jsonBody(SetAutomationEnabledRequest), (c) => {
-      const { projectId } = c.req.valid("json");
-      const updated = a.definitions.setEnabled(c.req.param("id"), true, projectId);
+      const { projectId, revision } = c.req.valid("json");
+      const updated = a.definitions.setEnabled(c.req.param("id"), true, projectId, revision);
       a.refresh();
       return c.json(itemOf(s, updated, projectId));
     })

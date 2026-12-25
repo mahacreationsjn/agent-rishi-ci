@@ -7,6 +7,7 @@ import type {
   WorkType,
 } from "@agent-rishi/contracts";
 import { errorMessage } from "../errors";
+import { isUnattendedIssue } from "../github/issues";
 import { classifyIssue, TYPE_LABEL } from "./classify";
 import type { FactoryContext } from "./context";
 import { issueHeld, itemHeld } from "./hold";
@@ -73,8 +74,9 @@ export async function intakeIssues(
   const trusted = trustedLogins(project.factoryLimits, viewer);
 
   for (const issue of fresh.sort((a, b) => a.number - b.number)) {
-    const ok = isTrustedAuthor(issue.author, trusted);
-    if (!ok && viewer === null) continue;
+    const unattended = isUnattendedIssue(issue.body);
+    const ok = isTrustedAuthor(issue.author, trusted) && !unattended;
+    if (!ok && !unattended && viewer === null) continue;
     const by = issue.author ? `@${issue.author}` : "an unknown author";
     ctx.store.createItem({
       projectId: project.id,
@@ -86,7 +88,11 @@ export async function intakeIssues(
       trust: ok ? "trusted" : "untrusted",
       author: issue.author,
       issue: { number: issue.number, url: issue.url, title: issue.title },
-      reason: ok ? null : `Opened by ${by}, who is not a trusted author`,
+      reason: ok
+        ? null
+        : unattended
+          ? "Written by the project manager in a turn you didn't start"
+          : `Opened by ${by}, who is not a trusted author`,
     });
   }
 
@@ -103,7 +109,10 @@ export async function intakeIssues(
         reason: "The issue was closed on GitHub",
         finishedAt: ctx.now().toISOString(),
       }));
-    } else if (isTrustedAuthor(item.author, trusted)) {
+    } else if (
+      isTrustedAuthor(item.author, trusted) &&
+      !(item.issue && isUnattendedIssue(ctx.github.issue(project.id, item.issue.number)?.body))
+    ) {
       ctx.store.updateItem(item.id, (i) => ({
         ...i,
         stage: "candidate",

@@ -20,8 +20,6 @@ import { and, eq } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { githubIssues } from "../../db/schema";
 import { badRequest, conflict } from "../errors";
-import type { FactoryGithub } from "../factory/github-port";
-import { hasWriteAccess, isTrustedAuthor, trustedLogins } from "../factory/trust";
 import { rowToIssue } from "../github/rows";
 import type { InboxService } from "../inbox-service";
 import type { OrchestrationService } from "../orchestration/orchestration-service";
@@ -29,18 +27,14 @@ import type { ProjectService } from "../projects/project-service";
 import { sessionBudgetTarget } from "../sessions/claims";
 import type { SessionRepo } from "../sessions/repo";
 import type { SessionService } from "../sessions/session-service";
+import { lowerAutonomy } from "./approval";
+import {
+  type AuthorTrust,
+  AuthorTrustCheck,
+  type TriageGithub,
+  untrustedNote,
+} from "./author-trust";
 import { issueSessionPrompt, triageRequestText } from "./triage-prompts";
-
-/** What triage asks GitHub to decide whether an issue's author is trusted. */
-export type TriageGithub = Pick<FactoryGithub, "viewerLogin" | "issueAuthor">;
-
-/** Whether an issue's author may have work started for them without asking. */
-export interface AuthorTrust {
-  trusted: boolean;
-  author: string | null;
-  /** GitHub answered the write-access question (false: it could not be checked). */
-  checked: boolean;
-}
 
 export interface TriageDeps {
   db: Db;
@@ -52,7 +46,7 @@ export interface TriageDeps {
   /** Who opened an issue and whether they have write access (shared with the factory). */
   github: TriageGithub;
   /** The project's enabled triage automation, if any. */
-  triageAutomation: (projectId: string) => Automation | undefined;
+  triageAutomation: (projectId: string, opts?: { evenPaused?: boolean }) => Automation | undefined;
   /**
    * The permission level of a session it starts: its policy's, capped at the level a person
    * approved (undefined: the project's default). The policy's own level when absent.
@@ -72,14 +66,6 @@ function policyOf(automation: Automation | undefined): TriagePolicy {
   return TriagePolicy.parse(raw ?? {});
 }
 
-/** What the inbox item says when the author is not trusted. */
-function untrustedNote({ author, checked }: AuthorTrust): string {
-  const who = author ? `@${author}` : "an unknown author";
-  return checked
-    ? `Opened by ${who}, who has no write access to the repository and is not a trusted author, so Agent Rishi won't start work on it without you.`
-    : `Opened by ${who}, who is not a trusted author. Agent Rishi couldn't check their write access on GitHub, so it won't start work on it without you.`;
-}
-
 /**
  * Issue triage (§10). A triage run hands the new issue to the project's PM with the policy;
  * the PM classifies it with its GitHub tools (`get_issue`, `list_issues`, `triage_issue`) and
@@ -89,10 +75,15 @@ function untrustedNote({ author, checked }: AuthorTrust): string {
  *
  * On a public repository anyone can open an issue, and an issue is a prompt for an agent. So
  * only issues by trusted authors start work by themselves: the factory's trusted authors, the
- * account Agent Rishi uses on GitHub, and people with write access to the repository.
+ * account Agent Rishi uses on GitHub, and people with write access to the repository. The same
+ * goes for whoever commented on it.
  */
 export class TriageService {
-  constructor(private readonly deps: TriageDeps) {}
+  private readonly trust: AuthorTrustCheck;
+
+  constructor(private readonly deps: TriageDeps) {
+    this.trust = new AuthorTrustCheck(deps.github);
+  }
 
   /** Send the triage request to the PM; returns the PM session id. */
   async request(
@@ -136,8 +127,8 @@ export class TriageService {
     if (report.decision !== "ready") return { status: "recorded" };
     const automation = this.deps.triageAutomation(project.id);
     const policy = this.sessionPolicy(automation, project);
-    const { issue, author } = this.syncedIssue(project, report.issueNumber);
-    const trust = await this.authorTrust(project, report.issueNumber, author);
+    const { issue } = this.syncedIssue(project, report.issueNumber);
+    const trust = await this.workTrust(project, report.issueNumber);
     if (automation && policy.autoStart && project.autonomyMode !== "manual" && trust.trusted) {
       const itemId = triageItemId(project.id, issue.number);
       const managed = this.deps.sessions.factoryBudgetAdmissionEnabled?.();
@@ -255,7 +246,12 @@ export class TriageService {
         this.deps.sessions.budgetHolds(sessionBudgetTarget(session)).length > 0
       )
         continue;
-      const trust = await this.issueAuthorTrust(project, session.issue.number);
+      const policy = this.sessionPolicy(automation, project);
+      const autonomy = lowerAutonomy(session.autonomy, policy.autonomy ?? session.autonomy);
+      if (autonomy !== session.autonomy) {
+        this.deps.repo.update(session.id, (s) => ({ ...s, autonomy }));
+      }
+      const trust = await this.workTrust(project, session.issue.number);
       if (trust.trusted) await this.deps.sessions.releaseHeldStart(session, "automation");
       // Not checked: GitHub can't be asked right now, so the start waits for a later sweep.
       else if (trust.checked) await this.deps.sessions.stop(session.id);
@@ -276,7 +272,8 @@ export class TriageService {
     const item = this.openItem(itemId);
     const project = this.deps.projects.get(item.projectId ?? "");
     if (!item.issue) throw badRequest("The decision has no issue", "no_issue");
-    const policy = this.sessionPolicy(this.deps.triageAutomation(project.id), project);
+    const automation = this.deps.triageAutomation(project.id, { evenPaused: true });
+    const policy = this.sessionPolicy(automation, project);
     const start = await this.startForIssue(
       project,
       item.issue,
@@ -348,40 +345,26 @@ export class TriageService {
     );
   }
 
-  /**
-   * Whether the author of issue `number` is trusted, by the rule triage uses. The PM's
-   * `start_session` checks it in turns the user's own message didn't start (#137).
-   */
-  async issueAuthorTrust(project: Project, number: number): Promise<AuthorTrust> {
-    const { author } = this.syncedIssue(project, number);
-    return this.authorTrust(project, number, author);
+  /** The same for the whole issue: its author, and everyone who commented. */
+  private workTrust(project: Project, number: number): Promise<AuthorTrust> {
+    return this.trust.work(project, number, this.syncedIssue(project, number));
   }
 
-  /**
-   * Whether the issue's author is trusted: a trusted author of the project, the account
-   * Agent Rishi uses on GitHub, or someone with write access to the repository. Unknown authors,
-   * and authors whose access GitHub can't confirm right now, are not.
-   */
-  private async authorTrust(
-    project: Project,
-    number: number,
-    synced: string | null,
-  ): Promise<AuthorTrust> {
-    const viewer = await this.deps.github.viewerLogin().catch(() => null);
-    const logins = trustedLogins(project.factoryLimits, viewer);
-    if (isTrustedAuthor(synced, logins)) return { trusted: true, author: synced, checked: true };
-    const live = await this.deps.github.issueAuthor(project.id, number).catch(() => null);
-    const author = live?.login ?? synced;
-    if (!live) return { trusted: false, author, checked: false };
-    const trusted = isTrustedAuthor(author, logins) || hasWriteAccess(live.association);
-    return { trusted, author, checked: true };
+  /** Whether the author of issue `number` is trusted (`AuthorTrustCheck`). */
+  issueAuthorTrust(project: Project, number: number): Promise<AuthorTrust> {
+    return this.trust.author(project, number, this.syncedIssue(project, number));
+  }
+
+  /** Whether text by `author` may start work (`AuthorTrustCheck`). */
+  mayStartWork(...args: Parameters<AuthorTrustCheck["mayStartWork"]>): Promise<boolean> {
+    return this.trust.mayStartWork(...args);
   }
 
   /** The synced issue and its author when known, else a link built from the repository. */
   private syncedIssue(
     project: Project,
     number: number,
-  ): { issue: GitHubIssueRef; author: string | null } {
+  ): { issue: GitHubIssueRef; author: string | null; body: string | null } {
     const row = this.deps.db
       .select()
       .from(githubIssues)
@@ -389,10 +372,11 @@ export class TriageService {
       .get();
     if (row) {
       const issue = rowToIssue(row);
-      return { issue: { number, url: issue.url, title: issue.title }, author: issue.author };
+      const { url, title, author, body } = issue;
+      return { issue: { number, url, title }, author, body: body ?? null };
     }
     if (project.kind !== "github") throw badRequest("Triage needs a GitHub project", "not_github");
     const url = `https://github.com/${project.github.owner}/${project.github.repo}/issues/${number}`;
-    return { issue: { number, url }, author: null };
+    return { issue: { number, url }, author: null, body: null };
   }
 }

@@ -14,6 +14,7 @@ import type { ChatMemory } from "../memory/chat-memory";
 import type { DecoratedInput } from "../sessions/input-decorator";
 import type { NoticeCards } from "./cards";
 import { renderNotices } from "./digest";
+import { isMessage, noticeFacts, renderNoticeFacts } from "./notice-facts";
 import type { NoticeStore } from "./notices";
 import { ownWords } from "./turn-text";
 import type { WakeScheduler } from "./wake-scheduler";
@@ -24,7 +25,7 @@ export interface NoticeDeliveryDeps {
   cards: NoticeCards;
   wakes: Pick<WakeScheduler, "request">;
   /** The status digest for a role session's next turn. */
-  digestFor: (session: Session) => string;
+  digestFor: (session: Session, userLed: boolean) => string;
   /** What the turn gets from the memory (§8.5). */
   memory?: Pick<ChatMemory, "forTurn">;
   projectName: (id: string) => string;
@@ -38,6 +39,30 @@ export interface NoticeDeliveryDeps {
    */
   retryDelaysMs?: number[];
   log?: (message: string) => void;
+}
+
+/** Whose turn an input starts. */
+export interface TurnSender {
+  /** The user's own message, or one passed on from it: what the turn does, they asked for. */
+  userLed: boolean;
+  /** An automation's run, whose text can come from people on GitHub. */
+  outside: boolean;
+}
+
+/** Whether the turn a notice is part of has the role read what people on GitHub wrote. */
+function aboutOutsiders(n: Notice): boolean {
+  switch (n.type) {
+    case "issue.opened":
+    case "review.submitted":
+      return true;
+    case "pr.opened":
+    case "pr.checks_failed":
+    case "pr.checks_passed":
+    case "pr.merged":
+      return n.data.sessionId === null;
+    default:
+      return false;
+  }
 }
 
 /** Whether a stored notice should wake its target (older notices didn't record it). */
@@ -58,28 +83,50 @@ const keyOf = (session: Session) =>
  *   are woken again;
  * - when a role session's turn that carried notices fails (an overloaded model, say), the
  *   notices go back to undelivered and the session is woken again a few times, backing off.
+ *   After that their text is left out, and a turn that still fails gives them up, so nothing
+ *   an agent wrote can keep every later turn from finishing;
+ * - a turn the user's own message starts carries what happened, never what others wrote, and
+ *   messages to the role wait for a turn of their own: the user's authority is for their words.
  */
 export class NoticeDelivery {
   private readonly claimed = new Set<string>();
   private readonly failures = new Map<string, number>();
+  /** Notices that every retry failed with: carried once more, without their text. */
+  private readonly suspects = new Set<string>();
+  /** Sessions whose last turn left messages for the next one. */
+  private readonly keptBack = new Set<string>();
   private readonly timers = new Set<NodeJS.Timeout>();
 
   constructor(private readonly deps: NoticeDeliveryDeps) {}
 
   /** Prepend the status digest, the memory and the undelivered notices to a role session's input (§8.4). */
-  decorate(session: Session, input: UserInput): DecoratedInput {
+  decorate(
+    session: Session,
+    input: UserInput,
+    sender: TurnSender = { userLed: false, outside: false },
+  ): DecoratedInput {
     if (session.role === "agent") return { input };
     try {
-      const parts = [this.deps.digestFor(session)];
-      const pending = this.deps.notices
+      const parts = [this.deps.digestFor(session, sender.userLed)];
+      const undelivered = this.deps.notices
         .undelivered(
           session.role === "pm" ? "pm" : "orchestrator",
           session.role === "pm" ? session.projectId : null,
         )
         .filter((n) => !this.claimed.has(n.id));
-      const updates = pending.length > 0 ? renderNotices(pending, this.deps.projectName) : "";
+      const pending = sender.userLed ? undelivered.filter((n) => !isMessage(n)) : undelivered;
+      const kept = undelivered.length - pending.length;
+      if (kept > 0) this.keptBack.add(session.id);
+      const updates = sender.userLed
+        ? renderNoticeFacts(pending, this.deps.projectName, kept)
+        : pending.length > 0
+          ? renderNotices(pending, this.deps.projectName, (n) =>
+              this.suspects.has(n.id) ? noticeFacts(n, true) : undefined,
+            )
+          : "";
       const about = [ownWords(input.text), ...updates.split("\n").slice(2, -1)].join("\n");
-      const memory = this.deps.memory?.forTurn(session, about);
+      const outside = !sender.userLed && (sender.outside || pending.some(aboutOutsiders));
+      const memory = this.deps.memory?.forTurn(session, about, { outside });
       parts.push(...[memory?.text ?? "", updates].filter(Boolean));
       parts.push(input.text);
       const ids = pending.map((n) => n.id);
@@ -128,6 +175,10 @@ export class NoticeDelivery {
       if (session.rootThreadId && session.rootThreadId !== event.threadId) continue;
       if (e.type === "agent.turn.completed") {
         this.failures.delete(session.id);
+        if (this.suspects.size > 0) {
+          for (const id of this.carried(session.id, event.turnId)) this.suspects.delete(id);
+        }
+        this.wakeForKept(session);
         continue;
       }
       this.turnFailed(session, event.turnId);
@@ -139,8 +190,23 @@ export class NoticeDelivery {
     this.timers.clear();
   }
 
+  /** The messages a turn of the user's left behind get their own, once it is over. */
+  private wakeForKept(session: Session): void {
+    if (!this.keptBack.delete(session.id)) return;
+    const [target, projectId] =
+      session.role === "pm"
+        ? (["pm", session.projectId] as const)
+        : (["orchestrator", null] as const);
+    if (this.deps.notices.undelivered(target, projectId).some(wakesTarget)) {
+      this.deps.wakes.request(keyOf(session));
+    }
+  }
+
   private turnFailed(session: Session, turnId: string): void {
-    const carried = this.carried(session.id, turnId);
+    const all = this.carried(session.id, turnId);
+    // Failed without their text too: they are given up (the session's transcript shows them).
+    const givenUp = all.filter((id) => this.suspects.delete(id));
+    const carried = all.filter((id) => !givenUp.includes(id));
     if (carried.length === 0) return;
     this.deps.notices.markReturned(carried);
     const attempt = (this.failures.get(session.id) ?? 0) + 1;
@@ -148,8 +214,9 @@ export class NoticeDelivery {
     const delays = this.deps.retryDelaysMs ?? [30_000, 2 * 60_000, 10 * 60_000];
     const delay = delays[attempt - 1];
     if (delay === undefined) {
+      for (const id of carried) this.suspects.add(id);
       this.deps.log?.(
-        `orchestration: ${keyOf(session)} keeps failing; its updates wait for its next message`,
+        `orchestration: ${keyOf(session)} keeps failing; its updates wait for its next message, without their text`,
       );
       return;
     }

@@ -38,8 +38,10 @@ export interface AutomationPort {
   listScheduledRuns(projectId: string | null, limit?: number): ScheduledRun[];
   /** Skip the next occurrence; returns it, or null when nothing is scheduled. */
   skipNextRun(automationId: string, projectId: string): Promise<ScheduledRun | null>;
-  pause(automationId: string, projectId: string): Promise<void>;
-  resume(automationId: string, projectId: string): Promise<void>;
+  pause(automationId: string, projectId: string, by?: "user" | "pm"): Promise<void>;
+  resume(automationId: string, projectId: string, by?: "user" | "pm"): Promise<void>;
+  /** Whether the PM set the pause the automation has now. */
+  pausedByPm(automationId: string, projectId: string): boolean;
   cancelQueuedRun(runId: string, projectId: string): Promise<void>;
 }
 
@@ -72,6 +74,9 @@ export class UnavailableAutomationPort implements AutomationPort {
   }
   async pause(): Promise<void> {
     throw unavailable("Automation scheduling", "automations_unavailable");
+  }
+  pausedByPm(): boolean {
+    return false;
   }
   async resume(): Promise<void> {
     throw unavailable("Automation scheduling", "automations_unavailable");

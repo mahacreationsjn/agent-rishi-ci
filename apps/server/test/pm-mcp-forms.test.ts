@@ -103,7 +103,13 @@ describe("the PM and MCP servers' forms", () => {
 
   const call = (inboxItemId: string, answer: string) =>
     answerQuestion.handler({ inboxItemId, answer }, {
-      services: { inbox, sessionRepo: repo, db: db.db, sessions: { respond } },
+      services: {
+        inbox,
+        sessionRepo: repo,
+        db: db.db,
+        sessions: { respond },
+        projects: { get: () => ({ id: "p1", kind: "local" }) },
+      },
       projectId: "p1",
       sessionId: "pm-1",
       role: "pm",

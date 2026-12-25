@@ -1,12 +1,14 @@
-import { closeSync, lstatSync, openSync, readSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { writeFileDurably } from "@agent-rishi/providers";
+import { lstatSync, realpathSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { readRealFile, WorkspaceFsError, writeFileDurably } from "@agent-rishi/providers";
 import { ServiceError } from "../errors";
 import type { ProjectService } from "../projects/project-service";
 
 /** Relative path of a project's PM notes. */
 export const NOTES_PATH = ".agent-rishi/notes.md";
 const MAX_BYTES = 200_000;
+/** Heading of the notes the PM wrote in turns the user didn't start; always the last ones. */
+export const UNCONFIRMED_NOTES = "## Unconfirmed (noted in turns the user didn't start)";
 
 const tooLarge = () =>
   new ServiceError(413, "notes_too_large", "Project notes are limited to 200 KB");
@@ -40,14 +42,13 @@ export class ProjectNotes {
     if (!info) return "";
     if (!info.isFile()) throw notPlain();
     if (info.size > MAX_BYTES) throw tooLarge();
-    const fd = openSync(file, "r");
+    // The path as the disk has it (the project's own folder may be reached through a link).
+    const real = join(realpathSync.native(dirname(file)), basename(file));
     try {
-      const buf = Buffer.alloc(MAX_BYTES + 1);
-      const read = readSync(fd, buf, 0, buf.length, 0);
-      if (read > MAX_BYTES) throw tooLarge();
-      return buf.subarray(0, read).toString("utf8");
-    } finally {
-      closeSync(fd);
+      return readRealFile(real, MAX_BYTES).toString("utf8");
+    } catch (error) {
+      if (!(error instanceof WorkspaceFsError)) throw error;
+      throw error.code === "too_large" ? tooLarge() : notPlain();
     }
   }
 
@@ -60,16 +61,47 @@ export class ProjectNotes {
     return file;
   }
 
-  /** Replace the notes or append a section; returns the new content. */
+  /**
+   * The notes without the unconfirmed ones: what the memory and briefs for agents may carry.
+   */
+  confirmed(projectId: string): string {
+    return sections(this.read(projectId)).confirmed;
+  }
+
+  /**
+   * Add what the PM noted in a turn the user didn't start, which can come from a stranger's issue:
+   * under a heading of its own, at the end. The PM reads it with the rest, but it goes nowhere
+   * else until a turn of the user's moves it up.
+   */
+  addUnconfirmed(projectId: string, content: string): string {
+    const { confirmed, unconfirmed } = sections(this.read(projectId));
+    const plain = content.trim().replaceAll(UNCONFIRMED_NOTES, "");
+    return this.save(projectId, confirmed, [unconfirmed, plain].filter(Boolean).join("\n\n"));
+  }
+
+  /** Replace the notes or append a section to the confirmed ones; returns the new content. */
   write(projectId: string, content: string, mode: "replace" | "append"): string {
-    const current = mode === "append" ? this.read(projectId) : "";
-    const next =
-      mode === "append" && current.trim()
-        ? `${current.replace(/\s*$/, "")}\n\n${content.trim()}\n`
-        : `${content.trim()}\n`;
+    if (mode === "replace") return this.save(projectId, content.trim(), "");
+    const { confirmed, unconfirmed } = sections(this.read(projectId));
+    const next = [confirmed, content.trim()].filter(Boolean).join("\n\n");
+    return this.save(projectId, next, unconfirmed);
+  }
+
+  private save(projectId: string, confirmed: string, unconfirmed: string): string {
+    const parts = [confirmed, ...(unconfirmed ? [UNCONFIRMED_NOTES, unconfirmed] : [])];
+    const next = `${parts.filter(Boolean).join("\n\n")}\n`;
     if (Buffer.byteLength(next, "utf8") > MAX_BYTES) throw tooLarge();
-    const file = this.checked(projectId);
-    writeFileDurably(file, next);
+    writeFileDurably(this.checked(projectId), next);
     return next;
   }
+}
+
+/** The notes before and after the heading of the unconfirmed ones, trimmed at their ends. */
+function sections(notes: string): { confirmed: string; unconfirmed: string } {
+  const at = notes.startsWith(UNCONFIRMED_NOTES) ? 0 : notes.indexOf(`\n${UNCONFIRMED_NOTES}`);
+  if (at < 0) return { confirmed: notes.trimEnd(), unconfirmed: "" };
+  return {
+    confirmed: notes.slice(0, at).trimEnd(),
+    unconfirmed: notes.slice(at).trim().slice(UNCONFIRMED_NOTES.length).trim(),
+  };
 }
