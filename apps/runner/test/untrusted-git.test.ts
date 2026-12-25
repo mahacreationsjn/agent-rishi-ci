@@ -77,13 +77,16 @@ describe("the runner's git in a repository an agent can write", () => {
     sh(
       join(repo, "sub"),
       "-c",
+      "user.name=T",
+      "-c",
+      "user.email=t@e.x",
+      "-c",
       "core.fsmonitor=false",
       "-c",
       "filter.f.clean=",
       "commit",
       "-qam",
       "2",
-      "--author=T <t@e.x>",
     );
     rmSync(hit, { force: true });
     expect((await status(repo)).files.map((f) => f.path)).toEqual(["sub"]);
