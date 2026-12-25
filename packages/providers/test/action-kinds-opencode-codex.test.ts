@@ -78,15 +78,16 @@ describe("OpenCode: declared tools", () => {
     // OpenCode's rule: the last one that matches decides.
     const effect = (action: string) =>
       rules.findLast((r) => new RegExp(`^${r.action.replaceAll("*", ".*")}$`).test(action))?.effect;
-    expect(["tracker_close", "external_directory", "edit"].map(effect)).toEqual(
-      Array(3).fill("ask"),
-    );
+    // A tool of the repository's own has a bare name.
+    const asked = ["tracker_close", "external_directory", "edit", "read", "grep", "deploy"];
+    expect(asked.map(effect)).toEqual(asked.map(() => "ask"));
+    expect(["glob", "todowrite", "question"].map(effect)).toEqual(Array(3).fill("allow"));
     expect(effect("agent-rishi_ask_user")).toBe("allow");
     expect(effect("execute")).toBe("deny");
-    expect(effect("read")).toBeUndefined();
 
     const policy = new OpenCodePolicy("auto", { cwd: tmpdir(), extraRoots: [] }, true);
     expect(policy.decide(ask("tracker_close")).kind).toBe("deny");
+    expect(policy.decide(ask("deploy")).kind).toBe("deny");
     policy.allowForSession(ask("tracker_close"));
     expect(policy.decide(ask("tracker_close")).kind).toBe("deny");
     const agent = new OpenCodePolicy("auto", { cwd: tmpdir(), extraRoots: [] });

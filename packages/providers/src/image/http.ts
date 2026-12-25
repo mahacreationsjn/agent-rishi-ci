@@ -1,3 +1,4 @@
+import { headOf } from "../util/text";
 import { codeForHttpStatus, ImageGenerationError, toImageError } from "./errors";
 import type { ImageEngineId } from "./types";
 
@@ -68,7 +69,7 @@ export function apiErrorMessage(text: string): string {
   } catch {
     // not JSON
   }
-  return text.trim().slice(0, 500) || "no details";
+  return headOf(text.trim(), 500) || "no details";
 }
 
 function parseRetryAfter(value: string | null): Date | undefined {

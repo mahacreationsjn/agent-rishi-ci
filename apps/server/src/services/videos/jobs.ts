@@ -21,6 +21,22 @@ const StoredVideoJob = VideoJobStatus.omit({ cancelAvailable: true }).extend({
 });
 export type StoredVideoJob = z.infer<typeof StoredVideoJob>;
 
+/** A job as the owner and the agent see it. */
+export const publicJob = (job: StoredVideoJob, engineCancels: boolean): VideoJobStatus => ({
+  jobId: job.jobId,
+  state: job.state,
+  connection: job.connection,
+  model: job.model,
+  reason: job.reason,
+  heldBy: job.heldBy,
+  artifactId: job.artifactId,
+  relativePath: job.relativePath,
+  cancelAvailable:
+    job.state === "queued" ||
+    job.state === "held" ||
+    (job.state === "running" && !job.cancelRequested && engineCancels),
+});
+
 const JobFile = z.strictObject({ version: z.literal(1), jobs: z.array(StoredVideoJob) });
 
 /** How long a submitted job's result is tried for, in case a key or a workspace comes back. */

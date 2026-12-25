@@ -197,7 +197,7 @@ export class CodexAdapter implements ProviderAdapter {
   async forkConversation(resumeToken: string, opts: ForkConversationOptions): Promise<string> {
     const executable = this.executable();
     if (!executable) throw new Error("Codex is not installed (no `codex` on PATH)");
-    return forkCodexThread(executable, resumeToken, opts);
+    return forkCodexThread(executable, resumeToken, opts.upTo ? { upTo: opts.upTo } : {});
   }
 
   /** Which of these threads the Codex apps list as recents (`thread/list`, Codex's filter). */

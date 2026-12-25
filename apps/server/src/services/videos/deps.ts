@@ -20,6 +20,8 @@ export interface VideoServiceDeps {
   prices?: () => readonly ModelPrice[];
   stage: (job: StoredVideoJob, bytes: Buffer) => void;
   staged: (job: StoredVideoJob) => boolean;
+  /** Put what a job used in the ledger, once. */
+  recordUsage: (job: StoredVideoJob) => void;
   deliver: (job: StoredVideoJob) => Promise<void>;
   completed?: (job: StoredVideoJob) => void;
   notify: (job: StoredVideoJob, reason: string) => void;

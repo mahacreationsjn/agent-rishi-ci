@@ -178,31 +178,31 @@ export class GeminiVideoEngine implements VideoEngine {
       deadline,
       MAX_JSON_BYTES,
     );
+    const tokens = interaction.usage?.total_output_tokens;
+    const used = tokens ? { outputTokens: tokens } : {};
     if (interaction.status === "cancelled" || interaction.status === "canceled") {
-      return { state: "cancelled", reason: "Gemini cancelled the job." };
+      return { state: "cancelled", reason: "Gemini cancelled the job.", ...used };
     }
     if (interaction.status === "failed" || interaction.status === "incomplete") {
-      return { state: "failed", reason: "Gemini could not generate the video." };
+      return { state: "failed", reason: "Gemini could not generate the video.", ...used };
     }
     if (interaction.status !== "completed") return { state: "running" };
     const video = output(interaction);
     if (video?.data) {
       if (video.data.length > Math.ceil(MAX_VIDEO_BYTES / 3) * 4) {
-        return { state: "failed", reason: "Gemini's video exceeds the size limit." };
+        const reason = "Gemini's video exceeds the size limit.";
+        return { state: "failed", reason, produced: true, ...used };
       }
       const bytes = Buffer.from(video.data, "base64");
-      return {
-        state: "ready",
-        bytes,
-        ...(interaction.usage?.total_output_tokens
-          ? { outputTokens: interaction.usage.total_output_tokens }
-          : {}),
-      };
+      return { state: "ready", bytes, ...used };
     }
     const id = fileId(video?.uri);
-    return id
-      ? this.file(id, key, deadline)
-      : { state: "failed", reason: "Gemini completed without an MP4 result." };
+    if (!id) {
+      const reason = "Gemini completed without an MP4 result.";
+      return { state: "failed", reason, produced: true, ...used };
+    }
+    const file = await this.file(id, key, deadline);
+    return file.state === "running" ? file : { ...file, ...used };
   }
 
   private async key(credentialId: string): Promise<string> {
@@ -224,7 +224,11 @@ export class GeminiVideoEngine implements VideoEngine {
   private async file(id: string, key: string, signal: AbortSignal): Promise<VideoProviderStatus> {
     const metadata = await this.apiJson<{ state?: string }>(`files/${id}`, key, signal);
     if (metadata.state === "FAILED") {
-      return { state: "failed", reason: "Gemini could not prepare the video file." };
+      return {
+        state: "failed",
+        reason: "Gemini could not prepare the video file.",
+        produced: true,
+      };
     }
     if (metadata.state !== "ACTIVE") return { state: "running" };
     let url = new URL(`${API}/files/${id}:download?alt=media`);
@@ -247,7 +251,7 @@ export class GeminiVideoEngine implements VideoEngine {
         response.headers.get("content-type")?.split(";")[0] !== "application/octet-stream"
       ) {
         await response.body?.cancel().catch(() => undefined);
-        return { state: "failed", reason: "Gemini did not return an MP4 video." };
+        return { state: "failed", reason: "Gemini did not return an MP4 video.", produced: true };
       }
       return { state: "ready", bytes: await readBounded(response, MAX_VIDEO_BYTES) };
     }

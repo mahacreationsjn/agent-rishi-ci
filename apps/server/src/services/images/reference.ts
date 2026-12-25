@@ -26,8 +26,8 @@ export function referencePath(
   if (!existsSync(absolute) || !statSync(absolute).isFile()) {
     throw badRequest(`Reference image not found: ${path}`, "reference_not_found");
   }
-  const real = realpathSync(absolute);
-  const inside = (root: string) => existsSync(root) && isInside(realpathSync(root), real);
+  const real = realpathSync.native(absolute);
+  const inside = (root: string) => existsSync(root) && isInside(realpathSync.native(root), real);
   // Artifacts first: their folder may itself be in the temp folder.
   const allowed = inside(deps.artifacts.rootDir)
     ? isProjectArtifact(deps, session, real)
@@ -49,7 +49,7 @@ function isProjectArtifact(
   // The orchestrator works in every project.
   if (session.role === "orchestrator") return true;
   // `<artifacts>/<session>/…`, or `shared` for those of no session.
-  const [owner = ""] = relative(realpathSync(artifacts.rootDir), real).split(sep);
+  const [owner = ""] = relative(realpathSync.native(artifacts.rootDir), real).split(sep);
   if (owner === session.id) return true;
   const other = repo.find(owner)?.session;
   return other != null && other.projectId !== null && other.projectId === session.projectId;

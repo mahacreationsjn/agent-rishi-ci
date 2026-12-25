@@ -1,7 +1,7 @@
+import { randomUUID } from "node:crypto";
 import type {
   AgentEvent,
   AutonomyLevel,
-  ReasoningEffort,
   RuntimeResponse,
   SessionOptions,
   UserInput,
@@ -9,9 +9,10 @@ import type {
 import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
 import { ApprovalBroker } from "../approvals";
 import { AsyncQueue } from "../async-queue";
-import type { ResolvedCommand } from "../util/exec";
+import { sessionRisk } from "../policy/session-risk";
 import { interruptWithDeadline } from "../util/interrupt";
 import { explicitModel } from "../util/model";
+import { tailOf } from "../util/text";
 import { handleServerRequest } from "./approvals";
 import {
   codexConfigOverrides,
@@ -21,27 +22,23 @@ import {
   sandboxMismatch,
   toCodexInput,
 } from "./config";
-import { archiveThread, archiveThreadOnce, isThreadNotFound } from "./history";
-import { changedPaths } from "./items";
+import { isThreadNotFound } from "./history";
+import { assertCodexKeyPinned } from "./key-pin";
 import { CodexEventMapper } from "./mapper";
 import { startAppServer } from "./process";
 import type { ServerNotification } from "./protocol";
 import type { Model, TurnStartParams } from "./protocol/v2";
+import { denyServerRequest } from "./restricted";
 import type { CodexRpc } from "./rpc";
+import type { CodexSessionConfig } from "./session-config";
 import { openCodexThread, startTurn } from "./thread-open";
+import { ThreadParking } from "./thread-parking";
+import { PatchPaths, PendingNotices, unsentMessage } from "./turn-events";
 import { TurnStartWatch } from "./turn-start-watch";
+import { turnModel, userExcludes } from "./user-config";
 
-export interface CodexSessionConfig {
-  executable: ResolvedCommand;
-  onModels?: (models: Model[]) => void;
-  /** Reasoning efforts a model lists (from `model/list`), when known. */
-  modelEfforts?: (model: string) => readonly ReasoningEffort[] | undefined;
-  interruptTimeoutMs?: number;
-  /** How long archiving the thread may take before the session moves on (`ARCHIVE_TIMEOUT_MS`). */
-  archiveTimeoutMs?: number;
-  /** How long `compact` waits for Codex to start its compaction turn (default 10 s). */
-  turnStartTimeoutMs?: number;
-}
+/** The permission levels, from the least to the most an agent may do. */
+const LEVELS: readonly AutonomyLevel[] = ["read_only", "supervised", "auto", "full"];
 
 /** Re-exported for callers that know it from here. */
 export { codexEffort };
@@ -73,13 +70,18 @@ export class CodexSession implements ProviderSession {
   private closed = false;
   /** The model the thread started with (the user's Codex config when none was chosen). */
   private threadModel: string | undefined;
-  private readonly filePaths = new Map<string, string[]>();
-  /** The thread being archived (or archived) on `rpc` after its turn; true once archived. */
-  private parked: { rpc: CodexRpc; archived: Promise<boolean> } | undefined;
-  /** The app-server that has the thread open, if any. */
-  private openedOn: CodexRpc | undefined;
+  private readonly patches = new PatchPaths();
+  private readonly notices = new PendingNotices();
+  /** Keeps the thread archived between turns. */
+  private readonly parking: ThreadParking;
   /** Root turns Codex starts (`turn/started` on the session's thread): `compact` waits on it. */
   private readonly rootTurns = new TurnStartWatch();
+  /** A message or compaction with no turn of Codex's yet; `stopped` once Stop was pressed. */
+  private preparing: { stopped: boolean } | undefined;
+  /** App-servers Agent Rishi itself is done with: their exit is no news. */
+  private readonly retired = new WeakSet<CodexRpc>();
+  /** The level went down while agents exist that keep the one they were spawned at. */
+  private agentsOutrank = false;
 
   constructor(
     private readonly opts: SessionOptions,
@@ -93,7 +95,7 @@ export class CodexSession implements ProviderSession {
         event.threadId === this.mapper.rootThreadId;
       if (rootTurnEnded) this.turnPending = false;
       this.events.push(event);
-      if (rootTurnEnded) this.park();
+      if (rootTurnEnded && !this.dropAgents()) this.park();
     };
     this.mapper = new CodexEventMapper(opts.sessionId, emit, {
       // An agent Stop cancelled before it ran started a turn after all: stop that too.
@@ -102,6 +104,7 @@ export class CodexSession implements ProviderSession {
     this.mapper.codexThreadId = opts.resumeToken;
     this.broker = new ApprovalBroker(emit);
     this.autonomy = opts.autonomy;
+    this.parking = new ThreadParking(config, opts.env);
   }
 
   /** Start the app-server and the thread. Called by the adapter before returning the session. */
@@ -121,10 +124,33 @@ export class CodexSession implements ProviderSession {
 
   /**
    * Autonomy from the next `turn/start` on, as approval-policy and sandbox overrides. A running
-   * turn keeps the policy it started with (the app-server fixes it per turn).
+   * turn keeps the policy it started with (the app-server fixes it per turn). Sub-agents have
+   * threads of their own, whose policy no later turn changes: a lower level ends them, once the
+   * running turn is over (`dropAgents`).
    */
   async setAutonomy(level: AutonomyLevel): Promise<void> {
+    const lower = LEVELS.indexOf(level) < LEVELS.indexOf(this.autonomy);
     this.autonomy = level;
+    if (lower && this.mapper.hasSubagents()) this.agentsOutrank = true;
+    if (!this.turnPending && !this.mapper.currentTurnId) this.dropAgents();
+  }
+
+  /**
+   * End agents that would work on at a higher level than the session's: app-server is closed with
+   * all of them, and the next message starts another that opens the session's own thread only.
+   * True when it did (the thread is then archived too).
+   */
+  private dropAgents(): boolean {
+    const rpc = this.rpc;
+    const threadId = this.mapper.codexThreadId;
+    if (!this.agentsOutrank || this.closed || !rpc || rpc.isClosed || !threadId) return false;
+    this.agentsOutrank = false;
+    this.retired.add(rpc);
+    this.rpc = undefined;
+    this.broker.cancelAll();
+    this.mapper.endAll({ type: "interrupted" });
+    this.parking.retire(rpc, threadId);
+    return true;
   }
 
   async send(input: UserInput): Promise<void> {
@@ -133,10 +159,12 @@ export class CodexSession implements ProviderSession {
       throw new ProviderSessionError("turn_running", "A turn is already running");
     }
     this.turnPending = true;
+    const pending = { stopped: false };
+    this.preparing = pending;
     try {
       const rpc = await this.ensureServer();
       await this.unpark(rpc);
-      const model = await this.turnModel(rpc);
+      const model = await turnModel(rpc, this.nextTurn.model);
       const inUse = model ?? explicitModel(this.opts.model) ?? this.threadModel;
       const effort = codexEffort(
         this.nextTurn.effort !== undefined ? (this.nextTurn.effort ?? undefined) : this.opts.effort,
@@ -145,6 +173,10 @@ export class CodexSession implements ProviderSession {
       const clientUserMessageId = this.mapper.clientMessageId(input);
       // Closed while it started (a stop, or the owner's tool kinds declared, §7): no turn.
       this.assertOpen();
+      if (pending.stopped) {
+        this.endUnsent(input);
+        return;
+      }
       const params: TurnStartParams = {
         threadId: this.threadId(),
         input: toCodexInput(input),
@@ -163,12 +195,28 @@ export class CodexSession implements ProviderSession {
         return this.threadId();
       });
       this.mapper.beginTurn(res.turn.id);
+      this.preparing = undefined;
+      if (pending.stopped) await this.interrupt();
     } catch (error) {
       this.turnPending = false;
       // No turn started (a failed start): the thread may be open again, so archive it.
       if (!this.mapper.currentTurnId) this.park();
+      if (pending.stopped && !this.closed) {
+        this.endUnsent(input);
+        return;
+      }
       throw error;
+    } finally {
+      if (this.preparing === pending) this.preparing = undefined;
     }
+  }
+
+  /** Stopped before Codex had the message: a turn that shows it and ends at once. */
+  private endUnsent(input: UserInput): void {
+    const turnId = `turn-${randomUUID()}`;
+    this.mapper.beginTurn(turnId);
+    this.events.push(unsentMessage(this.mapper.rootThreadId, turnId, input));
+    this.mapper.endTurn({ type: "interrupted" }, turnId);
   }
 
   /**
@@ -183,11 +231,18 @@ export class CodexSession implements ProviderSession {
       throw new ProviderSessionError("turn_running", "A turn is already running");
     }
     this.turnPending = true;
+    const pending = { stopped: false };
+    this.preparing = pending;
     try {
       const rpc = await this.ensureServer();
       await this.unpark(rpc);
       const before = this.rootTurns.count;
       this.assertOpen();
+      if (pending.stopped) {
+        this.turnPending = false;
+        this.park();
+        return;
+      }
       await rpc.request("thread/compact/start", { threadId: this.threadId() });
       const timeoutMs = this.config.turnStartTimeoutMs ?? 10_000;
       if (!(await this.rootTurns.startedSince(before, timeoutMs))) {
@@ -196,12 +251,16 @@ export class CodexSession implements ProviderSession {
           "Codex didn't start compacting the thread",
         );
       }
+      this.preparing = undefined;
+      if (pending.stopped) await this.interrupt();
     } catch (error) {
       if (!this.mapper.currentTurnId) {
         this.turnPending = false;
         this.park();
       }
       throw error;
+    } finally {
+      if (this.preparing === pending) this.preparing = undefined;
     }
   }
 
@@ -234,6 +293,8 @@ export class CodexSession implements ProviderSession {
    * interrupted anyway; a deadline only closes that same turn, never later work.
    */
   async interrupt(): Promise<void> {
+    // No turn yet: it is stopped as soon as there is one, or never sent.
+    if (this.preparing && !this.mapper.currentTurnId) this.preparing.stopped = true;
     const rpc = this.rpc;
     if (!rpc) return;
     const turnId = this.mapper.currentTurnId;
@@ -279,15 +340,16 @@ export class CodexSession implements ProviderSession {
     if (this.closed) return;
     this.closed = true;
     this.broker.cancelAll();
+    const running = this.mapper.runningTurns();
     this.mapper.endAll({ type: "interrupted" });
     this.events.close();
-    // Out of the Codex apps' recents until Agent Rishi resumes it (which unarchives it first).
     const rpc = this.rpc;
     const threadId = this.mapper.codexThreadId;
-    if (this.parked) await this.parked.archived;
-    else if (rpc && !rpc.isClosed && threadId) {
-      await archiveThread(rpc, threadId, this.config.archiveTimeoutMs);
+    // Nothing works on while the thread is put away; what still asks is refused (`boot`).
+    if (rpc && !rpc.isClosed) {
+      for (const turn of running) rpc.request("turn/interrupt", turn).catch(() => undefined);
     }
+    await this.parking.close(rpc, threadId);
     await rpc?.close();
   }
 
@@ -332,47 +394,35 @@ export class CodexSession implements ProviderSession {
   private park(): void {
     const rpc = this.rpc;
     const threadId = this.mapper.codexThreadId;
-    if (this.closed || this.parked || !rpc || rpc.isClosed || !threadId) return;
-    if (this.mapper.hasSubagents()) return;
-    this.parked = { rpc, archived: archiveThread(rpc, threadId, this.config.archiveTimeoutMs) };
+    if (this.closed || !rpc || rpc.isClosed || !threadId) return;
+    if (!this.mapper.hasSubagents()) this.parking.park(rpc, threadId);
   }
 
-  /**
-   * Before a turn: wait for an archive still in flight, then open the thread again on `rpc`
-   * (unarchive + resume). Also when the archive failed or ran out of time: one that answers late
-   * still unloads the thread, and unarchiving a thread that isn't archived changes nothing. A
-   * restarted app-server already reopened it in `boot`.
-   */
+  /** Before a turn: the thread open again on `rpc` when it was archived after the last one. */
   private async unpark(rpc: CodexRpc): Promise<void> {
-    const parked = this.parked;
-    if (!parked) return;
-    this.parked = undefined;
-    await parked.archived;
-    if (parked.rpc !== rpc || rpc.isClosed) return;
-    await this.openThread(rpc);
+    if (await this.parking.unpark(rpc)) await this.openThread(rpc);
   }
 
   private async boot(): Promise<CodexRpc> {
+    // Before every start: the agent may have changed the project's config since the last one.
+    if (this.opts.apiConnection) assertCodexKeyPinned(this.opts.cwd);
+    const risk = sessionRisk(this.opts);
+    this.agentsOutrank = false; // The agents of the last process ended with it.
     let started: CodexRpc | undefined;
     const { rpc } = await startAppServer(
       this.config.executable,
       {
         onNotification: (n) => this.onNotification(n),
-        onRequest: (req) =>
-          handleServerRequest(req, {
+        onRequest: (req) => {
+          if (this.closed || (started && this.retired.has(started))) return denyServerRequest(req);
+          return handleServerRequest(req, {
             broker: this.broker,
-            risk: {
-              cwd: this.opts.cwd,
-              extraRoots: this.opts.additionalDirectories,
-              ...(this.opts.ownBranch ? { ownBranch: this.opts.ownBranch } : {}),
-              ...(this.opts.agentRishiHome ? { agentRishiHome: this.opts.agentRishiHome } : {}),
-              ...(this.opts.artifactsDir ? { artifactsDir: this.opts.artifactsDir } : {}),
-              ...(this.opts.env ? { env: { ...process.env, ...this.opts.env } } : {}),
-            },
+            risk,
             autonomy: () => (this.opts.readOnly ? "read_only" : this.autonomy),
             ctx: (threadId, turnId) => this.mapper.requestCtx(threadId, turnId),
-            filePaths: (itemId) => this.filePaths.get(itemId),
-          }),
+            filePaths: this.patches.of,
+          });
+        },
         onExit: (code, stderr) => this.onExit(code, stderr, started),
       },
       { env: this.opts.env, cwd: this.opts.cwd },
@@ -385,7 +435,7 @@ export class CodexSession implements ProviderSession {
     }
     this.rpc = rpc;
     // The thread may still be archived through a short-lived app-server after a crash.
-    await this.parked?.archived;
+    await this.parking.settled();
     await this.openThread(rpc, { report: true });
     this.assertOpen();
     if (this.config.onModels) {
@@ -405,6 +455,7 @@ export class CodexSession implements ProviderSession {
     const opts = this.currentOptions();
     const { approvalPolicy, sandbox } = codexPolicy(opts.autonomy, opts.readOnly);
     const resumeId = this.mapper.codexThreadId;
+    const excluded = opts.apiConnection ? await userExcludes(rpc, opts.cwd) : [];
     const res = await openCodexThread(
       rpc,
       resumeId,
@@ -412,16 +463,16 @@ export class CodexSession implements ProviderSession {
         cwd: this.opts.cwd,
         approvalPolicy,
         sandbox,
-        config: codexConfigOverrides(opts),
+        config: codexConfigOverrides(opts, undefined, excluded),
         // "Default" is left out so Codex uses the model from the user's config.
         ...(explicitModel(this.opts.model) ? { model: explicitModel(this.opts.model) } : {}),
         ...(this.opts.systemPrompt ? { developerInstructions: this.opts.systemPrompt } : {}),
       },
-      (message) => this.noticeOutsideTurn(message),
+      (message) => this.notices.add(message),
     );
-    this.openedOn = rpc;
+    this.parking.opened(rpc);
     const mismatch = sandboxMismatch(sandbox, res.sandbox);
-    if (mismatch) this.noticeOutsideTurn(mismatch, "sandbox_mismatch");
+    if (mismatch) this.notices.add(mismatch, "sandbox_mismatch");
     this.mapper.codexThreadId = res.thread.id;
     this.threadModel = res.model || undefined;
     if (report || res.thread.id !== resumeId) {
@@ -429,53 +480,13 @@ export class CodexSession implements ProviderSession {
     }
   }
 
-  /**
-   * The `turn/start` model override: undefined keeps the thread's model. Switching back to
-   * "Default" mid-session needs a real id, so it is resolved from Codex's model list.
-   */
-  private async turnModel(rpc: CodexRpc): Promise<string | undefined> {
-    const change = this.nextTurn.model;
-    if (change === undefined) return undefined;
-    const explicit = explicitModel(change);
-    if (explicit) return explicit;
-    try {
-      const list = await rpc.request<{ data: Model[] }>("model/list", {});
-      return list.data.find((m) => m.isDefault)?.model;
-    } catch {
-      return undefined;
-    }
-  }
-
-  private noticeOutsideTurn(message: string, code = "resume_failed"): void {
-    // Notices need a turn; surface thread-open problems at the start of the next turn instead.
-    this.pendingNotices.push({ message, code });
-  }
-
-  private pendingNotices: { message: string; code: string }[] = [];
-
   private onNotification(n: ServerNotification): void {
-    if (n.method === "item/started" && n.params.item.type === "fileChange") {
-      this.filePaths.set(n.params.item.id, changedPaths(n.params.item.changes));
-    }
-    if (n.method === "turn/started" && this.pendingNotices.length) {
-      this.mapper.beginTurn(n.params.turn.id);
-      for (const { message, code } of this.pendingNotices.splice(0)) {
-        this.events.push({
-          type: "item.completed",
-          threadId: this.mapper.rootThreadId,
-          turnId: n.params.turn.id,
-          item: {
-            id:
-              code === "resume_failed"
-                ? `resume-${n.params.turn.id}`
-                : `${code}-${n.params.turn.id}`,
-            kind: "notice",
-            status: "completed",
-            level: "warning",
-            code,
-            message,
-          },
-        });
+    this.patches.note(n);
+    if (n.method === "turn/started" && this.notices.any) {
+      const turnId = n.params.turn.id;
+      this.mapper.beginTurn(turnId);
+      for (const event of this.notices.take(this.mapper.rootThreadId, turnId)) {
+        this.events.push(event);
       }
     }
     this.mapper.handle(n);
@@ -485,7 +496,7 @@ export class CodexSession implements ProviderSession {
   }
 
   private onExit(code: number | null, stderr: string, exited?: CodexRpc): void {
-    if (this.closed) return;
+    if (this.closed || (exited && this.retired.has(exited))) return;
     this.broker.cancelAll();
     // Sub-agents ran in the same process: their turns end with it.
     this.mapper.endAll({
@@ -494,29 +505,9 @@ export class CodexSession implements ProviderSession {
       // The next message starts app-server again and resumes the thread.
       kind: "transient",
       message: `codex app-server exited (code ${code ?? "unknown"})`,
-      ...(stderr ? { detail: stderr.slice(-2000) } : {}),
+      ...(stderr ? { detail: tailOf(stderr, 2000) } : {}),
     });
     this.turnPending = false;
-    this.archiveAfterExit(exited);
-  }
-
-  /**
-   * The app-server that had the thread open died (mid-turn, or holding a thread kept loaded for
-   * its sub-agents): archive the thread through a short-lived one, so the crash doesn't leave it
-   * listed. Not for an app-server that never opened it (a resume refused because another process
-   * still writes to the thread). The next start waits for this archive (`boot`).
-   */
-  private archiveAfterExit(exited: CodexRpc | undefined): void {
-    const threadId = this.mapper.codexThreadId;
-    if (!exited || exited !== this.openedOn || !threadId) return;
-    this.openedOn = undefined;
-    const before = this.parked;
-    const archived = (async () =>
-      (await before?.archived) ||
-      archiveThreadOnce(this.config.executable, threadId, {
-        ...(this.opts.env ? { env: this.opts.env } : {}),
-        cwd: this.opts.cwd,
-      }))();
-    this.parked = { rpc: exited, archived };
+    this.parking.afterExit(exited, this.mapper.codexThreadId);
   }
 }

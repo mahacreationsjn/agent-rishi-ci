@@ -136,9 +136,7 @@ describe("Codex threads stay out of the Codex app's history", () => {
 
   it("forks an archived thread and leaves it archived", async () => {
     const { archive } = codexHome(["thread-source"]);
-    await expect(forkCodexThread(fakeCodex, "thread-source", { cwd: tmpdir() })).resolves.toBe(
-      "thread-fork-1",
-    );
+    await expect(forkCodexThread(fakeCodex, "thread-source", {})).resolves.toBe("thread-fork-1");
     expect(archivedIds(archive)).toContain("thread-source");
     // The copy too, until a session resumes it.
     expect(archivedIds(archive)).toContain("thread-fork-1");

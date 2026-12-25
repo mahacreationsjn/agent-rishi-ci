@@ -50,7 +50,17 @@ export async function startConnectionProxy(
 ): Promise<ConnectionProxy> {
   const secret = randomBytes(24).toString("base64url");
   const prefix = `/${secret}`;
-  const target = baseUrl.replace(/\/+$/, "");
+  const base = new URL(`${baseUrl.replace(/\/+$/, "")}/`);
+
+  /**
+   * The address for what follows the secret; undefined for one that isn't below the base URL
+   * (`/../other`), where the key has no business.
+   */
+  function targetOf(rest: string): URL | undefined {
+    const url = new URL(`${base.href.slice(0, -1)}${rest}`);
+    const inside = `${url.pathname}/`.startsWith(base.pathname);
+    return url.origin === base.origin && inside && !climbs(url.pathname) ? url : undefined;
+  }
   const server = createServer((req, res) => {
     void forward(req, res).catch(() => fail(res));
   });
@@ -58,6 +68,11 @@ export async function startConnectionProxy(
   async function forward(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const path = req.url ?? "/";
     if (path !== prefix && !path.startsWith(`${prefix}/`) && !path.startsWith(`${prefix}?`)) {
+      res.writeHead(404).end();
+      return;
+    }
+    const target = targetOf(path.slice(prefix.length));
+    if (!target) {
       res.writeHead(404).end();
       return;
     }
@@ -70,7 +85,7 @@ export async function startConnectionProxy(
     const abort = new AbortController();
     res.on("close", () => abort.abort());
     const hasBody = req.method !== "GET" && req.method !== "HEAD";
-    const upstream = await fetchImpl(`${target}${path.slice(prefix.length)}`, {
+    const upstream = await fetchImpl(target.href, {
       method: req.method ?? "GET",
       headers,
       redirect: "manual",
@@ -104,6 +119,15 @@ export async function startConnectionProxy(
         server.close(() => resolve());
       }),
   };
+}
+
+/** Whether a server that decodes the path (`..%2f`) would leave a folder in it. */
+function climbs(pathname: string): boolean {
+  try {
+    return /(^|[\\/])\.\.([\\/]|$)/.test(decodeURIComponent(pathname));
+  } catch {
+    return true;
+  }
 }
 
 function fail(res: ServerResponse): void {

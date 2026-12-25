@@ -102,6 +102,7 @@ describe("durable video jobs", () => {
       }),
       staged: (job) => staged.has(job.jobId),
       deliver: vi.fn(async () => {}),
+      recordUsage: vi.fn(),
       notify: vi.fn(),
       now: () => now,
     };
@@ -325,5 +326,32 @@ describe("durable video jobs", () => {
     now += 60 * 60_000;
     await service.tick();
     expect(deps.deliver).toHaveBeenCalledTimes(tries);
+  });
+
+  it("records what a job used before it ends without a video", async () => {
+    const estimate = vi.fn(() => 700);
+    deps.registry = new MediaEngineRegistry<VideoEngine>("video", [
+      { ...first.engine, estimateOutputTokens: estimate },
+    ]);
+    const recorded = vi.mocked(deps.recordUsage);
+    await restart();
+    const run = async (requestKey: string, result: VideoProviderStatus) => {
+      first.engine.status.mockResolvedValueOnce(result);
+      const { jobId } = service.submit(sampleSession, { ...request, requestKey }, null);
+      for (let i = 0; i < 2; i++) {
+        await service.tick();
+        now += 60_000;
+      }
+      expect(service.status(sampleSession.id, jobId).state).toBe("failed");
+      const [job] = recorded.mock.calls.at(-1) ?? [];
+      // Still counted as being made when it is recorded, so no moment misses it.
+      expect(job).toMatchObject({ jobId, state: "running" });
+      return job?.outputTokens;
+    };
+    const failed = { state: "failed", reason: "No video" } as const;
+    expect(await run("told", { ...failed, outputTokens: 900 })).toBe(900);
+    expect(await run("made", { ...failed, produced: true })).toBe(700);
+    expect(await run("not-mp4", { state: "ready", bytes: Buffer.from("nonsense") })).toBe(700);
+    expect(await run("unknown", failed)).toBeUndefined();
   });
 });

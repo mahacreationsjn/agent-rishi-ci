@@ -1,6 +1,7 @@
-import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { hasGitFolder } from "../util/git-head";
+import { readSmallFile } from "../util/small-file";
 import { markFile, markSandboxed } from "./git-mark";
 
 /** What of a checkout's git data a sandboxed process may write, and what it must not. */
@@ -30,7 +31,8 @@ function dotGit(cwd: string): { path: string; isFile: boolean } | undefined {
 
 function firstLine(file: string): string | undefined {
   try {
-    return readFileSync(file, "utf8").split("\n")[0]?.trim() || undefined;
+    // Never waits: an agent can put a pipe there.
+    return readSmallFile(file)?.split("\n")[0]?.trim() || undefined;
   } catch {
     return undefined;
   }
@@ -80,8 +82,8 @@ function isOwnFolder(own: string, common: string, pointer: string): boolean {
     );
   }
   try {
-    const settings = readFileSync(path.join(own, "config"), "utf8");
-    const tree = /^\s*worktree\s*=\s*"?(.+?)"?\s*$/m.exec(settings)?.[1];
+    const settings = readSmallFile(path.join(own, "config"));
+    const tree = /^\s*worktree\s*=\s*"?(.+?)"?\s*$/m.exec(settings ?? "")?.[1];
     return (
       tree !== undefined &&
       own === common &&

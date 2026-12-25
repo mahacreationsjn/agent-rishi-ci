@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import path from "node:path";
 import type { ItemOf, RuntimeResponse } from "@agent-rishi/contracts";
 import { approvalItem, select } from "../acp/approvals";
@@ -10,12 +10,13 @@ import type {
   AcpPermissionResult,
   AcpToolCall,
 } from "../acp/protocol";
+import { readRealFile } from "../util/real-file";
 import { geminiDir } from "./auth";
 
 /** The title Gemini CLI gives its `exit_plan_mode` permission request: the plan file follows. */
 const PLAN_APPROVAL = /^Requesting plan approval for:\s*(.+?)\s*$/s;
 /** The folder detail Gemini CLI puts in a shell command's content: `[in <dir>] (why)`. */
-const COMMAND_DIR = /^\[in (.+?)\](?=\s|$)/;
+const COMMAND_DIR = /^\[in (.+)\](?=\s|$)/s;
 const MAX_PLAN_BYTES = 256 * 1024;
 const CANCELLED: AcpPermissionResult = { outcome: { outcome: "cancelled" } };
 
@@ -40,6 +41,18 @@ export const geminiExtensions: AcpExtensions = {
   },
 };
 
+/**
+ * The folder a command's content names, or `unclear`. The model writes both the folder and the
+ * description after it, as they are, so with more than one place where the folder may end
+ * (`[in a] /../..] (why)`) nothing says which one is right.
+ */
+function commandFolder(text: string): Pick<AcpToolFacts, "cwd" | "cwdUnclear"> | undefined {
+  if (!/^\[in\s/.test(text)) return undefined;
+  const ends = text.match(/\](?=\s|$)/g)?.length ?? 0;
+  const dir = COMMAND_DIR.exec(text)?.[1];
+  return ends === 1 && dir ? { cwd: dir } : { cwdUnclear: true };
+}
+
 /** What Gemini CLI's own fields say about a tool call. */
 export function geminiToolFacts(call: AcpToolCall): AcpToolFacts | undefined {
   const facts: AcpToolFacts = {};
@@ -54,14 +67,14 @@ export function geminiToolFacts(call: AcpToolCall): AcpToolFacts | undefined {
   if (call.kind === "execute") {
     for (const c of call.content ?? []) {
       if (c.type !== "content") continue;
-      const dir = COMMAND_DIR.exec(blockText(c.content as AcpContentBlock).trim())?.[1];
-      if (dir) {
-        facts.cwd = dir;
+      const folder = commandFolder(blockText(c.content as AcpContentBlock).trim());
+      if (folder) {
+        Object.assign(facts, folder);
         break;
       }
     }
   }
-  return facts.mcp || facts.cwd ? facts : undefined;
+  return facts.mcp || facts.cwd || facts.cwdUnclear ? facts : undefined;
 }
 
 /**
@@ -139,8 +152,11 @@ export function readPlan(file: string, cwd: string): string {
   if (!/\.md$/i.test(resolved)) return named;
   if (!within(resolved, cwd) && !within(resolved, geminiDir())) return named;
   try {
-    if (statSync(resolved).size > MAX_PLAN_BYTES) return named;
-    return readFileSync(resolved, "utf8").trim() || named;
+    // As it is on disk: a link in the worktree may name a file outside it.
+    const real = realpathSync.native(resolved);
+    const inside = [cwd, geminiDir()].some((dir) => within(real, realpathSync.native(dir)));
+    if (!inside) return named;
+    return readRealFile(real, MAX_PLAN_BYTES).toString("utf8").trim() || named;
   } catch {
     return named;
   }

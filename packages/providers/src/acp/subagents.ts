@@ -2,9 +2,10 @@ import { randomUUID } from "node:crypto";
 import type { AgentEvent, ItemOf, ItemStatus } from "@agent-rishi/contracts";
 import { str } from "../util/text";
 import type { AcpTurnOutcome } from "./errors";
-import { type AcpToolContext, type AcpToolState, toolText } from "./items";
+import { type AcpToolContext, type AcpToolFacts, type AcpToolState, toolText } from "./items";
 import { AcpEventMapper, type ThreadCtx } from "./mapper";
-import type { AcpSessionUpdate } from "./protocol";
+import type { AcpSessionUpdate, AcpToolCall } from "./protocol";
+import { agentTypeOf, errorOf, firstStr, vendorMeta } from "./subagent-updates";
 
 /** What is known about a subagent run when it starts, or what an agent reports about one. */
 export interface AcpTaskReport {
@@ -59,6 +60,8 @@ export interface AcpSubagentsOptions {
   tools: AcpToolContext;
   now?: () => number;
   inline?: AcpInlineSubagents;
+  /** What the agent's vendor fields say about a tool call (`AcpExtensions.toolCall`). */
+  describeTool?: (call: AcpToolCall) => AcpToolFacts | undefined;
 }
 
 /** How a child session's state ends its run. */
@@ -261,6 +264,7 @@ export class AcpSubagents {
         threadId: childThreadId,
         child: true,
         tools: this.o.tools,
+        ...(this.o.describeTool ? { describeTool: this.o.describeTool } : {}),
         emit: (event) => this.observe(run, event),
         onToolDone: (state) => this.toolDone(run.mapper, state),
       }),
@@ -365,38 +369,4 @@ function outcomeOf(status: ItemStatus, note?: string): AcpTurnOutcome {
   if (status === "completed") return { type: "completed" };
   if (status === "failed") return { type: "failed", message: note || "The subagent failed" };
   return { type: "interrupted", reason: "user" };
-}
-
-/** A failed child's message, when the update carries one. */
-function errorOf(update: AcpSessionUpdate): string | undefined {
-  const error = (update as { error?: unknown }).error;
-  return (
-    str(update, "message") ??
-    str(error, "message") ??
-    (typeof error === "string" ? error : undefined)
-  );
-}
-
-/** Vendor details of an update: the first `_meta.<vendor>` object, else `_meta` itself. */
-function vendorMeta(update: AcpSessionUpdate): Record<string, unknown> | undefined {
-  const meta = (update as { _meta?: unknown })._meta;
-  if (!meta || typeof meta !== "object") return undefined;
-  const nested = Object.values(meta).find((v) => v && typeof v === "object" && !Array.isArray(v));
-  return (nested ?? meta) as Record<string, unknown>;
-}
-
-function firstStr(records: unknown[], keys: string[]): string | undefined {
-  for (const record of records) {
-    for (const key of keys) {
-      const value = str(record, key)?.trim();
-      if (value) return value;
-    }
-  }
-  return undefined;
-}
-
-/** A subagent type: a name, or `{ custom: name }`; `unspecified` is no type. */
-export function agentTypeOf(value: unknown): string | undefined {
-  const name = typeof value === "string" ? value : str(value, "custom");
-  return name?.trim() && name !== "unspecified" ? name.trim() : undefined;
 }

@@ -1,23 +1,21 @@
-import { randomBytes } from "node:crypto";
 import {
   closeSync,
   type Dirent,
   existsSync,
-  mkdirSync,
+  lstatSync,
   readdirSync,
   readSync,
-  renameSync,
-  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import {
   FS_CHUNK_MAX_BYTES,
   FS_LIST_MAX_ENTRIES,
   type SessionFileEntry,
 } from "@agent-rishi/contracts";
-import { openRealFile } from "./real-file";
+import { createPending, type PendingFile } from "./pending-file";
+import { changed, openRealFile } from "./real-file";
 import {
   assertWorkspaceReadable,
   assertWorkspaceWritable,
@@ -105,7 +103,8 @@ export class DiskWorkspace {
         } else {
           let sizeBytes: number | undefined;
           try {
-            sizeBytes = statSync(join(dir, d.name)).size;
+            // A link's own size: following one could reach another machine (a network share).
+            sizeBytes = lstatSync(join(dir, d.name)).size;
           } catch {
             sizeBytes = undefined;
           }
@@ -162,42 +161,62 @@ export class DiskWorkspace {
     }
   }
 
-  /** A path that may be written (made folders when `createDirs`): its lexical target. */
-  writable(path: string, createDirs = false): string {
+  /**
+   * Where a write to `path` lands: a name in a folder, by the folder's real path. Refused when the
+   * path as given, what it leads to or that place may not be written. A link of that name is
+   * replaced, not followed.
+   */
+  private landing(path: string): { folder: string; name: string } {
     const { target, real } = workspaceTarget(this.root, this.realRoot, path);
-    assertWorkspaceWritable(this.realRoot, real, this.home);
+    const { real: folder } = workspaceTarget(this.root, this.realRoot, dirname(target));
+    const name = basename(target);
+    const places = [
+      workspaceRelative(resolve(this.root), target),
+      workspaceRelative(this.realRoot, real),
+      workspaceRelative(this.realRoot, join(folder, name)),
+    ];
+    assertWorkspaceWritable(this.realRoot, places, this.home);
     if (existsSync(real) && !statSync(real).isFile()) {
       throw new WorkspaceFsError("not_a_file", "Not a file");
     }
-    const parent = dirname(target);
-    if (!existsSync(parent)) {
-      if (!createDirs) throw new WorkspaceFsError("not_found", "The folder doesn't exist");
-      mkdirSync(parent, { recursive: true });
-      // A folder made through a link must still be inside the root.
-      workspaceTarget(this.root, this.realRoot, path);
-    }
-    return target;
+    return { folder, name };
   }
 
-  /** Write a whole file through a temp file renamed into place. */
+  /**
+   * A new file for `path` (its folders made when `createDirs`), put in place by `commit`. Its
+   * folder is held until then (`./pending-file`), and the path is checked again.
+   */
+  create(path: string, createDirs = false): PendingFile {
+    const { folder, name } = this.landing(path);
+    if (!createDirs && !existsSync(folder)) {
+      throw new WorkspaceFsError("not_found", "The folder doesn't exist");
+    }
+    const file = createPending(this.realRoot, folder, name, { createDirs });
+    return {
+      fd: file.fd,
+      discard: file.discard,
+      commit: (opts) => {
+        try {
+          if (this.landing(path).folder !== folder) throw changed();
+        } catch (error) {
+          file.discard();
+          throw error;
+        }
+        file.commit(opts);
+      },
+    };
+  }
+
+  /** Write a whole file. */
   write(path: string, bytes: Buffer, createDirs = false): { sizeBytes: number } {
-    const target = this.writable(path, createDirs);
-    const temp = tempPathFor(target);
+    const file = this.create(path, createDirs);
     try {
-      writeFileSync(temp, bytes);
-      renameSync(temp, target);
+      writeFileSync(file.fd, bytes);
     } catch (error) {
-      rmSync(temp, { force: true });
+      file.discard();
       throw error;
     }
+    file.commit();
     return { sizeBytes: bytes.length };
   }
-}
-
-/** A temp file next to `target`, for a write renamed into place. */
-export function tempPathFor(target: string): string {
-  return join(
-    dirname(target),
-    `.${basename(target)}.agent-rishi-${randomBytes(4).toString("hex")}`,
-  );
 }

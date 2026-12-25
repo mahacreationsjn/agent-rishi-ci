@@ -178,9 +178,19 @@ describe("Gemini CLI's admin policy", () => {
     const files = writeGeminiAdminPolicies(home, sources);
     expect(files).toHaveLength(2);
     expect(dirname(files[1] as string)).toBe(join(home, "gemini"));
-    expect(basename(files[1] as string)).toMatch(/^user-rules-[0-9a-f]{16}\.toml$/);
+    // The project's rules never share a file with the user's: Gemini CLI skips a whole file for
+    // one rule it can't read.
+    expect(basename(files[1] as string)).toMatch(/^project-rules-[0-9a-f]{16}\.toml$/);
     expect(readFileSync(files[1] as string, "utf8")).toContain('decision = "deny"');
     expect(writeGeminiAdminPolicies(home, sources)).toEqual(files);
+    const both = writeGeminiAdminPolicies(home, {
+      cwd: sources.cwd,
+      geminiHome: worktree({ "settings.json": '{ "tools": { "exclude": ["replace"] } }' }),
+    }).map((file) => readFileSync(file, "utf8"));
+    expect(both).toHaveLength(3);
+    expect(both[1]).toContain('"replace"');
+    expect(both[1]).not.toContain("run_shell_command");
+    expect(both[2]).toContain("run_shell_command");
   });
 
   it("without Agent Rishi's home, goes to a private temp folder of its own, not a fixed name", () => {

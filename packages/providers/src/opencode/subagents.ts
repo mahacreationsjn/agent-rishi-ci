@@ -27,6 +27,10 @@ interface SubagentRun {
   /** The last message of its session: the result, for a run in the background. */
   lastText?: string;
   done: boolean;
+  /** Rounds of work its session did after the first was over. */
+  rounds: number;
+  /** One of those rounds is going on: a turn of its own in the child thread. */
+  again?: boolean;
 }
 
 /**
@@ -45,7 +49,14 @@ export class OpenCodeSubagents {
     private readonly emit: (event: AgentEvent) => void,
     /** Close the items still open in a thread (a finished subagent's child thread). */
     private readonly closeOpen: (threadId: string, ok: boolean) => void,
+    /** A child session was linked to a call. */
+    private readonly onSession: (session: string) => void = () => {},
   ) {}
+
+  /** Every child session seen, working or not. */
+  sessions(): string[] {
+    return [...this.childSessions.keys()];
+  }
 
   /** Whether a tool call is a subagent run of this turn. */
   has(callId: string): boolean {
@@ -55,7 +66,7 @@ export class OpenCodeSubagents {
   /** The child thread of a running subagent, by its OpenCode session. */
   ctxFor(session: string): ThreadCtx | undefined {
     const run = this.childSessions.get(session);
-    return run && !run.done ? run.child : undefined;
+    return run && (!run.done || run.again) ? run.child : undefined;
   }
 
   /** Where the use of a subagent's session counts. */
@@ -65,8 +76,8 @@ export class OpenCodeSubagents {
 
   /** The OpenCode sessions of the runs working in the background. */
   backgroundSessions(): string[] {
-    return [...this.runs.values()].flatMap((r) =>
-      r.background && !r.done && r.childSession ? [r.childSession] : [],
+    return [...this.childSessions].flatMap(([session, r]) =>
+      (r.background && !r.done) || r.again ? [session] : [],
     );
   }
 
@@ -121,6 +132,7 @@ export class OpenCodeSubagents {
       account,
       background: false,
       done: false,
+      rounds: 0,
     };
     this.runs.set(state.id, run);
     this.emit({
@@ -135,8 +147,28 @@ export class OpenCodeSubagents {
     });
     this.emit({ type: "item.started", ...parent, item });
     this.emit({ type: "turn.started", ...run.child });
-    // A call that names a session continues that subagent.
-    if (typeof state.input.sessionID === "string") this.link(run, state.input.sessionID);
+    // A call that names a session continues that subagent. One still at work stays its call's
+    // until OpenCode says it took this one: the call may name an agent that doesn't exist.
+    const named = state.input.sessionID;
+    if (typeof named === "string" && !this.isWorking(named)) this.link(run, named);
+  }
+
+  private isWorking(session: string): boolean {
+    const run = this.childSessions.get(session);
+    return run !== undefined && (!run.done || run.again === true);
+  }
+
+  /**
+   * A child session starts a round of work. One whose run was over (the result of a subagent of
+   * its own came in) works on in a new turn of its thread, which counts and can be stopped.
+   */
+  executionStarted(session: string): void {
+    const run = this.childSessions.get(session);
+    if (!run?.done || run.again) return;
+    run.rounds++;
+    run.again = true;
+    run.child = { ...run.child, turnId: `${run.callId}-turn-${run.rounds + 1}` };
+    this.emit({ type: "turn.started", ...run.child });
   }
 
   /**
@@ -157,6 +189,10 @@ export class OpenCodeSubagents {
   /** A subagent's session finished a round of work. */
   executionEnded(session: string, outcome: TurnOutcome): void {
     const run = this.childSessions.get(session);
+    if (run?.again) {
+      run.again = false;
+      this.endChildTurn(run, outcome.type, outcome.type === "failed" ? outcome.message : undefined);
+    }
     if (!run || run.done) return;
     run.ended = outcome.type;
     const failed = outcome.type === "failed" ? outcome.message : undefined;
@@ -179,16 +215,20 @@ export class OpenCodeSubagents {
 
   /** OpenCode itself stopped: nothing works on. */
   interruptAll(): void {
+    for (const run of this.childSessions.values()) {
+      if (!run.again) continue;
+      run.again = false;
+      this.endChildTurn(run, "interrupted");
+    }
     for (const run of [...this.runs.values()]) {
       if (!run.done) this.finishRun(run, "interrupted");
       this.forget(run);
     }
   }
 
+  /** The call is over. Its session stays known: it may work again, and what that uses counts. */
   private forget(run: SubagentRun): void {
     this.runs.delete(run.callId);
-    if (run.childSession && this.childSessions.get(run.childSession) === run)
-      this.childSessions.delete(run.childSession);
   }
 
   private link(run: SubagentRun, session: string): void {
@@ -198,11 +238,23 @@ export class OpenCodeSubagents {
     if (before && !before.done) this.finishRun(before, "completed", before.lastText);
     run.childSession = session;
     this.childSessions.set(session, run);
+    this.onSession(session);
   }
 
   private finishRun(run: SubagentRun, outcome: SubagentOutcome, summary?: string): void {
     if (run.done) return;
     run.done = true;
+    this.endChildTurn(run, outcome, summary);
+    const status =
+      outcome === "completed" ? "completed" : outcome === "failed" ? "failed" : "cancelled";
+    this.emit({
+      type: "item.completed",
+      ...run.parent,
+      item: { ...run.item, status, ...(summary ? { summary } : {}) },
+    });
+  }
+
+  private endChildTurn(run: SubagentRun, outcome: SubagentOutcome, summary?: string): void {
     this.closeOpen(run.child.threadId, outcome === "completed");
     if (outcome === "completed") {
       this.emit({ type: "turn.completed", ...run.child, stopReason: "end_turn" });
@@ -215,12 +267,5 @@ export class OpenCodeSubagents {
     } else {
       this.emit({ type: "turn.interrupted", ...run.child, reason: "user" });
     }
-    const status =
-      outcome === "completed" ? "completed" : outcome === "failed" ? "failed" : "cancelled";
-    this.emit({
-      type: "item.completed",
-      ...run.parent,
-      item: { ...run.item, status, ...(summary ? { summary } : {}) },
-    });
   }
 }

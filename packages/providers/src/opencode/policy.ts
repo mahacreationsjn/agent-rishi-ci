@@ -7,7 +7,13 @@ import {
   type SessionOptions,
   type ToolKindRule,
 } from "@agent-rishi/contracts";
-import { asksAtEveryLevel, mostSevere, touchesAgentRishi } from "../policy/assessment";
+import {
+  asksAtEveryLevel,
+  mostSevere,
+  refusedReadOnly,
+  touchesAgentRishi,
+} from "../policy/assessment";
+import { knownShell } from "../policy/known-shell";
 import { resolveAgainst } from "../policy/paths";
 import { readOnlyCommandDenial } from "../policy/read-only";
 import {
@@ -18,9 +24,11 @@ import {
   type RiskAssessment,
   type RiskContext,
 } from "../policy/risk";
+import { classifySearch } from "../policy/searches";
 import { workdirRisk } from "../policy/workdir";
+import { stableJson } from "../util/stable-json";
 import { str } from "../util/text";
-import { mcpName, mcpPermission } from "./config";
+import { mcpName, mcpPermission, READING_ACTIONS } from "./config";
 import type { OcPermissionRequest } from "./protocol";
 
 /** What Agent Rishi does with one OpenCode permission request. */
@@ -45,6 +53,13 @@ export interface PermissionCall {
 /** OpenCode's tools that write files (their permission action is `edit`). */
 export const EDIT_TOOLS = new Set(["edit", "write", "patch"]);
 
+/** Actions whose resources are what an approval covers. */
+const PATH_ACTIONS = ["shell", "edit", "external_directory", "read", "webfetch"];
+
+/** The files a tool call names itself. */
+const namedFiles = (input: Record<string, unknown> | undefined): string[] =>
+  ["path", "filePath", "file_path"].flatMap((key) => str(input, key) || []);
+
 const ALLOW: PolicyDecision = { kind: "allow" };
 
 /**
@@ -60,7 +75,9 @@ const ALLOW: PolicyDecision = { kind: "allow" };
  */
 /** What the session's paths and commands are judged against. */
 export function riskContext(opts: SessionOptions): RiskContext {
+  const shell = knownShell({ ...process.env, ...opts.env });
   return {
+    ...(shell ? { shell } : {}),
     cwd: opts.cwd,
     extraRoots: opts.additionalDirectories,
     ...(opts.agentRishiHome ? { agentRishiHome: opts.agentRishiHome } : {}),
@@ -158,15 +175,30 @@ export class OpenCodePolicy {
       case "edit":
         return this.edit(request.resources);
       case "external_directory":
-        // Writes there are decided by the `edit` ask that follows, which carries the diff.
-        return this.gate(this.firstRisk(request.resources.map(dirOf), classifyRead));
+        // Writes there are decided by the `edit` ask that follows, which carries the diff. The
+        // request names the folder only, so the call's own file is judged as well.
+        return this.gate(
+          mostSevere([
+            this.firstRisk(request.resources.map(dirOf), classifyRead),
+            this.firstRisk(namedFiles(call.toolInput), classifyRead),
+          ]),
+          undefined,
+          true,
+        );
       case "webfetch":
         return this.gate(this.firstRisk(request.resources, classifyFetch));
       case "read":
-        return this.gate(this.firstRisk(request.resources, classifyRead), undefined, true);
+        return this.gate(
+          this.firstRisk([...request.resources, ...namedFiles(call.toolInput)], classifyRead),
+          undefined,
+          true,
+        );
+      case "grep":
+        return this.gate(this.search(call.toolInput), undefined, true);
       default:
-        // An MCP tool nobody declared: it may change things outside the session.
-        if (this.isReadOnly && request.action.includes("_")) {
+        // An MCP tool nobody declared, or a tool of the repository's own (`.opencode/tool`): it may
+        // change things.
+        if (this.isReadOnly && !READING_ACTIONS.includes(request.action)) {
           return { kind: "deny", message: "This session is read-only: this tool is not allowed." };
         }
         return {
@@ -177,10 +209,26 @@ export class OpenCodePolicy {
     }
   }
 
+  /** What a content search reads. Its request names the pattern, the call its folder and filter. */
+  private search(input: Record<string, unknown> | undefined): RiskAssessment {
+    return classifySearch(
+      { path: str(input, "path"), globs: [str(input, "include"), str(input, "glob")] },
+      this.ctx,
+    );
+  }
+
+  /**
+   * Whether an approval can be remembered: a tool's own request often names nothing (`*`), so
+   * without the call's arguments it would cover any.
+   */
+  rememberable(call: PermissionCall): boolean {
+    return PATH_ACTIONS.includes(call.request.action) || call.toolInput !== undefined;
+  }
+
   /** Remember an `allow_session` decision: commands (in their directory) and paths match exactly. */
   allowForSession(call: PermissionCall): void {
     // A declared tool is approved one call at a time (§7).
-    if (this.kindOf(call)) return;
+    if (this.kindOf(call) || !this.rememberable(call)) return;
     this.sessionAllow.add(this.key(call));
   }
 
@@ -194,8 +242,9 @@ export class OpenCodePolicy {
     ]);
     if (this.isReadOnly) {
       if (touchesAgentRishi(risk)) return this.credentialsDenial();
-      // What every level asks about (an agent CLI's login) isn't for a read-only session.
-      if (risk.risky && asksAtEveryLevel(risk)) {
+      // What every level asks about (an agent CLI's login) and secrets files aren't for a
+      // read-only session.
+      if (risk.risky && refusedReadOnly(risk)) {
         return { kind: "deny", message: `This session is read-only: ${risk.reason}.` };
       }
       // Agent sessions at `read_only` may run the project's checks; read-only roles may not.
@@ -277,7 +326,8 @@ export class OpenCodePolicy {
   private key(call: PermissionCall): string {
     const { action, resources } = call.request;
     if (action === "shell") return `shell:${this.workdir(call)}\n${commandOf(call)}`;
-    return `${action}:${[...resources].sort().join("\n")}`;
+    const named = `${action}:${[...resources].sort().join("\n")}`;
+    return PATH_ACTIONS.includes(action) ? named : `${named}\n${stableJson(call.toolInput)}`;
   }
 
   /** Where a shell call runs: its `workdir`, else the worktree. */

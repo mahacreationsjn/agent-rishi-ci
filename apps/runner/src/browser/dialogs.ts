@@ -35,7 +35,7 @@ interface Held {
 const TYPES: readonly string[] = ["alert", "confirm", "prompt", "beforeunload"];
 
 const cut = (text: string) =>
-  text.length > MAX_DIALOG_TEXT ? text.slice(0, MAX_DIALOG_TEXT) : text;
+  text.length > MAX_DIALOG_TEXT ? `${text.slice(0, MAX_DIALOG_TEXT - 1)}…` : text;
 
 /** `confirm "Delete this item?"`, for messages to agents. */
 export function describeDialog(dialog: BrowserDialog): string {

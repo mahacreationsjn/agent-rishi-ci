@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { claudeNotesDirs, claudeProjectSlug } from "../src/claude/notes-dirs";
+import { claudeNotesDirs, claudeProjectSlug, mainRepoRoot } from "../src/claude/notes-dirs";
 import { ClaudePolicy } from "../src/claude/permissions";
 
 /** A fake home with a main checkout and a worktree of it under `.agent-rishi/wt`. */
@@ -13,6 +13,7 @@ function fixture(settings?: Record<string, unknown>) {
   mkdirSync(join(main, ".git", "worktrees", "abcd1234"), { recursive: true });
   mkdirSync(wt, { recursive: true });
   writeFileSync(join(wt, ".git"), `gitdir: ${join(main, ".git", "worktrees", "abcd1234")}\n`);
+  writeFileSync(join(main, ".git", "worktrees", "abcd1234", "gitdir"), `${join(wt, ".git")}\n`);
   mkdirSync(join(home, ".claude"), { recursive: true });
   if (settings) writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify(settings));
   return { home, main, wt };
@@ -25,6 +26,21 @@ describe("Claude's notes folders (plans and auto-memory)", () => {
       join(home, ".claude", "plans"),
       join(home, ".claude", "projects", claudeProjectSlug(main), "memory"),
     ]);
+  });
+
+  it("never takes another project's memory folder from a changed .git file", () => {
+    const { home, main, wt } = fixture();
+    const other = join(home, "Projects", "other");
+    mkdirSync(join(other, ".git", "worktrees", "x"), { recursive: true });
+    writeFileSync(join(other, ".git", "worktrees", "x", "gitdir"), join(other, "wt", ".git"));
+    expect(mainRepoRoot(wt)).toBe(main);
+    for (const folder of [
+      join(other, ".git", "worktrees", "x"),
+      join(other, ".git", "worktrees", "none"),
+    ]) {
+      writeFileSync(join(wt, ".git"), `gitdir: ${folder}\n`);
+      expect(mainRepoRoot(wt)).toBe(wt);
+    }
   });
 
   it("honours the user's plansDirectory, autoMemoryDirectory and CLAUDE_CONFIG_DIR", () => {

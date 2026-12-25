@@ -7,20 +7,38 @@ import {
   type ToolKindRule,
   toolKindOf,
 } from "@agent-rishi/contracts";
-import { asksAtEveryLevel, mostSevere, touchesAgentRishi } from "../policy/assessment";
+import {
+  asksAtEveryLevel,
+  mostSevere,
+  refusedReadOnly,
+  touchesAgentRishi,
+} from "../policy/assessment";
 import { resolveAgainst } from "../policy/paths";
 import { readOnlyCommandDenial } from "../policy/read-only";
 import {
   classifyCommand,
   classifyFetch,
+  classifyGlob,
   classifyRead,
   classifyWrite,
   type RiskAssessment,
   type RiskContext,
 } from "../policy/risk";
+import { classifySearch } from "../policy/searches";
 import { workdirRisk } from "../policy/workdir";
+import { stableJson } from "../util/stable-json";
 import { str } from "../util/text";
-import { type AcpToolState, commandOf, mcpOf, pathsOf, reportedMcp, workdirOf } from "./items";
+import {
+  type AcpToolState,
+  commandOf,
+  isServersTool,
+  mcpOf,
+  pathsOf,
+  reportedMcp,
+  saysCommand,
+  searchFilters,
+  workdirOf,
+} from "./items";
 
 /** What Agent Rishi does with one `session/request_permission`. */
 export type AcpPolicyDecision =
@@ -32,12 +50,14 @@ export type AcpPolicyDecision =
       reason: string;
       /** A tool the owner declared (§7): only the owner approves it, one call at a time. */
       actionKind?: ActionKind;
+      /** Nothing says what is approved, so an approval covers this one call. */
+      onceOnly?: true;
     };
 
 const ALLOW: AcpPolicyDecision = { kind: "allow" };
 
 /** The policy for a session's options: its level, worktree, role and MCP servers. */
-export function policyFor(opts: SessionOptions): AcpPolicy {
+export function policyFor(opts: SessionOptions, shell?: RiskContext["shell"]): AcpPolicy {
   return new AcpPolicy(
     opts.autonomy,
     {
@@ -46,6 +66,7 @@ export function policyFor(opts: SessionOptions): AcpPolicy {
       ...(opts.agentRishiHome ? { agentRishiHome: opts.agentRishiHome } : {}),
       ...(opts.artifactsDir ? { artifactsDir: opts.artifactsDir } : {}),
       ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
+      ...(shell ? { shell } : {}),
     },
     opts.readOnly ?? false,
     trustedServers(opts),
@@ -71,8 +92,9 @@ export const WRITE_KINDS = new Set(["edit", "delete", "move"]);
  * - auto       -> only risky calls go to the user
  * - full       -> only writes outside the worktree go to the user
  * While planning, edits and writing commands are refused at every level. Tools of Agent Rishi's
- * own (trusted) MCP servers never ask; other MCP and unknown tools ask under supervised and
- * are refused for read-only sessions.
+ * own (trusted) MCP servers never ask; other MCP and unknown tools ask under supervised and while
+ * planning, and are refused for read-only sessions. A call that doesn't say what it does asks at
+ * every level.
  */
 export class AcpPolicy {
   private readonly sessionAllow = new Set<string>();
@@ -125,10 +147,10 @@ export class AcpPolicy {
     // Only calls of kind `other` can be MCP calls (`mcpOf`): a command or an edit is judged
     // as one, whatever the agent titled it.
     const mcp = mcpOf(call, this.mcpServers);
-    // Trusted only by what the agent itself reports (its vendor fields, its tool name): the model
-    // writes the arguments and the title.
+    // Trusted, and named on the card, only by what the agent itself reports (its vendor fields, its
+    // tool name): the model writes the arguments and the title.
+    if (isServersTool(call, this.trustedServers)) return ALLOW;
     const reported = reportedMcp(call, this.mcpServers);
-    if (reported && this.trustedServers.includes(reported.server)) return ALLOW;
     // A tool the owner declared (§7) asks the owner at every level, whatever was allowed
     // before; a read-only session refuses it, as any MCP tool.
     const declared = this.kindOf(call);
@@ -144,12 +166,18 @@ export class AcpPolicy {
       };
     }
     if (!this.isReadOnly && !this.planning && this.sessionAllow.has(this.key(call))) return ALLOW;
+    if (call.unidentified)
+      return this.unidentified("tool", "The agent didn't say what this tool does");
     const kind = typeof call.kind === "string" ? call.kind : "other";
     if (kind === "execute") return this.shell(call);
     if (WRITE_KINDS.has(kind)) return this.edit(call);
-    if (kind === "read" || kind === "search") {
-      return this.gate(this.firstRisk(pathsOf(call, this.ctx.cwd), classifyRead), undefined, true);
+    if (kind === "read") {
+      const paths = pathsOf(call, this.ctx.cwd);
+      if (!paths.length)
+        return this.unidentified("other", "The agent didn't say which file it reads");
+      return this.gate(this.firstRisk(paths, classifyRead), undefined, true);
     }
+    if (kind === "search") return this.gate(this.search(call), undefined, true);
     if (kind === "fetch") {
       const url = str(call.rawInput, "url");
       return url
@@ -171,18 +199,53 @@ export class AcpPolicy {
     }
     return this.unknown(
       mcp ? "tool" : "other",
-      mcp ? `The agent asks to run ${mcp.server}: ${mcp.tool}` : "The agent asks before this tool",
+      reported
+        ? `The agent asks to run ${reported.server}: ${reported.tool}`
+        : "The agent asks before this tool",
     );
   }
 
   /** Remember an `allow_session` decision: commands (in their folder) and paths match exactly. */
   allowForSession(call: AcpToolState): void {
     // A declared tool is approved one call at a time (§7).
-    if (this.kindOf(call)) return;
+    if (this.kindOf(call) || !this.rememberable(call)) return;
     this.sessionAllow.add(this.key(call));
   }
 
+  /** Whether the call says enough for a later one to be told apart from it. */
+  rememberable(call: AcpToolState): boolean {
+    if (call.unidentified || call.cwdUnclear) return false;
+    const kind = typeof call.kind === "string" ? call.kind : "other";
+    if (kind === "execute") return saysCommand(call);
+    if (WRITE_KINDS.has(kind) || kind === "read") return pathsOf(call, this.ctx.cwd).length > 0;
+    return (
+      call.rawInput !== undefined ||
+      reportedMcp(call, this.mcpServers) !== undefined ||
+      pathsOf(call, this.ctx.cwd).length > 0
+    );
+  }
+
+  /** What a search would read: its folder and its filters. */
+  private search(call: AcpToolState): RiskAssessment {
+    const globs = searchFilters(call);
+    const paths = pathsOf(call, this.ctx.cwd);
+    const pattern = str(call.rawInput, "pattern") ?? str(call.rawInput, "query") ?? "";
+    return mostSevere(
+      (paths.length ? paths : [undefined]).flatMap((path) => [
+        classifySearch({ path, globs }, this.ctx),
+        // The pattern of a search for names.
+        classifyGlob(pattern, path, this.ctx),
+      ]),
+    );
+  }
+
   private shell(call: AcpToolState): AcpPolicyDecision {
+    if (!saysCommand(call)) {
+      return this.unidentified("command", "The agent didn't say which command it runs");
+    }
+    if (call.cwdUnclear) {
+      return this.unidentified("command", "Which folder this command runs in isn't clear");
+    }
     const command = commandOf(call);
     const dir = workdirOf(call, this.ctx.cwd);
     // The folder first (#613), so an ordinary risk Full allows can't hide a run outside the worktree.
@@ -192,6 +255,9 @@ export class AcpPolicy {
     ]);
     if (this.isReadOnly || this.planning) {
       if (touchesAgentRishi(risk) && this.isReadOnly) return this.credentialsDenial();
+      if (this.isReadOnly && risk.risky && refusedReadOnly(risk)) {
+        return { kind: "deny", message: `${this.readOnlyPrefix()}: ${risk.reason}.` };
+      }
       // Agent sessions (read-only level, or planning) may run the project's checks; roles may not.
       const reason = readOnlyCommandDenial(command, {
         allowChecks: !this.readOnly,
@@ -221,12 +287,21 @@ export class AcpPolicy {
     return this.gate(this.firstRisk(paths, classifyWrite), "file_change");
   }
 
-  /** An ask Agent Rishi can't judge: refused when read-only, asked under supervised, else allowed. */
+  /** A call that doesn't say what it does: refused when read-only, else asked at every level. */
+  private unidentified(action: ApprovalAction, reason: string): AcpPolicyDecision {
+    if (this.isReadOnly) return { kind: "deny", message: `${this.readOnlyPrefix()}: ${reason}.` };
+    return { kind: "ask", action, reason, onceOnly: true };
+  }
+
+  /**
+   * An ask Agent Rishi can't judge: refused when read-only, asked while planning and under
+   * supervised, else allowed.
+   */
   private unknown(action: ApprovalAction, reason: string): AcpPolicyDecision {
     if (this.isReadOnly) {
       return { kind: "deny", message: `${this.readOnlyPrefix()}: this tool is not allowed.` };
     }
-    if (this.autonomy === "supervised" || action === "file_change") {
+    if (this.planning || this.autonomy === "supervised" || action === "file_change") {
       return { kind: "ask", action, reason };
     }
     return ALLOW;
@@ -283,19 +358,14 @@ export class AcpPolicy {
     if (kind === "execute") {
       return `execute:${workdirOf(call, this.ctx.cwd)}\n${commandOf(call)}`;
     }
-    const paths = pathsOf(call, this.ctx.cwd).sort().join("\n");
-    // Without paths, the arguments (a fetch's URL) say what was approved; the title is the model's.
-    return `${kind}:${call.name ?? ""}:${paths || stableJson(call.rawInput ?? call.title ?? "")}`;
+    if (WRITE_KINDS.has(kind) || kind === "read") {
+      return `${kind}:${call.name ?? ""}:${pathsOf(call, this.ctx.cwd).sort().join("\n")}`;
+    }
+    // The tool the agent reports and all its arguments say what was approved; the title is the
+    // model's, and counts only where there are none.
+    const mcp = reportedMcp(call, this.mcpServers);
+    const tool = mcp ? stableJson([mcp.server, mcp.tool]) : (call.name ?? "");
+    const given = call.rawInput ?? [call.title ?? "", call.content ?? [], call.locations ?? []];
+    return `${kind}:${tool}:${stableJson(given)}`;
   }
-}
-
-/** JSON with object keys sorted, so the same arguments give the same key in any order. */
-function stableJson(value: unknown): string {
-  return JSON.stringify(value, (_key, v: unknown) =>
-    v && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(
-          Object.entries(v as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)),
-        )
-      : v,
-  );
 }

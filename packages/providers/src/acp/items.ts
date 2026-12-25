@@ -1,13 +1,6 @@
-import { readFileSync } from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
-import type {
-  FileChange,
-  GeneratedImage,
-  ItemStatus,
-  ToolCallItem,
-  UserInput,
-} from "@agent-rishi/contracts";
+import type { FileChange, GeneratedImage, ItemStatus, ToolCallItem } from "@agent-rishi/contracts";
+import { fromFileUrl } from "../policy/path-forms";
 import { num, shorten, str, toJson, toolOutput } from "../util/text";
 import type { AcpContentBlock, AcpToolCall, AcpToolContent } from "./protocol";
 
@@ -18,8 +11,12 @@ import type { AcpContentBlock, AcpToolCall, AcpToolContent } from "./protocol";
 export interface AcpToolFacts {
   mcp?: { server: string; tool: string };
   cwd?: string;
+  /** The folder the agent names can be read in more than one way: which one it is isn't known. */
+  cwdUnclear?: boolean;
   /** The call's real kind, when the agent sends another one (`kind` of every later update too). */
   actualKind?: string;
+  /** What the call does can't be told from what the agent sent: it is asked about, or refused. */
+  unidentified?: boolean;
 }
 
 /** What is known about one tool call: the merged `tool_call` and `tool_call_update`s. */
@@ -36,6 +33,8 @@ export interface AcpToolState extends AcpToolCall, AcpToolFacts {
 export function addFacts(state: AcpToolState, facts: AcpToolFacts | undefined): void {
   if (facts?.mcp?.server && facts.mcp.tool) state.mcp = { ...facts.mcp };
   if (facts?.cwd) state.cwd = facts.cwd;
+  if (facts?.cwdUnclear) state.cwdUnclear = true;
+  if (facts?.unidentified) state.unidentified = true;
   if (facts?.actualKind) state.actualKind = facts.actualKind;
   if (state.actualKind) state.kind = state.actualKind;
 }
@@ -76,16 +75,29 @@ export function toolText(state: AcpToolState): string {
   return [out, err].filter(Boolean).join("\n");
 }
 
-/** The command an `execute` call runs: its raw input, else its title. */
-export function commandOf(state: Pick<AcpToolCall, "rawInput" | "title">): string {
-  const input = state.rawInput;
+/** The command in an `execute` call's raw input; undefined when it has none. */
+function rawCommand(input: unknown): string | undefined {
   const command = (input as Record<string, unknown> | undefined)?.command;
   if (Array.isArray(command)) return command.map(String).join(" ");
   if (typeof command === "string") return command;
   // `CommandLine`: Antigravity CLI's `run_command`.
-  const cmd = str(input, "cmd") ?? str(input, "script") ?? str(input, "CommandLine");
-  return cmd ?? (state.title ?? "").replace(/^`(.*)`$/s, "$1");
+  return str(input, "cmd") ?? str(input, "script") ?? str(input, "CommandLine");
 }
+
+/** The command an `execute` call runs: its raw input, else its title. */
+export function commandOf(state: Pick<AcpToolCall, "rawInput" | "title">): string {
+  return rawCommand(state.rawInput) ?? (state.title ?? "").replace(/^`(.*)`$/s, "$1");
+}
+
+const hasInput = (input: unknown): boolean =>
+  input !== null && typeof input === "object" && Object.keys(input).length > 0;
+
+/**
+ * Whether an `execute` call says which command it runs. An agent that sends no raw input says it
+ * in the title (Gemini CLI); with raw input that holds none, the title is only the model's words.
+ */
+export const saysCommand = (state: Pick<AcpToolCall, "rawInput" | "title">): boolean =>
+  hasInput(state.rawInput) ? rawCommand(state.rawInput) !== undefined : !!state.title?.trim();
 
 /**
  * The folder an `execute` call runs in: what the agent's vendor fields say, else its raw input's
@@ -105,6 +117,42 @@ export function localPath(p: string, platform: NodeJS.Platform = process.platfor
   return platform === "win32" && /^[\\/][a-z]:[\\/]/i.test(p) ? p.slice(1) : p;
 }
 
+/** The raw-input fields agents name files and folders in, Antigravity CLI's in capitals. */
+const PATH_FIELDS = [
+  "path",
+  "paths",
+  "file_path",
+  "filePath",
+  "absolute_path",
+  "absolutePath",
+  "notebook_path",
+  "file",
+  "files",
+  "uri",
+  "directory",
+  "dir_path",
+  "target",
+  "target_file",
+  "target_directory",
+  "destination",
+  "source",
+  "Path",
+  "TargetFile",
+  "AbsolutePath",
+  "DirectoryPath",
+  "SearchPath",
+  "SearchDirectory",
+  "File",
+];
+
+/** The file name filters of a `search` call. */
+export function searchFilters(state: AcpToolCall): string[] {
+  const input = state.rawInput as Record<string, unknown> | null | undefined;
+  return ["glob", "include", "include_pattern", "includePattern", "file_pattern", "Includes"]
+    .flatMap((key) => input?.[key])
+    .filter((v): v is string => typeof v === "string" && v !== "");
+}
+
 /** Every path a tool call names: its locations, diffs and the usual raw-input fields. */
 export function pathsOf(state: AcpToolCall, cwd: string): string[] {
   const found: string[] = [];
@@ -112,21 +160,17 @@ export function pathsOf(state: AcpToolCall, cwd: string): string[] {
   for (const c of state.content ?? []) {
     if (c.type === "diff" && typeof c.path === "string") found.push(c.path);
   }
-  // `Path`, `TargetFile`: Antigravity CLI's file tools.
-  for (const key of [
-    "path",
-    "file_path",
-    "filePath",
-    "target",
-    "destination",
-    "source",
-    "Path",
-    "TargetFile",
-  ]) {
-    const value = str(state.rawInput, key);
-    if (value) found.push(value);
+  for (const key of PATH_FIELDS) {
+    const value = (state.rawInput as Record<string, unknown> | null | undefined)?.[key];
+    for (const one of Array.isArray(value) ? value : [value]) {
+      if (typeof one === "string" && one) found.push(one);
+    }
   }
-  return [...new Set(found.map((p) => path.resolve(cwd, localPath(p))))];
+  return [
+    ...new Set(
+      found.map((p) => path.resolve(cwd, localPath(fromFileUrl(p, process.platform === "win32")))),
+    ),
+  ];
 }
 
 const lines = (text: string | null | undefined) =>
@@ -214,6 +258,22 @@ export function reportedMcp(
 ): { server: string; tool: string } | undefined {
   if (typeof state.kind === "string" && BUILTIN_KINDS.has(state.kind)) return undefined;
   return state.mcp ?? (state.name ? mcpParts(state.name, servers) : undefined);
+}
+
+/**
+ * Whether a call is one of `servers`' own, by what the agent reports. A tool's name must say so in
+ * full: `mcp_<server>_<tool>`, not a server whose name only starts like it (`<server>-notes`).
+ */
+export function isServersTool(state: AcpToolState, servers: readonly string[]): boolean {
+  if (typeof state.kind === "string" && BUILTIN_KINDS.has(state.kind)) return false;
+  if (state.unidentified) return false;
+  if (state.mcp) return servers.includes(state.mcp.server);
+  const name = state.name ?? "";
+  return servers.some((server) =>
+    [`mcp__${server}__`, `mcp_${server}_`, `${server}__`].some(
+      (start) => name.startsWith(start) && name.length > start.length,
+    ),
+  );
 }
 
 function itemStatus(status: AcpToolState["status"]): ItemStatus {
@@ -310,45 +370,4 @@ export function toolCallItem(
       return { ...base, toolKind: "other", title: title ?? base.toolName };
     }
   }
-}
-
-/** Agent Rishi's role prompt in front of a message (ACP sessions take no system prompt). */
-export function withInstructions(input: UserInput, text: string | undefined): UserInput {
-  if (!text) return input;
-  return { ...input, text: `<instructions>\n${text}\n</instructions>\n\n${input.text}` };
-}
-
-/**
- * Agent Rishi input as ACP prompt content. Images go inline (base64) when the agent takes them;
- * files and images it can't take go as links to the file.
- */
-export function promptBlocks(input: UserInput, images: boolean): AcpContentBlock[] {
-  const blocks: AcpContentBlock[] = [{ type: "text", text: input.text }];
-  for (const attachment of input.attachments) {
-    if (attachment.type === "file") {
-      blocks.push(link(attachment.path, attachment.name, attachment.mediaType));
-      continue;
-    }
-    const source = attachment.source;
-    if (source.type === "artifact") {
-      throw new Error("Artifact attachments must be resolved to a path or base64 before sending");
-    }
-    if (!images) {
-      if (source.type === "path") blocks.push(link(source.path, attachment.name));
-      continue;
-    }
-    const data =
-      source.type === "base64" ? source.data : readFileSync(source.path).toString("base64");
-    blocks.push({ type: "image", mimeType: attachment.mediaType, data });
-  }
-  return blocks;
-}
-
-function link(file: string, name?: string, mimeType?: string): AcpContentBlock {
-  return {
-    type: "resource_link",
-    uri: pathToFileURL(file).href,
-    name: name ?? path.basename(file),
-    ...(mimeType ? { mimeType } : {}),
-  };
 }

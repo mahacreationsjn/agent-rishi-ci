@@ -1,4 +1,5 @@
 import type { ErrorKind } from "@agent-rishi/contracts";
+import { headOf, tailOf } from "../util/text";
 import { AcpRpcError } from "./rpc";
 
 const AUTH =
@@ -50,7 +51,7 @@ export function failedPrompt(error: unknown, label: string): AcpTurnOutcome {
     code: "prompt_failed",
     message: message || `${label} turn failed`,
     kind: classifyAcpError(error),
-    ...(data ? { detail: data.slice(0, 2000) } : {}),
+    ...(data ? { detail: headOf(data, 2000) } : {}),
   };
 }
 
@@ -61,7 +62,7 @@ export function exitedOutcome(label: string, code: number | null, stderr: string
     code: "provider_exited",
     kind: "transient",
     message: `${label} exited (code ${code ?? "unknown"})`,
-    ...(stderr ? { detail: stderr.slice(-2000) } : {}),
+    ...(stderr ? { detail: tailOf(stderr, 2000) } : {}),
   };
 }
 

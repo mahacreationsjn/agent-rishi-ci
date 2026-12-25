@@ -95,8 +95,9 @@ function open(sdk: ReturnType<typeof stubSdk>, opts: Partial<SessionOptions> = {
     )) as { hookSpecificOutput?: { permissionDecision?: string } };
     return out.hookSpecificOutput?.permissionDecision ?? "none";
   };
-  const permission = (tool: string, input: Record<string, unknown>) => {
-    n += 1;
+  // Claude runs the hook of each call before it asks about it.
+  const permission = async (tool: string, input: Record<string, unknown>) => {
+    await preToolUse(tool, input);
     return canUseTool(tool, input, {
       signal: new AbortController().signal,
       toolUseID: `t${n}`,

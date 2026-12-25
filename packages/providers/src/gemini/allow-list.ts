@@ -4,6 +4,7 @@ import {
   CHECK_RULES,
   field,
   listRules,
+  MAX_FILE_BYTES,
   readSettingsFile,
   readSmallFile,
   stringList,
@@ -44,11 +45,14 @@ export function geminiAllowRules(settings: unknown): string[] {
 export const GEMINI_PROJECT_POLICIES = ".gemini/policies";
 
 /** A policy rule that runs a tool without asking. */
-const ALLOW_DECISION = /^\s*decision\s*=\s*["']allow["']/im;
+const ALLOW_DECISION = /^[ \t]*decision[ \t]*=[ \t]*["']allow["']/im;
+/** The most policy text read in all: a checkout can hold any number of files. */
+const MAX_POLICY_BYTES = 4 * MAX_FILE_BYTES;
 
 /**
  * The project's policy files with an `allow` rule, relative to the worktree, by name. Only small
- * regular files are read (`readSmallFile`); others are skipped.
+ * regular files are read (`readSmallFile`); others are skipped. Files past `MAX_POLICY_BYTES` in
+ * all aren't read, and are named as if they had one.
  */
 export function geminiAllowPolicies(cwd: string): string[] {
   const dir = path.join(cwd, GEMINI_PROJECT_POLICIES);
@@ -60,10 +64,14 @@ export function geminiAllowPolicies(cwd: string): string[] {
   } catch {
     return [];
   }
+  let left = MAX_POLICY_BYTES;
   return names
     .filter((name) => {
+      if (left <= 0) return true;
       const text = readSmallFile(path.join(dir, name));
-      return typeof text === "string" && ALLOW_DECISION.test(text);
+      if (typeof text !== "string") return false;
+      left -= text.length + 1;
+      return ALLOW_DECISION.test(text);
     })
     .map((name) => `${GEMINI_PROJECT_POLICIES}/${name}`);
 }

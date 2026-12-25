@@ -1,5 +1,5 @@
-import path from "node:path";
 import { type ResolvedCommand, runCommand } from "../util/exec";
+import { windowsTool } from "../util/windows-tool";
 
 /** Runs a command and returns its exit code and output (injectable for tests). */
 export type KeyringRun = (
@@ -29,11 +29,7 @@ export async function hasAgyKeyringEntry(
 ): Promise<boolean> {
   const options = { timeoutMs: 2_000 };
   if (platform === "win32") {
-    const cmdkey = path.win32.join(
-      process.env.SystemRoot ?? "C:\\Windows",
-      "System32",
-      "cmdkey.exe",
-    );
+    const cmdkey = windowsTool("cmdkey.exe");
     const result = await run(
       { kind: "native", path: cmdkey },
       ["/list:gemini:antigravity"],

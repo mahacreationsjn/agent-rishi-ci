@@ -8,7 +8,7 @@ import {
 } from "@agent-rishi/contracts";
 import type { PermissionMode } from "@anthropic-ai/claude-agent-sdk";
 import { asksAtEveryLevel, touchesAgentRishi } from "../policy/assessment";
-import { isInNotes } from "../policy/paths";
+import { isInNotes, resolveAgainst } from "../policy/paths";
 import { readOnlyCommandDenial } from "../policy/read-only";
 import type { RiskContext } from "../policy/risk";
 import { str } from "../util/text";
@@ -18,6 +18,7 @@ import {
   defaultApprovalAction,
   EDIT_TOOLS,
   editPath,
+  isUnknownTool,
   PLAN_TOOL,
   QUESTION_TOOL,
   shellOf,
@@ -73,7 +74,17 @@ export class ClaudePolicy {
     private readonly ctx: RiskContext,
     /** Read-only sessions (orchestrator, PMs): edits and writing commands are denied. */
     private readonly readOnly = false,
+    /** Agent Rishi's own MCP servers, by name: their tools run without asking. */
+    private readonly trustedServers: readonly string[] = [],
   ) {}
+
+  /** A tool of an MCP server that isn't Agent Rishi's: nothing says what it changes. */
+  private isForeignMcp(toolName: string): boolean {
+    return (
+      toolName.startsWith("mcp__") &&
+      !this.trustedServers.some((server) => toolName.startsWith(`mcp__${server}__`))
+    );
+  }
 
   get level(): AutonomyLevel {
     return this.autonomy;
@@ -127,6 +138,11 @@ export class ClaudePolicy {
     // `read_only` level included). Read-only roles (orchestrator, PMs) never plan.
     if (this.planning && !this.readOnly && this.isNotesEdit(toolName, input)) return undefined;
     if (!this.isReadOnly) return this.planning ? this.planDenial(toolName, input) : undefined;
+    if (this.isForeignMcp(toolName) || isUnknownTool(toolName)) {
+      return this.readOnly
+        ? "This session is read-only: this tool is not allowed. Act through Agent Rishi tools instead."
+        : "This session has read-only permissions: this tool is not allowed. Report what you found instead.";
+    }
     if (EDIT_TOOLS.has(toolName)) {
       return this.readOnly
         ? "This session is read-only: it cannot edit files. Act through Agent Rishi tools instead."
@@ -151,6 +167,9 @@ export class ClaudePolicy {
   private planDenial(toolName: string, input: Record<string, unknown>): string | undefined {
     if (EDIT_TOOLS.has(toolName)) {
       return `Plan mode: don't edit files yet. ${FINISH_PLAN}, you can implement it.`;
+    }
+    if (isUnknownTool(toolName)) {
+      return `Plan mode: don't use ${toolName} yet. ${FINISH_PLAN}, you can.`;
     }
     if (COMMAND_TOOLS.has(toolName)) {
       const reason = readOnlyCommandDenial(str(input, "command") ?? "", {
@@ -200,6 +219,9 @@ export class ClaudePolicy {
       ? this.credentialAllow.has(this.credentialKey(toolName, input, dir))
       : this.sessionAllow.has(this.key(toolName, input, dir));
     if (remembered) return { ask: false };
+    if (this.planning && this.isForeignMcp(toolName)) {
+      return { ask: true, action: "tool", reason: "Plan mode: this tool may change things" };
+    }
     if (this.autonomy === "supervised") {
       if (risk.risky) return { ask: true, action: risk.action, reason: risk.reason };
       if (COMMAND_TOOLS.has(toolName) || EDIT_TOOLS.has(toolName)) {
@@ -229,7 +251,7 @@ export class ClaudePolicy {
   needsUser(toolName: string, input: Record<string, unknown>, dir?: string): Gate {
     const gate = this.gate(toolName, input, dir);
     if (gate.ask || this.autonomy !== "supervised") return gate;
-    if (this.sessionAllow.has(this.key(toolName, input))) return gate;
+    if (this.sessionAllow.has(this.key(toolName, input, dir))) return gate;
     return {
       ask: true,
       action: defaultApprovalAction(toolName),
@@ -261,7 +283,9 @@ export class ClaudePolicy {
       return `${toolName}:${dir ?? this.ctx.cwd}\n${str(input, "command") ?? ""}`;
     }
     if (EDIT_TOOLS.has(toolName)) {
-      return `edit:${str(input, "file_path") ?? str(input, "notebook_path") ?? ""}`;
+      // The file it writes, wherever the shell stands.
+      const target = editPath(input, toolName);
+      return `edit:${resolveAgainst(target, dir ? { ...this.ctx, dir } : this.ctx)}`;
     }
     return toolName;
   }

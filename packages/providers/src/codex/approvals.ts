@@ -13,6 +13,9 @@ import type { ServerRequest } from "./protocol";
 import type {
   CommandExecutionApprovalDecision,
   FileChangeApprovalDecision,
+  FileSystemSpecialPath,
+  NetworkApprovalContext,
+  RequestPermissionProfile,
   ToolRequestUserInputResponse,
 } from "./protocol/v2";
 import { CodexRpcError } from "./rpc";
@@ -26,6 +29,73 @@ function withRisk(item: ApprovalItem, risk: RiskAssessment): ApprovalItem {
     // The agent's own reason never hides the classifier's warning.
     reason: item.reason ? `${risk.reason} (agent: ${item.reason})` : risk.reason,
   };
+}
+
+/** What a command approval asks: the command, or the address the network is opened for. */
+function commandTitle(command: string, network: NetworkApprovalContext | null | undefined): string {
+  const run = command ? `Run \`${shorten(command, 100)}\`` : "Run a command";
+  return network ? `Allow access to ${network.protocol}://${network.host}: ${run}` : run;
+}
+
+/** Every folder and pattern extra permissions open, and how, for the card. */
+function describePermissions(permissions: RequestPermissionProfile): {
+  title: string;
+  paths: string[];
+} {
+  const fs = permissions.fileSystem;
+  const write = [...(fs?.write ?? [])];
+  const read = [...(fs?.read ?? [])];
+  for (const { path, access } of fs?.entries ?? []) {
+    const name =
+      path.type === "path"
+        ? path.path
+        : path.type === "glob_pattern"
+          ? path.pattern
+          : specialName(path.value);
+    if (access === "write") write.push(name);
+    else if (access === "read") read.push(name);
+  }
+  const parts = [
+    ...(permissions.network?.enabled ? ["use the network"] : []),
+    ...(write.length ? [`write ${write.join(", ")}`] : []),
+    ...(read.length ? [`read ${read.join(", ")}`] : []),
+  ];
+  return {
+    title: parts.length ? `Let Codex ${parts.join("; ")}` : "Grant additional permissions",
+    paths: [...new Set([...write, ...read])],
+  };
+}
+
+/** Codex's names for folders it doesn't spell out. */
+function specialName(value: FileSystemSpecialPath): string {
+  const sub = "subpath" in value && value.subpath ? ` (${value.subpath})` : "";
+  if (value.kind === "root") return "the whole disk";
+  if (value.kind === "unknown") return `${value.path}${sub}`;
+  return `${value.kind.replaceAll("_", " ")}${sub}`;
+}
+
+/**
+ * A question whose answer is a secret. Answers are kept in the transcript as they are, so Agent
+ * Rishi takes none here: Codex gets no answer, and the transcript says why.
+ */
+function refuseSecret(
+  p: { itemId: string; threadId: string; turnId: string; questions: { question: string }[] },
+  ac: ApprovalContext,
+): ToolRequestUserInputResponse {
+  ac.broker.record(ac.ctx(p.threadId, p.turnId), {
+    id: `question-${p.itemId}`,
+    kind: "approval_request",
+    status: "declined",
+    requestId: p.itemId,
+    action: "other",
+    title: `Codex asked for a secret: ${shorten(p.questions[0]?.question ?? "", 100)}`,
+    reason:
+      "Agent Rishi doesn't take secrets in the conversation, where they would be kept. Give it to the session through the Vault or your environment.",
+    options: ["deny"],
+    decision: "deny",
+    decidedBy: "policy",
+  });
+  return { answers: {} };
 }
 
 /** Handle an app-server -> client request. Resolves with the JSON-RPC result. */
@@ -50,7 +120,7 @@ export async function handleServerRequest(
         status: "in_progress",
         requestId: p.approvalId ?? p.itemId,
         action: p.networkApprovalContext ? "network" : "command",
-        title: command ? `Run \`${shorten(command, 100)}\`` : "Run a command",
+        title: commandTitle(command, p.networkApprovalContext),
         ...(p.reason ? { reason: p.reason } : {}),
         ...(command ? { command } : {}),
         ...(p.cwd ? { cwd: p.cwd } : {}),
@@ -71,27 +141,30 @@ export async function handleServerRequest(
     case "item/fileChange/requestApproval": {
       const p = req.params;
       const paths = ac.filePaths(p.itemId) ?? [];
+      const edits =
+        paths.length === 1
+          ? `Edit ${paths[0]}`
+          : paths.length
+            ? `Edit ${paths.length} files`
+            : "Apply a patch";
+      // Approving also lets Codex write there for the rest of the session.
+      const shown = p.grantRoot ? [...paths, p.grantRoot] : paths;
       const item: ApprovalItem = {
         id: `approval-${p.itemId}`,
         kind: "approval_request",
         status: "in_progress",
         requestId: p.itemId,
         action: p.grantRoot ? "outside_worktree" : "file_change",
-        title:
-          paths.length === 1
-            ? `Edit ${paths[0]}`
-            : paths.length
-              ? `Edit ${paths.length} files`
-              : "Apply a patch",
+        title: p.grantRoot ? `${edits}, and write anywhere in ${p.grantRoot} from now on` : edits,
         ...(p.reason ? { reason: p.reason } : {}),
-        ...(paths.length ? { paths } : {}),
+        ...(shown.length ? { paths: shown } : {}),
         toolName: "apply_patch",
         toolCallItemId: p.itemId,
         options: ["allow_once", "allow_session", "deny"],
       };
       const risk = patchRisk(paths, p.grantRoot, ac.risk);
       if (approvedByPolicy(ac, p, item, risk)) return { decision: "accept" };
-      const response = await ac.broker.request(ac.ctx(p.threadId, p.turnId), item);
+      const response = await ac.broker.request(ac.ctx(p.threadId, p.turnId), withRisk(item, risk));
       const map: Record<string, FileChangeApprovalDecision> = {
         allow_once: "accept",
         allow_session: "acceptForSession",
@@ -102,13 +175,15 @@ export async function handleServerRequest(
     }
     case "item/permissions/requestApproval": {
       const p = req.params;
+      const { title, paths } = describePermissions(p.permissions);
       const item: ApprovalItem = {
         id: `approval-${p.itemId}`,
         kind: "approval_request",
         status: "in_progress",
         requestId: p.itemId,
         action: p.permissions.network ? "network" : "outside_worktree",
-        title: "Grant additional permissions",
+        title,
+        ...(paths.length ? { paths } : {}),
         ...(p.reason ? { reason: p.reason } : {}),
         cwd: p.cwd,
         toolInput: JSON.parse(JSON.stringify(p.permissions)),
@@ -130,6 +205,7 @@ export async function handleServerRequest(
     }
     case "item/tool/requestUserInput": {
       const p = req.params;
+      if (p.questions.some((q) => q.isSecret)) return refuseSecret(p, ac);
       const questions: UserQuestion[] = p.questions.map((q) => ({
         id: q.id,
         header: q.header,

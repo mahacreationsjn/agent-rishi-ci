@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import path from "node:path";
+import { windowsTool } from "./windows-tool";
 
 /** Registry keys that hold the user's and the machine's `Path` on Windows. */
 export const PATH_REGISTRY_KEYS = {
@@ -88,9 +89,8 @@ export function parseRegQuery(stdout: string): string | null {
 
 const readRegistryPath: RegistryPathReader = (scope) =>
   new Promise((resolve) => {
-    const systemRoot = process.env.SystemRoot ?? "C:\\Windows";
     execFile(
-      path.win32.join(systemRoot, "System32", "reg.exe"),
+      windowsTool("reg.exe"),
       ["query", PATH_REGISTRY_KEYS[scope], "/v", "Path"],
       { windowsHide: true, timeout: 5_000 },
       (error, stdout) => resolve(error ? null : parseRegQuery(String(stdout))),

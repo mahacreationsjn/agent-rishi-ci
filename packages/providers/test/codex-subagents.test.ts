@@ -189,7 +189,7 @@ describe("Codex sub-agents", () => {
         id: CHILD_THREAD,
         parentThreadId: ROOT_THREAD,
         parentItemId: "call-spawn",
-        title: "Find every caller of parseConfig",
+        title: "Find every caller of parseConfig…",
       },
     });
     expect(items("subagent", "item.started")).toEqual([
@@ -681,5 +681,29 @@ describe("Codex sub-agents", () => {
       },
     });
     expect(exited.mapper.runningSubagentTurns()).toEqual([]);
+  });
+});
+
+describe("Codex sub-agents from before the session was resumed", () => {
+  it("get a card when they are given work again, so they show and can be stopped", () => {
+    const { mapper, events, feed } = setup();
+    feed(ROOT, "turn/started", { turn: turn(RT, "inProgress") });
+    const again = { ...spawn("inProgress", [CHILD]), id: "call-again", tool: "sendInput" };
+    feed(ROOT, "item/started", { turnId: RT, item: again });
+    feed(CHILD, "turn/started", { turn: turn(CT, "inProgress") });
+    expect(mapper.runningSubagentTurns()).toEqual([{ codexThreadId: CHILD, turnId: CT }]);
+    const cards = events.flatMap((e) =>
+      e.type === "item.started" && e.item.kind === "subagent" ? [e.item.id] : [],
+    );
+    expect(cards).toEqual(["call-again-agent-1"]);
+    expect(mapper.stopSubagents()).toEqual([{ codexThreadId: CHILD, turnId: CT }]);
+  });
+
+  it("get one from a bare report of their activity too", () => {
+    const { mapper, feed } = setup();
+    feed(ROOT, "turn/started", { turn: turn(RT, "inProgress") });
+    feed(ROOT, "item/completed", { turnId: RT, item: activity("interacted", "act-1") });
+    feed(CHILD, "turn/started", { turn: turn(CT, "inProgress") });
+    expect(mapper.runningSubagentTurns()).toHaveLength(1);
   });
 });

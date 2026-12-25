@@ -100,4 +100,29 @@ describe("Gemini video", () => {
     ).rejects.toThrow(/untrusted video location/);
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
+
+  it("says what a job used that ends without a usable video", async () => {
+    const usage = { total_output_tokens: 1234 };
+    const answer = async (interaction: object, file: object = {}) => {
+      const engine = new GeminiVideoEngine(
+        async () => "test-key",
+        async (input) => Response.json(String(input).includes("/files/") ? file : interaction),
+      );
+      const configured = await engine.detect();
+      if (!configured.available) throw new Error("Expected a configured adapter");
+      return engine.status("v1_job", configured.credentialId, request.signal);
+    };
+    for (const status of ["failed", "incomplete", "cancelled"]) {
+      expect(await answer({ id: "v1_job", status, usage })).toMatchObject({ outputTokens: 1234 });
+      // Nothing says that it cost anything.
+      expect(await answer({ id: "v1_job", status })).not.toHaveProperty("produced");
+    }
+    const made = { state: "failed", produced: true };
+    expect(await answer({ id: "v1_job", status: "completed" })).toMatchObject(made);
+    const uri = "https://generativelanguage.googleapis.com/v1beta/files/movie:download?alt=media";
+    expect(await answer({ ...sample({ uri }), usage }, { state: "FAILED" })).toMatchObject({
+      ...made,
+      outputTokens: 1234,
+    });
+  });
 });

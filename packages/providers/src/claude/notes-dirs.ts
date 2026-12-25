@@ -1,5 +1,8 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
+
+import { readSmallFile } from "../util/small-file";
 
 /**
  * Where Claude Code keeps its own notes outside the worktree: plan files (plan mode) and the
@@ -77,20 +80,34 @@ export function findGitRoot(dir: string): string | null {
   }
 }
 
-/** The main checkout of a worktree (`.git` file -> `gitdir: <main>/.git/worktrees/x`). */
+/**
+ * The main checkout of a worktree (`.git` file -> `gitdir: <main>/.git/worktrees/x`), when that
+ * folder names the worktree back: anyone who can write the worktree can write its `.git` file, and
+ * one that names another project's would open that project's notes. Else `gitRoot` itself.
+ */
 export function mainRepoRoot(gitRoot: string): string {
   const marker = join(gitRoot, ".git");
   try {
     if (!statSync(marker).isFile()) return gitRoot;
-    const line = readFileSync(marker, "utf8").trim();
+    const line = readSmallFile(marker, 64 * 1024)?.trim() ?? "";
     const gitdir = /^gitdir:\s*(.+)$/m.exec(line)?.[1];
     if (!gitdir) return gitRoot;
     const absolute = resolve(gitRoot, gitdir);
+    const back = readSmallFile(join(absolute, "gitdir"), 64 * 1024)?.trim();
+    if (!back || !samePlace(resolve(absolute, back), marker)) return gitRoot;
     const at = absolute.split(sep).lastIndexOf("worktrees");
     if (at < 1) return gitRoot;
     return dirname(absolute.split(sep).slice(0, at).join(sep));
   } catch {
     return gitRoot;
+  }
+}
+
+function samePlace(a: string, b: string): boolean {
+  try {
+    return realpathSync(a) === realpathSync(b);
+  } catch {
+    return false;
   }
 }
 
@@ -124,4 +141,10 @@ export function claudeNotesDirs(options: {
   return dirs.filter(
     (dir) => parse(dir).root !== dir && !within(home, dir) && !within(configDir, dir),
   );
+}
+
+/** The notes folders for a session's environment (`CLAUDE_CONFIG_DIR` moves Claude's own). */
+export function sessionNotesDirs(cwd: string, env: Record<string, string> | undefined): string[] {
+  const configDir = env?.CLAUDE_CONFIG_DIR ?? process.env.CLAUDE_CONFIG_DIR;
+  return claudeNotesDirs({ cwd, home: homedir(), ...(configDir ? { configDir } : {}) });
 }

@@ -3,7 +3,7 @@ import path from "node:path";
 import type { ItemOf, RuntimeResponse, UserQuestion } from "@agent-rishi/contracts";
 import type { AcpExtensionHost, AcpExtensions } from "../acp/extensions";
 import { type Todo, todoStatus } from "../acp/mapper";
-import { agentTypeOf } from "../acp/subagents";
+import { agentTypeOf } from "../acp/subagent-updates";
 import { num, shorten, str, toJson } from "../util/text";
 
 /** Told to Cursor when the user declines its plan without a note. */

@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { dirname } from "node:path";
+import { windowsTool } from "@agent-rishi/providers";
 import type { Exec } from "../../services/exec";
 
 export type HostKeyCheckResult =
@@ -55,7 +56,7 @@ export interface AclRunner {
 }
 
 function defaultRunIcacls(args: string[]): string {
-  return execFileSync("icacls", args, { encoding: "utf8", windowsHide: true });
+  return execFileSync(windowsTool("icacls.exe"), args, { encoding: "utf8", windowsHide: true });
 }
 
 /**

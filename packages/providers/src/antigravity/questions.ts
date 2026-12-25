@@ -11,6 +11,7 @@ import {
   formContent,
   formFields,
   formQuestions,
+  isOversizedForm,
 } from "../util/elicitation-form";
 import { shorten } from "../util/text";
 
@@ -143,7 +144,7 @@ export async function answerAgyElicitation(
   const call = params.toolCallId ? host.mapper.tool({ toolCallId: params.toolCallId }) : undefined;
   const own = agyQuestions(params.requestedSchema);
   const requestId = `question-${params.toolCallId || "agy"}-${Math.random().toString(36).slice(2, 8)}`;
-  if (own && !isMcpCall(call, host)) {
+  if (own && isQuestionTool(call, host)) {
     const item: ItemOf<"user_question"> = {
       id: `question-${requestId}`,
       kind: "user_question",
@@ -158,12 +159,18 @@ export async function answerAgyElicitation(
   return fillForm(params, call, requestId, host);
 }
 
-/** The call behind the form is one of an MCP server's tools (named `mcp_<server>_<tool>`). */
-function isMcpCall(
+/**
+ * The form comes from the agent's own `ask_question` tool, running now. Any other form, and one
+ * whose call isn't known, is taken as an MCP server's: those stay with the user, and any server
+ * can name its fields like the agent's.
+ */
+function isQuestionTool(
   call: ReturnType<AcpExtensionHost["mapper"]["tool"]> | undefined,
   host: AcpExtensionHost,
-) {
-  return !!call && !!serverOf(call, host);
+): boolean {
+  if (!call || !host.mapper.hasOpenTool(call.toolCallId) || serverOf(call, host)) return false;
+  const name = call.name ?? /^Run\s+(\S+)$/.exec(call.title ?? "")?.[1];
+  return name === "ask_question";
 }
 
 function serverOf(
@@ -192,7 +199,9 @@ async function fillForm(
   const ctx = host.ctx();
   if (!ctx) return CANCEL;
   const server = (call && serverOf(call, host)) || "Antigravity CLI";
-  const fields = formFields(params.requestedSchema as unknown as McpElicitationSchema);
+  const schema = params.requestedSchema as unknown as McpElicitationSchema;
+  if (isOversizedForm(schema)) return { action: "decline" };
+  const fields = formFields(schema);
   const confirmed = (answers: Record<string, string[]>) =>
     answers[CONFIRM_ID]?.includes(ACCEPT) === true;
   const review: AnswerReview =

@@ -1,11 +1,12 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { CodexRpcHandlers } from "../../src/codex/rpc";
 import type { ConnectCodex, ImageTurnRpc } from "../../src/image/codex-turn";
 
 export function tempDir(prefix = "agent-rishi-image-test-"): string {
-  return mkdtempSync(path.join(tmpdir(), prefix));
+  // Its real path, as the engines take reference images by theirs.
+  return realpathSync.native(mkdtempSync(path.join(tmpdir(), prefix)));
 }
 
 /** A PNG header (signature + IHDR) with the given size; enough for format sniffing. */
@@ -119,3 +120,6 @@ export const agentMessage = (threadId: string, text: string) => ({
   method: "item/completed",
   params: { threadId, turnId: "turn-1", item: { type: "agentMessage", id: "m", text } },
 });
+
+/** Where an engine writes: `dir`, which its images may not leave. */
+export const into = (dir: string) => ({ outputDir: dir, outputRoot: dir });

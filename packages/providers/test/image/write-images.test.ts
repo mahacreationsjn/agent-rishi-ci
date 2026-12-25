@@ -1,4 +1,5 @@
 import {
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -22,11 +23,28 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
+const to = (outputDir: string) => ({ outputDir, outputRoot: dir, fileStem: "cat" });
+
 describe("writing generated images", () => {
+  it("refuses a folder that became a link out of its root, or leads into .git", async () => {
+    const root = join(dir, "work");
+    const outside = join(dir, "elsewhere");
+    mkdirSync(join(root, ".git"), { recursive: true });
+    mkdirSync(outside);
+    symlinkSync(outside, join(root, "images"), "junction");
+    symlinkSync(join(root, ".git"), join(root, "assets"), "junction");
+    for (const name of ["images", "images/new", "assets", ".git"]) {
+      const at = { outputDir: join(root, name), outputRoot: root, fileStem: "cat" };
+      await expect(writeImages("openai", [PNG], at), name).rejects.toMatchObject({ code: "io" });
+    }
+    expect(readdirSync(outside)).toEqual([]);
+    expect(readdirSync(join(root, ".git"))).toEqual([]);
+  });
+
   it("replaces an image and leaves nothing else behind", async () => {
-    const [first] = await writeImages("openai", [PNG], dir, "cat");
+    const [first] = await writeImages("openai", [PNG], to(dir));
     writeFileSync(first as string, "old");
-    await writeImages("openai", [PNG], dir, "cat");
+    await writeImages("openai", [PNG], to(dir));
     expect(readFileSync(first as string).equals(PNG)).toBe(true);
     expect(readdirSync(dir)).toHaveLength(1);
   });
@@ -34,10 +52,10 @@ describe("writing generated images", () => {
   it.skipIf(process.platform === "win32")("never writes through a link", async () => {
     const outside = join(dir, "outside.txt");
     writeFileSync(outside, "keep");
-    const [file] = await writeImages("openai", [PNG], join(dir, "out"), "cat");
+    const [file] = await writeImages("openai", [PNG], to(join(dir, "out")));
     rmSync(file as string);
     symlinkSync(outside, file as string);
-    await writeImages("openai", [PNG], join(dir, "out"), "cat");
+    await writeImages("openai", [PNG], to(join(dir, "out")));
     symlinkSync(outside, join(dir, "item.png"));
     expect(saveImageResult("item", PNG.toString("base64"), dir)).toEqual({
       path: join(dir, "item.png"),

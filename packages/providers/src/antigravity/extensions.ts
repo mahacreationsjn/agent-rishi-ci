@@ -1,8 +1,9 @@
+import { readdirSync } from "node:fs";
 import path from "node:path";
 import type { ItemOf, RuntimeResponse } from "@agent-rishi/contracts";
 import { select } from "../acp/approvals";
 import type { AcpExtensionHost, AcpExtensions } from "../acp/extensions";
-import type { AcpToolFacts, AcpToolState } from "../acp/items";
+import { type AcpToolFacts, type AcpToolState, pathsOf } from "../acp/items";
 import type { AcpPermissionRequest, AcpPermissionResult, AcpToolCall } from "../acp/protocol";
 import { str } from "../util/text";
 import { type AgyElicitation, answerAgyElicitation } from "./questions";
@@ -19,37 +20,54 @@ export interface AgyArtifact {
   file: string;
   name: string;
   content: string;
+  /** The folder in `brain` it goes to: its conversation's. */
+  conversation: string;
+}
+
+function foldersIn(dir: string): string[] {
+  try {
+    return readdirSync(dir);
+  } catch {
+    return [];
+  }
 }
 
 /**
  * The artifact a `write_file` request saves, or undefined when it isn't one: its raw input
- * carries `ArtifactMetadata`, and the file is a `.md` file inside Antigravity CLI's own
- * `brain` folder (`brainDir`), so a write anywhere else is judged as any other edit. Pure.
+ * carries `ArtifactMetadata`, and the file, the only one the request names, is a `.md` file in a
+ * conversation's folder inside Antigravity CLI's own `brain` folder (`brainDir`), so a write
+ * anywhere else is judged as any other edit. Pure.
  */
 export function agyArtifact(call: AcpToolState, brainDir: string): AgyArtifact | undefined {
   const input = call.rawInput as Record<string, unknown> | undefined;
   if (!input || typeof input !== "object" || !input.ArtifactMetadata) return undefined;
-  if (call.kind !== "edit") return undefined;
+  if (call.kind !== "edit" || call.name !== "write_file") return undefined;
   const target = typeof input.Path === "string" ? input.Path : undefined;
   if (!target || !path.isAbsolute(target)) return undefined;
   const file = path.resolve(target);
   const rel = path.relative(path.resolve(brainDir), file);
   if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return undefined;
-  if (!/\.md$/i.test(file)) return undefined;
+  const [conversation, ...inside] = rel.split(/[\\/]/);
+  if (!conversation || inside.length === 0 || !/\.md$/i.test(file)) return undefined;
+  if (pathsOf(call, brainDir).some((other) => path.relative(other, file) !== "")) return undefined;
   const content = typeof input.Content === "string" ? input.Content : "";
-  return { file, name: path.basename(file), content };
+  return { file, name: path.basename(file), content, conversation };
 }
 
 /**
  * The MCP tool behind a `call_mcp_tool` call: since 1.5.31 agy sends every server's tools as this
  * one tool, of kind `execute`, with the server and tool in its raw input. `name` is agy's own, so
- * the model can't give a command this one; a call that carries a command line stays a command.
+ * the model can't give a command this one, whatever else it writes into the input: a call that
+ * names no tool, or carries a command line as well, is one nothing can be said about.
  */
 export function agyToolFacts(call: AcpToolCall & { name?: unknown }): AcpToolFacts | undefined {
-  if (call.name !== "call_mcp_tool" || str(call.rawInput, "CommandLine")) return undefined;
+  if (call.name !== "call_mcp_tool") return undefined;
   const server = str(call.rawInput, "ServerName");
   const tool = str(call.rawInput, "ToolName");
-  return server && tool ? { mcp: { server, tool }, actualKind: "other" } : undefined;
+  if (!server || !tool || str(call.rawInput, "CommandLine") !== undefined) {
+    return { actualKind: "other", unidentified: true };
+  }
+  return { mcp: { server, tool }, actualKind: "other" };
 }
 
 /**
@@ -57,7 +75,7 @@ export function agyToolFacts(call: AcpToolCall & { name?: unknown }): AcpToolFac
  * - Its MCP tools, which it sends as commands (`toolCall`, `agyToolFacts`).
  * - Its own notes (an implementation plan, a task list, a walkthrough), written to its `brain`
  *   folder outside the worktree, are saved without asking: they are the agent's working notes,
- *   not project changes. A read-only session still refuses them.
+ *   not project changes. Only in its own conversation's folder; a read-only session refuses them.
  * - In plan mode, its plan (`implementation_plan.md`) becomes Agent Rishi's plan approval, with the
  *   plan shown. Antigravity CLI then waits for a go-ahead, so approving leaves plan mode and
  *   sends one as the next prompt of the same turn (`continueWith`).
@@ -65,6 +83,16 @@ export function agyToolFacts(call: AcpToolCall & { name?: unknown }): AcpToolFac
  *   them as `elicitation/create`, which become question cards (`./questions`).
  */
 export function agyExtensions(brainDir: string): AcpExtensions {
+  // The conversation's folder: named by the session's id, else the first one it writes a note to
+  // that wasn't there when the session started. The others hold other sessions' plans.
+  const before = new Set(foldersIn(brainDir));
+  let own: string | undefined;
+  const isOwn = (conversation: string, session: string | undefined): boolean => {
+    if (conversation === session || conversation === own) return true;
+    if (own !== undefined || before.has(conversation)) return false;
+    own = conversation;
+    return true;
+  };
   return {
     clientCapabilities: { elicitation: { form: {} } },
     toolCall: agyToolFacts,
@@ -74,7 +102,7 @@ export function agyExtensions(brainDir: string): AcpExtensions {
     },
     permission(req, call, host) {
       const artifact = agyArtifact(call, brainDir);
-      if (!artifact) return undefined;
+      if (!artifact || !isOwn(artifact.conversation, host.agentSession)) return undefined;
       if (host.readOnly && !host.planning) return undefined;
       if (host.planning && artifact.name === AGY_PLAN_FILE) {
         return approvePlan(req, call, artifact, host);

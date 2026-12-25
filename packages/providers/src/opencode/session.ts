@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import type {
   AgentEvent,
   AutonomyLevel,
-  ReasoningEffort,
   RuntimeResponse,
   SessionOptions,
   ToolKindRule,
@@ -11,33 +10,22 @@ import type {
 import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
 import { ApprovalBroker } from "../approvals";
 import { AsyncQueue } from "../async-queue";
-import { openCodeSessionConnection } from "../connection-launch";
-import type { ResolvedCommand } from "../util/exec";
+import { errorMessage, tailOf } from "../util/text";
 import { type ApprovalDeps, handleForm, handlePermission } from "./approvals";
 import { seg } from "./client";
-import { OpenCodeCommands, type OpenCodeRoute, runCommand, withSkill } from "./commands";
-import { mcpName, openCodeConfig, sessionPermissions, toPromptBody } from "./config";
+import { OpenCodeCommands } from "./commands";
+import { mcpName, sessionPermissions, toPromptBody } from "./config";
 import { type ConnectionProxy, startConnectionProxy } from "./connection-proxy";
-import type { TurnOutcome } from "./errors";
-import { noticeEvent, type SessionNotice, userMessageEvent } from "./items";
+import { dispatchInput, routeInput } from "./dispatch";
+import { SessionNotices, userMessageEvent } from "./items";
 import { OpenCodeEventMapper } from "./mapper";
 import { OpenCodePolicy, riskContext } from "./policy";
-import { readProjectConfig } from "./project-config";
+import { type Preparing, stopped } from "./preparing";
 import type { OcEvent } from "./protocol";
-import { OpenCodeServer } from "./server";
+import type { OpenCodeServer } from "./server";
+import type { OpenCodeSessionConfig } from "./session-config";
 import { mcpServerNames, OpenCodeModelChoice, openOrResume } from "./session-open";
-
-export interface OpenCodeSessionConfig {
-  executable: ResolvedCommand;
-  /** Directory of the env-guard plugin (`guardPluginDir()`); none in some tests. */
-  pluginDir?: string;
-  /** Reasoning efforts a model (Agent Rishi id) offers, from the model list. */
-  modelEfforts?: (model: string | undefined) => readonly ReasoningEffort[] | undefined;
-  /** Context window of a model (Agent Rishi id), from the model list. */
-  contextWindow?: (model: string | undefined) => number | undefined;
-  interruptTimeoutMs?: number;
-  startTimeoutMs?: number;
-}
+import { projectSettings, SessionRules, startSessionServer } from "./session-server";
 
 /**
  * An OpenCode session (§7.2): one private `opencode serve` per Agent Rishi session, and one
@@ -61,14 +49,19 @@ export class OpenCodeSession implements ProviderSession {
   private stream: AbortController | undefined;
   private closed = false;
   private turnPending = false;
+  /** The message or compaction OpenCode doesn't have yet. */
+  private preparing: Preparing | undefined;
   /** The model and effort, and a change queued for the next turn. */
   private readonly models: OpenCodeModelChoice;
   /** Worktree and MCP server names for labelling tool calls; names grow once `/api/mcp` answers. */
   private readonly toolCtx: { cwd: string; mcpServers: string[] };
   /** Instructions that could not be set on the session go in front of the next prompt. */
   private inlineInstructions: string | undefined;
-  /** Warnings for the next turn; `shown` keeps one from repeating after a server restart. */
-  private readonly notices = { pending: [] as SessionNotice[], shown: new Set<string>() };
+  private readonly notices = new SessionNotices();
+  private readonly sentRules = new SessionRules(
+    () => this.server?.client,
+    () => this.rules(),
+  );
   /** The prompt being sent: recorded as the user message of its turn once the turn starts. */
   private pendingInput: { turnId: string; input: UserInput } | undefined;
 
@@ -97,6 +90,7 @@ export class OpenCodeSession implements ProviderSession {
       emit,
       tools: this.toolCtx,
       contextWindow: (model) => config.contextWindow?.(model),
+      onChildSession: (id) => void this.sentRules.sendTo(id),
     });
     this.mapper.rootSession = opts.resumeToken;
     this.broker = new ApprovalBroker(emit);
@@ -139,16 +133,17 @@ export class OpenCodeSession implements ProviderSession {
     await this.sendRules();
   }
 
-  private async sendRules(): Promise<void> {
-    const id = this.mapper.rootSession;
-    if (!id) return;
-    await this.server?.client.patch(`/api/session/${seg(id)}`, { permissions: this.rules() });
-  }
-
   /** Applies from the next permission request, inside a running turn too (`liveAutonomy`). */
   async setAutonomy(level: AutonomyLevel): Promise<void> {
     this.policy.setAutonomy(level);
     await this.sendRules();
+  }
+
+  private sendRules(): Promise<void> {
+    return this.sentRules.send(
+      () => this.mapper.rootSession,
+      () => this.mapper.childSessions,
+    );
   }
 
   private rules() {
@@ -162,17 +157,33 @@ export class OpenCodeSession implements ProviderSession {
     }
     this.turnPending = true;
     const turnId = `turn-${randomUUID()}`;
+    const pending: Preparing = { turnId, input, state: "preparing" };
+    this.preparing = pending;
     try {
       const server = await this.ensureServer();
+      if (stopped(pending)) return;
       await this.applyModelChange(server);
-      const route = await this.commands.resolve(input.text, server.client);
+      if (stopped(pending)) return;
+      const route = await routeInput(input, this.commands, server.client, this.policy);
+      if (stopped(pending)) return;
+      pending.state = "sending";
       this.mapper.pendingTurnId = turnId;
       this.pendingInput = { turnId, input };
-      const refused = await this.dispatch(server, input, route);
+      const refused = await dispatchInput(input, route, {
+        client: server.client,
+        path: `/api/session/${seg(this.sessionId())}`,
+        opts: this.opts,
+        policy: this.policy,
+        instructions: () => this.takeInstructions(),
+      });
+      this.sent(pending);
       this.mapper.beginTurn(turnId);
       if (refused) this.mapper.endTurn(refused);
       else this.flushNotice();
+      if (stopped(pending)) await this.interrupt();
     } catch (error) {
+      if (pending.state === "ended") return;
+      this.sent(pending);
       if (this.mapper.pendingTurnId === turnId) this.mapper.pendingTurnId = undefined;
       if (this.pendingInput?.turnId === turnId) this.pendingInput = undefined;
       if (this.mapper.currentTurnId === turnId) {
@@ -195,13 +206,21 @@ export class OpenCodeSession implements ProviderSession {
     }
     this.turnPending = true;
     const turnId = `turn-${randomUUID()}`;
+    const pending: Preparing = { turnId, state: "preparing" };
+    this.preparing = pending;
     try {
       const server = await this.ensureServer();
+      if (stopped(pending)) return;
+      pending.state = "sending";
       this.mapper.pendingTurnId = turnId;
       await server.client.post(`/api/session/${seg(this.sessionId())}/compact`, {});
+      this.sent(pending);
       this.mapper.beginTurn(turnId);
       this.flushNotice();
+      if (stopped(pending)) await this.interrupt();
     } catch (error) {
+      if (pending.state === "ended") return;
+      this.sent(pending);
       if (this.mapper.pendingTurnId === turnId) this.mapper.pendingTurnId = undefined;
       if (this.mapper.currentTurnId === turnId) {
         this.mapper.endTurn({
@@ -230,6 +249,7 @@ export class OpenCodeSession implements ProviderSession {
   }
 
   async interrupt(): Promise<void> {
+    if (this.stopPreparing()) return;
     const turnId = this.mapper.currentTurnId;
     const server = this.server;
     // Between turns, Stop ends the subagents working on in the background.
@@ -261,23 +281,28 @@ export class OpenCodeSession implements ProviderSession {
 
   // ---------------------------------------------------------------- internals
 
+  private sent(pending: Preparing): void {
+    if (this.preparing === pending) this.preparing = undefined;
+  }
+
   /**
-   * Send the input by its route (§13): `/<name>` runs a command OpenCode listed, or attaches a
-   * skill it listed; anything else is a prompt. A command OpenCode refuses comes back as the
-   * turn's failure. Instructions not yet given wait for the next prompt (a command's text is
-   * its arguments).
+   * Stop pressed before OpenCode has the message. While it is being prepared, the turn ends now,
+   * with the user's message, and nothing is sent; once it is on its way, it is stopped as soon as
+   * OpenCode has answered.
    */
-  private async dispatch(
-    server: OpenCodeServer,
-    input: UserInput,
-    route: OpenCodeRoute,
-  ): Promise<TurnOutcome | undefined> {
-    const path = `/api/session/${seg(this.sessionId())}`;
-    if (route.type === "command") return runCommand(server.client, path, route, input);
-    const body = toPromptBody(this.withInstructions(input));
-    const moved = body.text.length - input.text.length;
-    await server.client.post(`${path}/prompt`, withSkill(body, route, moved));
-    return undefined;
+  private stopPreparing(): boolean {
+    const pending = this.preparing;
+    if (!pending || this.closed || this.mapper.currentTurnId) return false;
+    if (pending.state === "sending") {
+      pending.state = "stop";
+      return true;
+    }
+    this.preparing = undefined;
+    pending.state = "ended";
+    if (pending.input) this.pendingInput = { turnId: pending.turnId, input: pending.input };
+    this.mapper.beginTurn(pending.turnId);
+    this.mapper.endTurn({ type: "interrupted" });
+    return true;
   }
 
   private sessionId(): string {
@@ -295,11 +320,7 @@ export class OpenCodeSession implements ProviderSession {
   }
 
   private async boot(): Promise<OpenCodeServer> {
-    // The project's own config that the worktree lacks (git doesn't track it there), #643.
-    const project = this.opts.projectDir
-      ? readProjectConfig(this.opts.projectDir, { skipIn: this.opts.cwd })
-      : undefined;
-    for (const message of project?.warnings ?? []) this.notice("project_config_skipped", message);
+    const projectConfig = projectSettings(this.opts, this.notices);
     // A connection's key stays in this process: OpenCode reaches the API through a loopback
     // proxy that adds it, so nothing OpenCode starts can inherit it.
     const conn = this.opts.apiConnection;
@@ -310,18 +331,9 @@ export class OpenCodeSession implements ProviderSession {
       await this.proxy?.close();
       throw new ProviderSessionError("closed", "Session is closed");
     }
-    const server = await OpenCodeServer.start(this.config.executable, {
-      cwd: this.opts.cwd,
-      ...(this.opts.env ? { env: this.opts.env } : {}),
-      config: {
-        ...openCodeConfig({
-          mcpServers: this.opts.mcpServers,
-          ...(this.config.pluginDir ? { pluginDir: this.config.pluginDir } : {}),
-        }),
-        ...openCodeSessionConnection(this.opts, this.proxy?.url),
-      },
-      ...(project?.config ? { projectConfig: project.config } : {}),
-      ...(this.config.startTimeoutMs ? { startTimeoutMs: this.config.startTimeoutMs } : {}),
+    const server = await startSessionServer(this.config, this.opts, {
+      proxyUrl: this.proxy?.url,
+      projectConfig,
     });
     try {
       if (this.closed) throw new ProviderSessionError("closed", "Session is closed");
@@ -365,7 +377,7 @@ export class OpenCodeSession implements ProviderSession {
         this.mapper.rootSession = id;
       },
     });
-    if (opened.notice) this.notice("resume_failed", opened.notice);
+    if (opened.notice) this.notices.add("resume_failed", opened.notice);
     if (opened.inlineInstructions) this.inlineInstructions = opened.inlineInstructions;
     this.mapper.currentModel = opened.model;
     this.events.push({
@@ -375,11 +387,11 @@ export class OpenCodeSession implements ProviderSession {
     });
   }
 
-  private withInstructions(input: UserInput): UserInput {
+  /** The instructions the session didn't take, for the next prompt only. */
+  private takeInstructions(): string | undefined {
     const text = this.inlineInstructions;
-    if (!text) return input;
     this.inlineInstructions = undefined;
-    return { ...input, text: `<instructions>\n${text}\n</instructions>\n\n${input.text}` };
+    return text;
   }
 
   /** Apply a `configure()` change: the session switches model (and variant) for good. */
@@ -411,7 +423,7 @@ export class OpenCodeSession implements ProviderSession {
       return;
     }
     if (event.type === "form.created") {
-      void handleForm(event.data.form, this.deps());
+      void handleForm(event.data.form, this.deps()).catch(() => undefined);
       return;
     }
     if (event.type === "command.updated" || event.type === "skill.updated") {
@@ -421,19 +433,11 @@ export class OpenCodeSession implements ProviderSession {
     this.mapper.handle(event);
   }
 
-  /** A warning for the next turn, once per session for a given message. */
-  private notice(code: string, message: string): void {
-    if (this.notices.shown.has(message)) return;
-    this.notices.shown.add(message);
-    this.notices.pending.push({ code, message });
-  }
-
   private flushNotice(): void {
     const turnId = this.mapper.currentTurnId;
     if (!turnId) return;
-    for (const notice of this.notices.pending.splice(0)) {
-      this.events.push(noticeEvent(this.mapper.rootThreadId, turnId, notice));
-    }
+    for (const event of this.notices.take(this.mapper.rootThreadId, turnId))
+      this.events.push(event);
   }
 
   private onExit(server: OpenCodeServer, code: number | null, stderr: string): void {
@@ -446,12 +450,8 @@ export class OpenCodeSession implements ProviderSession {
       // The next message starts a new server and resumes the session.
       kind: "transient",
       message: `opencode serve exited (code ${code ?? "unknown"})`,
-      ...(stderr ? { detail: stderr.slice(-2000) } : {}),
+      ...(stderr ? { detail: tailOf(stderr, 2000) } : {}),
     });
     this.turnPending = false;
   }
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

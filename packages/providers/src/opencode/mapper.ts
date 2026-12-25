@@ -10,6 +10,7 @@ import {
   type ToolState,
   toolCallItem,
 } from "./items";
+import { Compactions, streamedText, toolKey } from "./mapper-state";
 import type { OcEvent, OcEventOf } from "./protocol";
 import { OpenCodeSubagents, type ThreadCtx } from "./subagents";
 import { OpenCodeTodos } from "./todos";
@@ -23,6 +24,8 @@ export interface MapperOptions {
   tools: ToolMapContext;
   /** Context window of a model (Agent Rishi id), for usage. */
   contextWindow?: (model: string | undefined) => number | undefined;
+  /** A subagent's session appeared, or a call took one up again. */
+  onChildSession?: (session: string) => void;
 }
 
 /**
@@ -42,16 +45,18 @@ export class OpenCodeEventMapper {
   private account: UsageAccount | undefined;
   private model: string | undefined;
   private readonly open = new Map<string, { ctx: ThreadCtx; item: Item }>();
-  /** Running compactions' notice ids, by OpenCode session: the outcome replaces "compacting". */
-  private readonly compactions = new Map<string, string>();
+  private readonly compactions = new Compactions();
   private readonly tools = new Map<string, ToolState & { session: string }>();
   private readonly subagents: OpenCodeSubagents;
   private readonly todos: OpenCodeTodos;
 
   constructor(private readonly opts: MapperOptions) {
     this.rootThreadId = `${opts.sessionId}:thread-root`;
-    this.subagents = new OpenCodeSubagents(opts.sessionId, opts.emit, (threadId, ok) =>
-      this.closeThread(threadId, ok),
+    this.subagents = new OpenCodeSubagents(
+      opts.sessionId,
+      opts.emit,
+      (threadId, ok) => this.closeThread(threadId, ok),
+      (session) => opts.onChildSession?.(session),
     );
     this.todos = new OpenCodeTodos(opts.emit);
   }
@@ -81,9 +86,14 @@ export class OpenCodeEventMapper {
     return this.subagents.backgroundSessions();
   }
 
-  /** The tool call a permission request or form belongs to. */
-  tool(callId: string | undefined): ToolState | undefined {
-    return callId ? this.tools.get(callId) : undefined;
+  /** The tool call of `session` that a permission request belongs to. */
+  tool(callId: string | undefined, session: string): ToolState | undefined {
+    return callId ? this.tools.get(toolKey(session, callId)) : undefined;
+  }
+
+  /** Every child session seen: subagents working, and those a later call may continue. */
+  get childSessions(): string[] {
+    return this.subagents.sessions();
   }
 
   /**
@@ -110,6 +120,7 @@ export class OpenCodeEventMapper {
         return;
       case "session.execution.started":
         if (event.data.sessionID === this.rootSession) this.onExecutionStarted();
+        else this.subagents.executionStarted(event.data.sessionID);
         return;
       case "session.execution.succeeded":
         this.onExecutionEnded(event.data.sessionID, { type: "completed" });
@@ -139,7 +150,7 @@ export class OpenCodeEventMapper {
           "info",
           "Compacting the conversation to free up context…",
           "compacting",
-          this.compactionStarted(event.data.sessionID, event.data.inputID),
+          this.compactions.started(event.data.sessionID, event.data.inputID),
         );
         return;
       case "session.compaction.ended":
@@ -149,7 +160,7 @@ export class OpenCodeEventMapper {
           "info",
           "Context compacted",
           "context_compacted",
-          this.compactionEnded(event.data.sessionID),
+          this.compactions.ended(event.data.sessionID),
         );
         return;
       case "session.compaction.failed":
@@ -159,7 +170,7 @@ export class OpenCodeEventMapper {
           "warning",
           `Context compaction failed: ${event.data.error.message}`,
           "compaction_failed",
-          this.compactionEnded(event.data.sessionID),
+          this.compactions.ended(event.data.sessionID),
         );
         return;
       case "session.retry.scheduled":
@@ -204,8 +215,12 @@ export class OpenCodeEventMapper {
   }
 
   /** Remember file diffs a permission request showed for a tool call. */
-  noteDiffs(callId: string | undefined, metadata: Record<string, unknown> | undefined): void {
-    const state = callId ? this.tools.get(callId) : undefined;
+  noteDiffs(
+    callId: string | undefined,
+    session: string,
+    metadata: Record<string, unknown> | undefined,
+  ): void {
+    const state = callId ? this.tools.get(toolKey(session, callId)) : undefined;
     const diffs = diffsOf(metadata);
     if (state && diffs) state.diffs = diffs;
   }
@@ -352,13 +367,14 @@ export class OpenCodeEventMapper {
 
   private onToolInput(event: OcEventOf<"session.tool.input.started">): void {
     const { id, name, sessionID } = event.data;
-    if (this.tools.has(id)) return;
-    this.tools.set(id, { id, name, input: {}, status: "in_progress", session: sessionID });
+    const key = toolKey(sessionID, id);
+    if (this.tools.has(key)) return;
+    this.tools.set(key, { id, name, input: {}, status: "in_progress", session: sessionID });
   }
 
   private onToolCalled(event: OcEventOf<"session.tool.called">): void {
     const { id, sessionID, input } = event.data;
-    const state = this.tools.get(id) ?? {
+    const state = this.tools.get(toolKey(sessionID, id)) ?? {
       id,
       name: "tool",
       input: {},
@@ -367,7 +383,7 @@ export class OpenCodeEventMapper {
     };
     state.input = input ?? {};
     state.startedAt = Date.now();
-    this.tools.set(id, state);
+    this.tools.set(toolKey(sessionID, id), state);
     const ctx = this.ctxFor(sessionID);
     if (!ctx) return;
     if (state.name === "subagent") {
@@ -388,7 +404,7 @@ export class OpenCodeEventMapper {
     event: OcEventOf<"session.tool.success"> | OcEventOf<"session.tool.failed">,
   ): void {
     const { id, sessionID } = event.data;
-    const state = this.tools.get(id);
+    const state = this.tools.get(toolKey(sessionID, id));
     if (!state) return;
     state.endedAt = Date.now();
     state.output = contentText(event.data.content);
@@ -446,20 +462,6 @@ export class OpenCodeEventMapper {
     });
   }
 
-  /** The id of a compaction's notice, shared by its outcome (`compactionEnded`). */
-  private compactionStarted(session: string, inputID: string | undefined): string {
-    const id = `compaction-${inputID ?? `${session}-${Date.now().toString(36)}`}`;
-    this.compactions.set(session, id);
-    return id;
-  }
-
-  /** The notice id of the session's running compaction, if it showed one. */
-  private compactionEnded(session: string): string | undefined {
-    const id = this.compactions.get(session);
-    this.compactions.delete(session);
-    return id;
-  }
-
   private notice(
     session: string,
     level: "info" | "warning",
@@ -484,9 +486,4 @@ export class OpenCodeEventMapper {
       },
     });
   }
-}
-
-/** The text streamed so far into an open message or reasoning item. */
-function streamedText(item: Item): string {
-  return item.kind === "assistant_message" || item.kind === "reasoning" ? item.text : "";
 }

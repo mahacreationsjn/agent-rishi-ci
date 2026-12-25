@@ -37,10 +37,12 @@ export interface ImageGenerateRequest {
   quality?: ImageQuality;
   /** 1..MAX_IMAGE_COUNT, default 1. */
   count?: number;
-  /** Absolute paths of existing images used for edits and variations. */
+  /** Real absolute paths (no links) of existing images used for edits and variations. */
   referenceImages?: string[];
   /** Absolute directory the files are written to (created if missing). */
   outputDir: string;
+  /** The folder `outputDir` must still be in, links resolved, when the files are written. */
+  outputRoot: string;
   /** File name without extension; default `image`. Extra images get `-2`, `-3`, ... */
   fileStem?: string;
   /** Overall deadline; each engine has its own default. */

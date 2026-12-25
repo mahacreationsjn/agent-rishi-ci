@@ -58,7 +58,7 @@ export function mcpServerConfig(server: McpServerConfig): Record<string, unknown
 
 /**
  * The session's permission rules (appended after the agent's own, and the last match wins).
- * Every edit, command, path outside the worktree and web fetch asks, and Agent Rishi decides each
+ * Every edit, command, read, path outside the worktree and web fetch asks, and Agent Rishi decides each
  * ask with its own policy (`OpenCodePolicy`): approved on the spot, refused, or shown to the
  * user. An autonomy change applies from the next tool call.
  */
@@ -67,6 +67,24 @@ export const SESSION_PERMISSIONS: readonly OcPermissionRule[] = [
   { action: "shell", resource: "*", effect: "ask" },
   { action: "external_directory", resource: "*", effect: "ask" },
   { action: "webfetch", resource: "*", effect: "ask" },
+  // Reads and content searches: nearly all are answered on the spot, but only Agent Rishi knows
+  // which files are secrets, logins and its own.
+  { action: "read", resource: "*", effect: "ask" },
+  { action: "grep", resource: "*", effect: "ask" },
+];
+
+/** OpenCode's own tools that change nothing: a read-only session runs them without asking. */
+export const READING_ACTIONS: readonly string[] = [
+  "glob",
+  "list",
+  "lsp",
+  "todoread",
+  "todowrite",
+  "question",
+  "skill",
+  "subagent",
+  "websearch",
+  "codesearch",
 ];
 
 /**
@@ -82,9 +100,9 @@ export function mcpPermission(server: string, tool: string): string {
  * asks too, after the user's own rules (the last match wins), so Agent Rishi's policy sends it to
  * the owner whatever OpenCode's config allows.
  *
- * A read-only session (`readOnly`: the MCP servers Agent Rishi gave it) asks about every MCP tool
- * but those of its trusted ones too, which the policy refuses: nothing says whether such a tool
- * only reads.
+ * A read-only session (`readOnly`: the MCP servers Agent Rishi gave it) asks about every tool but
+ * OpenCode's own reading ones and those of its trusted servers, and the policy refuses it: nothing
+ * says whether such a tool (another MCP server's, one the repository defines) only reads.
  */
 export function sessionPermissions(
   toolKinds: readonly ToolKindRule[] = [],
@@ -93,10 +111,11 @@ export function sessionPermissions(
   if (toolKinds.length === 0 && !readOnly) return [...SESSION_PERMISSIONS];
   const all = (action: string, effect: "ask" | "allow") => ({ action, resource: "*", effect });
   return [
-    // First: `external_directory` has the form of an MCP tool's name, and its own rule below.
+    // First: the rules below are about single tools.
     ...(readOnly
       ? [
-          all("*_*", "ask"),
+          all("*", "ask"),
+          ...READING_ACTIONS.map((action) => all(action, "allow")),
           ...readOnly
             .filter((s) => s.transport === "http" && s.trusted)
             .map((s) => all(mcpPermission(s.name, EVERY_TOOL), "allow")),

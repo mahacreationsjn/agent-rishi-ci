@@ -170,7 +170,7 @@ describe("OpenCode session", () => {
   it("asks about other servers' tools only while the session is read-only", async () => {
     const { session, reader } = await open({ autonomy: "read_only" });
     await reader.until((e) => e.type === "session.updated" && !!e.resumeToken);
-    const others = { action: "*_*", resource: "*", effect: "ask" };
+    const others = { action: "*", resource: "*", effect: "ask" };
     expect(requests(/^\/api\/session$/, "POST")[0]?.body).toMatchObject({
       permissions: expect.arrayContaining([others]),
     });

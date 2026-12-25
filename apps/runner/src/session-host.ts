@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import {
   type AgentEvent,
   DeltaRedactor,
-  hideValues,
+  hideCut,
   type RunnerCommandOf,
   type RunnerEvent,
   type RunnerSessionInfo,
@@ -107,7 +107,7 @@ export class SessionHost {
     } else if (event.kind === "agent") {
       for (const e of secret.deltas.push(event.event)) this.emitRaw({ ...event, event: e });
     } else {
-      this.emitRaw(redactDeep(event, (s) => hideValues(s, secret.values)));
+      this.emitRaw(redactDeep(event, (s) => hideCut(s, secret.values)));
     }
   }
 
@@ -276,7 +276,7 @@ export class SessionHost {
         );
       } catch (error) {
         const raw = error instanceof Error ? error.message : String(error);
-        const message = hideValues(raw, values);
+        const message = hideCut(raw, values);
         if (!this.sessions.has(cmd.sessionId)) this.secrets.delete(cmd.sessionId);
         // How the provider classified it (a CLI too old, not signed in): the server keeps new
         // work off the provider instead of trying it again.
@@ -393,7 +393,7 @@ export class SessionHost {
   private recordFailed(sessionId: string, operationId: string | undefined, error: unknown): void {
     this.opts.receipts?.recordFailed(operationId, {
       code: error instanceof CommandError ? error.code : "command_failed",
-      message: hideValues((error as Error).message, this.secrets.get(sessionId)?.values ?? []),
+      message: hideCut((error as Error).message, this.secrets.get(sessionId)?.values ?? []),
     });
   }
 
@@ -697,9 +697,9 @@ export class SessionHost {
  * browser.
  */
 function hiddenError(error: unknown, values: readonly string[]): unknown {
-  if (!(error instanceof Error)) return new Error(hideValues(String(error), values));
-  error.message = hideValues(error.message, values);
-  if (error.stack) error.stack = hideValues(error.stack, values);
+  if (!(error instanceof Error)) return new Error(hideCut(String(error), values));
+  error.message = hideCut(error.message, values);
+  if (error.stack) error.stack = hideCut(error.stack, values);
   return error;
 }
 

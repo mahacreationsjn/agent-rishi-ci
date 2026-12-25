@@ -5,7 +5,8 @@
 // FAKE_OPENCODE_MODE: "no-providers" (nothing configured), "models-error" (`/api/model` 500),
 // "v1" (`--version` reports 1.19.5), "hang" (never prints its URL), "slow-models" (the first
 // three `/api/model` reads are empty and no model is found until then), "no-archive" (PATCH
-// rejects `archived`, like an OpenCode without archiving).
+// rejects `archived`, like an OpenCode without archiving), "slow-prompt" (a prompt is answered
+// 250 ms after it runs), "old-child" (a subagent's session takes no new rules).
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 
@@ -364,6 +365,7 @@ const server = createServer((req, res) => {
       if (req.method === "PATCH" && mode === "no-archive" && "archived" in body) {
         return send(res, 400, { _tag: "InvalidRequestError", message: "Unexpected key archived", kind: "Payload" });
       }
+      if (req.method === "PATCH" && mode === "old-child" && s.parentID) return send(res, 500, { message: "no" });
       if (req.method === "PATCH") {
         const { archived, ...rest } = body;
         Object.assign(s, rest);
@@ -393,6 +395,8 @@ const server = createServer((req, res) => {
       const run = running.get(sid);
       if (run && body.delivery === "steer") run.steers.push(body.text);
       else setTimeout(() => execute(sid, body.text), 5);
+      // The answer comes well after the work started.
+      if (mode === "slow-prompt") return setTimeout(() => send(res, 200, { data: {} }), 250);
       return send(res, 200, { data: { id: id("msg"), sessionID: sid, type: "user", delivery: body.delivery ?? "steer" } });
     }
     if ((p = m(/^\/api\/session\/([^/]+)\/interrupt$/))) {

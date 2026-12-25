@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { parseJsonc } from "../util/jsonc";
+import { readSmallFile } from "../util/small-file";
 
 /**
  * A project's own OpenCode config (§7.2, #643). OpenCode reads `opencode.json` and `.opencode/`
@@ -120,7 +121,9 @@ function readConfigFile(root: string, rel: string): Record<string, unknown> | st
     const stat = statSync(real);
     if (!stat.isFile()) return undefined;
     if (stat.size > MAX_CONFIG_BYTES) return "it is larger than 1 MB";
-    const value = parseJsonc(readFileSync(real, "utf8"));
+    const text = readSmallFile(real, MAX_CONFIG_BYTES);
+    if (typeof text !== "string") return "it could not be read";
+    const value = parseJsonc(text);
     if (value === undefined) return "it isn't valid JSON";
     return isRecord(value) ? value : "it isn't a JSON object";
   } catch {
@@ -176,13 +179,50 @@ function withoutServers(mcp: Record<string, unknown>, names: string[]): Record<s
 /** The keys of a project's config a model-list probe needs. */
 const PROBE_KEYS = ["provider", "model", "small_model", "enabled_providers", "disabled_providers"];
 
+/** What a list shows of a provider's model. */
+const PROBE_MODEL_KEYS = [
+  "name",
+  "status",
+  "limit",
+  "cost",
+  "capabilities",
+  "variants",
+  "modalities",
+  "attachment",
+  "reasoning",
+  "tool_call",
+];
+
+const pick = (value: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(value).filter(([key]) => keys.includes(key)));
+
+/** A provider's name and models: not its package, address, headers or keys. */
+function probeProvider(value: unknown): Record<string, unknown> {
+  if (!isRecord(value)) return {};
+  const models = isRecord(value.models)
+    ? Object.fromEntries(
+        Object.entries(value.models).map(([id, m]) => [
+          id,
+          isRecord(m) ? pick(m, PROBE_MODEL_KEYS) : {},
+        ]),
+      )
+    : undefined;
+  return { ...pick(value, ["name"]), ...(models ? { models } : {}) };
+}
+
 /**
- * A project's config as a model-list probe takes it: its providers and model choices only. The
- * probe runs no agent, so the project's MCP servers, commands and the rest have no use there and
- * would only start programs or reach addresses the repository names.
+ * A project's config as a model-list probe takes it: the names of its providers and models, and
+ * its model choices. The probe runs no agent and nobody has looked at this config yet, so nothing
+ * in it may load a package, reach an address or read a file or the environment.
  */
 export function probeConfig(config: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(config).filter(([key]) => PROBE_KEYS.includes(key)));
+  const out = pick(config, PROBE_KEYS);
+  if (isRecord(out.provider)) {
+    out.provider = Object.fromEntries(
+      Object.entries(out.provider).map(([id, provider]) => [id, probeProvider(provider)]),
+    );
+  }
+  return out;
 }
 
 /**

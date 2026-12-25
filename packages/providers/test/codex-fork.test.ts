@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { FORK_POINT_MISSING } from "../src/adapter";
 import { CodexAdapter } from "../src/codex/adapter";
 import { forkCodexThread } from "../src/codex/fork";
+import { scratchFolder } from "../src/util/scratch-folder";
 
 const fakeCodex = {
   kind: "node-script" as const,
@@ -40,10 +41,7 @@ describe("Codex fork", () => {
 
   it("copies the thread with thread/fork and returns the new thread's id", async () => {
     const log = logFile();
-    const cwd = tmpdir();
-    await expect(forkCodexThread(fakeCodex, "thread-source", { cwd })).resolves.toBe(
-      "thread-fork-1",
-    );
+    await expect(forkCodexThread(fakeCodex, "thread-source", {})).resolves.toBe("thread-fork-1");
     const methods = requests(log).map((r) => r.method);
     // The source is unarchived for the fork (it wasn't archived here); the copy is archived, so
     // the Codex apps don't list it until a session resumes it.
@@ -53,7 +51,8 @@ describe("Codex fork", () => {
     });
     expect(requests(log).find((r) => r.method === "thread/fork")?.params).toEqual({
       threadId: "thread-source",
-      cwd,
+      // Never the project's folder, whose own Codex config would be loaded.
+      cwd: scratchFolder(),
       excludeTurns: true,
     });
   });
@@ -76,7 +75,8 @@ describe("Codex fork", () => {
     ]);
     expect(requests(log).find((r) => r.method === "thread/fork")?.params).toEqual({
       threadId: "thread-source",
-      cwd,
+      // Never the project's folder, whose own Codex config would be loaded.
+      cwd: scratchFolder(),
       excludeTurns: true,
       lastTurnId: "turn-1",
     });
@@ -174,7 +174,7 @@ describe("Codex fork", () => {
 
   it("says which thread could not be copied, and a whole copy stays a plain failure", async () => {
     logFile();
-    const failure = await forkCodexThread(fakeCodex, "missing", { cwd: tmpdir() }).catch(
+    const failure = await forkCodexThread(fakeCodex, "missing", {}).catch(
       (error: unknown) => error,
     );
     expect((failure as Error).message).toMatch(

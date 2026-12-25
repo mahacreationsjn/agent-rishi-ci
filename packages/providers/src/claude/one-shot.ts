@@ -1,7 +1,7 @@
 import type { ResolvedCommand } from "../util/exec";
 import { explicitModel } from "../util/model";
 import { scratchFolder } from "../util/scratch-folder";
-import { str } from "../util/text";
+import { headOf, str } from "../util/text";
 import { type OneShotRequest, oneShotSignal, type UtilityModel } from "../utility";
 import { claudeEnv, executableOptions } from "./options";
 import { loadClaudeSdk } from "./sdk";
@@ -23,7 +23,7 @@ export function oneShotFailure(message: {
   const result = typeof message.result === "string" ? message.result.trim() : "";
   const reason = [...errors, ...(result ? [result] : [])].join("; ").replace(/\s+/g, " ");
   const kind = message.subtype && message.subtype !== "success" ? message.subtype : "error";
-  return `Utility model failed (${kind})${reason ? `: ${reason.slice(0, 300)}` : ""}`;
+  return `Utility model failed (${kind})${reason ? `: ${headOf(reason, 300)}` : ""}`;
 }
 
 /** Default utility model: the CLI's small-model alias. */

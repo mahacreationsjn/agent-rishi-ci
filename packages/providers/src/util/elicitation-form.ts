@@ -36,6 +36,22 @@ export const CONFIRM_ID = "confirm";
 export const ACCEPT = "Accept";
 export const DECLINE = "Decline";
 
+/** The most a card can sensibly ask: more is a mistake, or meant to stall. */
+const MAX_FIELDS = 100;
+const MAX_CHOICES = 2_000;
+
+/** Whether a form has more fields or choices than a card takes; it is declined, not shown. */
+export function isOversizedForm(schema: McpElicitationSchema): boolean {
+  const props = Object.values(schema.properties) as (Record<string, unknown> | undefined)[];
+  const length = (value: unknown) => (Array.isArray(value) ? value.length : 0);
+  const choices = props.reduce((sum, prop) => {
+    const items = prop?.items as Record<string, unknown> | undefined;
+    const lists = [prop?.enum, prop?.oneOf, prop?.anyOf, items?.enum, items?.anyOf];
+    return sum + lists.reduce<number>((n, list) => n + length(list), 0);
+  }, 0);
+  return props.length > MAX_FIELDS || choices > MAX_CHOICES;
+}
+
 export function formFields(schema: McpElicitationSchema): FormField[] {
   const required = new Set(schema.required ?? []);
   return Object.entries(schema.properties).flatMap(([name, prop], i) =>
@@ -89,10 +105,15 @@ function field(
  */
 function unique(choices: { value: string; label: string }[]): { value: string; label: string }[] {
   const seen = new Set<string>([LEAVE_EMPTY]);
+  /** The next number to try for a label, so many equal ones don't each count up from 2. */
+  const next = new Map<string, number>();
   return choices.map((c) => {
     const label = c.label.trim() || c.value;
-    let free = seen.has(label) ? `${label} (${c.value})` : label;
-    for (let n = 2; seen.has(free); n++) free = `${label} (${c.value}) ${n}`;
+    const named = `${label} (${c.value})`;
+    let free = seen.has(label) ? named : label;
+    let n = next.get(named) ?? 2;
+    for (; seen.has(free); n++) free = `${named} ${n}`;
+    next.set(named, n);
     seen.add(free);
     return { value: c.value, label: free };
   });

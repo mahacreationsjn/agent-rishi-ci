@@ -1,5 +1,16 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
+import { readSmallFile } from "./small-file";
+
+/**
+ * The text of a file in a git folder. An agent can write in its checkout, so what has that name may
+ * be a pipe, whose reader would wait forever: anything but a small regular file throws.
+ */
+function gitText(file: string): string {
+  const text = readSmallFile(file);
+  if (typeof text !== "string") throw new Error(`${file} can't be read`);
+  return text;
+}
 
 /**
  * Whether `dir` has a `.git` of its own. An empty folder of that name is none, for git as well:
@@ -28,7 +39,7 @@ export function gitTopLevel(dir: string): string | undefined {
     if (hasGitFolder(at)) {
       try {
         if (statSync(marker).isDirectory()) return at;
-        return /^gitdir:\s*\S/m.test(readFileSync(marker, "utf8")) ? at : undefined;
+        return /^gitdir:\s*\S/m.test(gitText(marker)) ? at : undefined;
       } catch {
         return undefined;
       }
@@ -49,14 +60,12 @@ export function gitFolders(
   try {
     let own = path.join(checkout, ".git");
     if (statSync(own).isFile()) {
-      const pointer = /^gitdir:\s*(.+)$/m.exec(readFileSync(own, "utf8"))?.[1]?.trim();
+      const pointer = /^gitdir:\s*(.+)$/m.exec(gitText(own))?.[1]?.trim();
       if (!pointer) return undefined;
       own = path.resolve(checkout, pointer);
     }
     const linked = path.join(own, "commondir");
-    const common = existsSync(linked)
-      ? path.resolve(own, readFileSync(linked, "utf8").trim())
-      : own;
+    const common = existsSync(linked) ? path.resolve(own, gitText(linked).trim()) : own;
     return { checkout, own, common };
   } catch {
     return undefined;
@@ -73,11 +82,11 @@ export function currentGitBranch(dir: string): string | undefined {
     const marker = path.join(dir, ".git");
     let gitDir = marker;
     if (statSync(marker).isFile()) {
-      const pointer = /^gitdir:\s*(.+)$/m.exec(readFileSync(marker, "utf8"))?.[1]?.trim();
+      const pointer = /^gitdir:\s*(.+)$/m.exec(gitText(marker))?.[1]?.trim();
       if (!pointer) return undefined;
       gitDir = path.resolve(dir, pointer);
     }
-    const head = readFileSync(path.join(gitDir, "HEAD"), "utf8").trim();
+    const head = gitText(path.join(gitDir, "HEAD")).trim();
     return /^ref:\s*refs\/heads\/(.+)$/.exec(head)?.[1];
   } catch {
     return undefined;
@@ -93,15 +102,15 @@ export function upstreamBranch(dir: string, branch: string): string | undefined 
     const marker = path.join(dir, ".git");
     let gitDir = marker;
     if (statSync(marker).isFile()) {
-      const pointer = /^gitdir:\s*(.+)$/m.exec(readFileSync(marker, "utf8"))?.[1]?.trim();
+      const pointer = /^gitdir:\s*(.+)$/m.exec(gitText(marker))?.[1]?.trim();
       if (!pointer) return undefined;
       gitDir = path.resolve(dir, pointer);
     }
     // A worktree shares the settings of the repository it belongs to.
     const common = path.join(gitDir, "commondir");
-    if (existsSync(common)) gitDir = path.resolve(gitDir, readFileSync(common, "utf8").trim());
+    if (existsSync(common)) gitDir = path.resolve(gitDir, gitText(common).trim());
     let section = "";
-    for (const line of readFileSync(path.join(gitDir, "config"), "utf8").split(/\r?\n/)) {
+    for (const line of gitText(path.join(gitDir, "config")).split(/\r?\n/)) {
       const header = /^\s*\[(.*)\]\s*$/.exec(line)?.[1];
       if (header !== undefined) section = header;
       else if (section === `branch "${branch}"`) {

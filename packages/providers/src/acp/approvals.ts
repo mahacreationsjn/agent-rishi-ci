@@ -1,7 +1,14 @@
 import type { ItemOf } from "@agent-rishi/contracts";
 import { type ApprovalBroker, ownersOnly } from "../approvals";
 import { shorten, toJson } from "../util/text";
-import { type AcpToolState, commandOf, mcpOf, pathsOf, workdirOf } from "./items";
+import {
+  type AcpToolState,
+  commandOf,
+  isServersTool,
+  pathsOf,
+  reportedMcp,
+  workdirOf,
+} from "./items";
 import type { AcpEventMapper } from "./mapper";
 import type { AcpPolicy, AcpPolicyDecision } from "./policy";
 import { WRITE_KINDS } from "./policy";
@@ -40,7 +47,11 @@ export async function answerPermission(
   // A tool the owner declared (§7) is never answered by the agent's own handler.
   const own = deps.policy.kindOf(call) ? undefined : deps.own?.(call);
   if (own) return own;
-  const decision = deps.policy.decide(call);
+  const judged = deps.policy.decide(call);
+  const decision =
+    judged.kind === "ask" && !deps.policy.rememberable(call)
+      ? { ...judged, onceOnly: true as const }
+      : judged;
   const item = approvalItem(call, decision, deps, deps.mapper.toolItemId(call.toolCallId));
   const trusted = decision.kind === "allow" && isTrustedCall(call, deps);
   if (decision.kind === "allow") {
@@ -99,11 +110,10 @@ export function select(
 
 /**
  * A call to Agent Rishi's own MCP tools: allowed silently, never recorded as a decision. Only calls
- * of kind `other` qualify (`mcpOf`), never a command or an edit titled like one.
+ * of kind `other` that the agent itself reports as one qualify, never what the model titled so.
  */
 function isTrustedCall(call: AcpToolState, deps: AcpApprovalDeps): boolean {
-  const mcp = mcpOf(call, deps.mcpServers);
-  return mcp !== undefined && deps.trustedServers.includes(mcp.server);
+  return isServersTool(call, deps.trustedServers);
 }
 
 function levelName(level: string): string {
@@ -129,7 +139,7 @@ export function approvalItem(
     toolName: call.name || String(call.kind ?? "tool"),
     ...(call.rawInput !== undefined ? { toolInput: toJson(call.rawInput) } : {}),
     ...(call.toolCallId && toolItemId ? { toolCallItemId: toolItemId } : {}),
-    options: (decision.kind === "ask" && decision.actionKind
+    options: (decision.kind === "ask" && (decision.actionKind || decision.onceOnly)
       ? ["allow_once", "deny"]
       : ["allow_once", "allow_session", "deny"]) as ItemOf<"approval_request">["options"],
     ...(decision.kind === "ask" && decision.actionKind ? { actionKind: decision.actionKind } : {}),
@@ -158,7 +168,7 @@ export function approvalItem(
       };
     }
     default: {
-      const mcp = mcpOf(call, deps.mcpServers);
+      const mcp = reportedMcp(call, deps.mcpServers);
       return {
         ...base,
         title: mcp ? `Run ${mcp.server}: ${mcp.tool}` : title || `Allow ${base.toolName}`,

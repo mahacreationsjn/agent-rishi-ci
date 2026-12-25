@@ -46,11 +46,15 @@ describe("ClaudePolicy", () => {
     expect(p.gate("AskUserQuestion", {}).ask).toBe(true);
   });
 
-  it("auto: searching and listing are not secrets reads, and writing an env file in the worktree is fine", () => {
+  it("auto: searching for a name isn't a secrets read, but one that only reads secrets files is", () => {
     const p = new ClaudePolicy("auto", ctx);
     expect(p.gate("Grep", { pattern: "process.env", path: "src" }).ask).toBe(false);
     expect(p.gate("Grep", { pattern: "import\\.meta\\.env", glob: "*.ts" }).ask).toBe(false);
-    expect(p.gate("Grep", { pattern: "x", glob: "**/.env*" }).ask).toBe(false);
+    expect(p.gate("Grep", { pattern: "x", glob: "*.{json,yml}, !dist" }).ask).toBe(false);
+    for (const glob of ["**/.env*", "*.{ts,env}", "*.pem", "src/**/id_rsa", "*.ts .env"]) {
+      expect(p.gate("Grep", { pattern: "x", glob }), glob).toMatchObject({ action: "secrets" });
+    }
+    expect(p.gate("Grep", { pattern: ".", path: "/home/me/.ssh", glob: "id_*" }).ask).toBe(true);
     expect(p.gate("Glob", { pattern: "**/*.env" }).ask).toBe(false);
     expect(p.gate("Write", { file_path: "/work/repo/.env" }).ask).toBe(false);
     expect(p.gate("Edit", { file_path: ".env.local" }).ask).toBe(false);

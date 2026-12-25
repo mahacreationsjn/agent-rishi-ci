@@ -43,11 +43,13 @@ describe("hooks that apply to a session's working folder", () => {
   });
   afterEach(() => removeTree(dir));
 
-  /** A worktree of `repo` whose `.git` file points at the main checkout. */
+  /** A worktree of `repo` whose `.git` file and the main checkout name each other. */
   function worktree(): string {
     const wt = join(dir, "wt", "feature");
-    mkdirSync(join(repo, ".git", "worktrees", "feature"), { recursive: true });
-    put(join(wt, ".git"), `gitdir: ${join(repo, ".git", "worktrees", "feature")}\n`);
+    const own = join(repo, ".git", "worktrees", "feature");
+    put(join(wt, ".git"), `gitdir: ${own}\n`);
+    // As git writes it: the repository names the worktree back.
+    put(join(own, "gitdir"), `${join(wt, ".git")}\n`);
     return wt;
   }
 

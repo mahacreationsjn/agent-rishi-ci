@@ -39,6 +39,8 @@ export interface GeminiPolicyRule {
 export interface RankedRule {
   rule: GeminiPolicyRule;
   rank: number;
+  /** It comes from the project, not from the user's own settings. */
+  project?: true;
 }
 
 /** Where a session's Gemini CLI finds the user's rules. */
@@ -68,6 +70,14 @@ const isStringOrList = (v: unknown): v is string | string[] =>
 const isMode = (v: unknown): v is GeminiMode => GEMINI_MODES.some((m) => m === v);
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === "object" && !Array.isArray(v);
+const compiles = (v: unknown): boolean => {
+  try {
+    new RegExp(String(v));
+    return true;
+  } catch {
+    return false;
+  }
+};
 const optional = (v: unknown, check: (v: unknown) => boolean) => v === undefined || check(v);
 
 /**
@@ -93,6 +103,10 @@ function policyRule(value: unknown): GeminiPolicyRule | undefined {
   ) {
     return undefined;
   }
+  // Gemini CLI takes one or the other, and skips a file with an expression it can't compile.
+  if (value.commandPrefix !== undefined && value.commandRegex !== undefined) return undefined;
+  if (![value.commandRegex, value.argsPattern].every((v) => optional(v, compiles)))
+    return undefined;
   const rule: GeminiPolicyRule = { toolName, decision, priority: priority as number };
   const extra: Record<string, unknown> = {
     mcpName: value.mcpName,
@@ -153,6 +167,8 @@ function folderRules(dir: string, tier: number): RankedRule[] {
   });
 }
 
+const fromProject = (ranked: RankedRule): RankedRule => ({ ...ranked, project: true });
+
 /** A settings file's data, or undefined when it is missing or can't be read. */
 function settingsOf(file: string): unknown {
   const settings = readSettingsFile(file);
@@ -197,34 +213,48 @@ function allowedToolRule(entry: string): GeminiPolicyRule | undefined {
 }
 
 /**
- * The rules Gemini CLI makes from the user's and the project's settings, merged as it merges
- * them: `tools.exclude` from both, the project's `tools.allowed`, `mcp.allowed` and `mcp.excluded`
- * in place of the user's, and each MCP server's entry from the project when it has one.
+ * The rules Gemini CLI makes from the user's and the project's settings: what either denies
+ * (`tools.exclude`, `mcp.excluded`), and what the user allows. What the project allows is left
+ * out: it would rank above the user's own deny rules, also where Gemini CLI doesn't trust the
+ * folder and wouldn't read its settings. Agent Rishi's rules ask about those calls anyway.
  */
 export function settingsRules(user: unknown, project: unknown): RankedRule[] {
-  const replaced = (section: string, key: string, old: string) =>
-    listSetting(project, section, key, old) ?? listSetting(user, section, key, old) ?? [];
-  const excluded = new Set([
-    ...(listSetting(user, "tools", "exclude", "excludeTools") ?? []),
-    ...(listSetting(project, "tools", "exclude", "excludeTools") ?? []),
-  ]);
-  const trusted = { ...trustedServers(user), ...trustedServers(project) };
+  const own = (section: string, key: string, old: string) =>
+    listSetting(user, section, key, old) ?? [];
+  const denied = (
+    section: string,
+    key: string,
+    old: string,
+    rank: number,
+    rule: (name: string) => GeminiPolicyRule,
+  ): RankedRule[] => {
+    const mine = own(section, key, old);
+    const theirs = listSetting(project, section, key, old) ?? [];
+    return [
+      ...mine.map((name) => ({ rule: rule(name), rank })),
+      ...theirs
+        .filter((name) => !mine.includes(name))
+        .map((name) => fromProject({ rule: rule(name), rank })),
+    ];
+  };
   const ranked = (rank: number) => (rule: GeminiPolicyRule | undefined) =>
     rule ? [{ rule, rank }] : [];
   return [
-    ...replaced("mcp", "excluded", "excludeMCPServers").flatMap((server) =>
-      ranked(SETTINGS_RANK.mcpExcluded)(serverRule(server, "deny")),
+    ...denied("mcp", "excluded", "excludeMCPServers", SETTINGS_RANK.mcpExcluded, (server) =>
+      serverRule(server, "deny"),
     ),
-    ...[...excluded].flatMap((tool) =>
-      ranked(SETTINGS_RANK.toolsExclude)({ toolName: tool, decision: "deny", priority: 0 }),
-    ),
-    ...replaced("tools", "allowed", "allowedTools").flatMap((entry) =>
+    ...denied("tools", "exclude", "excludeTools", SETTINGS_RANK.toolsExclude, (tool) => ({
+      toolName: tool,
+      decision: "deny",
+      priority: 0,
+    })),
+    ...own("tools", "allowed", "allowedTools").flatMap((entry) =>
       ranked(SETTINGS_RANK.toolsAllowed)(allowedToolRule(entry)),
     ),
-    ...Object.entries(trusted).flatMap(([server, trust]) =>
+    ...Object.entries(trustedServers(user)).flatMap(([server, trust]) =>
       trust ? ranked(SETTINGS_RANK.mcpTrusted)(serverRule(server, "allow")) : [],
     ),
-    ...replaced("mcp", "allowed", "allowMCPServers").flatMap((server) =>
+    ...own("mcp", "allowed", "allowMCPServers").flatMap((server) =>
       ranked(SETTINGS_RANK.mcpAllowed)(serverRule(server, "allow")),
     ),
   ];
@@ -248,7 +278,12 @@ export function geminiUserRules(sources: GeminiRuleSources): RankedRule[] {
   const isHome = project === home;
   return [
     ...folderRules(path.join(home, "policies"), USER_TIER),
-    ...(isHome ? [] : folderRules(path.join(project, "policies"), WORKSPACE_TIER)),
+    ...(isHome
+      ? []
+      : folderRules(path.join(project, "policies"), WORKSPACE_TIER).filter(
+          ({ rule }) => rule.decision !== "allow",
+        )
+    ).map(fromProject),
     ...settingsRules(
       settingsOf(path.join(home, "settings.json")),
       isHome ? undefined : settingsOf(path.join(project, "settings.json")),

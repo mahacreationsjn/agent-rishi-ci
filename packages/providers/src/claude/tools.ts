@@ -1,7 +1,4 @@
 import type { ApprovalAction, FileChange, ItemStatus, ToolCallItem } from "@agent-rishi/contracts";
-import { credentialsRisk } from "../policy/agent-rishi-home";
-import { searchReaches, searchReachesHome } from "../policy/agent-rishi-search";
-import { mostSevere, SAFE } from "../policy/assessment";
 import {
   classifyCommand,
   classifyFetch,
@@ -11,6 +8,7 @@ import {
   type RiskAssessment,
   type RiskContext,
 } from "../policy/risk";
+import { classifySearch } from "../policy/searches";
 import { num, shorten, str, toJson, toolOutput } from "../util/text";
 
 /** Claude tools that are not rendered as `tool_call` items. */
@@ -25,11 +23,59 @@ export function isSpecialTool(name: string): boolean {
   );
 }
 
-export const COMMAND_TOOLS = new Set(["Bash", "PowerShell"]);
+/** `Monitor` runs a command in the background and reports what it prints. */
+export const COMMAND_TOOLS = new Set(["Bash", "PowerShell", "Monitor"]);
 /** The shell a command tool runs: the Bash tool is a POSIX shell (Git Bash on Windows). */
 export const shellOf = (tool: string): "posix" | "powershell" =>
   tool === "PowerShell" ? "powershell" : "posix";
 export const EDIT_TOOLS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
+
+/**
+ * Claude Code's own tools that change nothing outside its session. A tool that isn't here, nor
+ * judged by what it does below, is one Agent Rishi doesn't know: a newer Claude Code may add one
+ * that runs commands.
+ */
+const HARMLESS_TOOLS = new Set([
+  "Agent",
+  "Task",
+  "TodoWrite",
+  "AskUserQuestion",
+  "ExitPlanMode",
+  "EnterPlanMode",
+  "Read",
+  "NotebookRead",
+  "Grep",
+  "Glob",
+  "LS",
+  "LSP",
+  "WebFetch",
+  "WebSearch",
+  "BashOutput",
+  "KillShell",
+  "KillBash",
+  "AgentOutputTool",
+  "TaskOutput",
+  "TaskStop",
+  "TaskCreate",
+  "TaskGet",
+  "TaskList",
+  "TaskUpdate",
+  "Skill",
+  "SlashCommand",
+  "ToolSearch",
+  "ListMcpResourcesTool",
+  "ReadMcpResourceTool",
+  "ReadMcpResourceDirTool",
+  "SendMessage",
+  "StructuredOutput",
+]);
+
+/** Whether `name` is a tool of Claude Code's that Agent Rishi can't judge (MCP tools aside). */
+export const isUnknownTool = (name: string): boolean =>
+  !HARMLESS_TOOLS.has(name) &&
+  !COMMAND_TOOLS.has(name) &&
+  !EDIT_TOOLS.has(name) &&
+  !name.startsWith("mcp__");
 
 type Input = Record<string, unknown>;
 
@@ -238,19 +284,14 @@ export function assessClaudeTool(name: string, input: Input, ctx: RiskContext): 
   // Grep reads the files under `path` (those its `glob` filter matches, at any depth), like
   // `rg`; its `pattern` is not a file. Glob only lists names, so only Agent Rishi's own home asks.
   if (name === "Grep") {
-    const target = str(input, "path");
-    const filter = str(input, "glob");
-    const roots = target ? [target] : [];
-    const root = searchReaches(roots, filter ? [filter] : [], ctx);
-    const below = root ? undefined : searchReachesHome(roots, ctx);
-    return mostSevere([
-      target ? classifyRead(target, ctx) : SAFE,
-      root ? credentialsRisk(`Reaches Agent Rishi's own credentials from ${root}`) : SAFE,
-      below ? credentialsRisk(`Reaches Agent Rishi's own home from ${below}`) : SAFE,
-    ]);
+    return classifySearch({ path: str(input, "path"), globs: [str(input, "glob")] }, ctx);
   }
   if (name === "Glob") return classifyGlob(str(input, "pattern") ?? "", str(input, "path"), ctx);
   if (name === "WebFetch") return classifyFetch(str(input, "url") ?? "", ctx);
+  if (isUnknownTool(name)) {
+    const reason = `Agent Rishi doesn't know what Claude Code's ${name} tool does`;
+    return { risky: true, action: "tool", reason, always: true };
+  }
   return { risky: false };
 }
 

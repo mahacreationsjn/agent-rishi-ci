@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline";
 import { agentCliEnv } from "../util/agent-env";
 import { killTree, type ResolvedCommand, spawnResolved } from "../util/exec";
+import { tailOf } from "../util/text";
 import { OpenCodeClient } from "./client";
 import { HIDDEN_ENV_VARS } from "./plugin";
 import { layerConfig, substituteEnv } from "./project-config";
@@ -47,7 +48,7 @@ export class OpenCodeServer {
     readonly client: OpenCodeClient,
   ) {
     child.stderr?.setEncoding("utf8").on("data", (d: string) => {
-      this.stderrTail = (this.stderrTail + d).slice(-4000);
+      this.stderrTail = tailOf(this.stderrTail + d, 4000);
     });
     child.on("exit", (code) => this.handleExit(code));
     child.on("error", (error) => {
@@ -166,7 +167,7 @@ function readUrl(child: ChildProcess, timeoutMs: number, signal?: AbortSignal): 
     signal?.addEventListener("abort", onAbort, { once: true });
     if (signal?.aborted) onAbort();
     child.stderr?.setEncoding("utf8").on("data", (d: string) => {
-      stderr = (stderr + d).slice(-2000);
+      stderr = tailOf(stderr + d, 2000);
     });
     child.once("error", (error) => done(new Error(`Could not start opencode: ${error.message}`)));
     child.once("exit", (code) =>
@@ -189,7 +190,7 @@ function readUrl(child: ChildProcess, timeoutMs: number, signal?: AbortSignal): 
   });
 }
 
-const tail = (stderr: string) => (stderr.trim() ? `: ${stderr.trim().slice(-500)}` : "");
+const tail = (stderr: string) => (stderr.trim() ? `: ${tailOf(stderr.trim(), 500)}` : "");
 
 /**
  * The server's environment: the runner's without Agent Rishi's own variables (`agentCliEnv`), the

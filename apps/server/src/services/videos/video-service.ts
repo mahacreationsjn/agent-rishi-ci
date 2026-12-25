@@ -11,12 +11,13 @@ import {
   MAX_VIDEO_BYTES,
   VideoCredentialUnavailable,
   type VideoEngine,
+  type VideoUsage,
 } from "@agent-rishi/providers";
 import type { TurnRef } from "../../mcp/transcript";
 import { notFound, ServiceError } from "../errors";
 import type { PendingSpend } from "../usage/spend-reservation";
 import type { VideoServiceDeps } from "./deps";
-import { afterFailure, type StoredVideoJob, VideoJobStore } from "./jobs";
+import { afterFailure, publicJob, type StoredVideoJob, VideoJobStore } from "./jobs";
 import { VideoQueueDriver } from "./queue-driver";
 import { assertMayQueue, pendingVideoSpend, videoTarget } from "./spend";
 import { dispatchVideo } from "./video-dispatch";
@@ -283,7 +284,7 @@ export class VideoService {
         return;
       }
       if (result.state !== "ready") {
-        this.update(job, { state: result.state, reason: result.reason, nextAt: null });
+        this.endUnusable(job, result.state, result.reason, result, engine);
         return;
       }
       if (
@@ -291,11 +292,8 @@ export class VideoService {
         result.bytes.length < 12 ||
         result.bytes.toString("ascii", 4, 8) !== "ftyp"
       ) {
-        this.update(job, {
-          state: "failed",
-          reason: "The result is not a supported MP4.",
-          nextAt: null,
-        });
+        const reason = "The result is not a supported MP4.";
+        this.endUnusable(job, "failed", reason, { ...result, produced: true }, engine);
         return;
       }
       job = this.update(job, {
@@ -314,6 +312,24 @@ export class VideoService {
     }
   }
 
+  /**
+   * End a job the provider took without a video to deliver. What it used is recorded first: once
+   * the job has ended, its estimate no longer counts against the budgets.
+   */
+  private endUnusable(
+    job: StoredVideoJob,
+    state: "failed" | "cancelled",
+    reason: string,
+    { outputTokens, costUsd, produced }: VideoUsage,
+    engine: VideoEngine | undefined,
+  ): void {
+    const known = outputTokens !== undefined || costUsd !== undefined;
+    const estimate = produced && !known ? engine?.estimateOutputTokens?.(job.input) : undefined;
+    const used = this.update(job, { outputTokens: outputTokens ?? estimate, costUsd });
+    this.deps.recordUsage(used);
+    this.update(used, { state, reason, nextAt: null });
+  }
+
   private delivering(job: StoredVideoJob): void {
     this.update(job, {
       state: "delivering",
@@ -325,7 +341,12 @@ export class VideoService {
   }
 
   private retry(job: StoredVideoJob, reason: string): void {
-    this.update(job, afterFailure(job, reason, this.now(), POLL_MS));
+    const { state, ...next } = afterFailure(job, reason, this.now(), POLL_MS);
+    if (state !== "failed") this.update(job, next);
+    // Its video may well have been made, though nobody could fetch it.
+    else if (job.state === "running") {
+      this.endUnusable(job, state, next.reason ?? reason, { produced: true }, this.engine(job));
+    } else this.update(job, { ...next, state });
   }
 
   private gate(job: StoredVideoJob, session: Session, connection: string): BudgetHold[] {
@@ -382,19 +403,6 @@ export class VideoService {
   }
 
   private public(job: StoredVideoJob): VideoJobStatus {
-    return {
-      jobId: job.jobId,
-      state: job.state,
-      connection: job.connection,
-      model: job.model,
-      reason: job.reason,
-      heldBy: job.heldBy,
-      artifactId: job.artifactId,
-      relativePath: job.relativePath,
-      cancelAvailable:
-        job.state === "queued" ||
-        job.state === "held" ||
-        (job.state === "running" && !job.cancelRequested && !!this.engine(job)?.cancel),
-    };
+    return publicJob(job, !!this.engine(job)?.cancel);
   }
 }

@@ -110,20 +110,23 @@ describe("image files", () => {
   });
 
   it("writes images with extensions that follow the bytes", async () => {
-    const dir = path.join(mkdtempSync(path.join(tmpdir(), "agent-rishi-img-")), "nested", "out");
-    const files = await writeImages("openai", [fakePng(8, 8), fakeJpeg(8, 8)], dir, "hero");
+    const outputRoot = mkdtempSync(path.join(tmpdir(), "agent-rishi-img-"));
+    const outputDir = path.join(outputRoot, "nested", "out");
+    const images = [fakePng(8, 8), fakeJpeg(8, 8)];
+    const files = await writeImages("openai", images, { outputDir, outputRoot, fileStem: "hero" });
     expect(files.map((f) => path.basename(f))).toEqual(["hero.png", "hero-2.jpg"]);
     expect(readFileSync(files[0] as string).equals(fakePng(8, 8))).toBe(true);
   });
 
   it("refuses non-image bytes and reports write failures as io", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), "agent-rishi-img-"));
-    await expect(writeImages("gemini", [Buffer.from("nope")], dir, "a")).rejects.toMatchObject({
+    const to = (outputDir: string) => ({ outputDir, outputRoot: dir, fileStem: "a" });
+    await expect(writeImages("gemini", [Buffer.from("nope")], to(dir))).rejects.toMatchObject({
       code: "no_image",
     });
     const file = path.join(dir, "blocker");
     writeFileSync(file, "x");
-    const error = await writeImages("gemini", [fakePng(1, 1)], path.join(file, "sub"), "a").catch(
+    const error = await writeImages("gemini", [fakePng(1, 1)], to(path.join(file, "sub"))).catch(
       (e: unknown) => e,
     );
     expect(error).toBeInstanceOf(ImageGenerationError);

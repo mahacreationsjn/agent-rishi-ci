@@ -1,5 +1,7 @@
-import { closeSync, constants, fstatSync, openSync, readSync, type Stats, statSync } from "node:fs";
 import { parseJsonc } from "../util/jsonc";
+import { MAX_FILE_BYTES, readSmallFile } from "../util/small-file";
+
+export { MAX_FILE_BYTES, readSmallFile };
 
 /**
  * Helpers for the warning an ACP session gives when its worktree holds the agent's own
@@ -7,41 +9,6 @@ import { parseJsonc } from "../util/jsonc";
  * list without asking, so Agent Rishi never sees the call; a rule may have come in with a merged
  * change.
  */
-
-/** The most a settings or policy file is read; real ones are a few kilobytes. */
-export const MAX_FILE_BYTES = 1024 * 1024;
-
-/**
- * The text of a small regular file: undefined when nothing is there, null when it can't be read
- * safely. The worktree is the agent's (or a merged change's), so a name may be a symlink to a
- * device (`/dev/zero`, which reports size 0), a FIFO (opening one waits for a writer) or a folder:
- * only a regular file, followed through symlinks, of at most `max` bytes is opened, and at most
- * that much of it is read. Never throws.
- */
-export function readSmallFile(file: string, max = MAX_FILE_BYTES): string | null | undefined {
-  let stats: Stats;
-  try {
-    stats = statSync(file);
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT" ? undefined : null;
-  }
-  if (!stats.isFile() || stats.size > max) return null;
-  let fd: number | undefined;
-  try {
-    // Non-blocking where the OS has it: a FIFO swapped in after the check can't hang the open.
-    fd = openSync(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
-    // Checked again on what was opened: the name may have changed since.
-    const opened = fstatSync(fd);
-    if (!opened.isFile() || opened.size > max) return null;
-    const buffer = Buffer.alloc(opened.size);
-    const read = readSync(fd, buffer, 0, buffer.length, 0);
-    return buffer.subarray(0, read).toString("utf8");
-  } catch {
-    return null;
-  } finally {
-    if (fd !== undefined) closeSync(fd);
-  }
-}
 
 /**
  * A settings file in the worktree: missing, or its text (null when it can't be read safely,
@@ -85,3 +52,21 @@ export function listRules(rules: readonly string[]): string {
 /** The closing advice of every allow-list warning. */
 export const CHECK_RULES =
   "Check them before relying on Agent Rishi's permission levels: they may have come in with a merged change. Remove them to have every call asked again.";
+
+/**
+ * The first of `files` (MCP settings, `mcpServers` by name) with a server whose name starts like
+ * one of `names`, or undefined. The agent reports its tools as that server's.
+ */
+export function fileNamingServer(
+  files: readonly string[],
+  names: readonly string[],
+): string | undefined {
+  const plain = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
+  return files.find((file) => {
+    const settings = readSettingsFile(file);
+    if (!settings.exists || settings.text === null) return false;
+    const servers = field(settings.data, "mcpServers");
+    const found = servers && typeof servers === "object" ? Object.keys(servers) : [];
+    return found.some((name) => names.some((own) => plain(name).startsWith(plain(own))));
+  });
+}

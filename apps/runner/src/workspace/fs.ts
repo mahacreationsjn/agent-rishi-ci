@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { closeSync, openSync, readSync, renameSync, rmSync, writeSync } from "node:fs";
+import { closeSync, readSync, writeSync } from "node:fs";
 import {
   type RunnerCommand,
   type RunnerCommandOf,
@@ -8,7 +8,12 @@ import {
   TRANSFER_MAX_BYTES,
   WORKSPACE_FS_MAX_FRAME_BYTES,
 } from "@agent-rishi/contracts";
-import { DiskWorkspace, openRealFile, tempPathFor, WorkspaceFsError } from "@agent-rishi/providers";
+import {
+  DiskWorkspace,
+  openRealFile,
+  type PendingFile,
+  WorkspaceFsError,
+} from "@agent-rishi/providers";
 import { CommandError } from "../errors";
 
 /** A transfer idle this long is closed (an uncommitted write discarded). */
@@ -31,10 +36,7 @@ interface ReadTransfer {
 }
 interface WriteTransfer {
   mode: "write";
-  fd: number;
-  workspace: DiskWorkspace;
-  path: string;
-  temp: string;
+  file: PendingFile;
   written: number;
 }
 type Transfer = (ReadTransfer | WriteTransfer) & { timer: NodeJS.Timeout; usedAt: number };
@@ -124,9 +126,8 @@ export class WorkspaceFsHost {
       this.track(transferId, { mode: "read", fd, sizeBytes, offset: 0 });
       return { transferId, sizeBytes };
     }
-    const temp = tempPathFor(ws.writable(cmd.path, cmd.createDirs));
-    const fd = openSync(temp, "wx");
-    this.track(transferId, { mode: "write", fd, workspace: ws, path: cmd.path, temp, written: 0 });
+    const file = ws.create(cmd.path, cmd.createDirs);
+    this.track(transferId, { mode: "write", file, written: 0 });
     return { transferId, sizeBytes: 0 };
   }
 
@@ -147,7 +148,7 @@ export class WorkspaceFsHost {
       this.drop(id, false);
       throw new WorkspaceFsError("too_large", "The file is larger than a transfer may carry");
     }
-    writeSync(t.fd, bytes);
+    writeSync(t.file.fd, bytes);
     t.written += bytes.length;
     return { sizeBytes: t.written };
   }
@@ -183,19 +184,9 @@ export class WorkspaceFsHost {
     }
     this.transfers.delete(id);
     clearTimeout(t.timer);
-    closeSync(t.fd);
-    if (t.mode === "read") return false;
-    if (!commit) {
-      rmSync(t.temp, { force: true });
-      return false;
-    }
-    try {
-      // Checked again: the folder may have changed (a link swapped in) since the open.
-      renameSync(t.temp, t.workspace.writable(t.path));
-      return true;
-    } catch (error) {
-      rmSync(t.temp, { force: true });
-      throw error;
-    }
+    if (t.mode === "read") closeSync(t.fd);
+    else if (commit) t.file.commit();
+    else t.file.discard();
+    return t.mode === "write" && commit;
   }
 }

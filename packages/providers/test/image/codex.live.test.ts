@@ -3,7 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { CodexImageEngine } from "../../src/image/codex";
 import { imageInfo } from "../../src/image/image-file";
-import { tempDir } from "./helpers";
+import { into, tempDir } from "./helpers";
 
 const LIVE = process.env.AGENT_RISHI_LIVE === "1";
 
@@ -22,7 +22,7 @@ describe.skipIf(!LIVE)("Codex image engine (live)", () => {
       prompt:
         "A small flat vector icon of a friendly fox head, orange and white, on a plain cream background.",
       aspectRatio: "1:1",
-      outputDir,
+      ...into(outputDir),
       fileStem: "fox",
     });
     const elapsed = Date.now() - started;

@@ -189,10 +189,19 @@ export function assertWorkspaceReadable(real: string, home: string): void {
 /**
  * Refuse writing inside `.git` and an agent's own allow-list (`.cursor/cli.json`,
  * `.gemini/settings.json`, ...), whose rules would run tools without Agent Rishi asking (§11.2).
- * Also refuses the credential files, which are never written either.
+ * Also refuses the credential files, which are never written either. `places` are all the paths a
+ * write concerns, relative to `realRoot`: a link stands for its target, and is itself replaced.
  */
-export function assertWorkspaceWritable(realRoot: string, real: string, home: string): void {
-  const rel = workspaceRelative(realRoot, real);
+export function assertWorkspaceWritable(
+  realRoot: string,
+  places: readonly string[],
+  home: string,
+): void {
+  for (const rel of places) assertPlaceWritable(realRoot, rel);
+  for (const rel of places) assertWorkspaceReadable(path.join(realRoot, rel), home);
+}
+
+function assertPlaceWritable(realRoot: string, rel: string): void {
   if (rel.split("/").some((part) => part.toLowerCase() === ".git")) {
     throw new WorkspaceFsError("protected_path", "Files inside .git are never written");
   }
@@ -203,5 +212,4 @@ export function assertWorkspaceWritable(realRoot: string, real: string, home: st
       `${rel} holds ${owner}'s own permissions, which Agent Rishi never writes`,
     );
   }
-  assertWorkspaceReadable(real, home);
 }

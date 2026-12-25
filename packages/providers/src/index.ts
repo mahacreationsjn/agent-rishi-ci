@@ -43,7 +43,7 @@ export {
 } from "./sandbox";
 export { agentEnv } from "./util/agent-env";
 export { brokenInstallMessage } from "./util/detect-exe";
-export { type DiskStat, DiskWorkspace, tempPathFor } from "./util/disk-workspace";
+export { type DiskStat, DiskWorkspace } from "./util/disk-workspace";
 export { type DurableWriteOptions, writeFileDurably } from "./util/durable-file";
 export {
   isElectronRuntime,
@@ -68,6 +68,7 @@ export {
 } from "./util/locate";
 export { resolveNpm } from "./util/npm";
 export { npmFailure, type RunNpmOptions, runNpm } from "./util/npm-run";
+export type { PendingFile } from "./util/pending-file";
 export { copyRealFile, openRealFile, readRealFile } from "./util/real-file";
 export {
   defaultShell,
@@ -85,6 +86,7 @@ export {
   refreshProcessPath,
 } from "./util/system-path";
 export { uploadCopy } from "./util/upload-copy";
+export { windowsPowerShell, windowsTool } from "./util/windows-tool";
 export {
   assertWorkspaceReadable,
   assertWorkspaceWritable,

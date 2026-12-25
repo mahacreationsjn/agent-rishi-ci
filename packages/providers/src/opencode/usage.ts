@@ -14,6 +14,8 @@ export class TurnUsage {
   private cacheRead = 0;
   private cacheWrite = 0;
   private cost = 0;
+  /** A call used tokens and OpenCode gave no price for it. */
+  private unpriced = false;
   private context: number | undefined;
 
   constructor(private readonly contextWindow?: number) {}
@@ -29,7 +31,9 @@ export class TurnUsage {
       // Some OpenAI-compatible OpenCode backends pass cumulative `tokens.input` including
       // `tokens.cache.read`: if one step's raw sum exceeds `contextWindow` and `input >= read`,
       // subtract `read` so cached tokens are never double-counted.
+      // Only for the session's own calls: a subagent's model has another window.
       const input =
+        root &&
         read > 0 &&
         this.contextWindow &&
         rawInput >= read &&
@@ -42,13 +46,18 @@ export class TurnUsage {
       this.cacheRead += read;
       this.cacheWrite += write;
       if (root) this.context = input + read + write + output + reasoning;
+      if (input + output + reasoning + read + write > 0 && nonNegative(costUsd) === 0) {
+        this.unpriced = true;
+      }
     }
     this.cost += nonNegative(costUsd);
   }
 
   /**
    * The turn's usage so far. Cost is left out when OpenCode reported none (free models, or
-   * providers without prices), so the usage ledger can price the model itself. The context size is
+   * providers without prices), so the usage ledger can price the model itself, and also when only
+   * some calls had one (a subagent on another model): the ledger takes a cost as the whole turn's.
+   * The context size is
    * the running turn's alone (`current`): the session shows the latest one reported.
    */
   snapshot(current = true): Usage {
@@ -60,7 +69,7 @@ export class TurnUsage {
       reasoningTokens: this.reasoning,
       ...(current && this.context !== undefined ? { contextTokens: this.context } : {}),
       ...(this.contextWindow ? { contextWindow: this.contextWindow } : {}),
-      ...(this.cost > 0 ? { costUsd: round(this.cost) } : {}),
+      ...(this.cost > 0 && !this.unpriced ? { costUsd: round(this.cost) } : {}),
     };
   }
 }

@@ -3,6 +3,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { sandboxedCommand } from "../sandbox/bwrap";
 import type { SandboxSpec } from "../sandbox/mounts";
+import { windowsTool } from "./windows-tool";
 
 /**
  * How to launch a resolved executable. On Windows, npm-style `.cmd` shims cannot be spawned
@@ -266,7 +267,7 @@ export function killTree(child: ChildProcess): void {
   if (child.exitCode !== null || child.pid === undefined) return;
   if (process.platform === "win32") {
     try {
-      spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+      spawn(windowsTool("taskkill.exe"), ["/pid", String(child.pid), "/T", "/F"], {
         windowsHide: true,
         stdio: "ignore",
       }).on("error", () => child.kill());
