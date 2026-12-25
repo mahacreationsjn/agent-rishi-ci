@@ -31,6 +31,10 @@ interface Ports
   uncertain(job: StoredVideoJob, engine: VideoEngine): void;
 }
 
+/** Nobody waits for its videos any more, so none is paid for. */
+const hasEnded = (session: Session) =>
+  session.role === "agent" && (session.status === "stopped" || Boolean(session.archivedAt));
+
 /** Admit a queued job and commit its first outbound attempt before sending it. */
 export async function dispatchVideo(
   job: StoredVideoJob,
@@ -43,6 +47,15 @@ export async function dispatchVideo(
       state: "failed",
       nextAt: null,
       reason: "The requesting session is gone.",
+    });
+    return;
+  }
+  if (hasEnded(session)) {
+    ports.update(job, {
+      state: "cancelled",
+      nextAt: null,
+      heldBy: undefined,
+      reason: "The requesting session was stopped or archived.",
     });
     return;
   }
@@ -121,6 +134,8 @@ export async function dispatchVideo(
           ) {
             throw new DispatchDeferred("Video routing changed. The job will be checked again.");
           }
+          const now = ports.session(job.sessionId);
+          if (!now || hasEnded(now)) throw new DispatchDeferred("The requesting session ended.");
           const reason = ports.refusal(engine);
           if (reason) throw new DispatchDeferred(reason);
           const lateHolds = ports.gate(session, videoBudgetConnection(id));

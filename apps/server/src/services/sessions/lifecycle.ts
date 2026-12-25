@@ -26,6 +26,8 @@ export interface LifecycleDeps {
   settings: SettingsStore;
   utility: UtilityService;
   tokens: McpTokenStore;
+  /** Ends processes whose API key was withdrawn (`connections/stale-keys.ts`). */
+  staleKeys?: { start(): void; stop(): void };
   /** Called when a busy session settles or a project unarchives so held work can release. */
   onReleaseDue?: (sessionId?: string) => void;
   log?: (message: string) => void;
@@ -55,9 +57,11 @@ export class SessionLifecycle {
   start(): void {
     this.unsubscribe = this.deps.store.subscribe((events) => this.onEvents(events));
     this.scheduleDrain();
+    this.deps.staleKeys?.start();
   }
 
   stop(): void {
+    this.deps.staleKeys?.stop();
     this.unsubscribe?.();
   }
 
@@ -174,7 +178,7 @@ export class SessionLifecycle {
         !session ||
         session.rootThreadId !== event.threadId ||
         session.team ||
-        isPlanningStep(session.workKey)
+        isPlanningStep(session)
       )
         return;
       if (this.deps.repo.turn(sessionId, event.turnId)?.kind === "compact") return;

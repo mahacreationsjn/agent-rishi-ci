@@ -175,7 +175,7 @@ describe("transcript export: secrets (#315)", () => {
       ]),
       knownSecrets: [install],
     });
-    expect(md).toContain("**Agent**\n\nUsing [redacted]");
+    expect(md).toContain("**Agent**\n\n> Using [redacted]");
   });
 
   it("hides a password glued into a variable's name, as agents run psql and mysql", () => {
@@ -229,7 +229,7 @@ describe("transcript export: secrets (#315)", () => {
       ]),
     );
     expect(md).toContain("Use `<details>` like so:");
-    expect(md).toContain("```html\n<details><summary>x</summary></details>\n```");
+    expect(md).toContain("> ```html\n> <details><summary>x</summary></details>\n> ```");
     expect(md).toContain("Not &lt;/details> or &lt;DETAILS open> here.");
   });
 

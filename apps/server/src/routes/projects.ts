@@ -6,6 +6,7 @@ import {
   type PmModelChoicesResponse,
   type ProjectChecksResponse,
   ProjectCommandsQuery,
+  RefreshProjectRequest,
   ReorderProjectsRequest,
   type SessionFileList,
   type SlashCommandList,
@@ -89,7 +90,10 @@ export function projectRoutes(s: AppServices) {
         return c.json(buildShortTermHandoff(deps, { ...req, projectId }));
       },
     )
-    .post("/:id/refresh", async (c) => c.json(await s.redetector.refresh(c.req.param("id"))))
+    .post("/:id/refresh", async (c) => {
+      const body = RefreshProjectRequest.safeParse(await c.req.json().catch(() => ({})));
+      return c.json(await s.redetector.refresh(c.req.param("id"), body.data?.accept));
+    })
     .post("/:id/disconnect-github", async (c) =>
       c.json(await s.projects.disconnectGithub(c.req.param("id"))),
     )

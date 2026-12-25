@@ -51,6 +51,7 @@ export function inboxRoutes(s: AppServices) {
             inbox: s.inbox,
             repo: s.sessionRepo,
             sessions: s.sessions,
+            sender: (session) => s.orchestration.loops.retrySender(session),
             runnable: (provider) => s.factory.providerRunnableNow(provider),
           },
           c.req.param("id"),

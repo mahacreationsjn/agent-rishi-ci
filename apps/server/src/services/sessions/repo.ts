@@ -44,7 +44,7 @@ import type { RoleFallback } from "../orchestration/role-fallback";
 import type { PendingRoleReplacement } from "../orchestration/role-replacement";
 import { ACTIVE_RUN_STATUSES, ACTIVE_SESSION_STATUSES } from "./conflicts";
 import type { ForkStart } from "./fork";
-import type { LaunchFork } from "./launcher";
+import type { LaunchFork } from "./launch-options";
 import { type RecordedCheckpoint, recordedCheckpoint, turnCheckpoint } from "./recorded-checkpoint";
 import { readSessionExecutionStats, readSessionFileEdits } from "./repo-stats";
 import { turnLine } from "./turn-line";

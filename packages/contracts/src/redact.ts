@@ -145,24 +145,28 @@ function secretName(name: string): boolean {
   return words.some((w, i) => secretWord(w, words[i - 1]));
 }
 
+/** `$TOKEN`, `${TOKEN}`, `$(cat …)`, `$env:TOKEN`, `%TOKEN%`, `{{ token }}`, `<token>`, `[redacted]`. */
+const REFERENCE = /^(?:\$[A-Za-z_]\w*|\$env:\w+|\$[{(].*|%\w+%|\{\{.*|<[^<>]*>?|\[\w*\]?)[;,.)]?$/;
+
 /**
  * Whether a value given to a secret-named key is worth hiding: not empty, not a reference
  * (`$TOKEN`, `%TOKEN%`, `${{ secrets.X }}`, `<your key>`), not a placeholder, a call or a literal
  * like `true`. Unless `loose`, an unquoted value (code, prose) must also look random, with a
  * digit, so `token: string` or `Password: use eight characters` stay as they are.
  */
-function hideable(raw: string, mask: string, loose: boolean): boolean {
+function hideable(raw: string, mask: string, loose: boolean, own = loose): boolean {
   const quoted = raw.length >= 2 && (raw[0] === '"' || raw[0] === "'") && raw.endsWith(raw[0]);
   const value = quoted ? raw.slice(1, -1) : raw;
   if (!value.trim() || value.includes(mask)) return false;
-  // A reference, an array or call, a value already hidden (`[redacted]`), or a placeholder.
-  if (/^[$%<{[(]/.test(value) || /^[*xX.•…_-]+$/.test(value)) return false;
+  // A reference, a value already hidden (`[redacted]`), or a placeholder. A password may start with
+  // one of these characters, so all of it has to be one.
+  if (REFERENCE.test(value) || /^[*xX.•…_-]+$/.test(value)) return false;
   // Literals, and what `fetch` takes as `credentials`.
   if (/^(?:true|false|null|undefined|none|nil|include|omit|same-origin)$/i.test(value)) {
     return false;
   }
   if (quoted) return true;
-  if (/[()]/.test(value)) return false;
+  if (!own && (/[()]/.test(value) || /^[$%<{[]/.test(value))) return false;
   return loose || (/\d/.test(value) && value.length >= 6);
 }
 
@@ -202,6 +206,11 @@ const KEY_SEP =
   /(?<![\w$.])(?<![\w$.]-)(["']?)([A-Za-z_][A-Za-z0-9_.-]{0,63})\1([ \t]*[=:][ \t]*)/g;
 /** The value after a key: quoted, or up to whitespace or punctuation that ends a value. */
 const VALUE = /"[^"\n]*"|'[^'\n]*'|[^\s"'`,;&)\]}]+/y;
+/**
+ * The value of an assignment of its own (`DB_PASSWORD=a,b;c&d` in a file or a shell): all of it, up
+ * to whitespace. In a URL, a call or a list, the punctuation above ends it.
+ */
+const SHELL_VALUE = /"[^"\n]*"|'[^'\n]*'|[^\s"'`][^\s`]*/y;
 
 /**
  * `KEY=value`, `key: "value"`, `"api_key": "…"`. A value is read only after a secret-named key,
@@ -217,14 +226,17 @@ const keyValues: Rule = (text, mask) => {
     const [head, , key = "", sep = ""] = m;
     if (!secretName(key)) continue;
     const start = m.index + head.length;
-    VALUE.lastIndex = start;
-    const value = VALUE.exec(text)?.[0];
+    const before = text[m.index - 1];
+    const own = sep === "=" && (before === undefined || /\s/.test(before));
+    const pattern = own ? SHELL_VALUE : VALUE;
+    pattern.lastIndex = start;
+    const value = pattern.exec(text)?.[0];
     if (!value) continue;
     KEY_SEP.lastIndex = start + value.length;
     // An assignment in env, shell, ini or URL style (`DB_PASSWORD=…`, `_authToken=…`,
     // `?token=…`) hides whatever it is given.
     const loose = sep === "=" || (/^[A-Z][A-Z0-9_]*$/.test(key) && sep.includes("="));
-    if (!hideable(value, mask, loose)) continue;
+    if (!hideable(value, mask, loose, own)) continue;
     out += text.slice(last, start) + mask;
     last = start + value.length;
     count++;
@@ -247,15 +259,15 @@ const bearer: Rewrite = (mask, _match, [label = "", value = ""]) =>
 const TOKEN_VALUE = "[A-Za-z0-9._~+/=-]{8,}";
 
 const RULES: readonly Rule[] = [
-  // PEM private keys, through their END line (or their base64 lines when it was cut off). The
+  // PEM and PGP private keys, through their END line (or their base64 lines when it was cut off). The
   // body never runs past another BEGIN line, so a pile of unfinished keys is read once.
   regexRule(
-    /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:(?:(?!-----BEGIN )[\s\S]){0,16384}?-----END [A-Z0-9 ]*PRIVATE KEY-----|(?:\r?\n[ \t>]*[A-Za-z0-9+/=]+[ \t]*)*)/g,
+    /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----(?:(?:(?!-----BEGIN )[\s\S]){0,16384}?-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|(?:\r?\n[ \t>]*[A-Za-z0-9+/=]+[ \t]*)*)/g,
     whole,
   ),
   // https://user:password@host
   regexRule(
-    /\b([a-z][a-z0-9+.-]{0,31}:\/\/)[^\s/:@]+:[^\s/@]+@/gi,
+    /\b([a-z][a-z0-9+.-]{0,31}:\/\/)[^\s/:@]*:[^\s/@]+@/gi,
     (mask, _match, [scheme = ""]) => `${scheme}${mask}@`,
   ),
   // Authorization: Bearer <token>, "authorization": "token <token>"

@@ -82,6 +82,10 @@ export interface LinkFrameDecoderOptions {
   onDrop?: (reason: LinkDropReason, bytes: number) => void;
 }
 
+/** Pieces of an unfinished line held before they are joined. */
+const MAX_PARTS = 1_024;
+const NO_BYTES = new Uint8Array(0);
+
 const NEWLINE = 0x0a;
 const CARRIAGE_RETURN = 0x0d;
 
@@ -129,9 +133,14 @@ export class LinkFrameDecoder {
         this.parts = [];
         this.size = 0;
       } else if (newline === -1) {
-        // Copied: the caller may reuse its buffer for the next chunk.
-        this.parts.push(piece.slice());
+        // Copied (a Buffer's own `slice` isn't a copy): the caller may reuse it for the next chunk.
+        this.parts.push(new Uint8Array(piece));
         this.size += piece.length;
+        // Each part costs more than a few bytes: many small ones are joined as they come.
+        if (this.parts.length >= MAX_PARTS) {
+          const [parts, size] = [this.parts, this.size];
+          this.parts = [this.join(parts, size, NO_BYTES)];
+        }
       }
       if (newline === -1) break;
       if (this.skipped !== null) {
@@ -148,15 +157,19 @@ export class LinkFrameDecoder {
   /** The held parts and the line's last piece, as one array; clears the buffer. */
   private take(last: Uint8Array): Uint8Array {
     if (this.parts.length === 0) return last;
-    const line = new Uint8Array(this.size + last.length);
+    const line = this.join(this.parts, this.size, last);
+    this.parts = [];
+    this.size = 0;
+    return line;
+  }
+
+  private join(parts: readonly Uint8Array[], size: number, last: Uint8Array): Uint8Array {
+    const line = new Uint8Array(size + last.length);
     let offset = 0;
-    for (const part of this.parts) {
+    for (const part of [...parts, last]) {
       line.set(part, offset);
       offset += part.length;
     }
-    line.set(last, offset);
-    this.parts = [];
-    this.size = 0;
     return line;
   }
 

@@ -18,6 +18,7 @@ export { ProcessSupervisor } from "./process/supervisor";
 export { isAlive, killTree, listDescendants } from "./process/tree";
 export { Scrollback } from "./pty/scrollback";
 export { TerminalHost } from "./pty/terminal-host";
-export { type RunningRunner, type StartRunnerOptions, startRunner } from "./runner";
+export { startRunner } from "./runner";
+export type { RunningRunner, StartRunnerOptions } from "./runner-options";
 export { SessionHost } from "./session-host";
 export { WorkspaceFsHost } from "./workspace/fs";

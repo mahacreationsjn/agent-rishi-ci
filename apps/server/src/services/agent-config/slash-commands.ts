@@ -1,4 +1,3 @@
-import { closeSync, openSync, readSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import {
   AGENT_EVENT_PREFIX,
@@ -13,23 +12,12 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { events } from "../../db/schema";
 import { filesUnder } from "./discovery";
-import { dirsFromRootTo } from "./paths";
+import { dirsFromRootTo, readHead, staysInside } from "./paths";
 
 /**
  * The composer's `/` menu (§13): the skills and custom commands that apply to a session's
  * working folder, plus the commands its provider reports (built-in, plugin).
  */
-
-/** The first `bytes` of a file as text, without reading the rest. */
-function readHead(file: string, bytes: number): string {
-  const fd = openSync(file, "r");
-  try {
-    const buf = Buffer.alloc(bytes);
-    return buf.subarray(0, readSync(fd, buf, 0, bytes, 0)).toString("utf8");
-  } finally {
-    closeSync(fd);
-  }
-}
 
 /** Names the composer can complete: no whitespace. */
 export const COMMAND_NAME = /^\S+$/;
@@ -82,7 +70,11 @@ export function loadedClaudeCommands(
 ): SlashCommand[] {
   const upToRepo = gitRoot ? dirsFromRootTo(gitRoot, cwd).reverse() : [cwd];
   return [
-    ...upToRepo.flatMap((d) => claudeCommandsIn(join(d, ".claude", "commands"))),
+    ...upToRepo
+      .map((d) => join(d, ".claude", "commands"))
+      // Never through a link out of the checkout: it could name any folder of the disk.
+      .filter((dir) => staysInside(gitRoot ?? cwd, dir))
+      .flatMap((dir) => claudeCommandsIn(dir)),
     ...claudeCommandsIn(join(home, ".claude", "commands")),
   ];
 }

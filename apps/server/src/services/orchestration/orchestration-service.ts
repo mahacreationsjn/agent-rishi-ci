@@ -13,22 +13,12 @@ import {
   type Session,
   type UserInput,
 } from "@agent-rishi/contracts";
-import type { Db } from "../../db/client";
-import type { EventStore } from "../../events/store";
-import type { SettingsStore } from "../../settings-store";
-import type { ArtifactService } from "../artifacts";
 import { isValidTimezone, machineTimezone } from "../automations/cron";
 import { errorMessage, ServiceError } from "../errors";
-import type { TrustedAuthors } from "../github/review-trust";
-import type { InboxService } from "../inbox-service";
-import { ChatMemory, type ChatMemoryDeps } from "../memory/chat-memory";
-import type { ProjectService } from "../projects/project-service";
-import type { RunnerPort } from "../runner-port";
+import { ChatMemory } from "../memory/chat-memory";
 import { inArchivedProject } from "../sessions/archived-project";
 import { sessionBudgetTarget } from "../sessions/claims";
 import { mayHaveStarted } from "../sessions/input-decorator";
-import type { SessionRepo } from "../sessions/repo";
-import type { SessionService } from "../sessions/session-service";
 import { type AskOutcome, askMarker, finalAssistantMessage, PmAsks } from "./asks";
 import { NoticeCards } from "./cards";
 import { ConflictService } from "./conflicts";
@@ -56,6 +46,7 @@ import {
   type NoticeDraft,
   NoticeStore,
 } from "./notices";
+import type { OrchestrationDeps } from "./orchestration-deps";
 import {
   type AutomationPort,
   type GithubPort,
@@ -66,48 +57,7 @@ import { Reminders } from "./reminders";
 import { RoleLimitSwitch, roleRouting } from "./role-limit-switch";
 import { type OrchestrationRole, RoleSessions } from "./role-sessions";
 import { ASK_ENDING, relayed, WAKE_TEXT } from "./turn-text";
-import { type WakeResult, WakeScheduler, type WakeSchedulerOptions } from "./wake-scheduler";
-
-export interface OrchestrationOptions {
-  wake?: WakeSchedulerOptions;
-  /** Default `ask_pm` wait (3 minutes). */
-  askTimeoutMs?: number;
-  /** Waits before waking a role session again after a failed turn (`NoticeDelivery`). */
-  failedTurnRetryMs?: number[];
-  /** Shortest `schedule_wakeup` wait (default 1 minute). */
-  wakeupMinDelayMs?: number;
-}
-
-export interface OrchestrationDeps {
-  db: Db;
-  store: EventStore;
-  repo: SessionRepo;
-  sessions: SessionService;
-  projects: ProjectService;
-  inbox: InboxService;
-  settings: Pick<SettingsStore, "get">;
-  /** The home runner, whose providers the orchestrator and the PMs can run on. */
-  runner: Pick<RunnerPort, "isConnected" | "providers">;
-  /** Saves the pasted images of a conflicting start before it is recorded. */
-  artifacts: Pick<ArtifactService, "externalizeAttachments">;
-  github?: GithubPort;
-  /** The project's trusted authors, whose PR reviews count without write access. Default: none. */
-  trustedAuthors?: TrustedAuthors;
-  automation?: AutomationPort;
-  /** The user's IANA timezone (the usage settings', else the machine's). Default: the machine's. */
-  timezone?: () => string;
-  /** Ids of the providers ready for new work (installed, signed in), for a role's fallback. */
-  readyProviders?: () => Promise<string[]>;
-  /** Whether the model profile allows a provider's default model for agent work (§5). */
-  modelAllowed?: (providerId: string, role: Session["role"]) => boolean;
-  /** The factory loop of a project, for the status digest (null outside the factory modes). */
-  factoryLoop?: (projectId: string) => ProjectStatus["factory"];
-  planningRuns?: (projectId: string) => ProjectStatus["planning"];
-  teamRuns?: (projectId: string) => ProjectStatus["teams"];
-  lessons?: ChatMemoryDeps["lessons"];
-  options?: OrchestrationOptions;
-  log?: (message: string) => void;
-}
+import { type WakeResult, WakeScheduler } from "./wake-scheduler";
 
 /**
  * Orchestration (§8): the orchestrator and PM sessions, the status digest injected on every
@@ -217,6 +167,8 @@ export class OrchestrationService {
 
   start(): void {
     this.unsubscribe = this.deps.store.subscribe((events) => this.onEvents(events));
+    this.deps.sessions.turnHooks.steered = (session, input, from) =>
+      this.loops.steered(session, from, input);
     this.deps.sessions.setInputDecorator((session, input, from) => {
       // Who the turn is from counts once the runner takes it (the loop guard, #137).
       const turn = this.loops.beginTurn(session, from, input);

@@ -156,6 +156,10 @@ describe("a connection session's key", () => {
       expect(() => env.service.sessionConnection({ ...session, model: "retired" })).toThrow(
         expect.objectContaining({ code: "connection_model_unknown" }),
       );
+      // Its process holds the key it was opened with, for as long as that key may be used.
+      expect(env.service.staleKey(session)).toBe(false);
+      expect(env.service.staleKey({ ...session, id: "never-opened" })).toBe(true);
+      expect(env.service.staleKey({ ...session, id: "never-opened" }, true)).toBe(false);
       env.db.update(connections).set({ level: "configured" }).where(eq(connections.id, c.id)).run();
       expect(() => env.service.sessionConnection(session)).toThrow(
         expect.objectContaining({ code: "connection_not_verified" }),
@@ -164,6 +168,7 @@ describe("a connection session's key", () => {
       for (const g of env.vault.listGrants(item.id)) {
         if (g.destination === connectionDestination(c.id)) env.vault.revoke(g.id);
       }
+      expect(env.service.staleKey(session, true)).toBe(true);
       expect(() => env.service.sessionConnection(session)).toThrow(
         expect.objectContaining({ code: "connection_key_unavailable" }),
       );

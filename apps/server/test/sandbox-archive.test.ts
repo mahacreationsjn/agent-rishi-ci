@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type RunningRunner, startRunner } from "@agent-rishi/runner";
@@ -8,7 +8,7 @@ import { type RunningServer, startServer } from "../src";
 import { BackendError } from "../src/execution/backend";
 import { type Exec, runTool } from "../src/services/exec";
 import type { GitBroker } from "../src/services/git-broker";
-import { cleanupInboxId } from "../src/services/sessions/worktree-cleanup";
+import { cleanupInboxId } from "../src/services/sessions/cleanup-due";
 import { waitUntil } from "./support/harness";
 import { removeTree } from "./support/remove-tree";
 import { ScriptedBackend } from "./support/scripted-backend";
@@ -62,7 +62,12 @@ beforeEach(async () => {
   base = mkdtempSync(join(tmpdir(), "agent-rishi-sandbox-archive-"));
   const serverHome = mkdtempSync(join(base, "server-"));
   const runnerHome = mkdtempSync(join(base, "container-"));
-  bare = mkdtempSync(join(base, "origin-"));
+  // Named as the project's repository, which a push must be to.
+  bare = join(mkdtempSync(join(base, "origin-")), "agent-rishi-test", "sandboxed.git").replace(
+    /\\/g,
+    "/",
+  );
+  mkdirSync(bare, { recursive: true });
   const work = mkdtempSync(join(base, "project-"));
   git(bare, "init", "-q", "--bare", "-b", "main");
   git(work, "init", "-q", "-b", "main");

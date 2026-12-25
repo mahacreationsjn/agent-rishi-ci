@@ -8,9 +8,12 @@ import { AutonomyMode, DEFAULT_VISION_PATH, FactoryLimits } from "../factory";
  * `github_remote_missing`: a `github` project's folder no longer has a GitHub `origin` (removed,
  * pointing at another host, or no git checkout at all). The project keeps its GitHub
  * coordinates until the user restores the remote or disconnects GitHub.
+ * `github_remote_changed`: `origin` names another GitHub repository. The project's automations,
+ * factory and trusted people would move with it, and anything that runs in the folder can change
+ * `origin`, so the user confirms it first.
  */
 export const ProjectRemoteWarning = z.object({
-  code: z.literal("github_remote_missing"),
+  code: z.enum(["github_remote_missing", "github_remote_changed"]),
   /** What `origin` points at now, credentials removed; null when there is no `origin`. */
   remoteUrl: z.string().nullable(),
   detectedAt: Timestamp,

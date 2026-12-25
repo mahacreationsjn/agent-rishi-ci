@@ -29,19 +29,20 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("reading a checked file", () => {
-  it("reads and copies a plain file", () => {
+  it("reads and copies a plain file", async () => {
     expect(readRealFile(file, 100).toString()).toBe("ours");
-    copyRealFile(file, join(dir, "copy.txt"));
+    await copyRealFile(file, join(dir, "copy.txt"), 100);
+    await expect(copyRealFile(file, join(dir, "more.txt"), 2)).rejects.toThrow(/too large/);
     expect(readFileSync(join(dir, "copy.txt"), "utf8")).toBe("ours");
     writeFileSync(file, "");
     expect(readRealFile(file, 100)).toHaveLength(0);
   });
 
-  it("refuses a folder above it swapped for a link", () => {
+  it("refuses a folder above it swapped for a link", async () => {
     renameSync(join(dir, "wt", "a"), join(dir, "wt", "b"));
     symlinkSync(join(dir, "outside"), join(dir, "wt", "a"), "junction");
     expect(() => readRealFile(file, 100)).toThrow(/changed/);
-    expect(() => copyRealFile(file, join(dir, "copy.txt"))).toThrow(/changed/);
+    await expect(copyRealFile(file, join(dir, "copy.txt"), 100)).rejects.toThrow(/changed/);
   });
 
   it.skipIf(process.platform === "win32")("refuses the file swapped for a link", () => {

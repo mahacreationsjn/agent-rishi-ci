@@ -14,6 +14,7 @@ import { type BrowserService, isBrowserNotOpen } from "../services/browser/brows
 import { errorMessage, ServiceError } from "../services/errors";
 import { runnerErrorCode } from "../services/runner-port";
 import { ViewportArbiter } from "./browser-viewport";
+import { buffered } from "./buffered";
 
 interface AppliedViewport {
   key: string;
@@ -375,11 +376,6 @@ export class BrowserBridge {
     set?.delete(v);
     if (set?.size === 0) this.viewers.delete(v.sessionId);
   }
-}
-
-function buffered(ws: WSContext): number {
-  const raw = ws.raw as { bufferedAmount?: number } | undefined;
-  return raw?.bufferedAmount ?? 0;
 }
 
 function send(ws: WSContext, msg: BrowserServerMessage): void {

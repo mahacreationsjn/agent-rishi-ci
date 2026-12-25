@@ -23,43 +23,15 @@ import {
 import { CommandError } from "./errors";
 import { createCheckpoint, nextCheckpointIndex } from "./git/checkpoints";
 import { cwdMissing, isWorkTree } from "./git/exec";
-import type { OperationReceipts } from "./receipts";
+import { type Hosted, hiddenError, pumped, type SessionHostOptions, sleep } from "./hosted";
+import { isClosing, notRunning, OpeningSession, stoppedWhileOpening } from "./opening-session";
 import { agentSessionOptions } from "./session-env";
 
 export { CommandError };
 
-interface Hosted {
-  providerId: string;
-  session: ProviderSession;
-  state: RunnerSessionInfo["state"];
-  rootThreadId: string | undefined;
-  cwd: string;
-  sandboxed: boolean;
-  checkpoints: boolean;
-  /** Serializes checkpoint writes for this session. */
-  checkpointChain: Promise<void>;
-  /** Why the session is closing, reported with its exit event. */
-  closeReason?: "stopped" | "runner_exit";
-  /** A running turn was interrupted by a drain: report it as a runner restart. */
-  drainInterrupted: boolean;
-  /** A root turn was running when the runner started closing the session. */
-  turnCutOff: boolean;
-  /** `compact` asked for a compaction: the next root turn to start is it (`kind: "compact"`). */
-  compactPending?: boolean;
-  /** The root turn compacting the conversation now, if one is. */
-  compactTurnId?: string;
-  /** On an API-key connection: the models it lists, which its model is reported and changed as. */
-  connectionModels?: string[];
-}
-
 /** A steer during a compaction (the server answers the same when it knows first). */
 const COMPACTING =
   "The conversation is being compacted, so there is no turn to steer. Send the message instead: it waits in the queue and goes once the compaction ends.";
-
-export interface SessionHostOptions {
-  log?: (message: string) => void;
-  receipts?: OperationReceipts;
-}
 
 /**
  * Owns live provider sessions on this runner and pumps their normalized events into the
@@ -81,8 +53,8 @@ export class SessionHost {
     rules: [],
     digest: toolKindsDigest([]),
   };
-  /** Sessions a `start` is opening, until they are hosted. */
-  private readonly opening = new Set<string>();
+  /** Sessions a `start` is opening, until they are hosted, and what came for them meanwhile. */
+  private readonly opening = new Map<string, OpeningSession>();
   /** Another runner took this home over: its worktrees get no more checkpoints from here. */
   private checkpointsStopped = false;
 
@@ -256,7 +228,8 @@ export class SessionHost {
     // A folder that isn't there (a host path sent to a sandbox, a removed worktree) is named as
     // such instead of failing later as a provider's `spawn ENOENT`.
     if (!existsSync(cmd.options.cwd)) throw cwdMissing(cmd.options.cwd);
-    this.opening.add(cmd.sessionId);
+    const opening = new OpeningSession();
+    this.opening.set(cmd.sessionId, opening);
     if (values.length > 0) {
       this.secrets.set(cmd.sessionId, { values, deltas: new DeltaRedactor(values) });
     }
@@ -297,21 +270,37 @@ export class SessionHost {
       // Declared while it opened, on a provider that can't enforce them: closed before it is
       // hosted, so nothing of it is left behind and the same id can start again later.
       try {
+        // It takes the kinds declared meanwhile before it is hosted, or it doesn't run at all.
+        let applied = kinds;
+        while (this.toolKinds !== applied) {
+          applied = this.toolKinds;
+          await opened.setToolKinds?.(applied.rules);
+        }
         this.assertEnforced(cmd.providerId);
+        opening.assertNotStopped();
       } catch (error) {
         await opened.close().catch(() => undefined);
         this.secrets.delete(cmd.sessionId);
-        receipts?.recordFailed(cmd.operationId, {
-          code: "tool_kinds_unenforced",
-          message: (error as Error).message,
-        });
-        this.emit({
-          kind: "session.process",
-          sessionId: cmd.sessionId,
-          state: "crashed",
-          error: { code: "tool_kinds_unenforced", message: (error as Error).message },
-        });
-        throw error;
+        const code = error instanceof CommandError ? error.code : "tool_kinds_unenforced";
+        const message = hideCut((error as Error).message, values);
+        receipts?.recordFailed(cmd.operationId, { code, message });
+        this.emit(
+          code === "session_stopped"
+            ? {
+                kind: "session.process",
+                sessionId: cmd.sessionId,
+                state: "exited",
+                exitCode: 0,
+                reason: "stopped",
+              }
+            : {
+                kind: "session.process",
+                sessionId: cmd.sessionId,
+                state: "crashed",
+                error: { code, message },
+              },
+        );
+        throw new CommandError(code, message);
       }
       hosted = {
         providerId: cmd.providerId,
@@ -322,6 +311,7 @@ export class SessionHost {
         sandboxed: cmd.options.sandbox !== undefined,
         checkpoints,
         checkpointChain: Promise.resolve(),
+        configChain: Promise.resolve(),
         drainInterrupted: false,
         turnCutOff: false,
         ...(cmd.options.apiConnection
@@ -329,10 +319,20 @@ export class SessionHost {
           : {}),
       };
       this.sessions.set(cmd.sessionId, hosted);
-      if (this.toolKinds !== kinds) opened.setToolKinds?.(this.toolKinds.rules);
     } finally {
       this.opening.delete(cmd.sessionId);
+      opening.settle(this.sessions.has(cmd.sessionId));
     }
+    // Settings changed while it opened: they hold before its first turn, or there is none.
+    const settings = Promise.all(
+      opening.configured.map(({ cmd: change, done, failed }) =>
+        this.configure(change).then(done, (error: unknown) => {
+          failed(error);
+          if (change.autonomy !== undefined || change.planMode !== undefined) throw error;
+        }),
+      ),
+    );
+    settings.catch(() => undefined);
     const { session, checkpoints } = hosted;
     if (checkpoints) this.checkpoint(cmd.sessionId, hosted, undefined, true);
     this.emit({ kind: "session.process", sessionId: cmd.sessionId, state: "ready" });
@@ -342,7 +342,9 @@ export class SessionHost {
       await hosted.checkpointChain;
       // Declared while it opened: a provider that can't enforce them takes no turn, and closes.
       try {
+        await settings;
         this.assertEnforced(cmd.providerId);
+        if (isClosing(hosted)) throw stoppedWhileOpening();
       } catch (error) {
         await this.stop(cmd.sessionId).catch(() => undefined);
         this.recordFailed(cmd.sessionId, cmd.operationId, error);
@@ -355,7 +357,7 @@ export class SessionHost {
         this.recordFailed(cmd.sessionId, cmd.operationId, error);
         throw error;
       }
-    }
+    } else await settings.catch(() => undefined);
     const resumeToken = session.resumeToken() ?? null;
     receipts?.recordSucceeded(cmd.operationId, resumeToken);
     return { resumeToken };
@@ -474,11 +476,31 @@ export class SessionHost {
 
   /**
    * Model/effort for the next turn, the autonomy level and plan mode, when the provider can
-   * change them live. Checks every requested setting before applying any.
+   * change them live. One change of a session at a time, in the order they came, so an earlier
+   * one that takes long never undoes a later one. For a session that is still opening they wait
+   * until it is hosted, and hold before its first turn.
    */
-  async configure(cmd: RunnerCommandOf<"session.configure">): Promise<void> {
-    const hosted = this.get(cmd.sessionId);
+  configure(cmd: RunnerCommandOf<"session.configure">): Promise<void> {
+    const opening = this.opening.get(cmd.sessionId);
+    if (opening) return opening.configure(cmd);
+    const hosted = this.sessions.get(cmd.sessionId);
+    if (!hosted) return Promise.reject(notRunning(cmd.sessionId));
+    const applied = hosted.configChain.then(() => this.applySettings(hosted, cmd));
+    hosted.configChain = applied.catch(() => undefined);
+    return applied;
+  }
+
+  /** The permission level and plan mode first: a refused model must not keep them back. */
+  private async applySettings(hosted: Hosted, cmd: RunnerCommandOf<"session.configure">) {
     const { session } = hosted;
+    if (cmd.autonomy !== undefined && !session.setAutonomy) {
+      throw new CommandError("unsupported", "This provider cannot change autonomy live");
+    }
+    if (cmd.planMode !== undefined && !session.setPlanMode) {
+      throw new CommandError("unsupported", "This provider has no plan mode");
+    }
+    if (cmd.autonomy !== undefined) await session.setAutonomy?.(cmd.autonomy);
+    if (cmd.planMode !== undefined) await session.setPlanMode?.(cmd.planMode);
     const change: { model?: string | null; effort?: typeof cmd.effort } = {};
     if (cmd.model !== undefined) change.model = this.connectionModelChange(hosted, cmd.model);
     if (cmd.effort !== undefined) change.effort = cmd.effort;
@@ -486,15 +508,7 @@ export class SessionHost {
     if (modelOrEffort && !session.configure) {
       throw new CommandError("unsupported", "This provider cannot change model or effort live");
     }
-    if (cmd.autonomy !== undefined && !session.setAutonomy) {
-      throw new CommandError("unsupported", "This provider cannot change autonomy live");
-    }
-    if (cmd.planMode !== undefined && !session.setPlanMode) {
-      throw new CommandError("unsupported", "This provider has no plan mode");
-    }
     if (modelOrEffort) await session.configure?.(change);
-    if (cmd.autonomy !== undefined) await session.setAutonomy?.(cmd.autonomy);
-    if (cmd.planMode !== undefined) await session.setPlanMode?.(cmd.planMode);
   }
 
   /**
@@ -528,6 +542,13 @@ export class SessionHost {
   }
 
   async stop(sessionId: string, reason: "stopped" | "runner_exit" = "stopped"): Promise<void> {
+    // One that is still opening closes as soon as it has, before its first turn.
+    const opening = this.opening.get(sessionId);
+    if (opening) {
+      opening.stopped = true;
+      await opening.settled;
+      if (!this.sessions.has(sessionId)) return;
+    }
     const hosted = this.get(sessionId);
     if (hosted.state === "running" && reason === "runner_exit") hosted.turnCutOff = true;
     hosted.closeReason ??= reason;
@@ -581,7 +602,7 @@ export class SessionHost {
 
   private get(sessionId: string): Hosted {
     const hosted = this.sessions.get(sessionId);
-    if (!hosted) throw new CommandError("unknown_session", `Session ${sessionId} is not running`);
+    if (!hosted) throw notRunning(sessionId);
     return hosted;
   }
 
@@ -689,28 +710,4 @@ export class SessionHost {
       if (hosted.checkpoints) this.checkpoint(sessionId, hosted, event.turnId);
     }
   }
-}
-
-/**
- * `error` with `values` hidden in its message (and stack), keeping its class and code: the
- * runner answers a failed command with the message, which reaches the server's logs and the
- * browser.
- */
-function hiddenError(error: unknown, values: readonly string[]): unknown {
-  if (!(error instanceof Error)) return new Error(hideCut(String(error), values));
-  error.message = hideCut(error.message, values);
-  if (error.stack) error.stack = hideCut(error.stack, values);
-  return error;
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms));
-}
-
-/**
- * Resolves once the pending microtasks have run, so a session's pump has handled every event
- * its provider had already emitted (the pump's loop never waits on anything else).
- */
-function pumped(): Promise<void> {
-  return new Promise((r) => setImmediate(r));
 }

@@ -12,6 +12,7 @@ import {
 import { type PricedRow, sourceKey } from "./aggregate";
 import { atLimit, budgetStatus, periodStart } from "./alerts";
 import { BudgetSpendIndex } from "./budget-spend-index";
+import { canonicalModel } from "./prices";
 
 export { BudgetSpendIndex };
 
@@ -288,15 +289,25 @@ export function budgetScopeLabel(budget: UsageBudget, names: BudgetNames): strin
 
 const usd = (n: number) => `$${n.toFixed(2)}`;
 
-function matchesPremiumModel(model: string, premiumModels: readonly string[]): boolean {
-  if (premiumModels.length === 0) return false;
-  const normalized = model.trim().toLowerCase();
+/** A model's id without its context suffix (`[1m]`) and the vendor before it (`anthropic/`). */
+const bareModel = (model: string) =>
+  model
+    .trim()
+    .toLowerCase()
+    .replace(/\[[^\]]*\]$/, "")
+    .replace(/^.*\//, "");
+
+/** Whether the model is one of the premium ones, by whatever name the CLI knows it (`opus`). */
+function matchesPremiumModel(
+  provider: string,
+  model: string,
+  premiumModels: readonly string[],
+): boolean {
+  const names = [bareModel(model), bareModel(canonicalModel(provider, bareModel(model)))];
   return premiumModels.some((entry) => {
-    const p = entry.trim().toLowerCase();
-    return (
-      p.length > 0 &&
-      (normalized === p || normalized.startsWith(`${p}-`) || normalized.endsWith(`/${p}`))
-    );
+    const p = bareModel(entry);
+    const same = [p, bareModel(canonicalModel(provider, p))].filter(Boolean);
+    return same.some((s) => names.some((n) => n === s || n.startsWith(`${s}-`)));
   });
 }
 
@@ -340,7 +351,7 @@ export function budgetHolds(
     if (
       escLimit !== null &&
       target.model &&
-      matchesPremiumModel(target.model, b.premiumModels ?? []) &&
+      matchesPremiumModel(target.provider ?? "", target.model, b.premiumModels ?? []) &&
       atLimit(effectiveTotal, escLimit)
     ) {
       holds.push({

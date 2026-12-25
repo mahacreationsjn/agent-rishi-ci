@@ -8,26 +8,16 @@ import {
   type Project,
   type Session,
   SessionOptions,
-  type TokenSaverSettings,
   tokenSaverLevel,
   type UserInput,
   type WorkspaceRequest,
 } from "@agent-rishi/contracts";
-import type { SandboxService } from "../../execution/sandboxes";
 import { agentRishiSystemPrompt, MCP_SERVER_NAME } from "../../mcp/prompt";
-import type { McpTokenStore } from "../../mcp/tokens";
-import type { ArtifactService } from "../artifacts";
-import type { ConnectionService } from "../connections/connection-service";
 import { errorMessage, ServiceError } from "../errors";
-import type { GitBroker } from "../git-broker";
-import type { InboxService } from "../inbox-service";
-import type { ModelService } from "../models/model-service";
 import { agentSandbox } from "../projects/agent-sandbox";
-import type { ProjectService } from "../projects/project-service";
 import {
   clonesWorkspaces,
   isRemoteRunner,
-  type RunnerDeps,
   type RunnerPort,
   runnerErrorCode,
   runnerForSession,
@@ -35,7 +25,6 @@ import {
 } from "../runner-port";
 import {
   BudgetHoldError,
-  type OperationOrder,
   OperationWithdrawnError,
   sessionBudgetTarget,
   UncertainOperationError,
@@ -44,110 +33,23 @@ import { type PreparedWorkspace, prepareCloneWorkspace, restoreClone } from "./c
 import { slugWords } from "./conflicts";
 import type { ForkStart } from "./fork";
 import { withHandoffBrief } from "./handoff";
+import type { LauncherDeps, LaunchFork, LaunchOptions, ResumedDelivery } from "./launch-options";
 import {
   defaultWorkspaceMeta as defaultMeta,
   pinnedReviewWorkspace,
   plainWorkspace as plain,
   type SpendReservationPort,
 } from "./launcher-helpers";
-import type { Outbox } from "./outbox";
 import { isTransientRunnerError } from "./outbox-holds";
 import { ownBranch } from "./own-branch";
+import { assertPermissionsSupported } from "./permissions";
 import { clearDispatched, reconcileOperation, recordDispatched } from "./reconcile";
 import { clearHostedModel } from "./reconfigure";
 import { restoreFrom } from "./recorded-checkpoint";
-import type { PendingStart, RoutableStart, SessionRepo } from "./repo";
 import { withSetupNote } from "./setup-failure";
 import { restoredSetup, seenSetups, settleSetup } from "./setup-gate";
 import { tokenSaverNote } from "./token-saver";
-import type { ToolKindsSync } from "./tool-kinds-sync";
 import { setUnanswered, unansweredCode } from "./unanswered-start";
-
-export interface LauncherDeps extends RunnerDeps {
-  repo: SessionRepo;
-  projects: ProjectService;
-  inbox: InboxService;
-  /**
-   * Agent Rishi's data directory (§6), sent with every session so the agent's policy guards the
-   * credential files in it (`SessionOptions.agentRishiHome`, §15).
-   */
-  home: string;
-  /**
-   * Where each session's artifacts live: its folder is sent with it, so the agent may read its
-   * own screenshots without asking (`SessionOptions.artifactsDir`, §11.2).
-   */
-  artifacts?: Pick<ArtifactService, "sessionDir">;
-  /** `<home>/wt`: worktrees live in `wt/<project>/<session>` (§6). */
-  worktreesDir: string;
-  /** `<home>/orchestrator`: the orchestrator's working directory (§8.1). */
-  orchestratorDir: string;
-  /** Issues the per-session MCP token handed to the agent (§8.3). */
-  tokens: McpTokenStore;
-  /** The owning team run must still have this step bound before opening a privileged session. */
-  teamPermissionActive?: (session: Session) => boolean;
-  log?: (message: string) => void;
-  /** How long to wait for the runner before failing a start. */
-  connectTimeoutMs?: number;
-  /** Clone URLs and brokered credentials for runners that don't share this disk (§9). */
-  git?: GitBroker;
-  /** Sandboxes for projects whose sessions run in containers (`docs/remote-runners.md` §8). */
-  sandboxes?: Pick<SandboxService, "wants" | "place" | "release">;
-  /** The owner's tool kinds (`docs/foundation.md` §7): each start and resume carries them. */
-  toolKinds?: Pick<ToolKindsSync, "run">;
-  /** The token saver settings (`Settings.tokenSaver`, #602); absent means off. */
-  tokenSaver?: () => TokenSaverSettings;
-  /**
-   * Reads a connection session's key for each start (`SessionOptions.apiConnection`), and runs
-   * the tool-call check on its model at its first start when that model has none yet.
-   */
-  connections?: Pick<ConnectionService, "sessionConnection"> &
-    Partial<Pick<ConnectionService, "ensureToolCheck">>;
-  /**
-   * The model profile (`docs/foundation.md` §5), checked again at every start and resume: one
-   * changed since the session was made refuses it from then on. Absent: allow all.
-   */
-  models?: Pick<ModelService, "assertAllowed">;
-  budgetGate?: (target: BudgetTarget) => BudgetHold[];
-  spendReservations?: SpendReservationPort;
-  outbox?: Outbox;
-  order?: OperationOrder;
-  onHeldChanged?: () => void;
-}
-
-/**
- * A fork's start (§9): its worktree branches from the source's branch (`WorkspaceRequest.baseRef`),
- * then gets the source's latest checkpoint as uncommitted changes; its pull request still
- * targets the source's base branch.
- */
-export interface LaunchFork {
-  /** The branch the fork's pull request targets (the source's base branch). */
-  baseBranch: string | null;
-  /** The source's latest checkpoint; omitted when it has none yet. */
-  restoreCheckpoint?: { sessionId: string; index: number };
-}
-
-interface ResumedDelivery {
-  messageId: string;
-  previousStatus: Session["status"];
-}
-
-/** What a start needs: the first input, the workspace to prepare and, for a fork, its plan. */
-export interface LaunchOptions {
-  input?: UserInput;
-  /** Externalized copy of `input` kept in `pending` if a late hold defers the start. */
-  storedInput?: UserInput;
-  workspace: WorkspaceRequest;
-  fork?: LaunchFork;
-  operationId?: string;
-  orderKey?: number;
-  routable?: RoutableStart;
-  factoryOwned?: PendingStart["factoryOwned"];
-  roleOwned?: PendingStart["roleOwned"];
-  automationOwned?: true;
-  triageItemId?: string;
-  beforeDispatch?: (session: Session) => void;
-  resumedDelivery?: ResumedDelivery;
-}
 
 const PREPARE_TIMEOUT_MS = 10 * 60_000;
 const START_TIMEOUT_MS = 60_000;
@@ -310,7 +212,12 @@ export class SessionLauncher {
       await this.startOn(placed, project, opts);
     } catch (error) {
       await sandboxes.release(this.deps.repo.get(sessionId), { force: true }).catch(() => null);
-      this.deps.repo.update(sessionId, (s) => ({ ...s, runnerId: null }));
+      // The folder and branch were that runner's: on this computer they would name something else.
+      const { cwd, worktreePath, branch, baseBranch, resumeToken } = session;
+      this.deps.repo.update(sessionId, (s) => ({
+        ...s,
+        ...{ runnerId: null, cwd, worktreePath, branch, baseBranch, resumeToken },
+      }));
       throw error;
     }
   }
@@ -456,7 +363,7 @@ export class SessionLauncher {
         branch: session.branch ?? undefined,
         baseRef: session.baseBranch ?? project.defaultBranch ?? undefined,
         ...pinnedReviewWorkspace(session),
-        ...restoredSetup(session, project),
+        ...restoredSetup(this.deps.inbox, session, project),
         ...agentSandbox(this.deps.projects, project, runner),
       },
       PREPARE_TIMEOUT_MS,
@@ -536,7 +443,10 @@ export class SessionLauncher {
       model: stored.model,
       effort: stored.effort,
       connectionId: stored.connectionId,
+      autonomy: stored.autonomy,
+      planMode: stored.planMode,
     };
+    assertPermissionsSupported(runner, session);
     const permission = session.team?.permissions;
     if (
       permission &&
@@ -608,7 +518,12 @@ export class SessionLauncher {
             operationId,
             sessionId: session.id,
             providerId: session.provider,
-            options,
+            // Lowered while it waited for the runner: the session opens at that level.
+            options: {
+              ...options,
+              autonomy: latest.autonomy,
+              planMode: latest.planMode ?? false,
+            },
             input,
             ...(toolKindsDigest ? { toolKindsDigest } : {}),
           },
@@ -620,13 +535,19 @@ export class SessionLauncher {
         : await start(undefined);
       this.acknowledgeResumedDelivery(session.id, resumedDelivery);
       clearDispatched(this.deps.repo, session.id, operationId);
+      if (this.endedMeanwhile(session.id)) {
+        const stop = { name: "session.stop", sessionId: session.id } as const;
+        await runner.request(stop, 15_000).catch(() => undefined);
+        throw new OperationWithdrawnError();
+      }
       if (token) this.deps.tokens.revokeSession(session.id, token);
       setUnanswered(this.deps.repo, session.id, null);
       // Opened on the session's model: no older one is still running.
       clearHostedModel(this.deps.repo, session.id);
       return result;
-    } catch (error) {
-      const code = runnerErrorCode(error);
+    } catch (failure) {
+      const code = runnerErrorCode(failure);
+      const error = code === "session_stopped" ? new OperationWithdrawnError() : failure;
       if (error instanceof BudgetHoldError || error instanceof OperationWithdrawnError) {
         this.reservations?.releaseSpend(operationId);
         clearDispatched(this.deps.repo, session.id, operationId);
@@ -670,6 +591,12 @@ export class SessionLauncher {
       }
       throw error;
     }
+  }
+
+  /** Whether the session was stopped or finished while the runner opened it. */
+  private endedMeanwhile(id: string): boolean {
+    const status = this.deps.repo.find(id)?.session.status;
+    return status === "stopped" || status === "completed";
   }
 
   /**
@@ -897,7 +824,7 @@ export class SessionLauncher {
           ...(req.detachedCommit ? { detachedCommit: req.detachedCommit } : {}),
           setupCommands: req.setupCommands ?? [],
           ...(session.team?.permissions ? { runProjectSetup: false } : {}),
-          seenSetups: seenSetups(project),
+          seenSetups: seenSetups(this.deps.inbox, project),
           ...agentSandbox(this.deps.projects, project, runner),
           ...(fetch ? { fetch: true } : {}),
           ...restoreFrom(this.deps.repo, fork?.restoreCheckpoint),

@@ -25,6 +25,19 @@ export const ELEVENLABS_SPEECH_ENGINE = {
   capabilities: { requiresApiKey: true },
 } as const satisfies MediaEngineDescriptor<"speech">;
 
+/** The transcription models, which a model profile allows or refuses as it does speech. */
+const ELEVENLABS_STT = {
+  ...ELEVENLABS_SPEECH_ENGINE,
+  label: "ElevenLabs transcription",
+  defaultModel: ELEVENLABS_STT_MODEL,
+} as const satisfies MediaEngineDescriptor<"speech">;
+const OPENAI_STT = {
+  ...ELEVENLABS_SPEECH_ENGINE,
+  id: "openai",
+  label: "OpenAI transcription",
+  defaultModel: OPENAI_STT_MODEL,
+} as const satisfies MediaEngineDescriptor<"speech">;
+
 type SpeechRequest = TtsRequest & { modelId: string; signal?: AbortSignal };
 type SpeechEngine = MediaEngine<"speech", SpeechRequest, Response, "elevenlabs">;
 
@@ -150,6 +163,9 @@ export class VoiceService {
       }
       return this.deps.local.transcribe(audio.bytes, { language, signal: opts.signal });
     }
+    const cloud = engine === "elevenlabs" ? ELEVENLABS_STT : OPENAI_STT;
+    const refusal = this.deps.mediaRefusal?.(cloud, cloud.defaultModel);
+    if (refusal) throw new ServiceError(403, "model_not_allowed", refusal);
     const form = new FormData();
     form.append(
       "file",

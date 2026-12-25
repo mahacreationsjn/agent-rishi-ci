@@ -165,6 +165,13 @@ describe("cloud voice proxy (TTS, voices, STT)", () => {
       expect(await blocked.json()).toMatchObject({ error: { code: "model_not_allowed" } });
       expect(ttsCalls()).toHaveLength(before);
 
+      // Dictation goes to the same company, so the profile decides about it too.
+      const heard = () => seen.filter((s) => s.url === "/v1/speech-to-text").length;
+      const listened = heard();
+      const audio = { method: "POST", headers: { "content-type": "audio/webm" }, body: "x" };
+      expect((await raw("/stt?language=en", audio)).status).toBe(403);
+      expect(heard()).toBe(listened);
+
       const allowed = await send(model);
       expect(allowed.status).toBe(200);
       expect(Buffer.from(await allowed.arrayBuffer()).toString()).toBe("ID3-part-1-part-2");

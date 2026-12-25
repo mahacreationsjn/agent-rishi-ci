@@ -253,7 +253,7 @@ The question stays open for two later cases:
 
 A project set to a WSL or SSH target runs its agent sessions there (`apps/server/src/execution/remote-targets.ts`). Such a machine is the user's own, not a throwaway sandbox, so it differs from a container:
 
-- **One runner per project and target**, not per session. It lives in `<workspace root>/<project>--<id>/.runner-<target id>`, and every session has a clone of its own in `ws` there (§9.1). The record's `sandboxRef` is `<target id>:<that folder>`.
+- **One runner per project and target**, not per session. It lives in `<workspace root>/<project>--<id>/.runner-<target id>`, and every session has a clone of its own in `ws` there (§9.1). The record's `sandboxRef` is `<target id>:<that folder>`. A link belongs to the settings it was made with: a target edited while its host was being checked isn't linked with the old ones, and a runner linked with settings the target no longer has is linked again.
 - **The link starts it.** The server runs `agent-rishi runner-link --start --backend wsl|ssh --home <folder>` through `wsl.exe` or `ssh`; a runner that is gone (the machine restarted) comes back with the next connection. The machine's own CLIs, sign-ins and git identity are used.
 - **It stops after its last session.** A session needs it until it is archived or its clone is deleted. The next one, or a message to an old one, starts it again. `session.start`, `session.send` and `workspace.prepare` wait for that; everything else fails with `runner_unavailable` while the runner is away.
 - **After a server restart** the server links again, in the background, to the runners sessions still need, and keeps trying (5 s up to 1 minute apart) while the machine can't be reached.
@@ -261,7 +261,7 @@ A project set to a WSL or SSH target runs its agent sessions there (`apps/server
 - **Another runner in the same place** (the folder was deleted, or the target points at another machine) has a new journal id. If no session needs the old one, the server goes on with the new one (or takes up one it knew there before); otherwise starts and messages fail with `target_runner_changed`.
 - **Archiving** checks the clone first, as for a container (§16), then `workspace.removeClone` deletes it and its attached files. Nothing is deleted while the machine can't be reached, forced or not. An archived session that is shown again gets its clone back with the next message, from its pushed branch.
 - **Switching a project to a target** needs an `origin` the target can clone (any host, not only GitHub) and a target that passes its check. A target can't be deleted while sessions are on it.
-- **Paths are the target's.** The runner replaces the server's data folder in a session's options with its own, and the agent sandbox hides the other projects of the same workspace root (`apps/runner/src/remote-host.ts`).
+- **Paths are the target's.** The runner replaces the server's data folder in a session's options with its own, and the agent sandbox hides the other projects of the same workspace root (`apps/runner/src/remote-host.ts`). It also hides the other runners' homes, with their tokens, and the projects in the other workspace roots the server knows (it sends the roots, since two targets can be one machine).
 
 **Not supported:** forking a session there, comparing two sessions' code (each has its own clone), YAML teams with a role that writes code (as in Docker: they need a local worktree), API-key connections (they would leave this machine), and installing the CLI for the user.
 

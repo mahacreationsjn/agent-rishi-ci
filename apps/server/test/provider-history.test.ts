@@ -14,7 +14,8 @@ import { sessions } from "../src/db/schema";
 import { EventStore } from "../src/events/store";
 import { ProviderHistoryService } from "../src/services/providers/history";
 import type { RunnerPort } from "../src/services/runner-port";
-import { type LauncherDeps, SessionLauncher } from "../src/services/sessions/launcher";
+import type { LauncherDeps } from "../src/services/sessions/launch-options";
+import { SessionLauncher } from "../src/services/sessions/launcher";
 import { SessionRepo } from "../src/services/sessions/repo";
 import { sampleSession } from "./helpers";
 

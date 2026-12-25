@@ -18,6 +18,7 @@ import type { Db } from "../../db/client";
 import { checkpoints } from "../../db/schema";
 import { badRequest, conflict, notFound, type ServiceError } from "../errors";
 import type { GitBroker } from "../git-broker";
+import { githubCloneUrl } from "../git-broker";
 import { sameRealPath } from "../projects/detect";
 import type { ProjectService } from "../projects/project-service";
 import {
@@ -253,6 +254,22 @@ export class WorkbenchService {
     const toOrigin = (req.remote ?? "origin") === "origin";
     const project =
       toOrigin && session.projectId ? (this.deps.projects?.get(session.projectId) ?? null) : null;
+    // Only the session's own branch goes out, to the project's own repository: the agent can have
+    // checked out another, and set `origin` to another place.
+    const branch = session.branch ?? undefined;
+    if (branch) {
+      const at = await runner
+        .request({ name: "git.status", cwd: workdir(session) }, GIT_TIMEOUT_MS)
+        .catch(rethrow);
+      if (at.branch !== branch) {
+        throw conflict(
+          `The worktree is on ${at.branch ?? "no branch"}, not on the session's branch ${branch}. Check that branch out first.`,
+          "other_branch",
+        );
+      }
+    }
+    const github = project?.kind === "github" ? project.github : null;
+    const repository = github ? githubCloneUrl(github.owner, github.repo) : undefined;
     const credential = await this.deps.git?.credentialForProject(runner, project);
     return runner
       .request(
@@ -260,6 +277,8 @@ export class WorkbenchService {
           name: "git.push",
           cwd: workdir(session),
           remote: req.remote,
+          ...(branch ? { branch } : {}),
+          ...(repository ? { repository } : {}),
           forceWithLease: req.forceWithLease,
           ...(credential ? { credential } : {}),
         },

@@ -199,8 +199,7 @@ One-click updates install into `~/.agent-rishi/app/<version>/` with npm, then Ag
 - **"Update installed. Restart Agent Rishi to finish"**: Agent Rishi couldn't restart itself (it wasn't started by the `agent-rishi` command, or the new version didn't answer within two minutes). Run `agent-rishi stop`, then start it again the usual way; the new version starts.
 - **"Agent Rishi X exited before it started"**: the new version crashed on start, so Agent Rishi went back to the old one and shows the error. Check the terminal output, then retry or report it. `agent-rishi update --rollback` (or **Roll back** in Settings > About) also goes back.
 - **"Agent Rishi X ... can't start (...); running Y instead"**: the installed version's files are incomplete (an interrupted install, cleaned folder or antivirus). Run `agent-rishi update` to reinstall it, or delete `~/.agent-rishi/app/<version>/` and `~/.agent-rishi/app/current.json` to run the copy you launched.
-- **`agent-rishi` still starts the old version**: run `agent-rishi doctor` and look at *Launched copy*, *Installed versions* and *Current version*. A copy you launched that is newer than the installed one always wins (for example after `npm i -g agent-rishi@latest`), and a source checkout never switches.
-- **`npx` keeps an old copy**: that's fine: the npx copy only launches the version in `~/.agent-rishi/app`. To refresh npx's own copy, run `agent-rishi@latest` once.
+- **`agent-rishi` still starts the old version**: run `agent-rishi doctor` and look at *Launched copy*, *Installed versions* and *Current version*. A copy you launched that is newer than the installed one always wins, and a source checkout never switches.
 - A `.install.lock` in `~/.agent-rishi/app` left by a crashed install is cleared once its process is gone, or after 10 minutes. Old versions are pruned to the current and previous ones; a folder still in use on Windows is removed on a later update.
 
 ### "older than the tested minimum"
@@ -215,7 +214,7 @@ opencode upgrade
 
 ### "The runner exited during start-up" or "did not start within 300 s"
 
-While Agent Rishi waits for its runner, the sidebar says **Starting the runner…**. A slow start (security software scanning files, a busy or cold disk) is waited for; Agent Rishi only gives up on a runner that hasn't started after five minutes. If the runner process exits during start-up, the error (hover the status in the sidebar, or see the server log) ends with the last lines of `~/.agent-rishi/logs/runner.log`. A native module that failed to load (`node-pty`) usually means a broken or partial install: run `npm cache clean --force`, then `agent-rishi@latest`. Security software that blocks new processes can also cause it.
+While Agent Rishi waits for its runner, the sidebar says **Starting the runner…**. A slow start (security software scanning files, a busy or cold disk) is waited for; Agent Rishi only gives up on a runner that hasn't started after five minutes. If the runner process exits during start-up, the error (hover the status in the sidebar, or see the server log) ends with the last lines of `~/.agent-rishi/logs/runner.log`. A native module that failed to load (`node-pty`) usually means a broken or partial install: install the dependencies again (`pnpm install --force`, then `pnpm build`). Security software that blocks new processes can also cause it.
 
 ### Tests, installs or builds behave differently in agent sessions
 
@@ -305,7 +304,7 @@ agent-rishi restore                 # list the backups, newest first
 agent-rishi restore <name>          # put that backup in place
 ```
 
-The database it replaces is kept next to it as `agent-rishi.db.before-restore-<time>`, never deleted. Restoring loses what happened after the backup was taken. Your repositories, worktrees and branches are not part of the database and are not touched.
+The database it replaces is kept next to it as `agent-rishi.db.before-restore-<time>`, never deleted. Restoring loses what happened after the backup was taken, also what you took back since. So a restore removes every Vault grant (grant again what you still want), ends every session's access token and stops the factory in every project until you start it again. Vault items you deleted or changed after the backup are back as they were: check them in Settings. Your repositories, worktrees and branches are not part of the database and are not touched.
 
 ## Starting fresh
 

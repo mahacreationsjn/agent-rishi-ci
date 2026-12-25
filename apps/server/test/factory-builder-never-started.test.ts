@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { RunnerCommandError } from "../src/runner/client";
 import { START_ANSWER_GRACE_MS } from "../src/services/factory/late-start";
 import type { RunnerPort } from "../src/services/runner-port";
-import { type LauncherDeps, SessionLauncher } from "../src/services/sessions/launcher";
+import type { LauncherDeps } from "../src/services/sessions/launch-options";
+import { SessionLauncher } from "../src/services/sessions/launcher";
 import { createFactoryEnv, type FactoryEnv } from "./support/factory-env";
 import { factorySteps } from "./support/factory-steps";
 

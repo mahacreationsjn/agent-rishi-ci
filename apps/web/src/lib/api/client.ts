@@ -285,7 +285,7 @@ export interface AgentRishiClient extends SessionFollowupsApi {
    * Detect the project folder's git checkout and GitHub remote again (§9): a folder that gained
    * a GitHub `origin` becomes a GitHub project. The project change also arrives as an event.
    */
-  refreshProject(projectId: string): Promise<RefreshProjectResponse>;
+  refreshProject(projectId: string, accept?: string): Promise<RefreshProjectResponse>;
   /** Make a GitHub project local-only, once its folder no longer has a GitHub `origin`. */
   disconnectGithub(projectId: string): Promise<DisconnectGithubResponse>;
   /**

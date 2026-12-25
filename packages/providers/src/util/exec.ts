@@ -72,7 +72,11 @@ export function pathCandidates(
   const hasExt = win && exts.includes(p.extname(name).toLowerCase());
   const candidatesFor = (base: string): string[] =>
     win ? (hasExt ? [base] : exts.map((e) => base + e)) : [base];
-  const dirs = name.includes("/") || name.includes("\\") ? [""] : splitPath(opts, win);
+  const dirs =
+    name.includes("/") || name.includes("\\")
+      ? [""]
+      : // A relative folder on PATH means another one in each project: what is there isn't a tool.
+        splitPath(opts, win).filter((dir) => p.isAbsolute(dir));
   return dirs.flatMap((dir) => candidatesFor(dir ? p.join(dir, name) : name));
 }
 

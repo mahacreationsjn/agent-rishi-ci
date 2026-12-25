@@ -1,6 +1,7 @@
-import { readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 import { dirname, join, parse, relative, resolve, sep } from "node:path";
 import { claudeMemoryDir } from "@agent-rishi/providers";
+import { resolveInside } from "../files/path-guard";
 
 export { claudeProjectSlug, findGitRoot, mainRepoRoot } from "@agent-rishi/providers";
 
@@ -49,11 +50,36 @@ export function readJson(file: string): Record<string, unknown> | undefined {
   }
 }
 
+/**
+ * The first `bytes` of a file as text, without reading the rest. Only of a plain file: a repository
+ * can have a pipe or a device there, which would never end.
+ */
+export function readHead(file: string, bytes: number): string {
+  const fd = openSync(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  try {
+    if (!fstatSync(fd).isFile()) throw new Error("not a plain file");
+    const buf = Buffer.alloc(bytes);
+    return buf.subarray(0, readSync(fd, buf, 0, bytes, 0)).toString("utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Whether `path` is in `root` in truth, also where a link leads out of it. */
+export function staysInside(root: string, path: string): boolean {
+  try {
+    resolveInside(root, path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** `name` and `description` from a markdown file's YAML front matter (simple keys only). */
 export function frontMatter(file: string): { name?: string; description?: string } {
   let text: string;
   try {
-    text = readFileSync(file, "utf8").slice(0, 8_000);
+    text = readHead(file, 8_000);
   } catch {
     return {};
   }

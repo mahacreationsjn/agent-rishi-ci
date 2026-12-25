@@ -7,7 +7,6 @@ import {
   type Session,
 } from "@agent-rishi/contracts";
 import {
-  createImageEngineRegistry,
   GeminiVideoEngine,
   type ImageEngineRegistry,
   MediaEngineRegistry,
@@ -33,6 +32,8 @@ import { AutomationService, type AutomationServiceDeps } from "./automations/aut
 import { TriageSettler } from "./automations/triage-settle";
 import { BrowserService } from "./browser/browser-service";
 import { ConnectionService } from "./connections/connection-service";
+import { StaleKeys } from "./connections/stale-keys";
+import { createUpdates, defaultImageEngines } from "./container-defaults";
 import { ServiceError } from "./errors";
 import { type Exec, runTool } from "./exec";
 import { ExecutionTargetService } from "./execution/target-service";
@@ -45,6 +46,7 @@ import { createGitBroker, type GitBroker } from "./git-broker";
 import { GithubService, type GithubServiceDeps } from "./github/github-service";
 import { projectTrustedAuthors } from "./github/review-trust";
 import { ImageService } from "./images/image-service";
+import { imageLedger } from "./images/spend";
 import { InboxService } from "./inbox-service";
 import { RunFailedSettler } from "./inbox-settle";
 import { teamGithubIssuesAccess } from "./integrations/github-issues";
@@ -52,17 +54,21 @@ import { ModelService } from "./models/model-service";
 import { RoutingService, type Runnable } from "./models/routing";
 import { UsageLimits } from "./models/usage-limits";
 import { GithubServicePort } from "./orchestration/github-port";
-import {
-  type OrchestrationOptions,
-  OrchestrationService,
-} from "./orchestration/orchestration-service";
+import type { OrchestrationOptions } from "./orchestration/orchestration-deps";
+import { OrchestrationService } from "./orchestration/orchestration-service";
 import type { AutomationPort, GithubPort } from "./orchestration/ports";
 import { ensureLocalOwner } from "./owner";
 import { agentSandbox } from "./projects/agent-sandbox";
 import { ProjectService } from "./projects/project-service";
 import { ProjectRedetector } from "./projects/redetector";
 import { ProviderHistoryService } from "./providers/history";
-import { isRemoteRunner, type RunnerPort, type RunnerRouter, singleRunner } from "./runner-port";
+import {
+  defaultModelOf,
+  isRemoteRunner,
+  type RunnerPort,
+  type RunnerRouter,
+  singleRunner,
+} from "./runner-port";
 import type { SecretStore } from "./secrets";
 import { AutoRetry, type AutoRetryDeps } from "./sessions/auto-retry";
 import { ChecksLoop } from "./sessions/checks-loop";
@@ -92,9 +98,7 @@ import { RoleTemplateCatalog } from "./teams/role-catalog";
 import { teamHoldsReader } from "./teams/team-budgets";
 import { TeamCatalog } from "./teams/team-catalog";
 import { TeamService } from "./teams/team-service";
-import { DesktopUpdateService } from "./updates/desktop";
-import { notesSources, updateRegistry } from "./updates/registry";
-import { type SelfUpdateHost, UpdateService, type Updates } from "./updates/service";
+import type { SelfUpdateHost, Updates } from "./updates/service";
 import { billingFromSetup } from "./usage/billing";
 import { BudgetRelease } from "./usage/release";
 import { UsageService, type UsageServiceOptions } from "./usage/usage-service";
@@ -194,6 +198,8 @@ export interface ServicesOptions {
 
 /** Every application service, wired together. Routes and the realtime hub use these. */
 export interface AppServices {
+  /** Whether the session's agent runs in the agent sandbox, with a temp folder of its own. */
+  sandboxed: (session: Session) => boolean;
   db: Db;
   store: EventStore;
   settings: SettingsStore;
@@ -489,6 +495,13 @@ export function createServices(opts: ServicesOptions): AppServices {
     },
   });
   const lifecycle = new SessionLifecycle({
+    staleKeys: new StaleKeys({
+      runner: opts.runner,
+      runners,
+      repo: sessionRepo,
+      connections,
+      log: opts.log,
+    }),
     db: opts.db,
     store: opts.store,
     repo: sessionRepo,
@@ -565,6 +578,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     billing: async () => (setup.lastStatus ? billingFromSetup(setup.lastStatus) : {}),
     videoConnections: () => videoEngines.list(),
     localConnection: (id) => connections.isLocal(id),
+    defaultModel: (id) => defaultModelOf(opts.runner, id),
     pendingSpend: () => video.pendingSpend(),
     ...opts.usage,
     log: opts.log,
@@ -612,6 +626,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     budgetRelease.wake();
     waitingModels.wake();
   };
+  sessions.turnHooks.staleKey = (session) => connections.staleKey(session);
   connections.setBudgetGate(budgetGate);
   connections.setOnChanged(() => waitingModels.wake());
   launcher.setBudgetGate(budgetGate, onHeldChanged, usage);
@@ -660,6 +675,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     release: onReleaseDue,
   });
   const orchestration = new OrchestrationService({
+    knownValues: () => vault.knownValues(),
     db: opts.db,
     store: opts.store,
     repo: sessionRepo,
@@ -724,6 +740,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     options: opts.factory,
     log: opts.log,
   });
+  const sandboxed = (s: Session) =>
+    projects.list({ includeArchived: true }).some((p) => p.id === s.projectId && p.sandboxAgents);
   const videoSession = (id: string) => sessionRepo.find(id)?.session;
   const workspaceForSession = (session: Session) =>
     workspaceFsFor({ runner: opts.runner, runners, home: opts.paths.home }, session);
@@ -806,6 +824,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       }),
   });
   const services: AppServices = {
+    sandboxed,
     db: opts.db,
     store: opts.store,
     settings: opts.settings,
@@ -872,6 +891,10 @@ export function createServices(opts: ServicesOptions): AppServices {
         reportFileReset(reset, FILE_RESET_NOTICES.imageUsage, { store: opts.store, log: opts.log }),
       generatedDir: join(opts.paths.home, "generated"),
       remoteWorkspace: (session) => remoteWorkspaceFs({ runner: opts.runner, runners }, session),
+      localWorkspace: workspaceForSession,
+      budgetGate,
+      recordUsage: imageLedger(opts.store),
+      sandboxed,
       log: opts.log,
     }),
     voice: new VoiceService({
@@ -892,6 +915,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     worktreeCleanup,
     unwatchedApprovals,
     generatedImages: new GeneratedImages({
+      sandboxed,
       db: opts.db,
       store: opts.store,
       repo: sessionRepo,
@@ -965,36 +989,4 @@ export function createServices(opts: ServicesOptions): AppServices {
   };
   services.tools = new ToolRegistry(allTools, services, opts.log);
   return services;
-}
-
-/** The built-in image engines, reading Gemini and OpenAI keys from the OS keychain. */
-function defaultImageEngines(secrets: SecretStore): ImageEngineRegistry {
-  const key = (name: "gemini.apiKey" | "openai.apiKey") => async () =>
-    (await secrets.get(name)) ?? undefined;
-  return createImageEngineRegistry({
-    gemini: { apiKey: key("gemini.apiKey") },
-    openai: { apiKey: key("openai.apiKey") },
-  });
-}
-
-/** Self-update (npm, or the desktop app's updater): off by default, see `checksDisabled`. */
-function createUpdates(opts: ServicesOptions): Updates {
-  const common = {
-    mode: () => opts.settings.get().updates.mode,
-    // Off unless asked for (the update tests): Agent Rishi updates from its git repository, and
-    // no npm package or release feed is its own.
-    checksDisabled: process.env.AGENT_RISHI_UPDATE_CHECK !== "1",
-    notes: notesSources(),
-    fetch: opts.updates?.fetch,
-    intervalMs: opts.updates?.intervalMs,
-    log: opts.log,
-  };
-  const desktop = opts.selfUpdate?.desktop;
-  if (desktop) return new DesktopUpdateService({ ...common, desktop });
-  return new UpdateService({
-    ...common,
-    home: opts.paths.home,
-    host: opts.selfUpdate,
-    registry: updateRegistry(),
-  });
 }

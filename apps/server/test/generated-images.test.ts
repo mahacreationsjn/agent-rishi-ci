@@ -95,11 +95,16 @@ describe("generated images", () => {
     const far = realpathSync.native(join(import.meta.dirname, "..", ".."));
     const root = mkdtempSync(join(far, ".genimg-test-"));
     try {
-      mkdirSync(join(root, "generated_images"));
+      const own = join(root, "generated_images", "t1");
+      mkdirSync(own, { recursive: true });
+      mkdirSync(join(root, "generated_images", "other"));
+      writeFileSync(join(root, "generated_images", "other", "theirs.png"), PNG);
       writeFileSync(join(root, "private.png"), PNG);
-      writeFileSync(join(root, "generated_images", "ok.png"), PNG);
+      writeFileSync(join(own, "ok.png"), PNG);
       complete("ig_far", join(root, "private.png"));
-      complete("ig_cli", join(root, "generated_images", "ok.png"));
+      complete("ig_cli", join(own, "ok.png"));
+      // Another conversation's picture, in the same CLI's folder.
+      complete("ig_other", join(root, "generated_images", "other", "theirs.png"));
       await service.idle();
       expect(artifacts.list({ sessionId: "s1" }).map((a) => a.name)).toEqual(["ok.png"]);
       expect(notices().find((n) => n.id.startsWith("ig_far"))).toMatchObject({

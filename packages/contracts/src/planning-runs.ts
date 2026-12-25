@@ -7,7 +7,12 @@ export const planningApprovalInboxId = (runId: string) => `planning-approval:${r
 export const planningApprovalRevisionKey = (plan: number, estimate: number) =>
   `${plan}:${estimate}`;
 export const planningStepWorkKey = (sessionId: string) => `planning-step:${sessionId}`;
-export const isPlanningStep = (workKey: string) => workKey.startsWith(planningStepWorkKey(""));
+/**
+ * Whether a session is a step of a planning run. Its team says so, which only the server sets: a
+ * caller may choose any work key.
+ */
+export const isPlanningStep = (session: { workKey: string; team?: unknown }) =>
+  Boolean(session.team) && session.workKey.startsWith(planningStepWorkKey(""));
 
 export const StartPlanningRun = z.strictObject({
   goal: z.string().trim().min(1).max(12_000),

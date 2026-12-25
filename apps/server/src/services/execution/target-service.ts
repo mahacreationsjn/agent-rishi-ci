@@ -248,7 +248,9 @@ export class ExecutionTargetService {
       .run();
 
     // Runners linked through the old settings are linked again (`RemoteTargets.targetChanged`).
-    return this.get(id);
+    const updated = this.get(id);
+    this.forgetHost(existing, updated);
+    return updated;
   }
 
   remove(id: string): void {
@@ -309,6 +311,19 @@ export class ExecutionTargetService {
     }
 
     this.deps.db.delete(executionTargets).where(eq(executionTargets.id, id)).run();
+    this.forgetHost(existing);
+  }
+
+  /** The key enrolled for `before`'s SSH host goes with the fingerprint that vouched for it. */
+  private forgetHost(before: ExecutionTarget, after?: ExecutionTarget): void {
+    const was = before.ssh;
+    if (!was) return;
+    const same = (ssh: SshTargetConfig | null | undefined) =>
+      ssh?.host === was.host &&
+      ssh.port === was.port &&
+      ssh.knownHostFingerprint === was.knownHostFingerprint;
+    if (same(after?.ssh) || this.list().some((t) => t.id !== before.id && same(t.ssh))) return;
+    this.adapters.ssh.forget?.(before);
   }
 
   /**

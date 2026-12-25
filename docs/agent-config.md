@@ -95,6 +95,10 @@ The **Hooks** tab lists the hooks in each settings file, grouped by file (user, 
 
 Only the `hooks` key is written, and matchers keep their exact text. If a file sets `disableAllHooks: true`, the tab says so: none of that file's hooks run. If a file can't be parsed, or the project's `.claude` folder or settings file is a link that leads outside the project (or outside your home, for user settings), the tab shows the error and leaves it alone. The tab appears for providers whose native config has hooks; today that is Claude Code.
 
+A test starts the server you see. If its definition changed since the page showed it (an agent can edit the project's files), nothing starts and you are asked to look again. Your key goes to the address you entered and no other: a redirect to another host is an error that names it. A server's answers are read up to 20 MB.
+
+Project files that lead out of the project through a link aren't read or listed, and servers a project brings for Codex (`.codex/config.toml`) are listed with the others.
+
 ### Hook runs in the transcript
 
 When a hook runs during a session, the session's transcript shows it in the turn where it ran. You can see why an agent stopped, retried or got extra context, without opening a terminal. This works for providers that report their hook runs (`capabilities.hookRuns`), which today are Claude Code and Codex. Other providers show nothing new.

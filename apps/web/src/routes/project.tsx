@@ -91,8 +91,8 @@ export function ProjectPage({
                   <button
                     type="button"
                     onClick={() => go({ tab: "github" })}
-                    title="The folder no longer has this GitHub remote on origin"
-                    aria-label="GitHub remote missing"
+                    title="The folder's origin no longer names this repository"
+                    aria-label="GitHub remote missing or changed"
                     className="text-status-waiting"
                   >
                     <AlertTriangle className="size-3" />

@@ -61,6 +61,15 @@ const COMMON_WORDS = new Set([
   "correcthorsebatterystaple",
 ]);
 
+/** `passw0rd` as `password`. */
+const LEET: Record<string, string> = { 0: "o", 1: "l", 3: "e", 4: "a", 5: "s", "@": "a", $: "s" };
+const unleet = (text: string) => text.replace(/[01345@$]/g, (c) => LEET[c] ?? c);
+
+/** The same as passwords are compared: their letters alone (`agent-rishi`, `abc123`). */
+const COMMON_LETTERS: ReadonlySet<string> = new Set(
+  [...COMMON_WORDS].flatMap((w) => [w, unleet(w)].map((x) => x.replace(/[^a-z]/g, ""))),
+);
+
 /** Character runs a "sequence" password walks along (alphabet, digits, keyboard rows). */
 const SEQUENCES = [
   "abcdefghijklmnopqrstuvwxyz",
@@ -110,17 +119,22 @@ export function passwordProblem(password: string): string | null {
   if (isSequence(compact)) {
     return "That is a simple sequence. Try a few random words instead.";
   }
-  const letters = lower.replace(/[^a-z]/g, "");
-  const words = lower.split(/[^a-z]+/).filter(Boolean);
-  const onlyCommon =
-    letters.length > 0 &&
-    (COMMON_WORDS.has(letters) ||
-      isRepeatedUnitOf(letters, COMMON_WORDS) ||
-      (words.length > 0 && words.every((w) => COMMON_WORDS.has(w))));
-  if (onlyCommon) {
+  if (isCommon(lower) || isCommon(unleet(lower))) {
     return "That is too close to a very common password. Try a few random words instead.";
   }
   return null;
+}
+
+/** Whether the letters of `lower` are only words everybody tries. */
+function isCommon(lower: string): boolean {
+  const letters = lower.replace(/[^a-z]/g, "");
+  const words = lower.split(/[^a-z]+/).filter(Boolean);
+  return (
+    letters.length > 0 &&
+    (COMMON_LETTERS.has(letters) ||
+      isRepeatedUnitOf(letters, COMMON_LETTERS) ||
+      words.every((w) => COMMON_LETTERS.has(w)))
+  );
 }
 
 function isRepeatedUnitOf(text: string, units: ReadonlySet<string>): boolean {

@@ -1,7 +1,7 @@
 import { type Dirent, readdirSync, statSync } from "node:fs";
 import { basename, join, relative, sep } from "node:path";
 import { oneLineDescription, type SlashCommand } from "@agent-rishi/contracts";
-import { filesUnder } from "./discovery";
+import { FILES_UNDER_MAX, filesUnder, MAX_SCAN_DIRS } from "./discovery";
 import { dirsFromRootTo, frontMatter } from "./paths";
 import { COMMAND_NAME, commandInfo } from "./slash-commands";
 
@@ -51,7 +51,8 @@ function skillEntry(file: string, id: string): SlashCommand[] {
 export function openCodeSkillsIn(root: string): SlashCommand[] {
   const out: SlashCommand[] = [];
   const queue: { dir: string; depth: number; linked?: boolean }[] = [{ dir: root, depth: 0 }];
-  for (const { dir, depth, linked } of queue) {
+  for (const [visited, { dir, depth, linked }] of queue.entries()) {
+    if (visited > MAX_SCAN_DIRS || out.length >= FILES_UNDER_MAX) break;
     let entries: { name: string; kind: EntryKind }[];
     try {
       entries = readdirSync(dir, { withFileTypes: true })

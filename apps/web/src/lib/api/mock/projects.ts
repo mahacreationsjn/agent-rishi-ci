@@ -402,7 +402,7 @@ export function mockProjectApi(world: MockWorld): MockProjectApi {
             ? `This folder has no GitHub remote on origin any more; GitHub features still use ${project.github.owner}/${project.github.repo}`
             : `Connected to ${project.github.owner}/${project.github.repo}`
           : "Still no GitHub remote on origin";
-      const outcome = project.remoteWarning ? "github_remote_missing" : "unchanged";
+      const outcome = project.remoteWarning?.code ?? "unchanged";
       return later({ project, outcome, changed: false, message, detected: null }, 300);
     },
 

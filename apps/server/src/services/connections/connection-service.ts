@@ -9,6 +9,7 @@ import type {
   LocalOwner,
   ModelToolCheck,
   Role,
+  Session,
   SessionApiConnection,
   TeamSession,
   UpdateConnectionRequest,
@@ -69,6 +70,13 @@ class KeyUnavailable extends Error {
   }
 }
 
+/** The parts of a session that decide which key it may use. */
+type KeySession = Pick<Session, "id" | "projectId"> & {
+  role: string;
+  connectionId?: string | null;
+  team?: TeamSession | null;
+};
+
 /**
  * API-key and OpenAI-compatible connections (`docs/foundation.md` §4): stored, checked by
  * listing their models (no tokens), and levelled `configured`, `credential_found` or
@@ -84,6 +92,8 @@ export class ConnectionService {
   private readonly toolChecks = new Map<string, Promise<void>>();
   private budgetGateFn: ((target: BudgetTarget) => BudgetHold[]) | undefined;
   private onChangedFn: (() => void) | undefined;
+  /** What each session's process was opened with (`keyStamp`). */
+  private readonly sessionKeys = new Map<string, string | null>();
 
   constructor(private readonly deps: ConnectionServiceDeps) {
     this.budgetGateFn = deps.budgetGate;
@@ -286,6 +296,44 @@ export class ConnectionService {
       );
   }
 
+  /**
+   * What a session on a connection may use now: its address, and its key as last changed under
+   * the grant that gives it. Null when it may not use the connection at all.
+   */
+  private keyStamp(session: KeySession): string | null {
+    const id = session.connectionId;
+    const row = id && this.deps.db.select().from(connections).where(eq(connections.id, id)).get();
+    if (!row) return null;
+    const address = baseUrlFor(row.provider as ApiProvider, row.baseUrl);
+    const itemId = row.vaultItemId;
+    if (!itemId) return address;
+    const team = session.team?.teamId !== "planning" ? session.team : undefined;
+    const { projectId } = session;
+    try {
+      const grant = team
+        ? this.teamGrant(row.id, itemId, team.roleId, projectId)?.id
+        : this.ownGrant(row.id, itemId, { role: session.role, projectId, sessionId: session.id });
+      return grant
+        ? [address, itemId, this.deps.vault.get(itemId).updatedAt, grant].join("\n")
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Whether a session's process holds a key or address it may not use any more: the grant was
+   * removed or ended, the key or the connection was changed or deleted. Unknown after a restart of
+   * the server, which counts as stale before a turn, and for one that runs (`running`) only when
+   * the connection can't be used at all.
+   */
+  staleKey(session: KeySession, running = false): boolean {
+    if (!session.connectionId) return false;
+    const now = this.keyStamp(session);
+    const opened = this.sessionKeys.get(session.id);
+    return now === null || (opened === undefined ? !running : opened !== now);
+  }
+
   sessionConnection(session: {
     id: string;
     connectionId: string;
@@ -345,6 +393,7 @@ export class ConnectionService {
         );
       }
     }
+    this.sessionKeys.set(session.id, this.keyStamp(session));
     const ids = models(row).map((m) => m.id);
     const limited = session.limits ? { limits: modelLimits(row) } : {};
     return { connectionId: row.id, provider, baseUrl, key, models: ids, ...limited };

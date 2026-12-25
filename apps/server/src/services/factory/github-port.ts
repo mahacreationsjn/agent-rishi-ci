@@ -279,6 +279,8 @@ export class GithubFactoryPort implements FactoryGithub {
 
   async prDetails(projectId: string, number: number): Promise<FactoryPr> {
     const pr = await this.github.getPrDetails(githubPrId(projectId, number));
+    // An older version may have taken one for an item's by its branch name.
+    if (pr.fromFork) throw new Error(`#${number} comes from a fork, so it isn't the factory's`);
     // Read pinned to this read's head commit, so it is that head's (`diffKeyAt`).
     const diff = pr.headSha
       ? await prOps.diffKeyAt(this.github, projectId, pr.baseBranch, pr.headSha, this.diffKeys)

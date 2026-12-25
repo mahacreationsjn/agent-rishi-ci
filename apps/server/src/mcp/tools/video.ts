@@ -22,7 +22,13 @@ export const generateVideo = defineTool({
     } catch (error) {
       if (!(error instanceof ToolError)) throw error;
     }
-    return services.video.submit(services.sessionRepo.get(sessionId), input, turn);
+    const session = services.sessionRepo.get(sessionId);
+    if (session.role === "agent" && (session.autonomy === "read_only" || session.planMode)) {
+      throw new ToolError(
+        "No video is made: this session may not write files now (it is read-only, or planning).",
+      );
+    }
+    return services.video.submit(session, input, turn);
   },
 });
 

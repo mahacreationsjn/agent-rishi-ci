@@ -147,9 +147,13 @@ export class AgentConfigFiles {
   }
 }
 
-/** Write atomically and durably (`writeFileDurably`), creating parent folders. */
-export function atomicWrite(path: string, content: string): void {
-  writeFileDurably(path, content);
+/**
+ * Write atomically and durably (`writeFileDurably`), creating parent folders. A file that exists
+ * keeps its permissions; a new `private` one (the CLIs keep keys in their settings) is the user's
+ * alone.
+ */
+export function atomicWrite(path: string, content: string, opts: { private?: boolean } = {}): void {
+  writeFileDurably(path, content, opts.private && !existsSync(path) ? { mode: 0o600 } : {});
 }
 
 /** A unified diff (`diff` package) with addition and deletion counts. */

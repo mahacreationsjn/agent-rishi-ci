@@ -100,9 +100,9 @@ A project's git checkout and GitHub remote (`origin`) are detected when you add 
 
 What a check changes:
 
-- **A GitHub `origin` appeared:** the project becomes a GitHub project. The header shows the repository, the GitHub tab fills with issues and PRs (the first import is silent), and the factory modes become available. No reload is needed.
+- **A GitHub `origin` appeared:** the project becomes a GitHub project. The header shows the repository, the GitHub tab fills with issues and PRs (the first import is silent), and the factory modes become available. No reload is needed. This needs no confirmation, because a project without a repository has nothing to lose to another one: nothing is merged or pushed until you or a mode you turn on does it.
 - **The folder became a git checkout:** its default branch is recorded, so worktrees work.
-- **`origin` moved to another repository:** the project follows it. Issues and PRs synced from the old repository are dropped and the new one is imported from scratch.
+- **`origin` moved to another repository:** the project stays with its repository and shows a warning, because an agent can change `origin` too. **Use the new repository** accepts it: issues and PRs synced from the old one are dropped and the new one is imported from scratch.
 - **The GitHub `origin` is gone:** nothing is downgraded and nothing is lost. The project keeps its repository and shows a "GitHub remote is missing" warning on the GitHub tab. Restore the remote and **Check again**, or choose **Make local-only** (synced issues and PRs stay in the database, and adding the remote back later reconnects the project).
 
 Credentials embedded in a remote URL (`https://user:token@github.com/...`) are removed before the URL is stored or shown.

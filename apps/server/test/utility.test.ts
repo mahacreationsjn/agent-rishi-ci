@@ -229,6 +229,13 @@ describe("ProviderUtilityService.speechSummary", () => {
 });
 
 describe("plainSpeech", () => {
+  it("takes no longer for text made to slow it down", () => {
+    const started = performance.now();
+    for (const piece of ["[", "![", "[](", "`", "- ", "\n \t", "[a]("])
+      plainSpeech(piece.repeat(100_000));
+    expect(performance.now() - started).toBeLessThan(5_000);
+  });
+
   it("strips markdown and code", () => {
     expect(plainSpeech("# Title\n- one\n- [link](http://x)\n```js\nx()\n```\nend")).toBe(
       "Title one link end",

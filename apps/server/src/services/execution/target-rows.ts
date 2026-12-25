@@ -1,6 +1,7 @@
 import { ExecutionTarget } from "@agent-rishi/contracts";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import type { Db } from "../../db/client";
+import { projects } from "../../db/schema";
 import { executionTargets } from "../../db/schema-execution";
 import { badRequest } from "../errors";
 
@@ -84,4 +85,15 @@ export function workspaceRootFor(
     );
   }
   return path;
+}
+
+/** Every workspace root on a WSL or SSH target: the targets' own and the projects' instead of it. */
+export function remoteWorkspaceRoots(db: Db): string[] {
+  const own = db
+    .select({ root: executionTargets.workspaceRoot })
+    .from(executionTargets)
+    .where(inArray(executionTargets.kind, ["wsl", "ssh"]))
+    .all();
+  const chosen = db.select({ root: projects.workspaceRootOverride }).from(projects).all();
+  return [...new Set([...own, ...chosen].flatMap(({ root }) => (root ? [root] : [])))];
 }

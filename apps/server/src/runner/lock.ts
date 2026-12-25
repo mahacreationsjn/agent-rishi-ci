@@ -1,4 +1,5 @@
 import { RunnerLock } from "@agent-rishi/contracts";
+import { provesLock } from "@agent-rishi/providers";
 import { readJsonFile } from "../json-file";
 
 /** True when a process with this pid exists (EPERM still means it exists). */
@@ -19,23 +20,15 @@ export function readLiveRunnerLock(file: string): RunnerLock | undefined {
 }
 
 /**
- * Stronger liveness check: the runner answers `/health` with the lock's token. A pid that
- * exists but doesn't answer is a stale lock (crash plus pid reuse) or a hung runner.
+ * Stronger liveness check: the runner proves that it has the lock's token (`provesLock`), without
+ * being told it. A pid that exists but doesn't answer is a stale lock (crash plus pid reuse) or a
+ * hung runner.
  */
-export async function probeRunnerLock(
+export function probeRunnerLock(
   lock: RunnerLock,
   timeoutMs = 3_000,
   /** Cancels the probe early (it then counts as not answering). */
   signal?: AbortSignal,
 ): Promise<boolean> {
-  const timeout = AbortSignal.timeout(timeoutMs);
-  try {
-    const res = await fetch(`http://127.0.0.1:${lock.port}/health`, {
-      headers: { authorization: `Bearer ${lock.token}` },
-      signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
+  return provesLock(lock, timeoutMs, signal);
 }

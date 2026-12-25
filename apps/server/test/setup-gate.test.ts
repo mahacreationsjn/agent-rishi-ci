@@ -73,14 +73,16 @@ afterEach(async () => {
 
 describe("setup commands nobody has seen", () => {
   it("counts the project folder's own setup as seen", () => {
-    expect(seenSetups(project)).toEqual([["pnpm i"]]);
-    expect(seenSetups({ path: join(dir, "nowhere") })).toEqual([[]]);
+    expect(seenSetups({ find: () => undefined }, project)).toEqual([["pnpm i"]]);
+    expect(seenSetups({ find: () => undefined }, { id: "p1", path: join(dir, "nowhere") })).toEqual(
+      [[]],
+    );
   });
 
   it("ask once in the first worktree that finds them; later worktrees don't ask again", async () => {
     const note = await settle("s1", held());
     expect(note).toBe(
-      "Setup did not run in this worktree: the setup commands in `.agent-rishi/project.json` changed since a person last saw them, and they wait for the user's approval. Don't run them yourself.",
+      "Setup did not run in this worktree: a person hasn't seen the latest setup commands in `.agent-rishi/project.json` yet, and they wait for the user's approval. Don't run them yourself.",
     );
     expect(requests).toEqual([]);
     const [ask] = asks();

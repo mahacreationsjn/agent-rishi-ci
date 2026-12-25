@@ -11,7 +11,7 @@ export function awaitsRetryDecision(session: Session, error: ErrorInfo): boolean
   return (
     session.role === "agent" &&
     !session.team &&
-    !isPlanningStep(session.workKey) &&
+    !isPlanningStep(session) &&
     (error.kind === "transient" || error.kind === "usage_limit")
   );
 }

@@ -177,7 +177,7 @@ export class UpdateService {
       mode: this.deps.mode(),
       checkedAt: this.checkedAt === null ? null : new Date(this.checkedAt).toISOString(),
       error: enabled ? this.error : null,
-      command: "npm i -g agent-rishi@latest",
+      command: "git pull && pnpm install && pnpm build",
       source: this.host.source,
       state,
       target,

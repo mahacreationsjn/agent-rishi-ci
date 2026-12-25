@@ -198,6 +198,8 @@ export interface RestoreResult {
   restored: DbBackup;
   /** Where the database it replaced was moved (with its `-wal` and `-shm`), if there was one. */
   setAside: string | undefined;
+  /** What was taken back in it, and what the user should look at: a sentence each. */
+  notes: string[];
 }
 
 /**
@@ -230,22 +232,49 @@ export function restoreDatabase(
     }
   }
   copyFileSync(restored.file, file);
-  revokeSessionTokens(file, now);
-  return { restored, setAside };
+  return { restored, setAside, notes: takeBack(file, now) };
 }
 
 /**
- * Revoke every session token in a restored database: ones revoked after the backup would work
- * again otherwise. Sessions get new ones when they start.
+ * Take back in a restored database what may have been taken back since the backup, as nothing in it
+ * says so: session tokens (sessions get new ones when they start), the Vault's grants, and the
+ * factory's leave to work. What the user deleted from the Vault may be back too; they are told.
  */
-function revokeSessionTokens(file: string, now: Date): void {
+function takeBack(file: string, now: Date): string[] {
   const db = new DatabaseSync(file);
+  const notes: string[] = [];
   try {
-    const has = db.prepare("select 1 from sqlite_master where name = 'mcp_tokens'").get();
-    if (!has) return;
-    db.prepare("update mcp_tokens set revoked_at = ? where revoked_at is null").run(
-      now.toISOString(),
-    );
+    const has = (table: string) =>
+      db.prepare("select 1 from sqlite_master where type = 'table' and name = ?").get(table);
+    if (has("mcp_tokens")) {
+      db.prepare("update mcp_tokens set revoked_at = ? where revoked_at is null").run(
+        now.toISOString(),
+      );
+    }
+    if (has("vault_grants")) {
+      const { changes } = db.prepare("delete from vault_grants").run();
+      if (changes)
+        notes.push(
+          `${changes} Vault grant(s) were removed: grant again what you still want used without asking.`,
+        );
+    }
+    if (has("vault_items") && db.prepare("select 1 from vault_items limit 1").get()) {
+      notes.push(
+        "Vault items you deleted or changed after this backup are back as they were: check them in Settings.",
+      );
+    }
+    if (has("projects")) {
+      const { changes } = db
+        .prepare(
+          "update projects set kill_switch = 1 where kill_switch = 0 and autonomy_mode in ('software_factory', 'dark_factory')",
+        )
+        .run();
+      if (changes)
+        notes.push(
+          `The factory is stopped in ${changes} project(s): start it again where you want it.`,
+        );
+    }
+    return notes;
   } finally {
     db.close();
   }

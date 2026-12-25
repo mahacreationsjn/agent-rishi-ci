@@ -102,6 +102,8 @@ export class GithubService {
       store: this.data,
       events: deps.store,
       projects: () => deps.projects.list(),
+      unlink: (id, number) =>
+        void deps.repo.update(id, (s) => (s.pr?.number === number ? { ...s, pr: null } : s)),
       idleIntervalMs: deps.idleIntervalMs,
       activeIntervalMs: deps.activeIntervalMs,
       log: deps.log,

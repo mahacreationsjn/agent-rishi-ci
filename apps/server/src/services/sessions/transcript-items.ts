@@ -88,7 +88,7 @@ function attachmentName(a: Attachment): string {
 /** A message to the session, under who sent it (a PM's brief never reads as the user's). */
 export function userMessage(item: ItemOf<"user_message">): string {
   const { from, text } = splitSender(item.input.text, item.input.from);
-  const parts = [`**${SENDERS[from]}**`, text.trim() || "_(no text)_"];
+  const parts = [`**${SENDERS[from]}**`, text.trim() ? quote(text.trim()) : "_(no text)_"];
   const names = item.input.attachments.map(attachmentName);
   if (names.length > 0) parts.push(`_Attached:_ ${names.map(inlineCode).join(", ")}`);
   return parts.join("\n\n");
@@ -236,7 +236,7 @@ function questionBlock(item: ItemOf<"user_question">, speaker: string): string {
     const head = q.header ? `**${oneLine(q.header)}:** ` : "";
     const answer = item.answers?.[q.id];
     const text = answer?.length ? answer.map(oneLine).join(", ") : unanswered(item.status);
-    return listItem(`${head}${q.question.trim()}\n- Answer: ${text}`);
+    return listItem(`${head}${oneLine(q.question)}\n- Answer: ${text}`);
   });
   const parts = [heading, lines.join("\n")];
   if (item.answers && item.decidedBy) {
@@ -283,9 +283,9 @@ export function itemBlock(item: Item, ctx: ItemContext): string | null {
     case "user_message":
       return userMessage(item);
     case "assistant_message":
-      return item.text.trim() ? `**${ctx.speaker}**\n\n${item.text.trim()}` : null;
+      return item.text.trim() ? `**${ctx.speaker}**\n\n${quote(item.text.trim())}` : null;
     case "plan":
-      return item.text.trim() ? `**Plan**\n\n${item.text.trim()}` : null;
+      return item.text.trim() ? `**Plan**\n\n${quote(item.text.trim())}` : null;
     case "todo_list": {
       if (item.todos.length === 0) return null;
       const lines = item.todos.map((t) => {

@@ -10,7 +10,8 @@ import {
   type Session,
 } from "@agent-rishi/contracts";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { type RunningServer, startServer } from "../src/server";
+import { startServer } from "../src/server";
+import type { RunningServer } from "../src/server-options";
 import { type Exec, runTool } from "../src/services/exec";
 import { sampleSession } from "./helpers";
 import { waitUntil } from "./support/harness";

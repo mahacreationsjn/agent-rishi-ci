@@ -4,11 +4,12 @@ import {
   fstatSync,
   lstatSync,
   openSync,
+  read,
   readlinkSync,
   readSync,
   realpathSync,
-  writeSync,
 } from "node:fs";
+import { open } from "node:fs/promises";
 import { WorkspaceFsError } from "./workspace-guard";
 
 /**
@@ -101,23 +102,29 @@ export function readRealFile(real: string, maxBytes: number): Buffer {
   }
 }
 
-/** Copy `real` (see `openRealFile`) to `dest`, a new file only this user can read. */
-export function copyRealFile(real: string, dest: string): void {
+/**
+ * Copy `real` (see `openRealFile`) to `dest`, a new file only this user can read, chunk by chunk
+ * without holding up anything else. `too_large` past `maxBytes`, also when it grows meanwhile.
+ */
+export async function copyRealFile(real: string, dest: string, maxBytes: number): Promise<void> {
   const { fd, sizeBytes } = openRealFile(real);
   try {
-    const out = openSync(dest, "wx", 0o600);
+    if (sizeBytes > maxBytes) throw new WorkspaceFsError("too_large", "The file is too large");
+    const out = await open(dest, "wx", 0o600);
     try {
       const chunk = Buffer.alloc(Math.min(CHUNK, Math.max(1, sizeBytes)));
       let at = 0;
       while (at < sizeBytes) {
-        const got = readSync(fd, chunk, 0, Math.min(chunk.length, sizeBytes - at), at);
+        const length = Math.min(chunk.length, sizeBytes - at);
+        const got = await new Promise<number>((resolve, reject) =>
+          read(fd, chunk, 0, length, at, (error, n) => (error ? reject(error) : resolve(n))),
+        );
         if (got === 0) break;
-        let put = 0;
-        while (put < got) put += writeSync(out, chunk, put, got - put);
+        await out.writeFile(chunk.subarray(0, got));
         at += got;
       }
     } finally {
-      closeSync(out);
+      await out.close();
     }
   } finally {
     closeSync(fd);

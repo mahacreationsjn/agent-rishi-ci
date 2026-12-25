@@ -11,7 +11,7 @@ import type { ProjectService } from "./project-service";
  * the option would run the work without a sandbox, so it is refused.
  */
 export function agentSandbox(
-  projects: Pick<ProjectService, "list">,
+  projects: Pick<ProjectService, "list" | "remoteRoots">,
   project: Project | null | undefined,
   runner: RunnerPort,
 ): { sandbox?: OsSandbox } {
@@ -23,10 +23,10 @@ export function agentSandbox(
       "The runner is too old to run this project's agents in an OS sandbox: restart Agent Rishi to update it",
     );
   }
-  // A runner with its own disk has none of these folders; it hides the other projects it has.
-  const others = clonesWorkspaces(runner)
-    ? []
-    : projects.list({ includeArchived: true }).filter((p) => p.id !== project.id);
+  // A runner with its own disk has none of these folders. It hides the other projects it finds in
+  // the workspace roots there may be on its machine.
+  if (clonesWorkspaces(runner)) return { sandbox: { hide: projects.remoteRoots() } };
+  const others = projects.list({ includeArchived: true }).filter((p) => p.id !== project.id);
   return { sandbox: { hide: others.map((p) => p.path) } };
 }
 

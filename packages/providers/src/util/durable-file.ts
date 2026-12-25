@@ -1,10 +1,20 @@
 import { randomBytes } from "node:crypto";
-import { closeSync, fsyncSync, mkdirSync, openSync, renameSync, rmSync, writeSync } from "node:fs";
+import {
+  closeSync,
+  fchmodSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeSync,
+} from "node:fs";
 import { dirname } from "node:path";
 
 /** Options for `writeFileDurably`. */
 export interface DurableWriteOptions {
-  /** File mode for a new file, e.g. `0o600` for one holding a secret. */
+  /** The file's mode, e.g. `0o600` for one holding a secret; default: the one it has. */
   mode?: number;
 }
 
@@ -28,8 +38,11 @@ export function writeFileDurably(
   const tmp = `${file}.agent-rishi-${randomBytes(6).toString("hex")}.tmp`;
   const data = typeof content === "string" ? Buffer.from(content, "utf8") : content;
   try {
-    const fd = openSync(tmp, "wx", opts.mode ?? 0o666);
+    // It takes the place of a file only its owner may read as such a file.
+    const kept = opts.mode ?? modeOf(file);
+    const fd = openSync(tmp, "wx", kept ?? 0o666);
     try {
+      if (kept !== undefined && process.platform !== "win32") fchmodSync(fd, kept);
       let written = 0;
       while (written < data.length) {
         written += writeSync(fd, data, written, data.length - written);
@@ -44,6 +57,12 @@ export function writeFileDurably(
     throw error;
   }
   syncFolder(dir);
+}
+
+/** The permissions of the file there now; undefined when there is none. */
+function modeOf(file: string): number | undefined {
+  const mode = statSync(file, { throwIfNoEntry: false })?.mode;
+  return mode === undefined ? undefined : mode & 0o777;
 }
 
 /**

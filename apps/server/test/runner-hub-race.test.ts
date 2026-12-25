@@ -16,6 +16,7 @@ import { type Database, openDatabase } from "../src/db/client";
 import { EventStore } from "../src/events/store";
 import { RunnerClient } from "../src/runner/client";
 import { RunnerHub } from "../src/runner/hub";
+import { answerProof } from "./support/fake-runner";
 import { removeTree } from "./support/remove-tree";
 
 /**
@@ -129,16 +130,14 @@ describe("RunnerHub while a runner connects", () => {
 
 describe("RunnerClient stopped while the runner's WebSocket upgrade hangs", () => {
   it("drops the socket at once instead of waiting for the upgrade", async () => {
-    // Answers `/health` like a live runner, but never answers the WebSocket upgrade.
+    // Proves to be the lock's runner, but never answers the WebSocket upgrade.
     const token = "u".repeat(32);
     const upgrades: Duplex[] = [];
     let onUpgrade: () => void = () => undefined;
     const upgrading = new Promise<void>((resolve) => {
       onUpgrade = resolve;
     });
-    const http = createServer((req, res) => {
-      res.writeHead(req.headers.authorization === `Bearer ${token}` ? 200 : 401).end();
-    });
+    const http = createServer((req, res) => answerProof(req, res, token));
     http.on("upgrade", (_req, socket: Duplex) => {
       socket.on("error", () => undefined);
       upgrades.push(socket);

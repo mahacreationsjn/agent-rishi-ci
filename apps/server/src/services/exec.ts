@@ -55,10 +55,12 @@ export function resolveExecutable(
       ? [""]
       : (env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean)
     : [""];
-  for (const dir of pathVar.split(delimiter)) {
-    if (!dir) continue;
+  for (const entry of pathVar.split(delimiter)) {
+    const dir = entry.replace(/^"|"$/g, "");
+    // A relative one means another folder in each project: what is there isn't a tool.
+    if (!isAbsolute(dir)) continue;
     for (const ext of exts) {
-      const candidate = join(dir.replace(/^"|"$/g, ""), name + ext.toLowerCase());
+      const candidate = join(dir, name + ext.toLowerCase());
       if (isFile(candidate)) return candidate;
     }
   }
@@ -155,6 +157,8 @@ export const runTool: Exec = (command, args, opts = {}) => {
         FORCE_COLOR: "0",
         GIT_TERMINAL_PROMPT: "0",
         GCM_INTERACTIVE: "never",
+        // A shim (`npm.cmd`) looks up what it calls: never in the folder it runs in.
+        ...(isWindows ? { NoDefaultCurrentDirectoryInExePath: "1" } : {}),
       }),
       windowsHide: true,
       windowsVerbatimArguments: isShim,

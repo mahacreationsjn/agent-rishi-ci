@@ -1,9 +1,11 @@
 import {
   type ForkKind,
+  type Item,
   type ItemOf,
   type ItemRecord,
   type Role,
   redactAndCount,
+  redactDeep,
   rolledBackTurns,
   type Session,
   type SessionStatus,
@@ -101,21 +103,41 @@ export function transcriptFileName(
 /**
  * A session's transcript as Markdown, to paste into an issue, a PR or a write-up: a facts list
  * with the ledger's cost (labelled as in §12.6), then each turn of the root thread with its
- * messages, plans, todos, questions, approvals, notices, one line per tool call, and subagents
+ * messages (quoted, so nothing in them reads as part of the export), plans, todos, questions, approvals, notices, one line per tool call, and subagents
  * with their own threads folded into `<details>`. Reasoning, tool output and diffs are left out.
  * Secrets are replaced with `[redacted]` (`redactAndCount`), and the header says how many.
  */
-export function sessionTranscriptMarkdown(src: TranscriptSource): string {
+export function sessionTranscriptMarkdown(given: TranscriptSource): string {
+  const known = given.knownSecrets ?? [];
   let redacted = 0;
   const redact = (text: string) => {
-    const r = redactAndCount(text, { known: src.knownSecrets ?? [] });
+    const r = redactAndCount(text, { known });
     redacted += r.count;
     return r.text;
   };
-  // Text cut short is redacted while rendering; everything is checked again once written.
+  // As it was written first: a secret of several lines is no longer one once it is quoted or put
+  // on one line. What is written is checked again.
+  const src: TranscriptSource = {
+    ...given,
+    session: redactDeep(given.session, redact),
+    turns: redactDeep(given.turns, redact),
+    items: given.items.map((r) => ({ ...r, item: redactDeep(shownPart(r.item), redact) })),
+  };
   const rest = redact(body(src, redact).join("\n\n"));
   const head = redact(escapeFolds(header(src)));
   return `${[head, redactionNote(redacted), "---", rest].filter(Boolean).join("\n\n")}\n`;
+}
+
+/** An item without the long texts the export leaves out. */
+function shownPart(item: Item): Item {
+  if (item.kind === "reasoning") return { ...item, text: "" } as Item;
+  if (item.kind !== "tool_call") return item;
+  const { output: _output, ...rest } = item as typeof item & { output?: unknown };
+  if (!("changes" in rest) || !Array.isArray(rest.changes)) return rest as Item;
+  const changes = rest.changes.map(({ path, previousPath, change, additions, deletions }) => ({
+    ...{ path, previousPath, change, additions, deletions },
+  }));
+  return { ...rest, changes } as Item;
 }
 
 /** The header's line saying how many values were hidden; none when nothing was. */
@@ -335,7 +357,7 @@ function subagentBlock(item: ItemOf<"subagent">, walk: Walk): string {
   const records = walk.seen.has(childId) ? [] : (walk.byThread.get(childId) ?? []);
   walk.seen.add(childId);
   const inner: string[] = [];
-  if (item.prompt?.trim()) inner.push(`**Task**\n\n${escapeFolds(item.prompt.trim())}`);
+  if (item.prompt?.trim()) inner.push(`**Task**\n\n${escapeFolds(quote(item.prompt.trim()))}`);
   const ctx: ItemContext = { root: walk.root, speaker: "Subagent", redact: walk.redact };
   inner.push(...renderItems(records, ctx, walk));
   if (inner.length > 0) {

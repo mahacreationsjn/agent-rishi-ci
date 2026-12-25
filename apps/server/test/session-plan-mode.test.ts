@@ -18,7 +18,8 @@ import { EventStore } from "../src/events/store";
 import { homePaths } from "../src/paths";
 import { ArtifactService } from "../src/services/artifacts";
 import type { RunnerPort } from "../src/services/runner-port";
-import { type LauncherDeps, SessionLauncher } from "../src/services/sessions/launcher";
+import type { LauncherDeps } from "../src/services/sessions/launch-options";
+import { SessionLauncher } from "../src/services/sessions/launcher";
 import { planModeUnsupported } from "../src/services/sessions/permissions";
 import { applyPendingConfig, updateSession } from "../src/services/sessions/reconfigure";
 import { SessionRepo } from "../src/services/sessions/repo";
@@ -165,8 +166,8 @@ describe("updateSession with planMode", () => {
       expect(commands).toEqual([
         { name: "session.configure", sessionId: s.id, autonomy: "full", planMode: true },
       ]);
-      // Still refused before the next turn: it stays pending and comes with a warning.
-      expect(await applyPendingConfig(repo, runner, repo.get(s.id))).toMatch(/not applied live/);
+      // Still no answer before the next turn: it stays pending, and that turn doesn't start.
+      await expect(applyPendingConfig(repo, runner, repo.get(s.id))).rejects.toThrow("timeout");
       expect(pending()).toEqual({ planMode: true, autonomy: "full" });
       fail = false;
       await applyPendingConfig(repo, runner, repo.get(s.id));
@@ -281,8 +282,10 @@ describe("SessionLauncher.sessionOptions", () => {
       join(home, "artifacts", sampleSession.id),
     );
     // The files the policy guards are the ones the server keeps its credentials in.
-    expect([paths.token, paths.runnerLock, paths.remoteAccess]).toEqual(
-      AGENT_RISHI_CREDENTIAL_FILES.map((file) => join(home, file)),
+    // `launch.html` is the page the CLI hands the browser, with the token in it.
+    const kept = [paths.token, paths.runnerLock, paths.remoteAccess, join(home, "launch.html")];
+    expect(AGENT_RISHI_CREDENTIAL_FILES.map((file) => join(home, file)).sort()).toEqual(
+      kept.sort(),
     );
   });
 });

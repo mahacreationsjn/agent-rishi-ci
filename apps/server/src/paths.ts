@@ -1,6 +1,7 @@
 import { chmodSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { makePrivate } from "./private-home";
 
 /**
  * Resolve the data directory (§6): explicit value, then `AGENT_RISHI_HOME`, then `~/.agent-rishi`.
@@ -53,7 +54,9 @@ export function ensureHome(home: string): HomePaths {
   const paths = homePaths(home);
   const { home: root, runnerDir, worktrees, artifacts, logs, profiles } = paths;
   // Only this user may read the data folder: it holds the database, logs and sign-ins.
-  mkdirSync(root, { recursive: true, mode: 0o700 });
+  const made = mkdirSync(root, { recursive: true, mode: 0o700 }) !== undefined;
+  const open = made ? makePrivate(root) : null;
+  if (open) console.warn(open);
   if (process.platform !== "win32") chmodSync(root, 0o700);
   for (const dir of [runnerDir, worktrees, artifacts, logs, profiles]) {
     mkdirSync(dir, { recursive: true });

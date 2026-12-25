@@ -22,6 +22,8 @@ export interface ReconcileFacts {
   gitDirPresent: boolean;
   /** The detected git root is the project folder itself (not a parent checkout). */
   ownCheckout: boolean;
+  /** The `owner/repo` the user said the project may move to. */
+  accept?: string;
 }
 
 const label = (r: Pick<GitHubRepo, "owner" | "repo">) => `${r.owner}/${r.repo}`;
@@ -50,7 +52,9 @@ const keeping =
  *
  * - local → GitHub: a GitHub `origin` upgrades the project to `kind: "github"`.
  * - not a git checkout → checkout: the default branch is recorded, so worktrees work.
- * - another GitHub repository (or URL) on `origin`: the coordinates follow it.
+ * - another URL of the same repository on `origin`: the coordinates follow it.
+ * - another GitHub repository on `origin`: a `remoteWarning` is set, and the project moves once the
+ *   user confirms it (`accept`): its automations, factory and trusted people move with it.
  * - a GitHub project without a GitHub `origin`: never downgraded; a `remoteWarning` is set and
  *   the user decides (restore the remote, or disconnect GitHub).
  * - `isGitRepo` follows the folder, so its new sessions get worktrees or run in place. A `.git`
@@ -110,7 +114,10 @@ function reconcileRemote(
       const message = remoteUrl
         ? `origin now points to ${remoteUrl}, not GitHub; GitHub features still use ${label(project.github)}`
         : `This folder has no GitHub remote on origin any more; GitHub features still use ${label(project.github)}`;
-      if (remoteWarning && remoteWarning.remoteUrl === remoteUrl) {
+      if (
+        remoteWarning?.code === "github_remote_missing" &&
+        remoteWarning.remoteUrl === remoteUrl
+      ) {
         return keep("github_remote_missing", message);
       }
       return update(
@@ -123,6 +130,15 @@ function reconcileRemote(
       );
     }
     if (!sameGithubRepo(project.github, gh)) {
+      if (facts.accept?.toLowerCase() !== label(gh).toLowerCase()) {
+        const code = "github_remote_changed" as const;
+        const message = `origin now points to ${label(gh)}; GitHub features still use ${label(project.github)} until you confirm the move`;
+        if (remoteWarning?.code === code && remoteWarning.remoteUrl === gh.remoteUrl) {
+          return keep(code, message);
+        }
+        const warning = { code, remoteUrl: gh.remoteUrl, detectedAt: facts.now };
+        return update({ ...project, remoteWarning: warning }, code, message);
+      }
       return update(
         { ...current, github: gh },
         "github_changed",

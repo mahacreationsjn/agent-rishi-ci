@@ -90,6 +90,7 @@ export class SessionRecovery {
     // arrive in the same read as the reply) and must not be mistaken for a cut-off one.
     const candidates = repo
       .list({ status: [...CUT_OFF] })
+      .filter((s) => !s.archivedAt)
       .filter((s) => !sessions.launching.has(s.id) && onThisRunner(s.id))
       .map((s) => s.id);
     // Still cut off: not being started, and no message, Retry or queued delivery on its way.
@@ -104,6 +105,7 @@ export class SessionRecovery {
     };
     let hosted = await this.hostedSessions(runner);
     if (!hosted) return;
+    await this.stopEnded(runner, hosted);
     for (const id of candidates) {
       if (!stillCutOff(id)) continue;
       // Resuming the candidates before this one took a while, and the session may have come
@@ -161,6 +163,25 @@ export class SessionRecovery {
     void sweep.finally(() => {
       if (this.sweeping.get(key) === sweep) this.sweeping.delete(key);
     });
+  }
+
+  /** Stop what was stopped, finished or archived while the runner couldn't be told. */
+  private async stopEnded(runner: RunnerPort, hosted: Set<string>): Promise<void> {
+    const { repo, sessions } = this.deps;
+    await Promise.all(
+      [...hosted].map(async (sessionId) => {
+        const session = repo.find(sessionId)?.session;
+        if (!session || sessions.launching.has(sessionId) || sessions.isDelivering(sessionId))
+          return;
+        const ended = session.status === "stopped" || session.status === "completed";
+        if (!ended && !session.archivedAt) return;
+        this.deps.log?.(`recovery: stopping session ${sessionId}, which ended meanwhile`);
+        await runner
+          .request({ name: "session.stop", sessionId }, 15_000)
+          .then(() => hosted.delete(sessionId))
+          .catch(() => undefined);
+      }),
+    );
   }
 
   /** The sessions the runner hosts right now; undefined (and logged) when it can't say. */

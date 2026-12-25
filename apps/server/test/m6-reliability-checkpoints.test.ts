@@ -109,9 +109,16 @@ describe("M6: tool reliability, outputSchema validation, timeouts, retries & tel
     expect(domainErr.isError).toBe(true);
     expect(domainCalls).toBe(1); // Domain ToolError is never retried
 
+    // Names that aren't tools share one row: an agent can make up any number of them.
+    for (const name of ["made_up_1", "made_up_2"]) {
+      expect((await registry.call(name, {}, caller)).isError).toBe(true);
+    }
+
     const snap = registry.toolMetrics.snapshot();
-    expect(snap.totalCalls).toBe(5);
-    expect(snap.failedCalls).toBe(3);
+    expect(snap.totalCalls).toBe(7);
+    expect(snap.failedCalls).toBe(5);
+    expect(snap.tools.map((t) => t.tool).filter((t) => t.startsWith("made_up"))).toEqual([]);
+    expect(snap.tools.find((t) => t.tool === "(unknown)")?.totalCalls).toBe(2);
     expect(snap.tools.find((t) => t.tool === "slow_tool")?.timeoutCalls).toBe(1);
     expect(snap.tools.find((t) => t.tool === "typed_bad_output")?.outputValidationFailures).toBe(1);
     expect(snap.tools.find((t) => t.tool === "flaky_tool")?.successCalls).toBe(1);

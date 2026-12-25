@@ -143,7 +143,7 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
         mode: "notify" as const,
         checkedAt: new Date().toISOString(),
         error: null,
-        command: "npm i -g agent-rishi@latest",
+        command: "git pull && pnpm install && pnpm build",
         source: mockUpdate ? ("packaged" as const) : ("source" as const),
         state: "idle" as const,
         target: null,

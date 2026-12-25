@@ -3,13 +3,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type Database, openDatabase } from "../src/db/client";
+import { executionTargets } from "../src/db/schema-execution";
 import { EventStore } from "../src/events/store";
 import { updateProject } from "../src/mcp/tools/orchestrator/projects";
 import { runTool } from "../src/services/exec";
 import { agentSandbox } from "../src/services/projects/agent-sandbox";
 import { ProjectService } from "../src/services/projects/project-service";
 import type { RunnerPort } from "../src/services/runner-port";
-import { type LauncherDeps, SessionLauncher } from "../src/services/sessions/launcher";
+import type { LauncherDeps } from "../src/services/sessions/launch-options";
+import { SessionLauncher } from "../src/services/sessions/launcher";
 import { sampleSession } from "./helpers";
 import { removeTree } from "./support/remove-tree";
 
@@ -89,6 +91,28 @@ describe("a project's agents in the OS sandbox", () => {
     const id = await addProject("app");
     projects.update(id, { sandboxAgents: true });
     expect(() => options(id, runner({ osSandbox: () => false }))).toThrow(/too old/);
+  });
+
+  it("names the workspace roots to a runner with a disk of its own, not this one's folders", async () => {
+    const id = await addProject("app");
+    await addProject("other");
+    projects.update(id, { sandboxAgents: true });
+    const row = {
+      workspaceRoot: "/srv/ws",
+      createdAt: "x",
+      updatedAt: "x",
+      state: "ready",
+      isBuiltin: false,
+      isolationLevel: "app_guard_only",
+    };
+    database.db
+      .insert(executionTargets)
+      .values({ ...row, id: "ssh-1", name: "Box", kind: "ssh" } as never)
+      .run();
+    const remote = runner({ remote: () => ({ backend: "ssh" }) } as never);
+    expect(agentSandbox(projects, projects.get(id), remote)).toEqual({
+      sandbox: { hide: ["/srv/ws"] },
+    });
   });
 
   it("adds none in a container, which is one already", async () => {

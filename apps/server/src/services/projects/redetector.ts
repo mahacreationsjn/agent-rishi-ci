@@ -82,12 +82,16 @@ export class ProjectRedetector {
     await Promise.allSettled([...this.running.values()]);
   }
 
-  /** Detect one project again now (joins a check already running for it). */
-  refresh(projectId: string): Promise<RefreshProjectResponse> {
+  /**
+   * Detect one project again now (joins a check already running for it). `accept` is the repository
+   * the user moves it to.
+   */
+  async refresh(projectId: string, accept?: string): Promise<RefreshProjectResponse> {
     const inFlight = this.running.get(projectId);
-    if (inFlight) return inFlight;
+    if (inFlight && !accept) return inFlight;
+    await inFlight?.catch(() => undefined);
     const run = this.deps.projects
-      .refresh(projectId)
+      .refresh(projectId, accept)
       .then((result) => {
         const github = result.outcome === "github_connected" || result.outcome === "github_changed";
         if (result.changed) {

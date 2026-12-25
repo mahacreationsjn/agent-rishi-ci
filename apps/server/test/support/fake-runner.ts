@@ -1,5 +1,6 @@
 import { once } from "node:events";
 import { writeFileSync } from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -11,6 +12,7 @@ import {
   type RunnerStream,
   type RunnerWelcome,
 } from "@agent-rishi/contracts";
+import { LOCK_PROOF_PATH, lockProof } from "@agent-rishi/providers";
 import type WebSocket from "ws";
 import { WebSocketServer } from "ws";
 import { waitUntil } from "./harness";
@@ -18,7 +20,7 @@ import { waitUntil } from "./harness";
 const TS = "2026-11-14T10:00:00.000Z";
 
 /**
- * A scripted runner endpoint: answers `/health` and speaks the runner protocol on `/runner`,
+ * A scripted runner endpoint: proves that it is the lock's runner and speaks the runner protocol on `/runner`,
  * welcoming the server with whatever journal id the test says (as a compromised sandbox runner
  * could), answering every command with success, and sending the events and streams the test
  * gives it. Its lock file points the server's `RunnerClient` at it; no runner process runs.
@@ -41,6 +43,14 @@ export interface FakeRunner {
 }
 
 /** Start a scripted runner whose lock file is written to `dir`. */
+/** Answers the question whether this is the runner of the lock with `token`, as a live one does. */
+export function answerProof(req: IncomingMessage, res: ServerResponse, token: string): void {
+  const url = new URL(req.url ?? "", "http://127.0.0.1");
+  if (url.pathname !== LOCK_PROOF_PATH) return void res.writeHead(401).end();
+  const port = req.socket.localPort ?? 0;
+  res.end(lockProof(token, port, url.searchParams.get("nonce") ?? ""));
+}
+
 export async function startFakeRunner(dir: string, runnerId: string): Promise<FakeRunner> {
   const token = "t".repeat(32);
   const acked: number[] = [];
@@ -48,8 +58,7 @@ export async function startFakeRunner(dir: string, runnerId: string): Promise<Fa
   let socket: WebSocket | undefined;
   const wss = new WebSocketServer({ noServer: true });
   const http = createServer((req, res) => {
-    const ok = req.url === "/health" && req.headers.authorization === `Bearer ${token}`;
-    res.writeHead(ok ? 200 : 401).end();
+    answerProof(req, res, token);
   });
   http.on("upgrade", (req, sock, head) => {
     wss.handleUpgrade(req, sock, head, (ws) => {

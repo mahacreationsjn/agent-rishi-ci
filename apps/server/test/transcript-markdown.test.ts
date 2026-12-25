@@ -226,11 +226,11 @@ describe("transcript export: turns", () => {
       }),
     );
     expect(md).toContain("## Turn 1 · 2026-11-14 10:02 UTC · $0.60 · 24k tokens");
-    expect(md).toContain("**User**\n\nFix the redirect\n\n_Attached:_ `spec.md`, `shot.png`");
-    expect(md).toContain("**Agent**\n\nDone **now**.");
+    expect(md).toContain("**User**\n\n> Fix the redirect\n\n_Attached:_ `spec.md`, `shot.png`");
+    expect(md).toContain("**Agent**\n\n> Done **now**.");
     expect(md).toContain("## Turn 2 · 2026-11-14 10:02 UTC · failed");
     // A PM's message is the PM's, not the user's, and loses its sender line.
-    expect(md).toContain("**Project manager**\n\nShip it");
+    expect(md).toContain("**Project manager**\n\n> Ship it");
     expect(md).not.toContain("Message from your project manager:");
     expect(md).toContain("> **Turn failed:** Overloaded");
     expect(md).not.toContain("SECRET THOUGHTS");
@@ -503,7 +503,7 @@ describe("transcript export: turns", () => {
         ],
       }),
     );
-    expect(md).toContain("**Plan**\n\n1. Read\n2. Fix");
+    expect(md).toContain("**Plan**\n\n> 1. Read\n> 2. Fix");
     expect(md).toContain(
       "**Todo list**\n\n- [x] Read the code\n- [ ] Fix it _(in progress)_\n- [ ] Test",
     );
@@ -593,7 +593,7 @@ describe("transcript export: turns", () => {
     expect(inner).toBeGreaterThan(outer);
     expect(md).toContain("* Ran `git diff`");
     expect(md).toContain(
-      "**Subagent**\n\nTypes are fine\n\n</details>\n\n**Subagent**\n\nReviewed",
+      "**Subagent**\n\n> Types are fine\n\n</details>\n\n**Subagent**\n\n> Reviewed",
     );
     // Child threads aren't turns of their own.
     expect(md.match(/## Turn /g)).toHaveLength(1);

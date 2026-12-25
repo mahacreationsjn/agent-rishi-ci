@@ -12,6 +12,7 @@ import { defaultShell, shellSyntax } from "@agent-rishi/providers";
 import type { WSContext, WSEvents } from "hono/ws";
 import { errorMessage } from "../services/errors";
 import { type RunnerDeps, type RunnerPort, runnerForSession } from "../services/runner-port";
+import { buffered } from "./buffered";
 
 export interface TerminalBridgeDeps extends RunnerDeps {
   /** Working directory for a new terminal: the session's worktree, else the Agent Rishi home. */
@@ -73,7 +74,11 @@ export class TerminalBridge {
   /** Runner stream data: terminal output goes to the attached sockets. */
   onStream(stream: RunnerStream): void {
     if (stream.kind !== "pty.output") return;
-    for (const ws of this.sockets.get(stream.ptyId) ?? []) ws.send(stream.data);
+    for (const ws of this.sockets.get(stream.ptyId) ?? []) {
+      // It can't keep up: it attaches again, and gets what the terminal shows then.
+      if (buffered(ws) > MAX_UNSENT_BYTES) ws.close(1013, "too slow");
+      else ws.send(asOutput(stream.data));
+    }
   }
 
   /** Committed events: tell sockets when their terminal exits. */
@@ -101,7 +106,7 @@ export class TerminalBridge {
         this.attach(query.ptyId, ws);
         if (!onReady(query.ptyId)) return;
         control(ws, { type: "opened", ptyId: query.ptyId, pid: attached.pid, attached: true });
-        if (attached.scrollback) ws.send(attached.scrollback);
+        if (attached.scrollback) ws.send(asOutput(attached.scrollback));
         if (attached.exited) {
           control(ws, { type: "exited", ptyId: query.ptyId, exitCode: attached.exitCode });
         }
@@ -181,6 +186,12 @@ export class TerminalBridge {
     this.sockets.set(ptyId, set);
   }
 }
+
+/** A terminal socket that has this much unsent is closed. */
+const MAX_UNSENT_BYTES = 8 * 1024 * 1024;
+
+/** Output, which must not read as one of the server's own messages (`TERMINAL_CONTROL_PREFIX`). */
+const asOutput = (data: string) => (data.startsWith("\0") ? data.replace(/^\0+/, "") : data);
 
 /** Start the command without an interactive shell prompt, so its completion ends the PTY. */
 function commandShell(command: string): {

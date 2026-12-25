@@ -47,6 +47,9 @@ const REMOVE_TIMEOUT_MS = 2 * 60_000;
 const anotherRunner = (target: ExecutionTarget) =>
   `${target.name} has another runner than this project's sessions ran on: their folder there was deleted, or the target is another machine now`;
 
+/** What a link depends on in a target. */
+const settingsOf = (t: ExecutionTarget) => JSON.stringify([t.kind, t.workspaceRoot, t.wsl, t.ssh]);
+
 /** The runner that answered isn't the one its record is about (`journalIdRefusal`). */
 class OtherRunnerError extends BackendError {}
 
@@ -59,6 +62,8 @@ class OtherRunnerError extends BackendError {}
  */
 export class RemoteTargets {
   private closed = false;
+  /** The target's settings each runner was linked with, by its record. */
+  private readonly linkedWith = new Map<string, string>();
   /** One change at a time to each runner (by `sandboxRef`). */
   private readonly locks = new Map<string, Promise<unknown>>();
   /** Sessions placed on a runner that may not carry its id yet, so it isn't stopped under them. */
@@ -84,6 +89,7 @@ export class RemoteTargets {
     const runnerHome = remoteRunnerHome(target, project);
     const ref = remoteRef(target.id, runnerHome);
     return this.exclusive(ref, async () => {
+      this.assertSame(target);
       const placing = this.placing.get(ref) ?? new Set();
       this.placing.set(ref, placing.add(session.id));
       try {
@@ -108,9 +114,8 @@ export class RemoteTargets {
   async revive(record: RunnerRecord): Promise<void> {
     if (!record.sandboxRef || (record.backend !== "wsl" && record.backend !== "ssh")) return;
     const { targetId, runnerHome } = parseRemoteRef(record.sandboxRef);
-    const target = this.target(targetId);
     await this.exclusive(record.sandboxRef, () =>
-      this.linked(target, runnerHome, record.projectId),
+      this.linked(this.target(targetId), runnerHome, record.projectId),
     );
   }
 
@@ -205,6 +210,13 @@ export class RemoteTargets {
     throw new ServiceError(409, "target_not_found", "The project's execution target was deleted");
   }
 
+  /** Refuse to go on with a target the user has changed since it was read. */
+  private assertSame(target: ExecutionTarget): void {
+    if (settingsOf(this.target(target.id)) === settingsOf(target)) return;
+    const why = `${target.name} was changed while it was being connected. Try again`;
+    throw new BackendError(why);
+  }
+
   private adapter(target: { kind: "wsl" | "ssh" }): RemoteTargetAdapter {
     return this.deps.adapters[target.kind];
   }
@@ -235,7 +247,12 @@ export class RemoteTargets {
     const { hub, db } = this.deps;
     const sandboxRef = remoteRef(target.id, runnerHome);
     const record = remoteRecords(db, target.id).find((r) => r.sandboxRef === sandboxRef);
-    const existing = record && hub.client(record.id);
+    let existing = record && hub.client(record.id);
+    if (record && existing && this.linkedWith.get(record.id) !== settingsOf(target)) {
+      // Linked with settings the target no longer has.
+      await hub.remove(record.id);
+      existing = undefined;
+    }
     try {
       if (record && existing) {
         // A target that is off says so at once, instead of after the time a start may take.
@@ -272,7 +289,9 @@ export class RemoteTargets {
     const { runnerHome } = parseRemoteRef(sandboxRef);
     const adapter = this.adapter(target);
     const { version } = await adapter.prepare(target);
+    this.assertSame(target); // Checking a host takes seconds, and the user may edit it meanwhile.
     const recordId = record?.id ?? `${target.kind}-${randomBytes(5).toString("hex")}`;
+    this.linkedWith.set(recordId, settingsOf(target));
     const client = hub.add({
       id: recordId,
       backend: target.kind,

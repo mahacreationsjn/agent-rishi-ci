@@ -21,7 +21,7 @@ export interface FindRunnerOptions {
 
 /**
  * The live runner in `lockFile`, or a newly started one (§4.2): a lock whose pid is alive and
- * that answers `/health` with its token is used as is; otherwise a runner is started.
+ * that proves it holds the lock's token is used as is; otherwise a runner is started.
  */
 export async function findOrStartRunner(opts: FindRunnerOptions): Promise<RunnerLock> {
   const existing = readLiveRunnerLock(opts.lockFile);

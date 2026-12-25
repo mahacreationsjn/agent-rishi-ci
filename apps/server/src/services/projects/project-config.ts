@@ -1,16 +1,15 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { ProjectConfigFile } from "@agent-rishi/contracts";
+import { readRepoFile } from "./repo-file";
 
 /**
  * The repository's `.agent-rishi/project.json` (§9) read from the project root, or null when it is
  * missing or invalid. Small and read on demand (new sessions), so edits apply right away.
  */
 export function readProjectConfig(projectPath: string): ProjectConfigFile | null {
-  const file = join(projectPath, ".agent-rishi", "project.json");
-  if (!existsSync(file)) return null;
+  const text = readRepoFile(projectPath, ".agent-rishi", "project.json");
+  if (text === null) return null;
   try {
-    const parsed = ProjectConfigFile.safeParse(JSON.parse(readFileSync(file, "utf8")));
+    const parsed = ProjectConfigFile.safeParse(JSON.parse(text));
     return parsed.success ? parsed.data : null;
   } catch {
     return null;

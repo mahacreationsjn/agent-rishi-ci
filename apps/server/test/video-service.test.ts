@@ -294,6 +294,21 @@ describe("durable video jobs", () => {
     expect(service.submit(sampleSession, { ...request, requestKey: "clip-0" }, null)).toBeDefined();
   });
 
+  it("pays for no video of a session that was stopped or archived", async () => {
+    budget.mockReturnValue([hold]);
+    const job = service.submit(sampleSession, request, null);
+    await service.tick();
+    expect(service.status(sampleSession.id, job.jobId).state).toBe("held");
+    deps.session = () => ({ ...sampleSession, role: "agent", status: "stopped" });
+    budget.mockReturnValue([]);
+    await restart();
+    service.wake(true);
+    await service.tick();
+    expect(service.status(sampleSession.id, job.jobId).state).toBe("cancelled");
+    expect(first.engine.generate).not.toHaveBeenCalled();
+    expect(second.engine.generate).not.toHaveBeenCalled();
+  });
+
   it("can cancel a held job without dispatching it on release", async () => {
     budget.mockReturnValue([hold]);
     const job = service.submit(sampleSession, request, null);

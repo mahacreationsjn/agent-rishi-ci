@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
   endableForRemoval,
@@ -9,6 +9,7 @@ import {
   startedByAgents,
   withDescendants,
 } from "./inside";
+import { orphansIn } from "./orphans";
 import { processTable } from "./table";
 import { killTree } from "./tree";
 
@@ -39,6 +40,8 @@ export interface EndProcessesOptions {
    * allowed like the runner's descendants; the other rules still apply to them.
    */
   inside?: (rows: readonly ProcessRow[]) => ReadonlySet<number>;
+  /** The folder is a session's own: on Linux and macOS, also end what lost its parent there. */
+  orphans?: boolean;
   /** Processes never ended, with everything they started (the user's terminals). */
   spare?: readonly number[];
   log?: (message: string) => void;
@@ -50,6 +53,12 @@ export interface EndProcessesOptions {
 
 /** When this runner process started (ms since the epoch). */
 const RUNNER_STARTED_AT = Date.now() - process.uptime() * 1000;
+
+/** When a folder was made (ms since the epoch), to the second, where the file system tells. */
+function madeAt(dir: string): number | null {
+  const born = statSync(dir, { throwIfNoEntry: false })?.birthtimeMs;
+  return born ? Math.floor(born / 1000) * 1000 - 1000 : null;
+}
 
 /** The server's pid from `<home>/server.json`, when it is there. */
 function serverPid(home: string): number | undefined {
@@ -130,7 +139,8 @@ export async function endProcessesInside(
     const allowed = removing
       ? endableForRemoval({ rows, runnerPid: process.pid, protect, dir: folder, windows })
       : startedByAgents(rows, process.pid, RUNNER_STARTED_AT, windows);
-    for (const pid of [...(opts.seen ?? []), ...inside]) allowed.add(pid);
+    const orphans = opts.orphans && !windows ? orphansIn(folder, rows, madeAt(folder)) : [];
+    for (const pid of [...(opts.seen ?? []), ...inside, ...orphans]) allowed.add(pid);
     const chosen = processesToEnd({ dir: folder, rows, windows, protect, allowed, spare, inside });
     for (const pid of chosen) victims.add(pid);
   }

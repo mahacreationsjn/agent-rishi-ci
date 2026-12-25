@@ -11,6 +11,7 @@ import type {
 import { parse as parseToml } from "@decimalturn/toml-patch";
 import { badRequest, ServiceError } from "../errors";
 import { atomicWrite, unifiedDiff } from "./files";
+import { guard } from "./hooks-service";
 import { editTomlServer } from "./toml-edit";
 
 type Native = Record<string, unknown>;
@@ -21,6 +22,8 @@ export interface McpSource {
   provider: Provider;
   scope: McpConfigScope;
   file: string;
+  /** The folder the file has to be in, links followed: a repository could point it elsewhere. */
+  root: string;
   format: "json" | "toml";
   /** Key path to the servers table, e.g. `["projects", "C:/repo", "mcpServers"]`. */
   keyPath: string[];
@@ -128,6 +131,7 @@ interface Loaded {
 }
 
 function load(source: McpSource): Loaded {
+  guard(source);
   if (!existsSync(source.file)) return { text: null, doc: {} };
   const text = readFileSync(source.file, "utf8");
   try {
@@ -217,8 +221,22 @@ export function applyChange(
 ): string | null {
   const { after, existed } = renderChange(source, name, spec);
   const backupPath = existed ? backup(source.file) : null;
-  atomicWrite(source.file, after);
+  guard(source);
+  atomicWrite(source.file, after, { private: source.scope !== "project" });
   return backupPath;
+}
+
+/** The servers a repository brings along for Codex: listed, but edited in the file itself. */
+export function codexProjectSource(project: { id: string; path: string }): McpSource {
+  return {
+    provider: "codex",
+    scope: "project",
+    root: project.path,
+    file: join(project.path, ".codex", "config.toml"),
+    format: "toml",
+    keyPath: ["mcp_servers"],
+    projectId: project.id,
+  };
 }
 
 /** Resolve an edit target to its native source. */
@@ -234,6 +252,7 @@ export function sourceFor(
     return {
       provider: "codex",
       scope: "user",
+      root: home,
       file: join(home, ".codex", "config.toml"),
       format: "toml",
       keyPath: ["mcp_servers"],
@@ -244,6 +263,7 @@ export function sourceFor(
     return {
       provider: "claude",
       scope: "user",
+      root: home,
       file: claudeJson,
       format: "json",
       keyPath: ["mcpServers"],
@@ -255,6 +275,7 @@ export function sourceFor(
     return {
       provider: "claude",
       scope: "project",
+      root: project.path,
       file: join(project.path, ".mcp.json"),
       format: "json",
       keyPath: ["mcpServers"],
@@ -262,12 +283,15 @@ export function sourceFor(
     };
   }
   const key = claudeProjectKey(
-    existsSync(claudeJson) ? load({ file: claudeJson, format: "json" } as McpSource).doc : {},
+    existsSync(claudeJson)
+      ? load({ root: home, file: claudeJson, format: "json" } as McpSource).doc
+      : {},
     project.path,
   );
   return {
     provider: "claude",
     scope: "local",
+    root: home,
     file: claudeJson,
     format: "json",
     keyPath: ["projects", key, "mcpServers"],

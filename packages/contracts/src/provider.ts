@@ -248,6 +248,8 @@ export const AGENT_RISHI_CREDENTIAL_FILES = [
   "install-token",
   "runner/runner.json",
   "remote-access.json",
+  /** The page that opens the app in the browser: its address carries the install token. */
+  "launch.html",
 ] as const;
 
 /**

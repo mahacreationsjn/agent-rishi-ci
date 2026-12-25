@@ -109,7 +109,7 @@ export class ToolRegistry {
             tool.isAvailable?.(this.services, caller) === true),
       );
     }
-    if (session && isPlanningStep(session.workKey)) return [];
+    if (session && isPlanningStep(session)) return [];
     return tools.filter(
       (t) =>
         !t.name.startsWith("team_") &&
@@ -145,9 +145,11 @@ export class ToolRegistry {
 
   async call(name: string, args: unknown, caller: ToolCaller): Promise<ToolCallResult> {
     const startedAt = Date.now();
+    // Counted for each name there is: an agent can ask for any number of others.
+    const counted = this.byName.has(name) ? name : "(unknown)";
     const record = (ok: boolean, errorCode: ToolCallErrorCode, attempts: number) => {
       this.toolMetrics.record({
-        tool: name,
+        tool: counted,
         durationMs: Math.max(0, Date.now() - startedAt),
         ok,
         errorCode,

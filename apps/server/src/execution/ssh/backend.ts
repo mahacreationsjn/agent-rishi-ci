@@ -11,7 +11,7 @@ import {
   type RemoteTargetAdapter,
   runnerLinkArgs,
 } from "../remote-adapter";
-import { verifyHostKey } from "./known-hosts";
+import { forgetHostKey, verifyHostKey } from "./known-hosts";
 
 export interface SshBackendOptions {
   home: string;
@@ -138,6 +138,12 @@ export class SshBackend implements RemoteTargetAdapter {
       "-o",
       "ForwardAgent=no",
       "-o",
+      "ForwardX11=no",
+      "-o",
+      "ForwardX11Trusted=no",
+      "-o",
+      "GSSAPIDelegateCredentials=no",
+      "-o",
       "ClearAllForwardings=yes",
       "-o",
       "ConnectTimeout=10",
@@ -160,6 +166,11 @@ export class SshBackend implements RemoteTargetAdapter {
 
     args.push(`${username}@${host}`);
     return args;
+  }
+
+  /** Stop trusting the key this host was enrolled with: the target was changed or deleted. */
+  forget(target: ExecutionTarget): void {
+    if (target.ssh) forgetHostKey(this.knownHostsFile, target.ssh.host, target.ssh.port);
   }
 
   /** The CLI on the host; rejects any unsafe characters or traversal. */

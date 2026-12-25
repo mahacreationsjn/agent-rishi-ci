@@ -111,6 +111,8 @@ export class LoopGuard {
   readonly relays: WakeScheduler;
   /** Whether each role session's latest turn carries the user's request (see `turnStarted`). */
   private readonly userTurns = new Map<string, boolean>();
+  /** Whether the turn that failed last was the user's, until the session's next one. */
+  private readonly failedTurns = new Map<string, boolean>();
 
   constructor(private readonly deps: LoopGuardDeps) {
     this.relays = new WakeScheduler((key) => this.deliverHeld(key.slice("pm:".length)), {
@@ -152,6 +154,7 @@ export class LoopGuard {
     this.record(session.id, false);
     return {
       accepted: () => {
+        this.failedTurns.delete(session.id);
         this.record(session.id, fromUser);
         if (from !== "user") return;
         this.clear(session.role === "pm" ? pmKey(session.projectId) : "orchestrator");
@@ -172,8 +175,26 @@ export class LoopGuard {
       if (!session || session.role === "agent") continue;
       const { threadId } = e.payload as AgentEventOf<"turn.completed">;
       if (session.rootThreadId && session.rootThreadId !== threadId) continue;
+      if (e.type === "agent.turn.failed")
+        this.failedTurns.set(session.id, this.originOf(session.id));
       this.record(session.id, false);
     }
+  }
+
+  /** Someone else's message goes into the turn that runs: from there on it isn't the user's. */
+  steered(session: Session, from: MessageSender, input?: Pick<UserInput, "relayedForUser">): void {
+    if (session.role !== "agent" && !fromTheUser(from, input)) this.record(session.id, false);
+  }
+
+  /**
+   * Who a Retry of the session's failed turn is from. The user presses it, but it runs what the
+   * turn was about: one that an automation, a notice or another agent started stays theirs. So does
+   * one nobody remembers (the server restarted since).
+   */
+  retrySender(session: Session): "user" | "agent-rishi" {
+    if (session.role === "agent") return "user";
+    const led = this.failedTurns.get(session.id) ?? this.originOf(session.id);
+    return led ? "user" : "agent-rishi";
   }
 
   /** A role session's turn started with input from `from` (`beginTurn`, then accepted). */

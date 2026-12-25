@@ -22,6 +22,14 @@ export type InputDecorator = (
   from: QueueSender,
 ) => DecoratedInput;
 
+/** What else is asked and told around a turn's delivery (`SessionService.setTurnHooks`). */
+export interface TurnHooks {
+  /** A message goes into the turn that runs, from `from` (the loop guard). */
+  steered?: (session: Session, input: UserInput, from: QueueSender) => void;
+  /** Whether the process holds an API key it may not use any more (`ConnectionService`). */
+  staleKey?: (session: Session) => boolean;
+}
+
 /**
  * Failures that leave unknown whether the runner started the turn: the command timed out, the
  * connection dropped (or was never there: the code is the same), or its answer was unreadable

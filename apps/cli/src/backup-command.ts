@@ -51,9 +51,10 @@ export async function restoreCommand(home: string, name: string | undefined): Pr
     return 1;
   }
   try {
-    const { restored, setAside } = restoreDatabase(paths.db, dir, name);
+    const { restored, setAside, notes } = restoreDatabase(paths.db, dir, name);
     console.log(`Restored the database from ${describe(restored)}.`);
     if (setAside) console.log(`The database it replaced is kept as ${setAside}`);
+    for (const note of notes) console.log(note);
     if (restored.version !== AGENT_RISHI_VERSION) {
       console.log(
         `It was taken by Agent Rishi ${restored.version}; ${AGENT_RISHI_VERSION} updates it when it starts.`,

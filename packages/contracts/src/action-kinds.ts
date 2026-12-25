@@ -152,7 +152,16 @@ export function toolKindOf(
  * `<server>__…`: it asks more, never less. Agent Rishi's own server has no rules, so its tools
  * never have a kind.
  */
-const cliName = (server: string) => server.replace(/[^A-Za-z0-9_-]/g, "_");
+const cliToolName = (name: string) => name.replace(/[^A-Za-z0-9_-]/g, "_");
+
+/**
+ * A server's name as Claude Code writes it. For a connector of the claude.ai account it also joins
+ * runs of `_` and drops those at the ends (`claude.ai Gmail (2)` becomes `claude_ai_Gmail_2`).
+ */
+function cliName(server: string): string {
+  const name = cliToolName(server);
+  return server.startsWith("claude.ai ") ? name.replace(/_+/g, "_").replace(/^_|_$/g, "") : name;
+}
 
 export function qualifiedToolKind(
   rules: readonly ToolKindRule[],
@@ -169,7 +178,11 @@ export function qualifiedToolKind(
       continue;
     }
     const tool = name.slice(head.length);
-    if (rule.tool === tool && (!exact || rule.server.length > exact.server.length)) exact = rule;
+    if (
+      cliToolName(rule.tool) === cliToolName(tool) &&
+      (!exact || rule.server.length > exact.server.length)
+    )
+      exact = rule;
     if (rule.tool === EVERY_TOOL && (!every || rule.server.length > every.server.length)) {
       every = rule;
     }

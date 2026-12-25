@@ -3,8 +3,12 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ArchiveSessionResponse, defaultSettings, type Session } from "@agent-rishi/contracts";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { cleanupDue } from "../src/services/sessions/cleanup-due";
 import { sessionWorkdir } from "../src/services/sessions/workdir";
-import { cleanupDue } from "../src/services/sessions/worktree-cleanup";
+import {
+  WorktreeCleanup,
+  type WorktreeCleanupDeps,
+} from "../src/services/sessions/worktree-cleanup";
 import { sampleSession } from "./helpers";
 import { type Harness, startHarness, waitUntil } from "./support/harness";
 
@@ -212,5 +216,40 @@ describe("cleanupDue", () => {
   it("refuses the workdir of a removed worktree", () => {
     expect(sessionWorkdir(base)).toBe(base.worktreePath);
     expect(() => sessionWorkdir({ ...base, worktreeRemovedAt: old })).toThrow(/cleaned up/);
+  });
+});
+
+describe("a server that stops", () => {
+  it("looks at no event after that, when its database is closed", async () => {
+    let tell: (events: unknown[]) => void = () => {};
+    const looked: string[] = [];
+    const cleanup = new WorktreeCleanup({
+      store: {
+        subscribe: (listener: typeof tell) => {
+          tell = listener;
+          return () => {};
+        },
+      },
+      repo: new Proxy(
+        {},
+        {
+          get: (_, name) => () => {
+            looked.push(String(name));
+            return [];
+          },
+        },
+      ),
+    } as unknown as WorktreeCleanupDeps);
+    const archived = { type: "project.archived", payload: { projectId: "p1" } };
+    const turn = () => new Promise((next) => setImmediate(next));
+    cleanup.start();
+    tell([archived]);
+    await turn();
+    expect(looked).not.toEqual([]);
+    looked.length = 0;
+    tell([archived]);
+    cleanup.stop();
+    await turn();
+    expect(looked).toEqual([]);
   });
 });

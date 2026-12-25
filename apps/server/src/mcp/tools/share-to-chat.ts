@@ -61,6 +61,7 @@ export const shareToChat = defineTool({
     } else if (input.path) {
       // Checks and the read use the real file (links, junctions and short names resolved).
       const real = localOutgoingFile(input.path, {
+        sandboxed: services.sandboxed?.(session) ?? false,
         cwd: session.cwd,
         artifactsDir: services.artifacts.sessionDir(session.id),
         home: services.paths.home,

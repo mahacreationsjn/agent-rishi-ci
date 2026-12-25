@@ -23,9 +23,14 @@ export const MCP_TEST_MAX_TIMEOUT_MS = 120_000;
 
 /**
  * `POST /api/agent-config/mcp/test`. With `spec`, those (unsaved) values are tested, as from
- * the add/edit dialog; without it, the server saved at the target is.
+ * the add/edit dialog; without it, the server saved at the target is, when it is still the
+ * `expected` one the user was shown (409 `server_changed`): the test starts its command, and a
+ * repository can change its own file at any time.
  */
-export const McpServerTestRequest = McpServerTarget.extend({ spec: McpServerSpec.optional() });
+export const McpServerTestRequest = McpServerTarget.extend({
+  spec: McpServerSpec.optional(),
+  expected: McpServerSpec.optional(),
+});
 export type McpServerTestRequest = z.infer<typeof McpServerTestRequest>;
 
 /**
