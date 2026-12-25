@@ -1,5 +1,5 @@
 import { AGENT_RISHI_VERSION } from "@agent-rishi/contracts";
-import { agentEnv } from "../util/agent-env";
+import { agentCliEnv } from "../util/agent-env";
 import { type ResolvedCommand, spawnResolved } from "../util/exec";
 import { ACP_PROTOCOL_VERSION, type AcpInitializeResult } from "./protocol";
 import { AcpRpc, AcpRpcError, type AcpRpcHandlers } from "./rpc";
@@ -28,7 +28,7 @@ export interface StartAgentOptions {
   cwd?: string;
   /**
    * Extra env vars for the agent (`SessionOptions.env`), kept as given over the runner's
-   * environment without Agent Rishi's own variables (`agentEnv`).
+   * environment without Agent Rishi's own variables (`agentCliEnv`).
    */
   env?: Record<string, string>;
   timeoutMs?: number;
@@ -52,7 +52,7 @@ export async function startAgent(
 ): Promise<{ rpc: AcpRpc; info: AcpInitializeResult }> {
   const child = spawnResolved(exe, opts.args, {
     stdio: ["pipe", "pipe", "pipe"],
-    env: agentEnv(opts.env),
+    env: agentCliEnv(opts.env),
     ...(opts.cwd ? { cwd: opts.cwd } : {}),
   });
   const rpc = new AcpRpc(child, handlers, opts.label);

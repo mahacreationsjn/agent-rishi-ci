@@ -15,7 +15,7 @@ import type {
   SDKUserMessage,
   McpServerConfig as SdkMcpServerConfig,
 } from "@anthropic-ai/claude-agent-sdk";
-import { agentEnv } from "../util/agent-env";
+import { agentCliEnv } from "../util/agent-env";
 import type { ResolvedCommand } from "../util/exec";
 import { explicitModel } from "../util/model";
 import { permissionModeFor } from "./permissions";
@@ -70,7 +70,7 @@ export function executableOptions(
 }
 
 /**
- * Environment for the Claude process: the user's env (`agentEnv`) plus session extras. The
+ * Environment for the Claude process: the user's env (`agentCliEnv`) plus session extras. The
  * entrypoint is always `sdk-ts`, which keeps Agent Rishi's sessions out of Claude Code's own
  * `/resume` pickers. The SDK only sets it when unset, so an Agent Rishi started from a Claude Code
  * terminal would otherwise pass on that terminal's `cli`.
@@ -79,7 +79,7 @@ export function claudeEnv(
   extra: Record<string, string> | undefined,
 ): Record<string, string | undefined> {
   return {
-    ...agentEnv(extra),
+    ...agentCliEnv(extra),
     CLAUDE_AGENT_SDK_CLIENT_APP: `agent-rishi/${AGENT_RISHI_VERSION}`,
     CLAUDE_CODE_ENTRYPOINT: "sdk-ts",
   };

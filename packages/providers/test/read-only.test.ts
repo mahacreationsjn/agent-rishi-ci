@@ -5,7 +5,11 @@ import { ClaudePolicy } from "../src/claude/permissions";
 import { codexPolicy } from "../src/codex/config";
 import { FakeProvider } from "../src/fake/adapter";
 import type { FakeSession } from "../src/fake/session";
-import { readOnlyCommandDenial } from "../src/policy/read-only";
+import { type ReadOnlyCommandOptions, readOnlyCommandDenial } from "../src/policy/read-only";
+
+/** The commands of this suite are a POSIX shell's; `read-only-shells.test.ts` has the others. */
+const denial = (command: string, options?: ReadOnlyCommandOptions) =>
+  readOnlyCommandDenial(command, { shell: "posix", ...options });
 
 const base: SessionOptions = {
   sessionId: "pm1",
@@ -29,7 +33,7 @@ describe("read-only sessions (orchestrator and PMs, §11.2)", () => {
       "Get-ChildItem -Recurse src",
       "git diff main...HEAD > /dev/null",
     ]) {
-      expect(readOnlyCommandDenial(ok), ok).toBeUndefined();
+      expect(denial(ok), ok).toBeUndefined();
     }
     for (const bad of [
       "echo hi > notes.txt",
@@ -42,7 +46,7 @@ describe("read-only sessions (orchestrator and PMs, §11.2)", () => {
       "gh pr merge 5",
       "git config user.name x",
     ]) {
-      expect(readOnlyCommandDenial(bad), bad).toBeTruthy();
+      expect(denial(bad), bad).toBeTruthy();
     }
   });
 
@@ -72,7 +76,7 @@ describe("read-only sessions (orchestrator and PMs, §11.2)", () => {
       "sed 's/foo/bar/g' file.txt | head",
       "nl -ba src/a.ts | head -40",
     ]) {
-      expect(readOnlyCommandDenial(ok), ok).toBeUndefined();
+      expect(denial(ok), ok).toBeUndefined();
     }
     for (const bad of [
       "git -C ../ab12 commit -m x",
@@ -100,7 +104,7 @@ describe("read-only sessions (orchestrator and PMs, §11.2)", () => {
       "awk '{print $1}' file.txt",
       "cd src && rm -rf build",
     ]) {
-      expect(readOnlyCommandDenial(bad), bad).toBeTruthy();
+      expect(denial(bad), bad).toBeTruthy();
     }
   });
 
@@ -115,7 +119,6 @@ describe("read-only sessions (orchestrator and PMs, §11.2)", () => {
       "uniq -c names.txt",
       "uniq -f 1 names.txt",
       "tree -L 2 -I node_modules",
-      "tree -Inode_modules",
       "date -Iseconds",
       "date -u +%s",
       "find src \\( -name '*.ts' -o -name '*.tsx' \\) -print",
@@ -128,7 +131,7 @@ describe("read-only sessions (orchestrator and PMs, §11.2)", () => {
       "grep -E '(foo)+bar' src/a.ts",
       "Get-ChildItem src | Select-Object Name",
     ]) {
-      expect(readOnlyCommandDenial(ok), ok).toBeUndefined();
+      expect(denial(ok), ok).toBeUndefined();
     }
     for (const bad of [
       "sort -o src/plan-bypass.txt README.md",
@@ -173,8 +176,8 @@ describe("read-only sessions (orchestrator and PMs, §11.2)", () => {
       "Get-ChildItem | Select-Object @{n='x';e={Set-Content a b}}",
       "echo {a,b}",
     ]) {
-      expect(readOnlyCommandDenial(bad), bad).toBeTruthy();
-      expect(readOnlyCommandDenial(bad, { allowChecks: true }), bad).toBeTruthy();
+      expect(denial(bad), bad).toBeTruthy();
+      expect(denial(bad, { allowChecks: true }), bad).toBeTruthy();
     }
   });
 
@@ -185,12 +188,11 @@ describe("read-only sessions (orchestrator and PMs, §11.2)", () => {
       "rg 'TODO' src/*.ts",
       "rg TODO src 2>/dev/null",
       "ls 2>&1",
-      "Get-ChildItem src 2>$null",
       "date +%s",
       "date -d tomorrow +%F",
       "find . -name '*.ts'",
     ]) {
-      expect(readOnlyCommandDenial(ok), ok).toBeUndefined();
+      expect(denial(ok), ok).toBeUndefined();
     }
     for (const bad of [
       // Quotes and escapes the shell removes.
@@ -216,8 +218,8 @@ describe("read-only sessions (orchestrator and PMs, §11.2)", () => {
       "ls >| out.txt",
       "date 010100002020",
     ]) {
-      expect(readOnlyCommandDenial(bad), bad).toBeTruthy();
-      expect(readOnlyCommandDenial(bad, { allowChecks: true }), bad).toBeTruthy();
+      expect(denial(bad), bad).toBeTruthy();
+      expect(denial(bad, { allowChecks: true }), bad).toBeTruthy();
     }
   });
 
@@ -248,7 +250,7 @@ describe("read-only sessions (orchestrator and PMs, §11.2)", () => {
       "sed -n 1,40p README.md",
       "sed -ne '1,5p' README.md",
     ]) {
-      expect(readOnlyCommandDenial(ok), ok).toBeUndefined();
+      expect(denial(ok), ok).toBeUndefined();
     }
     for (const bad of [
       "git diff --output=src/plan-bypass.txt",
@@ -282,8 +284,8 @@ describe("read-only sessions (orchestrator and PMs, §11.2)", () => {
       "sed -ne 'w out.txt' README.md",
       "sed -I '' 's/a/b/' file.txt",
     ]) {
-      expect(readOnlyCommandDenial(bad), bad).toBeTruthy();
-      expect(readOnlyCommandDenial(bad, { allowChecks: true }), bad).toBeTruthy();
+      expect(denial(bad), bad).toBeTruthy();
+      expect(denial(bad, { allowChecks: true }), bad).toBeTruthy();
     }
   });
 

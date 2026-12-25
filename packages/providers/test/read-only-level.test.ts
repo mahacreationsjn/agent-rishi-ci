@@ -44,7 +44,7 @@ describe("the read_only permission level: checks (§11.2)", () => {
       "ruff check src",
       "pnpm test 2>&1 | tail -20",
     ]) {
-      expect(readOnlyCommandDenial(ok, { allowChecks: true }), ok).toBeUndefined();
+      expect(readOnlyCommandDenial(ok, { shell: "posix", allowChecks: true }), ok).toBeUndefined();
     }
     for (const bad of [
       "pnpm install",
@@ -75,7 +75,7 @@ describe("the read_only permission level: checks (§11.2)", () => {
       "git commit -am wip",
       "git push origin HEAD",
     ]) {
-      expect(readOnlyCommandDenial(bad, { allowChecks: true }), bad).toBeTruthy();
+      expect(readOnlyCommandDenial(bad, { shell: "posix", allowChecks: true }), bad).toBeTruthy();
     }
   });
 

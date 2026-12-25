@@ -8,6 +8,7 @@ import {
   toolKindOf,
 } from "@agent-rishi/contracts";
 import { asksAtEveryLevel, mostSevere, touchesAgentRishi } from "../policy/assessment";
+import { resolveAgainst } from "../policy/paths";
 import { readOnlyCommandDenial } from "../policy/read-only";
 import {
   classifyCommand,
@@ -192,7 +193,12 @@ export class AcpPolicy {
     if (this.isReadOnly || this.planning) {
       if (touchesAgentRishi(risk) && this.isReadOnly) return this.credentialsDenial();
       // Agent sessions (read-only level, or planning) may run the project's checks; roles may not.
-      const reason = readOnlyCommandDenial(command, { allowChecks: !this.readOnly });
+      const reason = readOnlyCommandDenial(command, {
+        allowChecks: !this.readOnly,
+        shell: this.ctx.shell,
+        platform: this.ctx.platform,
+        dir: resolveAgainst(dir ?? this.ctx.cwd, this.ctx),
+      });
       if (reason) return { kind: "deny", message: `${this.readOnlyPrefix()}: ${reason}.` };
       if (this.isReadOnly) return ALLOW;
     }

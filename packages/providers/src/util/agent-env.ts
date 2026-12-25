@@ -31,3 +31,24 @@ export function agentEnv(
   }
   return { ...out, ...extra };
 }
+
+/** A git setting as `GIT_CONFIG_PARAMETERS` holds it (`./git-trust`). */
+const OWN_REPOSITORY_ONLY = "'safe.bareRepository=explicit'";
+
+/**
+ * `agentEnv` for an agent CLI, whose commands the approval policy judges by their names. git reads
+ * the settings of a bare repository it comes across (a folder committed with `HEAD`, `config` and
+ * `objects`), and some of them name a program, so `git status` in such a folder could run a file of
+ * the repository. `safe.bareRepository=explicit` has git use one only when it is named.
+ */
+export function agentCliEnv(
+  extra: Record<string, string> = {},
+  base: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
+  const env = agentEnv(extra, base);
+  const parameters = env.GIT_CONFIG_PARAMETERS ?? "";
+  if (!parameters.includes(OWN_REPOSITORY_ONLY)) {
+    env.GIT_CONFIG_PARAMETERS = `${parameters} ${OWN_REPOSITORY_ONLY}`.trim();
+  }
+  return env;
+}
