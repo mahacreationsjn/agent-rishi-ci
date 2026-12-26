@@ -110,6 +110,29 @@ describe("a golden task's agent that asks", () => {
     });
   });
 
+  it("says when the provider broke it off, and until when", async () => {
+    const { api } = asking([]);
+    const retryAt = "2026-12-26T14:00:00.000Z";
+    const stops: string[] = [];
+    const limited =
+      (kind: string): GoldenApi =>
+      async (method, path, body) => {
+        if (path.endsWith("/stop")) stops.push(path);
+        if (!path.includes("/snapshot")) return api(method, path, body);
+        const error = { message: "You've hit your limit", kind, retryAt };
+        return { status: 200, body: { items: [], turns: [{ status: "failed", error }] } };
+      };
+    const run = (kind: string) =>
+      sessionExecutor(limited(kind), { provider: "claude" }, { pollMs: 1 })(task, "/tmp/x");
+    expect(await run("usage_limit")).toMatchObject({
+      brokenOff: { retryAt: Date.parse(retryAt) },
+      error: expect.stringMatching(/broke it off/),
+      costUsd: 0.02,
+    });
+    expect(stops).toHaveLength(1);
+    expect(await run("fatal")).not.toHaveProperty("brokenOff");
+  });
+
   it("is stopped when its time is over", async () => {
     const never = { ...base, status: "completed", kind: "approval_request", requestId: "r1" };
     const { api } = asking([never]);

@@ -51,6 +51,11 @@ export interface GoldenCandidateExecution {
   costUsd: number;
   durationMs: number;
   error?: string | null;
+  /**
+   * The provider broke the work off, by a usage limit or a failure of its own, so it says nothing
+   * about the agent: when to try again (epoch ms), or null when the provider didn't say.
+   */
+  brokenOff?: { retryAt: number | null };
 }
 
 /** Does the task in `root`, a snapshot of its base commit. */

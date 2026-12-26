@@ -203,11 +203,14 @@ async function main(argv: string[]): Promise<number> {
     if (args.guidance) {
       const { workers, ...limits } = args.guidance;
       const measured = { tasks: tasks.map((t) => t.id), agent: args.agent, ...limits };
-      const done = existsSync(args.out) ? earlierRuns(args.out, measured) : [];
+      const earlier = existsSync(args.out) ? earlierRuns(args.out, measured) : null;
+      const done = earlier?.runs ?? [];
+      let lostUsd = earlier?.lostUsd ?? 0;
       if (done.length) console.log(`Going on after ${done.length} runs of ${args.out}`);
       const planned = tasks.length * limits.repeat * 2;
+      let latest: readonly GuidanceRun[] = done;
       const keep = (runs: GuidanceRun[], stopped: string | null) => {
-        save({ measured, stopped, summary: summarizeGuidance(runs, planned), runs });
+        save({ measured, stopped, lostUsd, summary: summarizeGuidance(runs, planned), runs });
         writeFileSync(args.out.replace(/(\.json)?$/, ".md"), guidanceReport(runs, planned));
       };
       const { runs, stopped } = await compareGuidance({
@@ -215,14 +218,24 @@ async function main(argv: string[]): Promise<number> {
         ...limits,
         workers,
         done,
+        lostUsd,
+        onBrokenOff: (r, resumeAt, lost) => {
+          lostUsd = lost;
+          keep([...latest], "Waits for the provider");
+          const at = new Date(resumeAt).toISOString();
+          console.log(`${r.order}/${planned} was broken off by the provider: again after ${at}`);
+        },
         prepare,
         runCommandCheck,
         revealTests,
         execute: async (task, root) => execute(task, root),
         onStart: (r) => console.log(`… ${r.order}/${planned} ${r.taskId} (${r.arm})`),
         onRun: (soFar) => {
+          latest = soFar;
           keep(soFar, "Not done yet");
-          console.log(`${soFar.length}/${planned} done, $${spentUsd(soFar).toFixed(3)} spent`);
+          console.log(
+            `${soFar.length}/${planned} done, $${(spentUsd(soFar) + lostUsd).toFixed(3)} spent`,
+          );
         },
       });
       keep(runs, stopped);
@@ -289,14 +302,21 @@ async function main(argv: string[]): Promise<number> {
 }
 
 /** The runs an earlier start of the same measurement left in its report. */
-export function earlierRuns(file: string, measured: object): GuidanceRun[] {
+export function earlierRuns(
+  file: string,
+  measured: object,
+): { runs: GuidanceRun[]; lostUsd: number } {
   const earlier = z
-    .object({ measured: z.unknown(), runs: z.array(GuidanceRun) })
+    .object({
+      measured: z.unknown(),
+      runs: z.array(GuidanceRun),
+      lostUsd: z.number().min(0).default(0),
+    })
     .parse(JSON.parse(readFileSync(file, "utf8")));
   if (JSON.stringify(earlier.measured) !== JSON.stringify(measured)) {
     throw new Error(`${file} holds another measurement: choose another --out`);
   }
-  return earlier.runs;
+  return earlier;
 }
 
 function printRun(r?: EvalTaskRunResult): void {

@@ -180,6 +180,34 @@ describe("the measurement", () => {
     expect(runs.length).toBeLessThan(12);
   });
 
+  it("waits for a usage limit to reset, does that run again and counts what it cost", async () => {
+    const retryAt = Date.now() + 3_600_000;
+    let calls = 0;
+    const waits: number[] = [];
+    const lost: number[] = [];
+    const { result, roots } = measure(0, {
+      repeat: 1,
+      workers: 1,
+      execute: async () => {
+        calls += 1;
+        const over = calls === 2 ? { brokenOff: { retryAt }, error: "broken off" } : {};
+        return { ...NOTHING_SPENT, costUsd: 0.01, ...over };
+      },
+      sleep: async (ms) => {
+        waits.push(ms);
+      },
+      onBrokenOff: (_run, _at, lostUsd) => lost.push(lostUsd),
+    });
+    const { runs, stopped } = await result;
+    expect(stopped).toBeNull();
+    expect(runs.map((r) => r.order)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(runs.every((r) => r.result.error === null)).toBe(true);
+    expect(roots).toHaveLength(7);
+    expect(lost).toEqual([0.01]);
+    expect(waits).toHaveLength(1);
+    expect(waits[0]).toBeGreaterThan(3_600_000);
+  });
+
   it("goes on after the runs already done", async () => {
     const first = await measure(0.01, { maxCostUsd: 0.2, workers: 1 }).result;
     expect(first.runs.length).toBeLessThan(12);

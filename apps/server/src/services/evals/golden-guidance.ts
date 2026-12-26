@@ -73,6 +73,11 @@ export function planRuns(taskIds: readonly string[], repeat: number, seed: numbe
   return plan;
 }
 
+/** How long to wait when the provider didn't say until when. */
+const UNKNOWN_WAIT_MS = 10 * 60_000;
+/** A reset takes a moment to arrive everywhere. */
+const RESET_MARGIN_MS = 60_000;
+
 /** The least set aside for a run before it starts, in US dollars. */
 const MIN_RESERVE_USD = 0.15;
 
@@ -103,6 +108,11 @@ export async function compareGuidance(input: {
   workers: number;
   /** Runs of an earlier start of the same measurement, not done again. */
   done?: readonly GuidanceRun[];
+  /** What runs that don't count have cost before. */
+  lostUsd?: number;
+  /** Waits, after the provider broke a run off. */
+  sleep?: (ms: number) => Promise<void>;
+  onBrokenOff?: (run: PlannedRun, resumeAt: number, lostUsd: number) => void;
   prepare: GoldenWorkspacePreparer;
   runCommandCheck: CommandCheckRunner;
   revealTests?: GoldenTestRevealer;
@@ -121,13 +131,22 @@ export async function compareGuidance(input: {
   const runs = [...(input.done ?? [])];
   const isDone = (p: PlannedRun) => runs.some((r) => r.order === p.order);
   const left = plan.filter((p) => !isDone(p));
+  const sleep = input.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  let lostUsd = input.lostUsd ?? 0;
+  /** No run starts before this. */
+  let resumeAt = 0;
   let running = 0;
   let stopped: string | null = null;
 
   const work = async (): Promise<void> => {
     for (;;) {
       if (stopped || left.length === 0) return;
-      const spent = spentUsd(runs);
+      if (resumeAt > Date.now()) {
+        await sleep(resumeAt - Date.now());
+        resumeAt = 0;
+        continue;
+      }
+      const spent = spentUsd(runs) + lostUsd;
       if (spent + (running + 1) * reserveFor(runs) > input.maxCostUsd) {
         // One that is running may turn out cheaper than what is set aside for it.
         if (running === 0) {
@@ -141,7 +160,15 @@ export async function compareGuidance(input: {
       running += 1;
       input.onStart?.(next);
       try {
-        runs.push(await once(next));
+        const outcome = await once(next);
+        if ("run" in outcome) runs.push(outcome.run);
+        else {
+          // It says nothing about the agent: it is done again, and what it cost still counts.
+          left.unshift(next);
+          lostUsd += outcome.costUsd || reserveFor(runs);
+          resumeAt = (outcome.retryAt ?? Date.now() + UNKNOWN_WAIT_MS) + RESET_MARGIN_MS;
+          input.onBrokenOff?.(next, resumeAt, lostUsd);
+        }
       } catch (error) {
         stopped = error instanceof Error ? error.message : String(error);
       } finally {
@@ -152,7 +179,10 @@ export async function compareGuidance(input: {
     }
   };
 
-  const once = async (planned: PlannedRun): Promise<GuidanceRun> => {
+  const once = async (
+    planned: PlannedRun,
+  ): Promise<{ run: GuidanceRun } | { retryAt: number | null; costUsd: number }> => {
+    let exec: GoldenCandidateExecution | undefined;
     const task = input.tasks.find((t) => t.id === planned.taskId) as GoldenTask;
     const hidden = new Set(
       task.gradingChecks.filter((c) => c.kind === "vitest").map((c) => c.target),
@@ -168,19 +198,24 @@ export async function compareGuidance(input: {
       prepare: input.prepare,
       runCommandCheck: input.runCommandCheck,
       revealTests: input.revealTests,
-      executeTask: (t, root) => input.execute({ ...t, prompt: promptFor(t, planned.arm) }, root),
+      executeTask: async (t, root) => {
+        exec = await input.execute({ ...t, prompt: promptFor(t, planned.arm) }, root);
+        return exec;
+      },
       onChange: async (root, changed) => {
         patches = changed;
         size = changeSize(changed);
         added = await addedDependencies(root, changed).catch(() => ["(not known)"]);
       },
       onGraded: async (root, checks) => {
+        if (exec?.brokenOff) return;
         failedChecks = checks.filter((c) => !c.passed).map((c) => c.checkId);
         // What the run cost must not be lost because this went wrong.
         broken = await findRegressions(root, patches, hidden).catch(() => null);
       },
     });
-    return {
+    if (exec?.brokenOff) return { retryAt: exec.brokenOff.retryAt, costUsd: exec.costUsd };
+    const run: GuidanceRun = {
       arm: planned.arm,
       repeat: planned.repeat,
       order: planned.order,
@@ -190,6 +225,7 @@ export async function compareGuidance(input: {
       addedDependencies: added,
       regressions: broken,
     };
+    return { run };
   };
 
   await Promise.all(Array.from({ length: input.workers }, work));
