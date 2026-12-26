@@ -105,6 +105,12 @@ describe("a run's first message", () => {
   });
 });
 
+const NOTHING_SPENT: GoldenCandidateExecution = {
+  tokens: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 },
+  costUsd: 0,
+  durationMs: 5,
+};
+
 describe("the measurement", () => {
   const measure = (cost: number, over: Partial<Parameters<typeof compareGuidance>[0]> = {}) => {
     const roots: string[] = [];
@@ -145,6 +151,20 @@ describe("the measurement", () => {
     expect(new Set(roots).size).toBe(12);
     expect(runs[0]).toMatchObject({ size: { production: { added: 2, removed: 0 } } });
     expect(runs.every((r) => r.result.passed)).toBe(true);
+  });
+
+  it("counts what an agent committed too", async () => {
+    const commit = async (_task: GoldenTask, root: string) => {
+      writeFileSync(join(root, "a.ts"), "export const a = 1;\n");
+      const git = (...args: string[]) => execFileSync("git", ["-C", root, ...args]);
+      git("add", "-A");
+      git("-c", "user.name=A", "-c", "user.email=a@example.com", "commit", "-q", "-m", "work");
+      writeFileSync(join(root, "c.ts"), "export const c = 1;\n");
+      return { ...NOTHING_SPENT, costUsd: 0.01 };
+    };
+    const { runs } = await measure(0, { repeat: 1, tasks: tasks.slice(0, 1), execute: commit })
+      .result;
+    expect(runs.map((r) => r.size.production.added)).toEqual([2, 2]);
   });
 
   it("starts no run that could take the cost past the limit", async () => {

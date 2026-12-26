@@ -1,6 +1,6 @@
 # Golden task evals
 
-A change to a prompt, a model or the memory can make agents better or worse at their work, and only running them on real work shows which. The golden tasks are that work: real changes from this repository's history, each given to an agent at the commit before it and graded by checks. This is a tool for developing Agent Rishi; it isn't part of the app.
+A change to a prompt, a model or the memory can make agents better or worse at their work, and only running them on real work shows which. The golden tasks are that work: real changes from this repository's history, each given to an agent at the commit before it and graded by checks, and a few open-ended requests. This is a tool for developing Agent Rishi; it isn't part of the app.
 
 ## The dataset
 
@@ -16,6 +16,8 @@ A change to a prompt, a model or the memory can make agents better or worse at t
 A task's checks have to tell the two commits apart: at the base commit at least one fails, at the reference commit all pass. `pnpm eval:golden --check` checks that for every task, and that its prompt names what its hidden tests import, without a model and at no cost. Run it after editing the dataset.
 
 A task needs work a check can tell apart on Linux and Windows alike. A change that only makes a test pass on one platform can't be graded on the other, so the dataset has none (an earlier symlink-test task was dropped for that). A task whose tests look for far more than a prompt can reasonably say doesn't work either: four were dropped for that on 2026-12-16, after a first run in which no agent could have passed.
+
+**Open tasks.** The tasks `open-…` leave the size of the work to the agent, as people's requests do, and have room for more than was asked. They are written for the evals: the answer and the hidden tests are in `evals/golden-tasks/open/`, and their base commit is older than those files. Their tests look only for what the prompt asks or anyone would expect of it. One is a bug report that names a symptom, in a function that several places share.
 
 ## Running it
 
@@ -63,6 +65,24 @@ The memory passes when it did everything asked, at least one task passed with it
 - **Cost:** pair by pair the memory's run cost 0.93 times the other, with a 95% interval of about 0.81 to 1.07, and was cheaper in 11 of 19. Nearly all of the gain is one pair of `gt-09` ($0.1121 without, $0.0343 with): without that pair it is 0.99 (0.94 to 1.05).
 - **Why that isn't a pass:** these totals alone would meet the gate's rule (no fewer passed, no dearer). But nothing finished, and both differences hang on one run each. The default needs a gain that doesn't.
 - **What it can't show:** the pairs come from three broken-off measurements, so later tasks have fewer of them, and a small gain or loss would stay hidden. It is one model, on tasks whose prompts say nearly all there is to know, which leaves a memory little to add. It says nothing about the memory in conversations.
+
+## The factory's engineering guidance
+
+```
+pnpm eval:golden --provider <id> --model <model> --guidance --max-cost <usd> [--repeat <n>] [--seed <n>] [--workers <n>] [--tasks …]
+```
+
+The factory's prompts can carry guidance for its agents: understand first (the files, every caller of what changes, the dependencies, the data and the edge cases), fix the root cause, then make the smallest complete change, without cutting validation, error handling, security, data integrity, accessibility, compatibility or tests. The text and its switch (`COMPREHENSION_FIRST`) are in `apps/server/src/services/factory/prompts-work.ts`; `prompts.ts` puts it in the Analyze step, the builder's rules and the reviewer's brief. This measures whether to switch it on.
+
+- **The two ways** get the task and the rules a factory's builder works by; the only difference is the builder's guidance. Model, effort and base commit are the same.
+- **The order** is random (`--seed` makes it again), shuffled within each round of `--repeat`. Every run has a snapshot of its own.
+- **`--max-cost`** is never passed: a run starts only when half as much again as the dearest so far still fits. A run whose cost isn't known counts as such a dear one.
+- **It goes on where it stopped** when `--out` holds the same measurement: runs that are there aren't done again.
+- **Measured apart:** lines of the app's code and of tests, cost, input and output tokens, time, the task's checks, packages added, and the project's own tests that the change broke. For the last, the tests in the changed packages that reach a changed file run after grading; one counts when it fails twice with the change and passes without it.
+
+**When to switch it on** was decided before the first run (`summarizeGuidance`): all runs were done; no fewer passed, no more broke the project's tests or added a package, and tests aren't surely fewer; and code or cost is surely less (the whole 95% interval) without the other being surely more. Otherwise the prompts stay as they are.
+
+**What it can't show:** the Analyze step and the reviewer, since each task is one builder session; and other models than the one it ran on.
 
 ## The machine
 

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { z } from "zod";
 import { runTool } from "../exec";
+import { snapshotCommit } from "./golden-runner";
 
 /** What an agent's change to a golden task's snapshot amounts to (docs/evals.md). */
 
@@ -58,15 +59,16 @@ const namesIn = (text: string): Set<string> => {
   return new Set(parsed.success ? Object.values(parsed.data).flatMap((d) => Object.keys(d)) : []);
 };
 
-/** Packages that a changed `package.json` in `root` names and its first commit didn't. */
+/** Packages that a changed `package.json` in `root` names and the snapshot didn't. */
 export async function addedDependencies(
   root: string,
   patches: readonly Patch[],
 ): Promise<string[]> {
   const added = new Set<string>();
+  const base = patches.length > 0 ? await snapshotCommit(root) : "";
   for (const { path } of patches) {
     if (!/(^|\/)package\.json$/.test(path) || !existsSync(join(root, path))) continue;
-    const before = await runTool("git", ["-C", root, "show", `HEAD:${path}`], {
+    const before = await runTool("git", ["-C", root, "show", `${base}:${path}`], {
       timeoutMs: 60_000,
     });
     const known = before.code === 0 ? namesIn(before.stdout) : new Set<string>();
@@ -145,6 +147,12 @@ export async function regressions(
     },
   });
   if (stash.code !== 0) return null;
+  const base = await runTool(
+    "git",
+    ["-C", root, "checkout", "-q", "--detach", await snapshotCommit(root)],
+    { timeoutMs: 120_000 },
+  );
+  if (base.code !== 0) return null;
   const known = again.filter((f) => existsSync(join(root, f)));
   if (known.length === 0) return [];
   const before = await failingTests(root, ["run", ...known]);
