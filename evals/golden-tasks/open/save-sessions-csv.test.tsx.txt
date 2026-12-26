@@ -1,0 +1,90 @@
+import type { UsageSessionRow } from "@agent-rishi/contracts";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mockReport } from "@/components/usage/mock-data";
+import { TopSessionsTable } from "@/components/usage/top-sessions";
+import { renderWithClient } from "./utils";
+
+const first = mockReport({ from: "2026-11-01", to: "2026-11-07" }).topSessions[0] as UsageSessionRow;
+const row = (n: number, over: Partial<UsageSessionRow>): UsageSessionRow => ({
+  ...first,
+  sessionId: `s${n}`,
+  title: `Work ${n}`,
+  projectName: "alpha",
+  turns: n,
+  costUsd: n,
+  ...over,
+});
+const sessions = [
+  row(1, { title: 'Say "hi", twice', projectName: "a, b" }),
+  row(2, { title: "Two\nlines", projectName: null, costUsd: 1234.5678 }),
+  ...Array.from({ length: 11 }, (_, i) => row(i + 3, {})),
+];
+
+/** The records of a CSV text (RFC 4180). */
+function parse(text: string): string[][] {
+  const rows: string[][] = [[]];
+  let field = "";
+  let quoted = false;
+  const s = text.replace(/^\uFEFF/, "").replace(/\r?\n$/, "");
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i] as string;
+    if (quoted) {
+      if (c === '"' && s[i + 1] === '"') field += s[i++];
+      else if (c === '"') quoted = false;
+      else field += c;
+    } else if (c === '"') quoted = true;
+    else if (c === "," || c === "\n") {
+      rows.at(-1)?.push(field.replace(/\r$/, ""));
+      field = "";
+      if (c === "\n") rows.push([]);
+    } else field += c;
+  }
+  rows.at(-1)?.push(field);
+  return rows;
+}
+
+describe("saving the top sessions as CSV", () => {
+  let saved: Blob[];
+  let names: string[];
+  beforeEach(() => {
+    saved = [];
+    names = [];
+    URL.createObjectURL = vi.fn((b: Blob) => {
+      saved.push(b);
+      return "blob:x";
+    }) as typeof URL.createObjectURL;
+    URL.revokeObjectURL = vi.fn();
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      names.push(this.download);
+    });
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  const save = async () => {
+    renderWithClient(<TopSessionsTable sessions={sessions} />, undefined, { withRouter: true });
+    fireEvent.click(await screen.findByRole("button", { name: "Save as CSV" }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    return parse(await (saved[0] as Blob).text());
+  };
+
+  it("saves one file with a header and every session, also those not shown", async () => {
+    const rows = await save();
+    expect(names).toEqual([expect.stringMatching(/\.csv$/)]);
+    expect(rows).toHaveLength(sessions.length + 1);
+    expect(new Set(rows.map((r) => r.length)).size).toBe(1);
+  });
+
+  it("keeps commas, quotes and line breaks inside their cell", async () => {
+    const rows = await save();
+    expect(rows[1]).toEqual(expect.arrayContaining(['Say "hi", twice', "a, b"]));
+    expect(rows[2]?.map((c) => c.replace(/\r\n/g, "\n"))).toContain("Two\nlines");
+  });
+
+  it("saves figures a spreadsheet can add up, not the rounded ones on screen", async () => {
+    const rows = await save();
+    expect(rows[2]?.some((c) => Math.abs(Number(c) - 1234.5678) < 0.0001)).toBe(true);
+  });
+});

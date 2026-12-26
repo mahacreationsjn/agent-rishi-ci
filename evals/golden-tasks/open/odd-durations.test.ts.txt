@@ -1,0 +1,30 @@
+import { describe, expect, it } from "vitest";
+import { duration, subagentStatsTitle } from "@/lib/format";
+
+describe("durations next to a full minute", () => {
+  it("never shows 60 seconds or 60 minutes", () => {
+    for (let ms = 1_000; ms < 7_300_000; ms += 137) {
+      expect(duration(ms), String(ms)).not.toMatch(/(^|\s)60[sm]/);
+    }
+    for (const ms of [59_500, 59_999, 119_500, 119_999, 3_599_500, 3_599_999, 7_199_999]) {
+      expect(duration(ms), String(ms)).not.toMatch(/(^|\s)60[sm]/);
+    }
+  });
+
+  it("carries over to the next minute, wherever durations are shown", () => {
+    expect(duration(119_700)).toBe("2m 0s");
+    expect(subagentStatsTitle({ durationMs: 119_700 })).toContain("2m 0s");
+    expect(duration(59_700)).toMatch(/^1m( 0s)?$/);
+    expect(duration(3_599_700)).toMatch(/^1h( 0m)?$/);
+  });
+
+  it("shows other durations as before", () => {
+    expect([850, 4_200, 36_000, 96_000, 3_840_000].map((ms) => duration(ms))).toEqual([
+      "850ms",
+      "4.2s",
+      "36s",
+      "1m 36s",
+      "1h 4m",
+    ]);
+  });
+});

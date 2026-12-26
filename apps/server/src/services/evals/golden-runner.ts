@@ -148,6 +148,10 @@ export async function evaluateGoldenSuite(input: {
   executeTask: GoldenTaskExecutor;
   runCommandCheck?: CommandCheckRunner;
   revealTests?: GoldenTestRevealer;
+  /** Looks at what the agent changed, before the hidden tests are put in place. */
+  onChange?: (root: string, patches: { path: string; patch: string }[]) => Promise<void>;
+  /** The last to look at a snapshot, once it is graded. */
+  onGraded?: (root: string, checks: GoldenCheckOutcome[]) => Promise<void>;
   /** An earlier run's results to compare with. */
   baseline?: readonly EvalTaskRunResult[];
   maxPassRateDrop?: number;
@@ -165,9 +169,11 @@ export async function evaluateGoldenSuite(input: {
         }),
       );
       const patches = await changesIn(ws.root);
+      await input.onChange?.(ws.root, patches);
       await input.revealTests?.(task, ws.root);
       const checks = await runGoldenTaskChecks(task, ws.root, input.runCommandCheck);
       const checksPassed = checks.filter((c) => c.passed).length;
+      await input.onGraded?.(ws.root, checks);
       runs.push({
         taskId: task.id,
         passed: !exec.error && checksPassed === checks.length,
@@ -205,12 +211,15 @@ export async function checkGoldenDataset(input: {
   prepare: GoldenWorkspacePreparer;
   runCommandCheck?: CommandCheckRunner;
   revealTests?: GoldenTestRevealer;
+  /** Puts the answer of a task that isn't from the history in `root` (`openAnswers`). */
+  answer?: (task: GoldenTask, root: string) => Promise<void>;
   /** Names the hidden tests need that the agent has no way to know (`unnamedImports`). */
   unnamed?: (task: GoldenTask) => Promise<string[]>;
 }): Promise<GoldenDatasetCheck[]> {
-  const at = async (task: GoldenTask, commit: string) => {
+  const at = async (task: GoldenTask, commit: string, answered: boolean) => {
     const ws = await input.prepare(task, commit);
     try {
+      if (answered) await input.answer?.(task, ws.root);
       await input.revealTests?.(task, ws.root);
       return await runGoldenTaskChecks(task, ws.root, input.runCommandCheck);
     } finally {
@@ -219,8 +228,8 @@ export async function checkGoldenDataset(input: {
   };
   const results: GoldenDatasetCheck[] = [];
   for (const task of input.tasks) {
-    const base = await at(task, task.baseCommit);
-    const reference = await at(task, task.referenceCommit);
+    const base = await at(task, task.baseCommit, false);
+    const reference = await at(task, task.referenceCommit, true);
     const failing = reference.filter((c) => !c.passed).map((c) => c.checkId);
     const unnamed = (await input.unnamed?.(task)) ?? [];
     const problem = base.every((c) => c.passed)

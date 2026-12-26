@@ -45,6 +45,18 @@ export const GoldenTask = z.strictObject({
   prompt: z.string().min(1),
   targetFiles: z.array(z.string().min(1)).min(1),
   gradingChecks: z.array(GoldenGradingCheck).min(1),
+  /**
+   * An open-ended task, written for the evals rather than taken from the history: its answer and
+   * hidden tests are files beside the dataset, and `referenceCommit` is its base commit.
+   */
+  open: z
+    .strictObject({
+      /** A patch that does the work. */
+      answer: z.string().min(1),
+      /** Each hidden test's path in the project, and the file that holds it. */
+      tests: z.record(z.string().min(1), z.string().min(1)),
+    })
+    .optional(),
 });
 export type GoldenTask = z.infer<typeof GoldenTask>;
 

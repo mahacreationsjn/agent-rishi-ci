@@ -1,0 +1,20 @@
+diff --git a/apps/web/src/lib/format.ts b/apps/web/src/lib/format.ts
+index b14b737..f16cbdd 100644
+--- a/apps/web/src/lib/format.ts
++++ b/apps/web/src/lib/format.ts
+@@ -46,10 +46,12 @@ export function until(iso: string, now = Date.now()): string {
+ /** "850ms", "4.2s", "1m 36s", "1h 4m". */
+ export function duration(ms: number): string {
+   if (ms < 1000) return `${Math.round(ms)}ms`;
+-  const s = ms / 1000;
+-  if (s < 60) return `${s < 10 ? s.toFixed(1) : Math.round(s)}s`;
++  if (ms < 10_000) return `${(ms / 1000).toFixed(1)}s`;
++  // Rounded before it is split, so that 119.7 seconds are 2m 0s, not 1m 60s.
++  const s = Math.round(ms / 1000);
++  if (s < 60) return `${s}s`;
+   const m = Math.floor(s / 60);
+-  if (m < 60) return `${m}m ${Math.round(s % 60)}s`;
++  if (m < 60) return `${m}m ${s % 60}s`;
+   return `${Math.floor(m / 60)}h ${m % 60}m`;
+ }
+ 

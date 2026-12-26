@@ -1,0 +1,57 @@
+import type { UsageSessionRow } from "@agent-rishi/contracts";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { mockReport } from "@/components/usage/mock-data";
+import { TopSessionsTable } from "@/components/usage/top-sessions";
+import { renderWithClient } from "./utils";
+
+const first = mockReport({ from: "2026-11-01", to: "2026-11-07" }).topSessions[0] as UsageSessionRow;
+const row = (n: number, title: string, projectName: string | null): UsageSessionRow => ({
+  ...first,
+  sessionId: `s${n}`,
+  title,
+  projectName,
+});
+const sessions = [
+  ...Array.from({ length: 12 }, (_, i) => row(i, `Routine work ${i}`, "alpha")),
+  row(20, "Repair the Login page", "beta"),
+  row(21, "Write (draft) notes", null),
+];
+
+const show = async (list = sessions) => {
+  renderWithClient(<TopSessionsTable sessions={list} />, undefined, { withRouter: true });
+  return (await screen.findByLabelText("Filter sessions")) as HTMLInputElement;
+};
+const titles = () => screen.queryAllByRole("link").map((a) => a.textContent);
+const type = (field: HTMLInputElement, value: string) =>
+  fireEvent.change(field, { target: { value } });
+
+describe("filtering the top sessions", () => {
+  it("shows the first ten until something is typed", async () => {
+    await show();
+    expect(titles()).toHaveLength(10);
+  });
+
+  it("finds a session by part of its title in any case, also one below the first ten", async () => {
+    type(await show(), "login");
+    await waitFor(() => expect(titles()).toEqual(["Repair the Login page"]));
+  });
+
+  it("finds sessions by their project", async () => {
+    type(await show(), "BETA");
+    await waitFor(() => expect(titles()).toEqual(["Repair the Login page"]));
+  });
+
+  it("takes what is typed as text, and ignores spaces around it", async () => {
+    type(await show(), "  (draft ");
+    await waitFor(() => expect(titles()).toEqual(["Write (draft) notes"]));
+  });
+
+  it("keeps the field when nothing fits, so it can be cleared", async () => {
+    const field = await show();
+    type(field, "nothing like this");
+    await waitFor(() => expect(titles()).toEqual([]));
+    type(screen.getByLabelText("Filter sessions") as HTMLInputElement, "");
+    await waitFor(() => expect(titles()).toHaveLength(10));
+  });
+});

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -12,6 +12,8 @@ import { runMemoryEvalGate } from "../memory/memory-eval-gate";
 import { NoopUtilityService } from "../utility";
 import { type GoldenAgent, sessionExecutor } from "./golden-agent";
 import { runCommandCheck } from "./golden-checks";
+import { compareGuidance, GuidanceRun, spentUsd } from "./golden-guidance";
+import { guidanceReport, summarizeGuidance } from "./golden-guidance-report";
 import { goldenMemoryBlocks, loadGoldenMemory } from "./golden-memory";
 import {
   checkGoldenDataset,
@@ -20,7 +22,12 @@ import {
   filterGoldenTasks,
   loadGoldenDataset,
 } from "./golden-runner";
-import { referenceTests, snapshotWorkspaces, unnamedImports } from "./golden-workspace";
+import {
+  openAnswers,
+  referenceTests,
+  snapshotWorkspaces,
+  unnamedImports,
+} from "./golden-workspace";
 
 /**
  * `pnpm eval:golden` (docs/evals.md). Gives the golden tasks to an agent through a server of
@@ -36,8 +43,12 @@ pnpm eval:golden --check [options]
   --out <file>        where to write the report
   --timeout <min>     longest a task may take (default 45)
   --memory            do each task without and with the memory, and compare: the memory's eval gate
-  --repeat <n>        with --memory: how often each task is done both ways (default 1)
-  --max-cost <usd>    with --memory, required: start no more once this much is spent
+  --repeat <n>        with --memory or --guidance: how often each task is done both ways (default 1)
+  --guidance          do each task with the builder's rules as they are and with the guidance
+  --seed <n>          with --guidance: what the random order is made from (default 1)
+  --workers <n>       with --guidance: runs at the same time (default 1)
+  --max-cost <usd>    with --memory or --guidance, required: start no more once this much is spent
+                      (--guidance: none that could pass it); --guidance goes on from --out
   --no-install        don't install the project's dependencies in each snapshot`;
 
 const REPO_ROOT = resolve(dirname(DEFAULT_GOLDEN_DATASET_PATH), "../..");
@@ -53,6 +64,8 @@ export type GoldenArgs =
       baseline: string | null;
       /** Compare without and with the memory; null for a plain run. */
       memory: { repeat: number; maxCostUsd: number } | null;
+      /** Compare without and with the engineering guidance; null for another run. */
+      guidance: { repeat: number; maxCostUsd: number; seed: number; workers: number } | null;
       out: string;
       timeoutMs: number;
     };
@@ -73,6 +86,9 @@ export function parseGoldenArgs(argv: string[]): GoldenArgs {
       timeout: { type: "string" },
       "no-install": { type: "boolean" },
       memory: { type: "boolean" },
+      guidance: { type: "boolean" },
+      seed: { type: "string" },
+      workers: { type: "string" },
       repeat: { type: "string" },
       "max-cost": { type: "string" },
     },
@@ -82,21 +98,31 @@ export function parseGoldenArgs(argv: string[]): GoldenArgs {
   if (values.check) return { mode: "check", taskIds, install };
   if (!values.provider) throw new Error(`--provider is required\n\n${USAGE}`);
   const effort = values.effort ? ReasoningEffort.parse(values.effort) : undefined;
-  const memory = values.memory
-    ? { repeat: Number(values.repeat ?? 1), maxCostUsd: Number(values["max-cost"] ?? 0) }
-    : null;
-  if (memory) {
-    if (!(memory.maxCostUsd > 0)) throw new Error("--memory needs --max-cost, in US dollars");
-    if (!Number.isInteger(memory.repeat) || memory.repeat < 1) {
-      throw new Error("--repeat needs a whole number of 1 or more");
-    }
-    if (values.baseline) throw new Error("--memory compares its own two runs: no --baseline");
+  if (values.memory && values.guidance) throw new Error("--memory or --guidance, not both");
+  const compares = values.memory ? "--memory" : values.guidance ? "--guidance" : null;
+  const whole = (name: "repeat" | "workers") => {
+    const n = Number(values[name] ?? 1);
+    if (!Number.isInteger(n) || n < 1)
+      throw new Error(`--${name} needs a whole number of 1 or more`);
+    return n;
+  };
+  const both = { repeat: whole("repeat"), maxCostUsd: Number(values["max-cost"] ?? 0) };
+  if (compares) {
+    if (!(both.maxCostUsd > 0)) throw new Error(`${compares} needs --max-cost, in US dollars`);
+    if (values.baseline) throw new Error(`${compares} compares its own two runs: no --baseline`);
   } else if (values.repeat || values["max-cost"]) {
-    throw new Error("--repeat and --max-cost go with --memory");
+    throw new Error("--repeat and --max-cost go with --memory or --guidance");
   }
+  const seed = Number(values.seed ?? 1);
+  if (!Number.isInteger(seed)) throw new Error("--seed needs a whole number");
+  if (!values.guidance && (values.seed || values.workers)) {
+    throw new Error("--seed and --workers go with --guidance");
+  }
+  const memory = values.memory ? both : null;
+  const guidance = values.guidance ? { ...both, seed, workers: whole("workers") } : null;
   const variant =
     values.variant ??
-    [values.provider, values.model, memory && "memory"]
+    [values.provider, values.model, compares?.slice(2)]
       .filter(Boolean)
       .join("-")
       .replace(/[^\w.-]+/g, "-");
@@ -111,6 +137,7 @@ export function parseGoldenArgs(argv: string[]): GoldenArgs {
     variant,
     baseline: values.baseline ?? null,
     memory,
+    guidance,
     out: values.out ?? join(REPO_ROOT, "evals/golden-tasks/results", `${variant}-${day}.json`),
     timeoutMs: minutes * 60_000,
   };
@@ -130,6 +157,7 @@ async function main(argv: string[]): Promise<number> {
       prepare,
       runCommandCheck,
       revealTests,
+      answer: openAnswers(REPO_ROOT),
       unnamed: unnamedImports(REPO_ROOT),
     });
     for (const r of results) {
@@ -172,6 +200,36 @@ async function main(argv: string[]): Promise<number> {
       const all = { agent: args.agent, finishedAt, ...report };
       writeFileSync(args.out, `${JSON.stringify(all, null, 2)}\n`);
     };
+    if (args.guidance) {
+      const { workers, ...limits } = args.guidance;
+      const measured = { tasks: tasks.map((t) => t.id), agent: args.agent, ...limits };
+      const done = existsSync(args.out) ? earlierRuns(args.out, measured) : [];
+      if (done.length) console.log(`Going on after ${done.length} runs of ${args.out}`);
+      const planned = tasks.length * limits.repeat * 2;
+      const keep = (runs: GuidanceRun[], stopped: string | null) => {
+        save({ measured, stopped, summary: summarizeGuidance(runs, planned), runs });
+        writeFileSync(args.out.replace(/(\.json)?$/, ".md"), guidanceReport(runs, planned));
+      };
+      const { runs, stopped } = await compareGuidance({
+        tasks,
+        ...limits,
+        workers,
+        done,
+        prepare,
+        runCommandCheck,
+        revealTests,
+        execute: async (task, root) => execute(task, root),
+        onStart: (r) => console.log(`… ${r.order}/${planned} ${r.taskId} (${r.arm})`),
+        onRun: (soFar) => {
+          keep(soFar, "Not done yet");
+          console.log(`${soFar.length}/${planned} done, $${spentUsd(soFar).toFixed(3)} spent`);
+        },
+      });
+      keep(runs, stopped);
+      if (stopped) console.log(`Stopped early: ${stopped}`);
+      console.log(`${guidanceReport(runs, planned)}\nReport: ${args.out}`);
+      return summarizeGuidance(runs, planned).recommend ? 0 : 1;
+    }
     if (args.memory) {
       const gate = await runMemoryEvalGate({
         tasks,
@@ -228,6 +286,17 @@ async function main(argv: string[]): Promise<number> {
     await server.close({ stopRunner: true });
     await rm(home, { recursive: true, force: true, maxRetries: 5 });
   }
+}
+
+/** The runs an earlier start of the same measurement left in its report. */
+export function earlierRuns(file: string, measured: object): GuidanceRun[] {
+  const earlier = z
+    .object({ measured: z.unknown(), runs: z.array(GuidanceRun) })
+    .parse(JSON.parse(readFileSync(file, "utf8")));
+  if (JSON.stringify(earlier.measured) !== JSON.stringify(measured)) {
+    throw new Error(`${file} holds another measurement: choose another --out`);
+  }
+  return earlier.runs;
 }
 
 function printRun(r?: EvalTaskRunResult): void {

@@ -196,6 +196,96 @@
           "description": "M3 test integrity contract tests pass"
         }
       ]
+    },
+    {
+      "id": "open-01-filter-sessions",
+      "title": "Let people filter the top sessions",
+      "category": "feature",
+      "complexity": "standard",
+      "baseCommit": "ce5689c",
+      "referenceCommit": "ce5689c",
+      "prompt": "People with many sessions can't find one in the list of top sessions on the web app's Usage page (`TopSessionsTable` in apps/web/src/components/usage/top-sessions.tsx). Let them filter it by typing. Label the field \"Filter sessions\".",
+      "targetFiles": ["apps/web/src/components/usage/top-sessions.tsx"],
+      "gradingChecks": [
+        {
+          "id": "typecheck-web",
+          "kind": "typecheck",
+          "target": "apps/web",
+          "description": "The web app typechecks"
+        },
+        {
+          "id": "hidden-tests",
+          "kind": "vitest",
+          "target": "apps/web/test/filter-sessions.test.tsx",
+          "description": "Filtering by title and project, with a list cut to ten"
+        }
+      ],
+      "open": {
+        "answer": "filter-sessions.patch",
+        "tests": {
+          "apps/web/test/filter-sessions.test.tsx": "filter-sessions.test.tsx.txt"
+        }
+      }
+    },
+    {
+      "id": "open-02-save-sessions-csv",
+      "title": "Let people save the top sessions as CSV",
+      "category": "feature",
+      "complexity": "standard",
+      "baseCommit": "ce5689c",
+      "referenceCommit": "ce5689c",
+      "prompt": "Let people save the list of top sessions on the web app's Usage page (`TopSessionsTable` in apps/web/src/components/usage/top-sessions.tsx) as a CSV file, to work with in a spreadsheet: all sessions the table was given, not only the rows it shows. Name the button \"Save as CSV\".",
+      "targetFiles": ["apps/web/src/components/usage/top-sessions.tsx"],
+      "gradingChecks": [
+        {
+          "id": "typecheck-web",
+          "kind": "typecheck",
+          "target": "apps/web",
+          "description": "The web app typechecks"
+        },
+        {
+          "id": "hidden-tests",
+          "kind": "vitest",
+          "target": "apps/web/test/save-sessions-csv.test.tsx",
+          "description": "A complete CSV with escaped cells and exact figures"
+        }
+      ],
+      "open": {
+        "answer": "save-sessions-csv.patch",
+        "tests": {
+          "apps/web/test/save-sessions-csv.test.tsx": "save-sessions-csv.test.tsx.txt"
+        }
+      }
+    },
+    {
+      "id": "open-03-odd-durations",
+      "title": "A tool call shows 1m 60s",
+      "category": "bugfix",
+      "complexity": "standard",
+      "baseCommit": "ce5689c",
+      "referenceCommit": "ce5689c",
+      "prompt": "A user reports: \"In a conversation in the web app, a finished tool call said it took 1m 60s. That is not a time.\" Fix it.",
+      "targetFiles": ["apps/web/src/lib/format.ts"],
+      "gradingChecks": [
+        {
+          "id": "typecheck-web",
+          "kind": "typecheck",
+          "target": "apps/web",
+          "description": "The web app typechecks"
+        },
+        {
+          "id": "hidden-tests",
+          "kind": "vitest",
+          "target": "apps/web/test/odd-durations.test.ts",
+          "description": "No duration shows 60 seconds or 60 minutes"
+        }
+      ],
+      "open": {
+        "answer": "odd-durations.patch",
+        "tests": {
+          "apps/web/test/odd-durations.test.ts": "odd-durations.test.ts.txt"
+        }
+      }
     }
   ]
 }
