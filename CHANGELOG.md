@@ -6,6 +6,170 @@ All notable changes to Agent Rishi are documented here. The format follows [Keep
 
 The notes for the next release are in [`changes/`](changes/README.md), one file per change. The release moves them into a version section here.
 
+## [0.12.5] - 2026-12-26
+
+### Added
+
+- **The factory can run your project's own checks before it merges.** Turn on **Run the project's checks** under Merge checks. It is off until you do.
+- **More control over a handoff.** Read and edit the brief before it is sent, and continue from an earlier turn instead of the latest moment.
+- **Project managers can ask for a review and hand work off.** They can also start a session that keeps going until the project's checks pass.
+- **Review verdicts you can act on.** A review session now ends with a card: approved or changes requested, with each finding, its place in the code and whether it blocks. **Send findings to the author** passes them to the reviewed session, which checks each one and fixes what is right.
+- **Roll back to here.** An earlier turn's footer can take a session's conversation and files back to the end of that turn. Agent Rishi keeps a snapshot of the code as it was, and the turns stay in the transcript, folded into one line, where you can still fork from them. Commits and the branch are left alone.
+
+### Changed
+
+- **Fork an earlier turn while a later one runs.** You no longer have to wait for the running turn to finish.
+
+### Fixed
+
+- **Mail and phone links work in the desktop app's session browser.** A click on one did nothing; now the app asks first and then opens your mail or phone app.
+- **Uninstalling on Windows takes the `agent-rishi://` links back.** They pointed at the removed app until now.
+- **Agents in a Docker container have a home folder they can write to.** Commits there now carry your git name and email, and tools such as npm can keep their caches.
+- **`pnpm eval:golden` works on Windows with Git's own `tar`.** It failed to unpack the task's files when Git's tools came first in the `PATH`.
+- **The Diff panel numbers turns as the session does.** A turn whose snapshot couldn't be written shifted the numbers of the turns after it.
+- **Reading or searching ordinary files by a wildcard no longer asks.** At Auto, `cat conf/*.json` or `grep --include=*.yml` was taken for a read of a secrets file, since a file such as `credentials.json` has that ending too. Agent Rishi now looks at what is in the folder and asks only when a secrets file is among the files.
+
+### Security
+
+- **The built-in browser no longer opens files (`file://`).** An agent could have read any of your files that way, Agent Rishi's own token included, without asking. Serve a folder on localhost to look at it.
+- **The built-in browser holds a page to more limits.** Pages can't fill the disk with downloads or open windows without end, stopping a session also closes a browser that is still opening, a page's dialog no longer shows the last site's name, and agents see only the dev servers of their own folder.
+- **A command Agent Rishi can't read for sure now asks, at Auto and Full.** Unusual quoting, braces, variables or options could hide a delete, a write outside the worktree or a read of your credentials from the check. Agent Rishi now asks about such a line and says why. Ordinary commands, loops and scripts run as before; expect a question now and then that you didn't get earlier.
+- **More ways to reach outside the worktree are recognised:** links made to other folders, `mv` of files from elsewhere, output options of many tools, tools pointed at another project, commands run by `sed`, `awk`, `sqlite3`, `xargs` and terminal multiplexers, and scheduled tasks.
+- **Claude Code's hooks and OpenCode's plugins ask at every level when an agent writes them**, like Cursor's and Gemini CLI's allow-lists already did: they would run in later sessions without asking.
+- **`$TMPDIR` counts as the temp folder only where it is set.** Where it isn't, `$TMPDIR/x` is `/x`, so writing or deleting it asks.
+- **A stranger's issue, comment or pull request no longer starts work through an automation.** Automations on GitHub events start a session only for text by people you trust: your own account, the project's trusted authors, and people with write access. Other runs are skipped with that reason. The "Stale PR follow-up" template only works on pull requests that Agent Rishi itself opened, and a branch filter no longer matches a fork's branch of the same name.
+- **A project manager can do less in turns you didn't start.** Without your own message it can't run an automation that is off, start teams or planning runs, message or take over sessions about a stranger's issue, add projects, raise permission levels, or repeat on GitHub what you asked to be remembered. Issues it writes in such turns wait for you, and its notes from them stay apart.
+- **You approve the automation you see.** If an automation changed after you opened its page, switching it on or running it asks you to look again, and the inbox shows all it does when it changes a second time. Waiting runs of a changed automation are cancelled.
+- **Automation files can't stall Agent Rishi.** Links, very large files and overlong settings in a project's automation folder are refused, and so are zip imports whose contents don't add up.
+- **Another local server can no longer use your Agent Rishi sign-in.** Browsers send a cookie to every port of an address, so a dev server that an agent runs could have taken Agent Rishi's cookie and acted as you. The server now also asks for a key that only Agent Rishi's own page holds. After the update, open Agent Rishi once more from the app or with `agent-rishi`, and sign in again on phones and tablets.
+- **Signing out also ends open connections.** Terminals and live views of a browser close when it signs out or its session runs out.
+- **Read-only sessions run only commands Agent Rishi fully understands.** The check used to look for what writes, and some commands could hide it behind quotes, escapes or unusual options, so a Read-only agent, a project manager or a planning agent could change files or run a program. It now reads each command exactly as its shell does and accepts only options it knows to be reading ones; anything else is refused with the reason. An agent may now and then be refused a harmless command and has to write it more plainly.
+- **Checks in Read-only run only the tools you'd expect.** `npx @someone/eslint` no longer counts as ESLint, `tsc` needs `--noEmit`, and options that write reports or load other settings are refused.
+- **Git inside agents ignores a bare repository hidden in a project.** Its settings could name a program that a plain `git status` would have run. To use a bare repository in a session, name it with `--git-dir`.
+- **The agent sandbox holds more ground.** A sandboxed agent can no longer create a CLI's missing settings, hooks or rules, a `.git` that opens other folders, or git settings that Agent Rishi's own git would run outside the sandbox. Projects and credentials that appear while it runs stay hidden, and it has no capabilities left, also when started by root. A protected file that is a symlink now stops the session with a message.
+- **Agent Rishi's git runs nothing an agent planted.** Checkpoints, status and diffs run no hooks and no file monitors and never enter repositories inside the worktree. In a project with the sandbox on, commits and pushes from Agent Rishi skip the repository's hooks.
+- **Diffs, restores and rollbacks check the checkpoint.** If something in the repository moved a checkpoint, Agent Rishi refuses it instead of showing or restoring other code. Restoring never deletes through a symlink.
+- **A diff shows text files that `.gitattributes` calls binary**, so an agent can't hide a change that way.
+- **A pushed branch is always named in full**, and a GitHub token goes only to a git process that obeys none of the clone's settings.
+- **`.agent-rishi/project.json` is read only as a plain file in the project**, up to 200 KB, and an error no longer quotes its content.
+- **One wrong message from an agent CLI no longer ends the runner.** A call that reuses an ended call's id is judged as a new one, and Cursor is put back in its read-only mode when it leaves it by itself.
+- **The runner's browser uses Chromium's own sandbox** where the system allows it.
+- **The Claude Agent SDK is installed only when its hash is the tested release's,** and without install scripts.
+- **Containers keep at most 20 MB of log,** and one whose disk can't be measured three times in a row is stopped.
+- **Quitting the desktop app closes its SSH tunnels.**
+- **Diffs and files say when they hold invisible characters.**
+- **Agents' requests are judged by what they really do, in every CLI.** Claude's `Monitor` commands, searches that reach secrets files, OpenCode's reads and `/commands`, and calls that Cursor, Gemini CLI or Antigravity CLI don't identify now follow the same rules as any command. Read-only sessions refuse secrets files and other MCP servers' tools in all of them, and **Approve for session** on an MCP tool covers only the same arguments.
+- **Commands typed into an open terminal are judged.** `tmux send-keys`, `tmux run-shell`, `screen -X stuff` and the like are read as the command they run, so they ask when it would.
+- **Codex patches that move a file out of the worktree ask.** Only the old path was checked before.
+- **Read-only sessions can't run programs through git.** `git -c` takes only display settings there, and remotes that start a helper program (`ext::…`) are refused.
+- **Swapping a file after it was checked no longer works.** Evidence, shared files, browser uploads and workspace reads open the checked file once and refuse it when a link took its place.
+- **Organization members and collaborators are trusted only with write access.** Agent Rishi asks GitHub instead of assuming it. Add someone to the trusted authors when GitHub does not let your account see their permission.
+- **Deleting a comment no longer clears it.** The factory remembers every untrusted commenter it saw on an issue or pull request before it keeps a lesson.
+- **The desktop app ships exactly the dependencies that were tested.** They are installed from a committed lockfile and checked against its hashes.
+- **Codex's approval cards say everything a yes covers:** the folders, the patterns and the network address. Network access for the rest of a turn asks at Auto, and a secret Codex asks for no longer lands in the transcript.
+- **`agent-rishi` talks only to its own server.** `agent-rishi`, `stop`, `network` and `backup` have the server on the port prove that it knows the install token, and change nothing when that isn't clear.
+- **Self-update never uses the public npm registry,** where Agent Rishi isn't published. The Docker image installs exactly the locked versions of its dependencies, without their install scripts.
+- **Releases are built from what was checked.** The release script stops when the tree changed meanwhile, and adds installers to a release only from its tagged commit.
+- **An API connection's key can't be sent elsewhere by project files.** The check now covers Codex's project config, more of Claude Code's settings, and every restart of the CLI within a session.
+- **Deleting a worktree can't be led out of it (Linux).** A folder is emptied through the folder that was opened, so putting a link in its place meanwhile changes nothing outside the worktree.
+- **The desktop app checks a server before it signs in.** A saved sign-in or the install token goes only to a server that proves it has the same one. Switching servers quickly no longer mixes two up, and an SSH tunnel counts as open only once `ssh` says so.
+- **Another computer's page gets less from the desktop app:** no clipboard reading, folder picker or native browser views, and the microphone only after you say yes for that server.
+- **The app's browser holds pages to more limits:** only common file types are saved, a session has at most 50 tabs, and a link to another app is shown whole before you say yes.
+- **A remote server can't reach your other servers' credentials.** When the desktop app shows another server, that server's page can list your saved servers and switch between them, but no longer change or test them; manage them from the local server. Changing a saved server's address removes its credential, so it is never sent to the new address unless you enter it again.
+- **The desktop browser's control link stays with its page.** Commands on a tab can no longer attach to other windows of the app or choose where downloads are saved.
+- **Weaker tests need a word from the reviewer.** A removed test file, fewer assertions or a conditional skip holds the merge until the reviewer names the file and says why. More ways to skip a test are seen, and an unreadable diff no longer passes.
+- **A reviewer is asked about new commits only once its turn is over,** so a second approval from the same turn can't count for commits it never saw.
+- **An issue or a pull request can't write outside its place in a brief,** comments on GitHub hide what looks like a secret, and the PM and orchestrator chats suggest follow-ups only after your own messages.
+- **The factory checks everything again right before it merges:** the kill switches, **Merge automatically**, the reviewer's verdict, CI, the branch the pull request goes into and the repository it is in. Your audit command and a review count only for exactly the pull request's commit, and the audit runs in the agent sandbox when that is on. An approval no longer covers a file that became executable, or the same lines moved to another function.
+- **Protected areas say when they can't protect something.** A folder is protected with or without `/**`, bullets may hold several entries, notes and subheadings, and topics work in every language. A bullet that names nothing Agent Rishi can look for sends every pull request to you, and nothing merges while the vision can't be read or GitHub doesn't list all files.
+- **Stop now stops a factory in the middle of a pass.** Nothing more starts, wakes or merges once you press it, also when the pass had begun. A session whose runner doesn't answer loses its access to Agent Rishi's tools, is named to you and is tried again. A loop that was paused before is paused again when you release the switch.
+- **The factory looks at trust again while it works.** Taking an author off **Trusted authors** holds their work, letting an issue in covers only the text you read, and what the factory files from a stranger's work stays a person's to merge. Follow-ups of such work wait for you.
+- **Specs can't be skipped.** With **Approve specs before building** on, a feature opens no pull request without an approved spec, and the card also shows the files and packages it covers.
+- **Budgets in USD hold work on models without a price**, which they couldn't count: the factory's daily and per-item budgets, and the limits of teams and roles.
+- **A pull request from a fork is never taken for a session's.** Anyone could name a fork's branch like an agent's, and the factory could then carry on with that pull request and close the real one. Only branches of the project's own repository count now.
+- **Pull requests go only to the project's repository**, never from a session that is still planning and never to the default branch.
+- **Nothing with a Vault value is sent to GitHub**, and nothing from Agent Rishi's data folder is attached.
+- **A changed or removed GitHub token takes effect at once**, and the account it belonged to is no longer trusted.
+- **Images made with an API key count toward budgets**, and an agent that may only read, or is planning, no longer writes them into the project.
+- **A server is tested only as you saw it**, its key goes to no other address, and on Windows the program comes from PATH, never from the project's folder.
+- **Files an agent hands over are copied from inside the project only**, up to 200 MB each, and links that lead out of it aren't followed.
+- **Commands that read the system's keychain ask at every level.**
+- **Stop and lower permission levels reach everything.** Stop works while a Codex or OpenCode message is still being prepared, requests after a Stop are refused, and lowering the level also reaches Codex's and OpenCode's sub-agents.
+- **Titles from outside authors stay out of the project manager's updates.** An issue or pull request from someone the project doesn't trust is announced without its title, and such a pull request no longer wakes the project manager. Text on GitHub can no longer pass for a question from the orchestrator either.
+- **Only you end plan mode.** Agents connected over ACP (Cursor, Gemini, Antigravity) are put back when they leave it on their own.
+- **Generated images come only from where they are made.** A picture elsewhere on the computer can't be shown by naming its path, and images are never written through a link.
+- **Old Vault values stay hidden.** A replaced or deleted value is still redacted until the server stops, since a running session may hold it.
+- **Restoring a backup revokes its session tokens.**
+- **The size check no longer trusts folder names alone.** `src/build/` counts as code, and files left out of the count have a limit of their own.
+- **A sandbox's agent can't raise or close the sign-in notice that all sessions share.**
+- **Read-only OpenCode sessions can't use other MCP servers' tools.** Agent Rishi's own tools still work.
+- **Pages in the desktop browser can do less on their own.** They can't save programs or fill the disk, and a mail or phone link asks you first. A remote server no longer changes this computer's launch-at-login or keep-awake.
+- **The setup approval card links the commit, not a pull request number** that anyone could write in a commit's subject.
+- **Smaller fixes.** A `.git` that another user put in a folder above isn't taken for the project's, a team session's worktree never runs project setup when it is made again, reference images come only from the same project, and a Codex image turn doesn't start when it can't turn your MCP servers off. Kept error messages hide the connection's key, the runner stops reading a request that is too large, and folders that differ only in case are told apart.
+- **On macOS, the app no longer runs other programs' scripts.** Its binary could be started as Node.js, which let a program read the keys the app keeps in the keychain without macOS asking. The app now brings a separate Node.js for its own background work, and is about 40 MB larger to download.
+- **A sandboxed agent has its own temp folder and package caches.** It can no longer change what your other programs run from yours. The first install in each repository is slower, and files in `/tmp` aren't shared with it.
+- **The browser no longer holds the install token.** Each browser gets a sign-in of its own, valid for 90 days. After this update, open Agent Rishi once from its launcher or the `agent-rishi` command.
+- **Project managers start work on their own only for an issue you can trust.** In a turn you didn't start, a new session in a GitHub project must name a trusted issue; otherwise you are asked first.
+- **Budgets with Stop on hold cloud models that have no price.** Add the price under Usage › Prices. Local models go on.
+- **A video's cost is set aside before it is made**, and a session has at most 10 unfinished videos.
+- **Enterprise: rules for connections must give their address.** Administrators add `baseUrl` to each `connection:<name>` rule, and to a provider's rule when its connections use another address. Until then such a rule matches nothing, and Settings › Models says which.
+- **A Docker container that holds more than 20 GB is stopped.** Its files are kept, and the limit is in Settings › Execution targets › Docker.
+- **A project follows its `origin` to another GitHub repository only when you say so.** Until then it shows a warning.
+- **Setup commands are shown exactly as they would run**, with invisible characters made visible, and are asked about for clones too.
+- **Text from agents and repositories can't pass for Agent Rishi's own** in exported transcripts, and known secrets are removed before the text is formatted.
+- **More of what agents run is judged as it really is.** git's shortened options (`git push --mirr`) and its `--namespace` option, NotebookEdit's notebook path, wildcards that could name a secret file or an agent's own permission file, files written through a link out of the worktree, patches and unpacked archives that could add an agent's permissions, and Claude Code's name for an MCP server whose name has other characters.
+- **Read-only sessions are stricter.** A repository's own script with the name of an allowed program (`./cat`), and checks with options that write files or load programs (`go test -exec`, `eslint -o`, `pytest -p`, `tsc` without `--noEmit`), are refused. OpenCode's read-only sessions refuse what every level asks about, such as reading an agent CLI's login.
+- **Agent Rishi's own MCP tools are trusted by what the agent reports,** never by a title or arguments the model writes.
+- **A Claude connection doesn't run where the project's Claude settings would move its key.** A `.claude/settings.json` or `settings.local.json` that sets `ANTHROPIC_*` or `CLAUDE_CODE_USE_*` variables, or an `apiKeyHelper`, stops the session with the reason.
+- **OpenCode's model list takes only providers and models from a project's config,** never its MCP servers or commands.
+- **More of what agents run is judged as it really is.** A force or mirror push set in git's configuration (`git -c remote.origin.mirror=true push`, `git config remote.origin.push +…`), a command run on more places than are each checked, `rg --hostname-bin` and `rg -z` under Read-only, and more credential files (`.envrc`, `.pgpass`, `.vault-token`, `~/.kube`, `~/.azure`, `~/.config/gcloud`, gh's `hosts.yml`).
+- **A session approval covers what was approved.** A Claude command is approved for the folder it ran in, and an agent tool without paths for its arguments, not its title.
+- **Codex's approval card shows the command that will run,** and the classifier's warning stays next to the agent's own reason.
+- **The factory is stricter about what it trusts.** Evidence counts only when Agent Rishi's GitHub account can be read, a follow-up is linked only to an issue a trusted author opened, a test file GitHub sends no patch for fails the test check, and more manifest and lock files count as dependency changes.
+- **Links, sizes and owners are checked on more files.** Your data, database, backups and the runner's journal are yours only on Linux and macOS; project notes are read only as a plain file of at most 200 KB; generated images are checked and read from one open file; a setup-change card shows the commit subject as code.
+- **Runners can't grow a session without bound.** A message's text, a reasoning summary and the setup steps kept on a session have limits, and links to NAT64 addresses are refused as private.
+- **The data folder is only yours.** Agent Rishi's home folder is created, and kept, readable by you alone on Linux and macOS.
+- **The browser is never given the install token on its command line.** `agent-rishi` opens a page of your own in its home folder that goes on to Agent Rishi.
+- **The desktop app takes another computer's server only at an `https://` address.** A saved `http://` address of another computer can't be tested or opened until you change it.
+- **A switched-off automation runs no higher than the project's default,** also when you approved a higher level before; switch it on again to approve what it does now.
+- **Work waits for a runner to connect** before the tool kinds you declared are checked on it, so an older runner never takes it without them.
+- **The factory is stricter about what it skips.** A docs-only change no longer counts `.txt` files outside a docs folder or unknown `.md` files at the root (they can steer an install or an agent), an audit is carried to a new head only for the same change, and a PM joining a session on an untrusted issue is refused like starting one.
+- **The server and its runner prove who they are to each other** before the token is sent. After this update a runner of the older version is replaced once; its sessions resume.
+- **What a runner in a container or on another machine reports about usage, limits and errors is checked**, so it can't lift a budget or stop your other sessions.
+- **Agents' requests to Agent Rishi's tools are limited in number and size** while they wait.
+- **The agent sandbox closes a way out through git.** An agent could add a file to the repository's `.git` folder that pointed later git commands at settings of its own. Two small files (`commondir` and `config.worktree`) now hold those places; they change nothing for git.
+- **Agent CLIs are no longer probed in the shared temp folder.** Another user of the same computer could have put settings there for them to load. They start in a folder only you can write.
+- **Vault values stay out of stored text in every form:** when they arrive in small pieces, when JSON escapes them, when a cut goes through them, and in a setup command's output. Agent Rishi's own tokens and the server's log are covered too.
+- **`share_to_chat` refuses a file that holds a Vault value,** and OpenCode's error output no longer quotes the keys it was started with.
+- **A team role can't write Agent Rishi's project files or an agent's settings,** which an edit asks you about.
+- **The server keeps its port on 127.0.0.1 while network access is switched**, reads only a few kilobytes from someone who hasn't signed in, and can't be stopped by a broken connection.
+- **A data folder Agent Rishi creates outside your Windows profile is closed to other users.**
+- **Restoring a database backup removes Vault grants and stops factories**, since you may have done either after the backup, and tells you what to check.
+- **Pull requests from forks that an older version gave to a session by their branch name are taken off it.**
+- **Update advice names git only.** Agent Rishi is not on npm.
+- **Stopping or restricting a session works while it is still opening.** Lowered permissions apply before anything else, and a session that can't take them is stopped instead of going on with the old ones.
+- **A session that ends loses its access at once**, also when its process died by itself.
+- **A key you removed from the Vault or a connection stops the sessions using it** before their next message.
+- **A background process an agent left in its worktree is ended with the session** on Linux and macOS too.
+- **A folder swapped for a link can't redirect Agent Rishi's own file work.** This covers files it writes into a workspace, generated images and their reference images, and files it reads after checking them. The piece of a secret left where long text was cut is hidden too.
+- **The transcript no longer takes text for Agent Rishi's own.** Only messages Agent Rishi wrote fold into status or wake-up lines, notices from a runner in a sandbox can't pose as its cards, and only its own tools' images show inline.
+- **Repository settings are shown whole.** A project's MCP servers list their full command, address, headers and variables; a skill switch writes only the change that was shown; hooks are named by what they really run.
+- **Signing out clears a browser's drafts,** also on a device you sign out from the computer.
+- **One file's diff that can't be drawn says so** instead of taking the page down, the files panel says when a list or file is cut, and a long reply can't freeze reading aloud.
+- **Clearing one image setting of a project keeps the others in force,** the daily cap included.
+- **An OpenCode project config can't bring permission rules** for its agents, whatever form they have.
+- **The agent sandbox on WSL and SSH targets hides the other runners and every workspace root's other projects**, also ones added later.
+- **Clearing or changing an SSH target's fingerprint ends the trust in the old key**, X11 and Kerberos are never forwarded, and attached files are kept in folders only the target's user can open.
+- **A target edited while a session connects is never reached with its old settings.**
+- **Approval cards of plans show all that approving publishes,** and the repository it goes to. If the project moved to another one, the card asks again. The cap on the card is a limit on the estimate; budgets in Usage stop spending.
+- **Parallel validators must report in the form their role declares**, follow its rule on providers, and aren't started over while others still run.
+- **Role and team files may have 32 KB**, and Agent Rishi reads 100 of them per folder.
+- **Pasting into a terminal can't run a hidden command.** Control characters that a web page can hide in copied text are taken out. Where the shell would run pasted lines at once, Agent Rishi shows them and asks first.
+- **Approvals show all they cover.** The card, in the inbox too, has the reason, folder and every argument, and writes out invisible or text-turning characters. "Always allow" says when it covers more than the call shown, a plan's approval says when there is no plan, and a spec that would hide something when formatted is shown as written.
+- **Merging takes the commit you looked at.** When new commits arrive while a pull request is open in Agent Rishi, **Squash and merge** and the inbox's **Merge** wait until you've looked. Both stay off while checks run or after one failed.
+- **Automations show their permission level in every list.** Switching on or running one that came from a file, the PM or an import, or that runs above the project's default, first shows its level, trigger and whole prompt. Import previews show the whole prompt, the real level and unusual guards.
+- **The `agent-rishi` command asks at every level** when an agent runs it: it can print the install token.
+
 ## [0.12.0] - 2026-12-16
 
 ### Added
