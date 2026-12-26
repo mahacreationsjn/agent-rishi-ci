@@ -1,6 +1,7 @@
 import { credentialsRisk } from "./agent-rishi-home";
 import { searchReaches, searchReachesHome } from "./agent-rishi-search";
 import { mostSevere, type RiskAssessment, SAFE } from "./assessment";
+import { namesLike } from "./secret-wildcards";
 import { braceAlternatives } from "./secrets";
 import { classifyRead, type RiskContext } from "./targets";
 
@@ -27,17 +28,6 @@ function patternsOf(filter: string): string[] {
   }
   parts.push(part);
   return parts.filter((p) => p !== "" && !p.startsWith("!"));
-}
-
-/**
- * Names a filter may stand for, to judge it by. One that gives only an extension (`*.json`) is
- * judged by that, not by every file it could match: a plain search would ask each time.
- */
-function namesLike(pattern: string): string[] {
-  // `*` alone names every file, and none in particular.
-  if (!/[^*?/.]/.test(pattern)) return [];
-  const plain = ["", "x"].map((fill) => pattern.replace(/[*?]+/g, fill));
-  return /^[*?]+(\.\w+)+$/.test(pattern) ? plain : [pattern, ...plain];
 }
 
 /**
