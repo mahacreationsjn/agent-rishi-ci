@@ -33,6 +33,19 @@ describe("AcpPolicy", () => {
     });
   });
 
+  it("takes a call for thinking only when it names no file and no command", () => {
+    const think = (rawInput?: object): AcpToolState => ({
+      toolCallId: "t",
+      kind: "think",
+      ...(rawInput ? { rawInput } : {}),
+    });
+    const readOnly = new AcpPolicy("read_only", ctx);
+    expect(readOnly.decide(think()).kind).toBe("allow");
+    expect(readOnly.decide(think({ thought: "Next step" })).kind).toBe("allow");
+    expect(readOnly.decide(think({ command: "rm -rf ~" })).kind).not.toBe("allow");
+    expect(readOnly.decide(think({ file_path: "/x/GEMINI.md", fact: "y" })).kind).not.toBe("allow");
+  });
+
   it("asks for every edit and command under supervised, and for unknown edits at every level", () => {
     const supervised = new AcpPolicy("supervised", ctx);
     expect(supervised.decide(run("ls")).kind).toBe("ask");

@@ -1,5 +1,6 @@
 import type { RunnerLock } from "@agent-rishi/contracts";
 import WebSocket from "ws";
+import { hideOwnSecret } from "../services/vault/own-secrets";
 import { type RunnerLaunchConfig, type RunnerStartTimeouts, startRunnerProcess } from "./launcher";
 import { probeRunnerLock, readLiveRunnerLock } from "./lock";
 import type { RunnerTransport, RunnerTransportHandlers } from "./transport";
@@ -61,6 +62,7 @@ export function openLoopbackTransport(
 ): Promise<RunnerTransport> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new Error("Runner connection cancelled"));
+    hideOwnSecret(lock.token);
     const ws = new WebSocket(`ws://127.0.0.1:${lock.port}/runner`, {
       headers: { authorization: `Bearer ${lock.token}` },
     });

@@ -30,6 +30,8 @@ describe("check.run", () => {
     expect(result.truncated).toBe(true);
     expect(result.output.length).toBeLessThanOrEqual(16_000);
     expect(result.output.trim().endsWith("END")).toBe(true);
+    // Says that it was cut, so that a secret cut in two is hidden by its end.
+    expect(result.output.startsWith("…")).toBe(true);
   });
 
   it("is cancelled by check.cancel and refuses a second run meanwhile", async () => {

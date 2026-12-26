@@ -91,6 +91,8 @@ function ask(method, params) {
   });
 }
 
+/** Updates sent right after the answer to the next `session/set_mode`s (`{ onSetMode }`). */
+const afterSetMode = [];
 const update = (u, sessionId = session) =>
   send({ method: "session/update", params: { sessionId, update: u } });
 
@@ -105,6 +107,7 @@ async function prompt(msg) {
   let end = { stopReason: "end_turn" };
   for (const step of script) {
     if (cancelled) break;
+    if (step.onSetMode) afterSetMode.push(step.onSetMode.update);
     if (step.update) update(step.update, step.session);
     else if (step.notify) send({ method: step.notify, params: { sessionId: session, ...step.params } });
     else if (step.request) await ask(step.request, step.params ?? {});
@@ -174,9 +177,21 @@ function handle(msg) {
       // The replay includes the mode the old session ended in.
       update({ sessionUpdate: "current_mode_update", currentModeId: "agent" });
       return send({ id: msg.id, result: { modes, configOptions: [modelOption()] } });
-    case "session/set_mode":
-      send({ id: msg.id, result: {} });
-      return update({ sessionUpdate: "current_mode_update", currentModeId: msg.params.modeId });
+    case "session/set_mode": {
+      const news = [
+        { sessionUpdate: "current_mode_update", currentModeId: msg.params.modeId },
+        ...afterSetMode.splice(0, 1),
+      ];
+      // In one piece, as a fast agent's lines can arrive.
+      return process.stdout.write(
+        [
+          { id: msg.id, result: {} },
+          ...news.map((u) => ({ method: "session/update", params: { sessionId: session, update: u } })),
+        ]
+          .map((m) => `${JSON.stringify({ jsonrpc: "2.0", ...m })}\n`)
+          .join(""),
+      );
+    }
     case "session/set_config_option":
       return send({ id: msg.id, result: { configOptions: [modelOption(msg.params.value)] } });
     case "session/prompt":

@@ -2,6 +2,7 @@ import type { GithubPrDetails, GithubPrDiffFile, GithubPrFile } from "@agent-ris
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, ExternalLink, FileCode2 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { UnseenNote } from "@/components/common/unseen-note";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { PatchDiff } from "@/components/on-demand";
 import { Button } from "@/components/ui/button";
@@ -195,6 +196,7 @@ function FileDiffBody({
           </DiffNote>
         }
       >
+        <UnseenNote text={diff.patch} />
         <PatchDiff
           patch={diff.patch}
           options={{

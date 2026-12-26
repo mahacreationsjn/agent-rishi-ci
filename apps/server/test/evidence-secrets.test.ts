@@ -85,6 +85,7 @@ function share(sessionId: string, input: { path: string; name?: string }) {
     sessionRepo: env.repo,
     artifacts: env.artifacts,
     paths: { home: data() },
+    vault: { knownValues: () => ["hunter2-from-the-vault"] },
   } as unknown as AppServices;
   return shareToChat.handler(input, { services, sessionId } as never);
 }
@@ -337,6 +338,15 @@ describe("copies Agent Rishi keeps of a damaged credential file", () => {
         refused,
       );
     }
+    nothingStored(session.id);
+  });
+
+  it("share_to_chat refuses a file that holds a Vault value", async () => {
+    const session = issueSession();
+    const file = join(session.cwd, "notes.txt");
+    mkdirSync(session.cwd, { recursive: true });
+    writeFileSync(file, "the key is hunter2-from-the-vault\n");
+    await expect(share(session.id, { path: file })).rejects.toThrow(/Vault/);
     nothingStored(session.id);
   });
 

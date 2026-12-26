@@ -31,6 +31,8 @@ export class SandboxDiskWatch {
   private checking: Promise<void> | undefined;
   /** What the containers stopped here held, in MiB, by runner record. */
   private readonly stopped = new Map<string, number>();
+  /** Checks in a row that couldn't measure a container. */
+  private readonly unmeasured = new Map<string, number>();
 
   constructor(private readonly deps: DiskWatchDeps) {}
 
@@ -78,16 +80,36 @@ export class SandboxDiskWatch {
       return;
     }
     if (state !== "running") return;
-    const used = await backend.diskUsageMb(ref);
+    let used: number;
+    let measured = true;
+    try {
+      used = await backend.diskUsageMb(ref);
+      this.unmeasured.delete(record.id);
+    } catch (error) {
+      // So many files that counting them takes too long fill a disk as well as large ones.
+      const times = (this.unmeasured.get(record.id) ?? 0) + 1;
+      this.unmeasured.set(record.id, times);
+      if (times < MOST_UNMEASURED) throw error;
+      this.unmeasured.delete(record.id);
+      used = limitGb * 1024 + 1;
+      measured = false;
+    }
     if (used <= limitGb * 1024) return;
     await backend.stop(ref);
     this.stopped.set(record.id, used);
-    this.deps.log?.(`sandboxes: stopped ${ref.container}: ${used} MB, limit ${limitGb} GB`);
-    if (held === undefined) this.deps.raise(diskItem(record, limitGb));
+    const size = measured ? `${used} MB` : "not measurable";
+    this.deps.log?.(`sandboxes: stopped ${ref.container}: ${size}, limit ${limitGb} GB`);
+    if (held === undefined) this.deps.raise(diskItem(record, limitGb, measured));
   }
 }
 
-function diskItem(record: RunnerRecord, limitGb: number): InboxItem {
+/** Checks in a row that couldn't measure a container before it is stopped. */
+const MOST_UNMEASURED = 3;
+
+function diskItem(record: RunnerRecord, limitGb: number, measured: boolean): InboxItem {
+  const why = measured
+    ? `The container of this session holds more than ${limitGb} GB`
+    : `Agent Rishi couldn't measure what the container of this session holds, ${MOST_UNMEASURED} times in a row, so it can't keep it within ${limitGb} GB`;
   const now = new Date().toISOString();
   return {
     id: `sandbox-disk-${record.id}`,
@@ -95,8 +117,10 @@ function diskItem(record: RunnerRecord, limitGb: number): InboxItem {
     status: "open",
     priority: "high",
     notify: "needs_you",
-    title: "A container was stopped: its disk is over the limit",
-    body: `The container of this session holds more than ${limitGb} GB, so Agent Rishi stopped it. Its files are kept. If the project needs the space, raise the disk limit in Settings › Execution targets › Docker, and the container starts again. Otherwise archive the session to delete them.`,
+    title: measured
+      ? "A container was stopped: its disk is over the limit"
+      : "A container was stopped: its disk can't be measured",
+    body: `${why}. Agent Rishi stopped it. Its files are kept. If the project needs the space, raise the disk limit in Settings › Execution targets › Docker, and the container starts again. Otherwise archive the session to delete them.`,
     projectId: record.projectId,
     sessionId: record.sessionId,
     threadId: null,

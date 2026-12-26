@@ -99,6 +99,26 @@ describe("the disk limit of a container", () => {
     expect(backend.calls).not.toContain("start");
   });
 
+  it("stops one that can't be measured again and again, until the limit is raised", async () => {
+    const measure = backend.diskUsageMb;
+    backend.diskUsageMb = async () => {
+      throw new Error("Docker timed out");
+    };
+    await watch.check();
+    await watch.check();
+    expect(backend.sandboxState).toBe("running");
+    await watch.check();
+    expect(backend.sandboxState).toBe("exited");
+    expect(raised).toHaveLength(1);
+    expect(raised[0]?.body).toMatch(/couldn't measure/);
+    await watch.check();
+    expect(raised).toHaveLength(1);
+    backend.diskUsageMb = measure;
+    setLimit(40);
+    await watch.check();
+    expect(backend.sandboxState).toBe("running");
+  });
+
   it("goes on when one can't be measured", async () => {
     backend.diskUsageMb = async () => {
       throw new Error("Docker timed out");

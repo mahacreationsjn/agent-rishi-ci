@@ -684,6 +684,20 @@ describe("classifyWrite / classifyRead / classifyFetch", () => {
     expect(classifyWrite("/work/other/.env", posix)).toMatchObject({ action: "outside_worktree" });
   });
 
+  it("judges a fetch of a file: address as the read it is", () => {
+    expect(classifyFetch("https://example.test/.env", posix)).toEqual({ risky: false });
+    expect(classifyFetch("file:///work/repo/README.md", posix)).toEqual({ risky: false });
+    expect(classifyFetch("file:///home/me/.ssh/id_rsa", posix)).toMatchObject({
+      action: "secrets",
+    });
+    expect(classifyFetch(" FILE:/home/me/%2Essh/id_rsa", posix)).toMatchObject({
+      action: "secrets",
+    });
+    expect(classifyFetch("file:///C:/work/repo/.env", win)).toMatchObject({ action: "secrets" });
+    for (const url of ["file://evil.test/x", "file:////evil.test/x", "file:\\\\evil.test\\x"])
+      expect(classifyFetch(url, win), url).toMatchObject({ risky: true, action: "network" });
+  });
+
   it("flags only secret reads", () => {
     expect(classifyRead("/etc/hosts", posix).risky).toBe(false);
     expect(classifyRead("C:\\work\\repo\\.env", win)).toMatchObject({ action: "secrets" });

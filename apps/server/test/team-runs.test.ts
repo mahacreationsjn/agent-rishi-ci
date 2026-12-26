@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Project, TeamRun, type TeamSession, teamApprovalInboxId } from "@agent-rishi/contracts";
@@ -311,6 +311,16 @@ describe("YAML team runs", () => {
     expect((await tools.call("team_write_file", { ...create, path: ".env" }, caller)).isError).toBe(
       true,
     );
+    // What an edit asks the user about, nobody is asked about here.
+    for (const path of [
+      ".agent-rishi/project.json",
+      ".agent-rishi/automations/x.md",
+      ".agent-rishi/VISION.md",
+      ".claude/settings.json",
+    ]) {
+      expect((await tools.call("team_write_file", { ...create, path }, caller)).isError).toBe(true);
+      expect(existsSync(join(cwd, path))).toBe(false);
+    }
     expect((await tools.call("browser_click", { ref: "e1" }, caller)).isError).toBe(true);
     const finished = { ...service.get(run.id), status: "completed" as const, active: null };
     store.append([{ type: "team_run.updated", sessionId: null, payload: { run: finished } }]);

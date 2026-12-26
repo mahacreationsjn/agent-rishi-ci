@@ -3,6 +3,7 @@ import {
   type FactoryLoop,
   type FactorySpecDecisionRequest,
   type Project,
+  redactAndCount,
   type Session,
   type SpecApproval,
   specHeld,
@@ -86,10 +87,11 @@ export function assertSpecAllowsPr(ctx: FactoryContext, session: Session): void 
   );
 }
 
-async function comment(ctx: FactoryContext, item: FactoryItem, body: string): Promise<void> {
+/** Comment on the item's issue: agents wrote most of it, so what looks like a secret is hidden. */
+export async function comment(ctx: FactoryContext, item: FactoryItem, body: string): Promise<void> {
   if (!item.issue) return;
   await ctx.github
-    .comment(item.projectId, item.issue.number, body)
+    .comment(item.projectId, item.issue.number, redactAndCount(body).text)
     .catch((error: unknown) => ctx.log?.(`factory: comment: ${errorMessage(error)}`));
 }
 

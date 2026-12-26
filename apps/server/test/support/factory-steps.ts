@@ -2,6 +2,7 @@ import {
   type AutonomyMode,
   type FactoryItem,
   type FactoryTuningPatch,
+  isActiveSession,
   ReviewVerdict,
   type ReviewVerdictInit,
 } from "@agent-rishi/contracts";
@@ -94,10 +95,13 @@ export function factorySteps(env: () => FactoryEnv) {
     return { id: created.id, pr, builder };
   };
 
-  /** The reviewer's verdict on the item. */
-  const review = (id: string, verdict: ReviewVerdictInit = APPROVE) => {
+  /** The reviewer's verdict on the item, after which its turn ends (unless `staysBusy`). */
+  const review = (id: string, verdict: ReviewVerdictInit = APPROVE, staysBusy = false) => {
     const session = e().repo.get(item(id).reviewerSessionId as string);
-    return e().factory.submitReview(session, ReviewVerdict.parse(verdict));
+    const res = e().factory.submitReview(session, ReviewVerdict.parse(verdict));
+    if (!staysBusy)
+      e().repo.update(session.id, (s) => (isActiveSession(s) ? { ...s, status: "idle" } : s));
+    return res;
   };
 
   /** Answer every rebase request with the conflicts still there, until the item leaves verification. */

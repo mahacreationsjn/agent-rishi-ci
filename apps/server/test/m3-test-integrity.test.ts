@@ -88,6 +88,40 @@ describe("M3 Test Integrity & Reproduction Evidence Gates", () => {
     expect(check?.detail).toContain("Test integrity violation");
   });
 
+  it("waits for the diff when GitHub didn't give it, instead of passing the tests unseen", () => {
+    const { testPatches: _none, ...pr } = prWithTestPatches(
+      ["src/calc.ts", "test/calc.test.ts"],
+      [],
+    );
+    const res = evaluateChecks({
+      pr: { ...pr, diffUnread: true },
+      issueTitle: "Fix bug",
+      review: approve,
+      approvedHead: "deadbeef",
+      reviewer: "codex",
+      type: "bug",
+      evidence: true,
+      testOutput: true,
+      audit: null,
+      auditConfigured: false,
+      ciTimedOut: true,
+      limits: FactoryLimits.parse({
+        maxConcurrentSessions: 2,
+        maxMergesPerDay: 3,
+        dailyBudget: { usd: 5 },
+        protectedPaths: [],
+        allowDeploys: true,
+      }),
+      tuning: FactoryTuning.parse({}),
+      largeChange: null,
+      areas: { globs: [], topics: [] },
+      base: "main",
+      now: new Date().toISOString(),
+    });
+    expect(res.checks.find((c) => c.name === "tests")).toMatchObject({ state: "pending" });
+    expect(res.outcome).not.toBe("pass");
+  });
+
   it("blocks `factory_report_reproduction` when reproduced=true lacks failing evidence, testPath, or uses exitCode=0", async () => {
     env = createFactoryEnv();
     enable("software_factory");

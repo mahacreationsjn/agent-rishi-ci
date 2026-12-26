@@ -20,6 +20,7 @@ import { acpMcpServers, agentCan, modelsOf, skippedNotice } from "./config";
 import { exitedOutcome, failedPrompt, stopNotice, stopOutcome } from "./errors";
 import { type AcpExtensionHost, type AcpSessionConfig, extensionHost } from "./extensions";
 import { AcpEventMapper } from "./mapper";
+import { PendingNotices } from "./notices";
 import { type AcpPolicy, policyFor, trustedServers } from "./policy";
 import { startAgent } from "./process";
 import { promptBlocks, withInstructions } from "./prompt";
@@ -35,7 +36,7 @@ import type {
 import { type AcpRpc, AcpRpcError, METHOD_NOT_FOUND } from "./rpc";
 import { agentStartOptions, assertServerNamesFree, sessionIdOf, switchMode } from "./session-start";
 import { currentMode, openOrLoad, setModel, setOption } from "./setup";
-import { AcpPromptChain } from "./steering";
+import { AcpPromptChain, type StartingSend } from "./steering";
 import { AcpSubagents } from "./subagents";
 
 /**
@@ -77,9 +78,10 @@ export class AcpSession implements ProviderSession {
   private nextEffort: ReasoningEffort | null | undefined;
   private instructions: string | undefined;
   private mode: string | undefined;
+  private modeReports = 0; // How often the agent itself said its mode.
   private planning: boolean;
   /** Warnings for the next turn's transcript (a notice needs a turn to sit in). */
-  private notices: Array<{ message: string; code: string }> = [];
+  private readonly notices = new PendingNotices();
   /** The last allow-list warning shown, so a restart repeats it only when it changed. */
   private allowListShown: string | undefined;
   /** Mode changes, one after the other (`applyMode`). */
@@ -348,7 +350,7 @@ export class AcpSession implements ProviderSession {
   private checkWorktree(): void {
     const { spec } = this.config;
     const notice = spec.allowListNotice?.(this.opts.cwd);
-    if (notice !== this.allowListShown) this.addNotice(notice, AGENT_ALLOW_LIST_NOTICE);
+    if (notice !== this.allowListShown) this.notices.add(notice, AGENT_ALLOW_LIST_NOTICE);
     this.allowListShown = notice;
     assertServerNamesFree(spec, this.opts.cwd, this.trusted);
   }
@@ -387,7 +389,7 @@ export class AcpSession implements ProviderSession {
   private async openSession(rpc: AcpRpc): Promise<void> {
     const { label } = this.config.spec;
     const { servers, skipped } = acpMcpServers(this.opts.mcpServers, agentCan(this.info, "http"));
-    this.addNotice(skippedNotice(label, skipped));
+    this.notices.add(skippedNotice(label, skipped));
     // `session/load` replays the history first, mode and config updates included: none of it
     // is news, and a replayed mode change must not end plan mode.
     this.mapper.replaying = true;
@@ -400,13 +402,13 @@ export class AcpSession implements ProviderSession {
     }).finally(() => {
       this.mapper.replaying = false;
     });
-    this.addNotice(opened.notice);
+    this.notices.add(opened.notice);
     this.acpSession = opened.sessionId;
     if (!opened.resumed) this.instructions = this.opts.systemPrompt?.trim() || undefined;
     this.setup = opened.setup;
     this.mode = currentMode(opened.setup);
     this.config.onSetup?.(opened.setup, this.info);
-    await this.applyMode().catch((error) => this.addNotice((error as Error).message));
+    await this.applyMode().catch((error) => this.notices.add((error as Error).message));
     if (this.model) {
       const setup = this.setup;
       this.setup = await setModel(rpc, opened.sessionId, setup, this.model).catch(() => setup);
@@ -440,10 +442,12 @@ export class AcpSession implements ProviderSession {
     const want = plan ?? readOnly ?? modes.agent;
     const rpc = this.rpc;
     if (!rpc || !this.acpSession || want === this.mode) return;
+    const reports = this.modeReports;
     const next = await switchMode(rpc, this.acpSession, this.setup, want, this.config.spec);
     if (!next) return;
     this.setup = next;
-    this.mode = want;
+    // What the agent said since is newer: it may have left the mode again.
+    if (reports === this.modeReports) this.mode = want;
   }
 
   private async applyModelChange(rpc: AcpRpc): Promise<void> {
@@ -476,10 +480,19 @@ export class AcpSession implements ProviderSession {
     await this.applyEffort(rpc, this.acpSession);
   }
 
-  /** Only the user ends planning: an agent that leaves the plan mode by itself is put back. */
+  /**
+   * Only the user ends planning, and lifts a read-only level: an agent that leaves the mode for it
+   * by itself is put back, and stopped when it doesn't take it.
+   */
   private onAgentMode(mode: string): void {
     this.mode = mode;
-    if (this.planning && this.config.spec.modes.plan) void this.applyMode().catch(() => undefined);
+    this.modeReports++;
+    const { modes } = this.config.spec;
+    if (!(this.planning && modes.plan) && !(this.policy.isReadOnly && modes.readOnly)) return;
+    void this.applyMode().catch((error: unknown) => {
+      this.notices.add(error instanceof Error ? error.message : String(error));
+      void this.interrupt();
+    });
   }
 
   private onConfigOptions(options: AcpConfigOption[]): void {
@@ -605,17 +618,8 @@ export class AcpSession implements ProviderSession {
     throw new AcpRpcError(METHOD_NOT_FOUND, `Agent Rishi does not support ${message.method}`);
   }
 
-  /** Show a warning in the next turn (once, however often the agent restarts before it). */
-  private addNotice(message: string | undefined, code = "provider_notice"): void {
-    if (message && !this.notices.some((n) => n.message === message)) {
-      this.notices.push({ message, code });
-    }
-  }
-
   private flushNotice(): void {
-    const notices = this.notices;
-    this.notices = [];
-    for (const { message, code } of notices) this.mapper.notice("warning", message, code);
+    this.notices.show((message, code) => this.mapper.notice("warning", message, code));
   }
 
   private onExit(rpc: AcpRpc, code: number | null, stderr: string): void {
@@ -626,6 +630,3 @@ export class AcpSession implements ProviderSession {
     this.turnPending = false;
   }
 }
-
-/** A message `send()` took while the agent was starting; `stopped` once Stop ended its turn. */
-type StartingSend = { turnId: string; input: UserInput; stopped: boolean };

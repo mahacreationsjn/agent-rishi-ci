@@ -1,12 +1,14 @@
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { useEffect, useEffectEvent, useRef } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useClient } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useResolvedTheme } from "@/stores/theme";
 import { loginPaste } from "./login-paste";
+import { PasteQuestion } from "./paste-question";
+import { pastedText, runsAtOnce, withoutEnter } from "./terminal-paste";
 
 const themes = {
   dark: {
@@ -75,6 +77,8 @@ export function TerminalView({
   const theme = useResolvedTheme();
   const host = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
+  /** Pasted lines the shell would run at once, until the user says so. */
+  const [asked, setAsked] = useState<string | null>(null);
   const notifyExit = useEffectEvent((exitCode: number | null) => onExit?.(exitCode));
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: theme is applied separately below.
@@ -118,7 +122,7 @@ export function TerminalView({
       }
     });
     const offInput = term.onData((d) => channel.write(d));
-    const offPaste = login ? bindLoginPaste(term, element) : undefined;
+    const offPaste = login ? bindLoginPaste(term, element) : bindPaste(term, element, setAsked);
     if (login) term.focus();
     const resize = () => {
       try {
@@ -151,8 +155,32 @@ export function TerminalView({
   return (
     <div className={cn("h-full p-2", className)} style={{ background: themes[theme].background }}>
       <div ref={host} className="h-full w-full" data-testid="terminal" />
+      <PasteQuestion
+        text={asked}
+        onAnswer={(yes) => {
+          if (yes && asked !== null) termRef.current?.paste(asked);
+          setAsked(null);
+          termRef.current?.focus();
+        }}
+      />
     </div>
   );
+}
+
+/** Paste text without what a page can hide in it, and ask first where its lines would run. */
+function bindPaste(term: Terminal, element: HTMLElement, ask: (text: string) => void): () => void {
+  const onPaste = (event: ClipboardEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (term.options.disableStdin) return;
+    const text = pastedText(event.clipboardData?.getData("text/plain") ?? "");
+    if (!text) return;
+    const { bracketedPasteMode } = term.modes;
+    if (runsAtOnce(text, bracketedPasteMode)) ask(text);
+    else term.paste(bracketedPasteMode ? text : withoutEnter(text));
+  };
+  element.addEventListener("paste", onPaste, true);
+  return () => element.removeEventListener("paste", onPaste, true);
 }
 
 function bindLoginPaste(term: Terminal, element: HTMLElement): () => void {

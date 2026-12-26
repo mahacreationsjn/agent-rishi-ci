@@ -112,6 +112,8 @@ function task(params: Params, host: AcpExtensionHost): unknown {
 function generateImage(params: Params, host: AcpExtensionHost, request: boolean): unknown {
   const reported = str(params, "filePath")?.trim();
   if (!reported) return undefined;
+  // Looking for a file on another computer would sign in there with the user's account.
+  if (/^[\\/]{2}/.test(reported) && !/^[\\/]{2}/.test(host.cwd)) return undefined;
   const filePath = path.resolve(host.cwd, reported);
   if (request && !existsSync(filePath)) return undefined;
   const description = str(params, "description")?.trim();

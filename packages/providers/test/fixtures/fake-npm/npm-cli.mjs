@@ -22,4 +22,8 @@ writeFileSync(
   JSON.stringify({ name, version, type: "module", exports: { ".": { default: "./sdk.mjs" } } }),
 );
 writeFileSync(join(dir, "sdk.mjs"), "export function query() { return 'fake'; }\n");
+writeFileSync(
+  join(prefix, "node_modules", ".package-lock.json"),
+  JSON.stringify({ packages: { [`node_modules/${name}`]: { version, integrity: "sha512-fake" } } }),
+);
 console.log(`added 1 package in 0.1s`);

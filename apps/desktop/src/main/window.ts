@@ -133,7 +133,12 @@ export class MainWindow {
    * WSL puts there would get this computer's sign-in, and the other way round.
    */
   async forgetLocalCookies(): Promise<void> {
-    const { cookies } = this.window.webContents.session;
+    const { session } = this.window.webContents;
+    const { cookies } = session;
+    // And what a page left to answer for its address: another server may have the port next.
+    await session
+      .clearStorageData({ storages: ["serviceworkers", "cachestorage"] })
+      .catch(() => undefined);
     for (const domain of ["127.0.0.1", "localhost"]) {
       for (const cookie of await cookies.get({ domain }).catch(() => [])) {
         const url = `http${cookie.secure ? "s" : ""}://${domain}${cookie.path ?? "/"}`;

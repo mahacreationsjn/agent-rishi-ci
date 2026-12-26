@@ -37,8 +37,17 @@ function agent(cwd: string) {
     env: { HOME: home },
     tmp: join(base, "tmp"),
   });
-  const child = spawn(file, args, { stdio: ["pipe", "pipe", "ignore"] });
+  const child = spawn(file, args, { stdio: ["pipe", "pipe", "pipe"] });
   let out = "";
+  let err = "";
+  let ended: string | undefined;
+  child.stderr.on("data", (d: Buffer) => {
+    err += d;
+  });
+  child.stdin.on("error", () => undefined);
+  child.once("close", (code) => {
+    ended = `the sandbox ended (${code}): ${err}`;
+  });
   child.stdout.on("data", (d: Buffer) => {
     out += d;
   });
@@ -46,7 +55,10 @@ function agent(cwd: string) {
     run: async (line: string) => {
       const from = out.length;
       child.stdin.write(`${line}\necho DONE\n`);
-      while (!out.slice(from).includes("DONE\n")) await new Promise((r) => setTimeout(r, 10));
+      while (!out.slice(from).includes("DONE\n")) {
+        if (ended !== undefined) throw new Error(ended);
+        await new Promise((r) => setTimeout(r, 10));
+      }
       return out.slice(from).replace("DONE\n", "");
     },
     end: () => {
@@ -71,6 +83,8 @@ describe.skipIf(!works)("the runner's git next to a sandboxed agent", () => {
     const hit = join(repo, "hit");
     const trap = `echo ran >> ${hit}; cat`;
     const shell = agent(repo);
+    // Up, with git's settings covered, before they are replaced.
+    await shell.run("true");
     // The user's git, outside: the read-only cover goes with the old file.
     sh(repo, "config", "user.nickname", "x");
     write(

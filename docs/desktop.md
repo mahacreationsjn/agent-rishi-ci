@@ -20,7 +20,7 @@ Download the installer for your system from the [latest GitHub Release](https://
 
 ### Unsigned builds
 
-Releases carry a publisher signature only when the project's signing certificates are configured. Without one the app works, but your system warns you the first time you open it.
+Releases carry a publisher signature only when the project's signing certificates are configured. Without one the app works, but your system warns you the first time you open it. An unsigned Windows build also can't check who published an update: it trusts the release repository it downloads from.
 
 #### Windows
 

@@ -17,6 +17,7 @@ import type { UtilityService } from "../utility";
 import { findConflicts } from "./conflicts";
 import type { SessionRepo } from "./repo";
 import type { SessionService } from "./session-service";
+import { startedByUser } from "./turn-lead";
 
 export interface LifecycleDeps {
   db: Db;
@@ -219,7 +220,16 @@ export class SessionLifecycle {
         if (title) this.deps.repo.update(sessionId, (s) => (s.title ? s : { ...s, title }));
       }
       const hasFollowups = turnItems.some((r) => r.item.kind === "followups");
-      if (!hasFollowups && settings.followups.enabled && settings.utilityModel.jobs.followups) {
+      // Sent to a PM or the orchestrator, a chip is the user's word, which lets work in: none is
+      // written from a turn that strangers' text may have started.
+      const fits =
+        session.role === "agent" || startedByUser(turnItems.map((r) => r.item).reverse());
+      if (
+        fits &&
+        !hasFollowups &&
+        settings.followups.enabled &&
+        settings.utilityModel.jobs.followups
+      ) {
         const suggestions = await this.deps.utility.suggestFollowups(ctx);
         if (suggestions && suggestions.length > 0) {
           this.deps.store.append([

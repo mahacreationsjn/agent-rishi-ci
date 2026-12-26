@@ -1,6 +1,11 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { agentEventToNewEvent, CheckRunData } from "@agent-rishi/contracts";
+import {
+  agentEventToNewEvent,
+  CHECK_MESSAGE_TAIL,
+  CheckRunData,
+  hideCut,
+} from "@agent-rishi/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   checksMessage,
@@ -256,5 +261,24 @@ describe("the loop's words", () => {
     expect(text).toContain("`b` timed out after 10 min.");
     expect(text).toContain("````\n```\n````");
     expect(text).toContain("`c` failed (exit 1).\n(no output)");
+  });
+
+  it("keeps no end of a secret that the cut goes through", () => {
+    const secret = "sk-live-0123456789abcdef";
+    const data = CheckRunData.parse({
+      round: 0,
+      maxRounds: 3,
+      checks: [
+        {
+          command: "a",
+          status: "failed",
+          exitCode: 2,
+          output: `x ${secret}${"y".repeat(CHECK_MESSAGE_TAIL - 11)}`,
+        },
+      ],
+    });
+    const text = checksMessage(data, 1);
+    expect(text).toContain("The end of its output");
+    expect(hideCut(text, [secret])).not.toContain(secret.slice(-8));
   });
 });

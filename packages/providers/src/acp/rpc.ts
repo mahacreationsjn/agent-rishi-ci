@@ -126,7 +126,13 @@ export class AcpRpc {
         pending.resolve(msg.result);
       }
     } else if (typeof msg.method === "string") {
-      this.handlers.onNotification({ method: msg.method, params: msg.params });
+      try {
+        this.handlers.onNotification({ method: msg.method, params: msg.params });
+      } catch (error) {
+        // Not what the protocol says: left out, as nothing here may end the whole runner.
+        const why = error instanceof Error ? error.message : String(error);
+        this.stderrTail = tailOf(`${this.stderrTail}\nCouldn't read ${msg.method}: ${why}`, 4000);
+      }
     }
   }
 

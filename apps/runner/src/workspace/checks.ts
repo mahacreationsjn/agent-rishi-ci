@@ -51,7 +51,7 @@ export class CheckRunner {
         endTree: true,
         onOutput: (chunk) => {
           total += chunk.length;
-          output = (output + chunk).slice(-CHECK_OUTPUT_LIMIT);
+          output = (output + chunk).slice(1 - CHECK_OUTPUT_LIMIT);
         },
       });
       const killed = result.timedOut || result.cancelled === true;
@@ -60,7 +60,8 @@ export class CheckRunner {
         timedOut: result.timedOut && result.cancelled !== true,
         cancelled: result.cancelled === true,
         durationMs: Date.now() - started,
-        output,
+        // The mark tells the redaction that what follows may be the end of a secret.
+        output: total > output.length ? `…${output}` : output,
         truncated: total > output.length,
       };
     } finally {

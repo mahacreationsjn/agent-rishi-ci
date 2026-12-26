@@ -345,7 +345,7 @@ Small side jobs use one configurable **utility model**, so they never need a sep
 When a turn completes (not a compaction, §7.1), Agent Rishi offers two to four suggested next prompts:
 
 - **Primary source:** the agent calls `suggest_followups` as its last action. Agent Rishi's system prompt asks it to, and the agent has the full context at no extra cost.
-- **Fallback:** when the agent didn't call the tool, the utility model proposes follow-ups from the final message and the turn's changes.
+- **Fallback:** when the agent didn't call the tool, the utility model proposes follow-ups from the final message and the turn's changes. For a PM or the orchestrator it does so only after a turn the user's own message started: a sent chip counts as the user's word.
 - **In the UI:** suggestions are stored as an item on the turn and shown as chips above the composer. A click fills the composer for editing; a setting makes it send straight away.
 - **PMs** can read an agent's follow-ups when deciding what to do next.
 
@@ -1098,7 +1098,7 @@ Details are in [remote-runners.md](remote-runners.md) §7 and §9.2. Nothing her
 
 **App integration.** A tray (menu bar on macOS) with running and waiting counts from `GET /api/activity` (counts by session status, never by provider), the app icon badge, native notifications, the system folder picker, `agent-rishi://` links (`session/<id>`, `project/<id>`, `inbox`, `settings/<section>`), keep-awake (`powerSaveBlocker`) while an agent runs, open at login, close to tray, and an application menu with the standard roles, except zoom: Agent Rishi's own items (50% to 200% in 10% steps, Ctrl/Cmd with `=`, `+`, `-` and the numpad keys) keep the level with the window state and apply it again after every navigation. Its settings are a `desktop` section in `Settings` (launch at login, close to tray, keep awake), read by the app by polling the server.
 
-**Claude Code support** is installed on demand without npm (`AGENT_RISHI_DEPS_INSTALLER=registry`): the pinned SDK tarball is fetched from the registry, checked against the manifest's sha512 integrity and unpacked into `<home>/deps`. It is never bundled.
+**Claude Code support** is installed on demand without npm (`AGENT_RISHI_DEPS_INSTALLER=registry`): the pinned SDK tarball is fetched from the registry, checked against the sha512 hash Agent Rishi has for that release (`CLAUDE_SDK_INTEGRITY`), whatever the registry's manifest says, and unpacked into `<home>/deps`. It is never bundled.
 
 **Updates** (see §16): electron-updater against GitHub Releases, driven by the server's update policy, so the existing banner works unchanged. Installing stops the runner first (it may run from the install folder, and Windows locks files in use). When attached to a server started by `agent-rishi`, the app follows the update mode on its own (tray and a notification). macOS updates need a Developer ID signature; unsigned builds say so instead of offering updates.
 

@@ -146,7 +146,7 @@ describe("slot priority (§10.1)", () => {
     expect(item(other.id).stage).toBe("building");
 
     // The reviewer asks for changes; its turn and the other builder's hold both agents.
-    await review(id, { ...APPROVE, verdict: "request_changes", summary: "Missing a test" });
+    review(id, { ...APPROVE, verdict: "request_changes", summary: "Missing a test" }, true);
     await tick();
     expect(item(id)).toMatchObject({
       stage: "verifying",

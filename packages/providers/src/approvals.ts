@@ -44,10 +44,11 @@ export class ApprovalBroker {
   /** Open a request and wait for its response. Resolves `{ kind: "cancel" }` if aborted. */
   request(
     ctx: ItemCtx,
-    item: Request,
+    given: Request,
     signal?: AbortSignal,
     review?: AnswerReview,
   ): Promise<RuntimeResponse> {
+    const item = this.ownId(given);
     return new Promise((resolve) => {
       const finish = (response: RuntimeResponse) => {
         if (!this.pending.delete(item.requestId)) return;
@@ -62,6 +63,14 @@ export class ApprovalBroker {
       if (signal?.aborted) onAbort();
       else signal?.addEventListener("abort", onAbort, { once: true });
     });
+  }
+
+  /** `item`, under another id while one with its id is open: an answer is for the card it was on. */
+  private ownId(item: Request): Request {
+    let { requestId } = item;
+    let n = 1;
+    while (this.pending.has(requestId)) requestId = `${item.requestId}-${++n}`;
+    return n === 1 ? item : { ...item, requestId, id: `${item.id}-${n}` };
   }
 
   /**

@@ -478,6 +478,7 @@ export class DesktopApp {
     event.preventDefault();
     if (this.quitting) return;
     this.quitting = true;
+    this.sshTunnels.keepOnly(null);
     this.log(
       `app: quit initiated by ${this.quitInitiator}${this.stopRunnerOnQuit ? " (stopping the agents too)" : ""}`,
     );

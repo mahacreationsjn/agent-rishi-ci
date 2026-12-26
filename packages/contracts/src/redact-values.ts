@@ -19,6 +19,23 @@ export function sortValues(values: Iterable<string>): string[] {
   return [...new Set(values)].filter((v) => v.length > 0).sort((a, b) => b.length - a.length);
 }
 
+/**
+ * `values` and how JSON text writes each: a tool's input streams as JSON source, where a quote, a
+ * backslash or a line end in a value is escaped, and by some writers `/` and all beyond ASCII too.
+ */
+export function withEscapes(values: readonly string[]): string[] {
+  const all = new Set(values);
+  for (const value of values) {
+    const json = JSON.stringify(value).slice(1, -1);
+    all.add(json);
+    all.add(json.replaceAll("/", "\\/"));
+    all.add(
+      json.replace(/[^\0-\x7f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`),
+    );
+  }
+  return sortValues(all);
+}
+
 /** `text` with every whole value replaced by `[redacted]`. */
 export function hideValues(text: string, values: readonly string[]): string {
   let out = text;
@@ -79,7 +96,7 @@ function hideAfterCut(text: string, value: string): string {
 }
 
 /** Where `text` ends with the start of `value` (at least `FRAGMENT_MIN` long), or -1. */
-function tailStart(text: string, value: string): number {
+export function tailStart(text: string, value: string): number {
   const head = value.slice(0, FRAGMENT_MIN);
   const from = Math.max(0, text.length - (value.length - 1));
   for (let at = text.indexOf(head, from); at !== -1; at = text.indexOf(head, at + 1)) {
@@ -196,7 +213,11 @@ const streamOf = (event: DeltaEvent) =>
 export class DeltaRedactor {
   private readonly held = new Map<string, { event: DeltaEvent; text: string }>();
 
-  constructor(private readonly values: readonly string[]) {}
+  private readonly values: readonly string[];
+
+  constructor(values: readonly string[]) {
+    this.values = withEscapes(values);
+  }
 
   /** The events to send for `event`, in order: none (all of it held back), one, or more. */
   push(event: AgentEvent): AgentEvent[] {

@@ -80,6 +80,8 @@ describe("a re-check owed across an infrastructure failure", () => {
       expect(asked).toContain(`git range-diff ${oldHead}...resolved1`);
       if (cause === "ci") pr.checks = "success";
       await tick();
+      // Asked before the failure, the reviewer ends that turn first and is asked again.
+      if (cause === "ci") await env.setStatus(rechecker, "idle");
       await tick();
       expect(env.gh.merges).toEqual([]);
 

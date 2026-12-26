@@ -32,6 +32,7 @@ import { str } from "../util/text";
 import {
   type AcpToolState,
   commandOf,
+  hasTarget,
   isServersTool,
   mcpOf,
   pathsOf,
@@ -185,7 +186,8 @@ export class AcpPolicy {
         ? this.gate(classifyFetch(url, this.ctx))
         : this.unknown("network", "The agent asks to use the web");
     }
-    if (kind === "think") return ALLOW;
+    // Thinking names no file and runs nothing: a call that does either is another tool.
+    if (kind === "think" && !hasTarget(call, this.ctx.cwd)) return ALLOW;
     if (kind === "switch_mode") {
       if (this.isReadOnly) return { kind: "deny", message: "This session cannot change its mode." };
       // Leaving plan mode is the plan approval: the user decides it at every level.

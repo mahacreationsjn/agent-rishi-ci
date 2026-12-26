@@ -225,6 +225,7 @@ export class DockerBackend implements ExecutionBackend {
     // A file that goes away while `du` runs is an error to it, but the total is still right.
     const result = await this.run(diskUsageArgs(ref, image), (MEASURE_S + 20) * 1000);
     const kb = /^(\d+)\s/.exec(result.stdout)?.[1];
+    if (!kb && result.timedOut) throw new BackendError(`Docker timed out while ${what}`);
     if (!kb)
       throw new BackendError(`Docker failed ${what}: ${firstLine(result.stderr) || "no output"}`);
     return Math.ceil(Number(kb) / 1024);

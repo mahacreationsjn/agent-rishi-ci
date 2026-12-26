@@ -1,6 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline";
+import { hideCut, withEscapes } from "@agent-rishi/contracts";
 import { agentCliEnv } from "../util/agent-env";
 import { killTree, type ResolvedCommand, spawnResolved } from "../util/exec";
 import { tailOf } from "../util/text";
@@ -46,6 +47,7 @@ export class OpenCodeServer {
     private readonly child: ChildProcess,
     readonly url: string,
     readonly client: OpenCodeClient,
+    private readonly hide: (text: string) => string,
   ) {
     child.stderr?.setEncoding("utf8").on("data", (d: string) => {
       this.stderrTail = tailOf(this.stderrTail + d, 4000);
@@ -60,18 +62,20 @@ export class OpenCodeServer {
   /** Spawn the server and wait for its URL. Rejects (and stops the process) on failure. */
   static async start(exe: ResolvedCommand, opts: OpenCodeServerOptions): Promise<OpenCodeServer> {
     const password = randomBytes(24).toString("base64url");
+    const env = openCodeServerEnv(
+      process.env,
+      opts.env,
+      password,
+      opts.config ?? {},
+      opts.projectConfig,
+    );
+    const hide = hiderOf(env);
     const child = spawnResolved(
       exe,
       ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"],
       {
         cwd: opts.cwd,
-        env: openCodeServerEnv(
-          process.env,
-          opts.env,
-          password,
-          opts.config ?? {},
-          opts.projectConfig,
-        ),
+        env,
         stdio: ["pipe", "pipe", "pipe"],
       },
     );
@@ -86,11 +90,13 @@ export class OpenCodeServer {
         child,
         url,
         new OpenCodeClient(url, password, opts.requestTimeoutMs),
+        hide,
       );
       opts.signal?.addEventListener("abort", () => void server.close(), { once: true });
       return server;
     } catch (error) {
       stop(child);
+      if (error instanceof Error) error.message = hide(error.message);
       throw error;
     }
   }
@@ -123,7 +129,7 @@ export class OpenCodeServer {
     this.exitedFlag = true;
     for (const listener of this.exitListeners) {
       try {
-        listener(code, this.stderrTail);
+        listener(code, this.hide(this.stderrTail));
       } catch {
         // One failing listener must not stop the others.
       }
@@ -233,4 +239,31 @@ function parseConfig(text: string | undefined): Record<string, unknown> {
   } catch {
     return {};
   }
+}
+
+/** Keys of a config whose value is a secret, and those that hold secrets under any name. */
+const SECRET_KEY = /key|token|secret|passw|auth|credential/i;
+const HOLDS_SECRETS = /^(?:headers|env|environment)$/i;
+
+/**
+ * Hides what OpenCode was given to keep: its output may quote its config, with the keys of the
+ * project's providers and the session's MCP token.
+ */
+export function hiderOf(env: NodeJS.ProcessEnv): (text: string) => string {
+  const found = new Set<string>();
+  const walk = (value: unknown, secret: boolean): void => {
+    if (typeof value === "string") {
+      // `Bearer x` is quoted as `x` too.
+      for (const part of [value, ...value.split(/\s+/)])
+        if (secret && part.length >= 8) found.add(part);
+    } else if (value && typeof value === "object") {
+      for (const [key, inner] of Object.entries(value))
+        walk(inner, secret || SECRET_KEY.test(key) || HOLDS_SECRETS.test(key));
+    }
+  };
+  walk(parseConfig(env.OPENCODE_CONFIG_CONTENT), false);
+  for (const [name, value] of Object.entries(env))
+    if (value && value.length >= 8 && SECRET_KEY.test(name)) found.add(value);
+  const values = withEscapes([...found]);
+  return (text) => hideCut(text, values);
 }

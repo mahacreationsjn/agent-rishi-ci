@@ -252,7 +252,7 @@ describe("the per-item spend cap (#325)", () => {
     const reviewer = item(v.id).reviewerSessionId as string;
     env.spendOn(v.builder, 4.7);
     env.spendOn(reviewer, 0.4);
-    review(v.id, verdict);
+    review(v.id, verdict, true);
     return { ...v, reviewer };
   }
 

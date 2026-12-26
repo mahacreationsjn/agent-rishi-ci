@@ -49,6 +49,7 @@ import { ensureLocalOwner } from "./services/owner";
 import { SearchBackfill } from "./services/search/backfill";
 import { createSecretStore, MemorySecretStore } from "./services/secrets";
 import { sessionWorkdir } from "./services/sessions/workdir";
+import { hideOwnSecret } from "./services/vault/own-secrets";
 import { VaultService } from "./services/vault/vault-service";
 import { SettingsStore } from "./settings-store";
 
@@ -57,7 +58,8 @@ import { SettingsStore } from "./settings-store";
  * platform-specific so a desktop shell can host it later (§17).
  */
 export async function startServer(opts: StartServerOptions): Promise<RunningServer> {
-  const log = opts.log ?? (() => {});
+  let hide = (text: string) => text;
+  const log = (message: string) => opts.log?.(hide(message));
   const paths = ensureHome(opts.dataDir);
   // The lock is removed on a clean stop, so finding one means the last run ended unexpectedly.
   const backups = dbBackupDir(paths.home);
@@ -123,7 +125,9 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
     log,
   });
   await vault.open();
+  hideOwnSecret(opts.token);
   store.setRedactor(vault.redactor());
+  hide = (text) => vault.hide(text);
   const builtin = opts.builtinProviders ?? process.env.AGENT_RISHI_BUILTIN_PROVIDERS !== "0";
   const exec = opts.exec ?? runTool;
   const adapters = targetAdapters(paths.home, exec, opts.executionBackends);

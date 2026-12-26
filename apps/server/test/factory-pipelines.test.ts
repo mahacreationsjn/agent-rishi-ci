@@ -128,9 +128,14 @@ describe("the pipelines (§10.1)", () => {
       summary: "save('') throws",
       command: "pnpm test test/save.test.ts",
       exitCode: 1,
-      evidence: "FAIL test/save.test.ts: TypeError on empty string",
+      evidence:
+        "FAIL test/save.test.ts: TypeError on empty string\nAPI_KEY=sk-live-0123456789abcdef0123",
       testPath: "test/save.test.ts",
     });
+    // What goes to GitHub holds no secret that the output printed.
+    const shown = env.gh.comments.find((c) => c.body.includes("Failing output"))?.body;
+    expect(shown).toContain("TypeError on empty string");
+    expect(shown).not.toContain("sk-live-0123456789abcdef0123");
     expect(res.next).toMatch(/Create fix/);
     expect(pipelineStep(item(id))).toBe("implement");
     const pr = await openPr(id, ["src/save.ts", "test/save.test.ts"]);
