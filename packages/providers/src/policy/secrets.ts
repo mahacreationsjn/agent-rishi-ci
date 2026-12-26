@@ -3,6 +3,7 @@ import { fromFileUrl } from "./path-forms";
 import { isSecretPath } from "./paths";
 import { readFd, readFind } from "./search-runs";
 import { parseSearch, SEARCHES, type SearchWord } from "./search-words";
+import { filterNames } from "./secret-wildcards";
 import type { WordPaths } from "./shell";
 
 /**
@@ -66,20 +67,26 @@ export function runsOnFound(bin: string, args: readonly string[]): boolean {
  * writes (a copy's destination), which classifyWrite judges instead. `isSecret` decides which
  * paths count (default: secrets files by name). `paths` gives what a word may stand for (each
  * element of a PowerShell list, `shell.wordPaths`). A search's patterns are skipped whole, list
- * elements included: the tool searches for them, not in them.
+ * elements included: the tool searches for them, not in them. With `filters`, a search's file
+ * filter is judged by the names it stands for (`./secret-wildcards`), and `isSecret` is told.
  */
 export function secretArgument(
   bin: string,
   args: string[],
   written: readonly string[] = [],
-  isSecret: (path: string) => boolean = isSecretPath,
+  isSecret: (path: string, filter?: boolean) => boolean = isSecretPath,
   paths: WordPaths = (word, from) => [word.slice(from)],
+  filters = false,
 ): string | undefined {
   // Moving into a folder reads nothing in it.
   if (DATA.has(bin) || CD.has(bin)) return undefined;
   if (LISTS.has(bin) && !runsOnFound(bin, args)) return undefined;
   const words: Pick<SearchWord, "text" | "arg" | "from" | "pattern">[] = SEARCHES.has(bin)
-    ? parseSearch(bin, args)
+    ? parseSearch(bin, args).flatMap((word) => {
+        const names = filters ? filterNames(bin, word) : undefined;
+        // Named, not opened as written: `arg` -1 has the text judged as it is.
+        return names?.map((text) => ({ ...word, text, arg: -1 })) ?? [word];
+      })
     : args.map((text, arg) => ({ text, arg, from: 0, pattern: false }));
   const found = words.find((w) => {
     if (w.pattern || written.includes(w.text)) return false;
@@ -88,7 +95,7 @@ export function secretArgument(
       braceAlternatives(word).some((alt) =>
         [alt, uploaded(alt)].some((form) => {
           const value = asPath(form);
-          return value !== undefined && isSecret(value);
+          return value !== undefined && isSecret(value, filters && w.arg < 0);
         }),
       ),
     );

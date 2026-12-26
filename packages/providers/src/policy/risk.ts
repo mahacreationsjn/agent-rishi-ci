@@ -36,6 +36,7 @@ import { registryChange, registryExports } from "./registry";
 import { pipesDownloadIntoInterpreter } from "./remote-scripts";
 import { agentRishiFolderRisk, folderRisk } from "./run-folder";
 import { scheduleChange } from "./schedules";
+import { reachesNoSecret } from "./secret-wildcards";
 import { secretArgument, toolOutputs } from "./secrets";
 import type { SimpleCommand } from "./shell";
 import { shellReadings } from "./shell-readings";
@@ -291,8 +292,10 @@ function classifyActions(
   // A file PowerShell's variable syntax reads (`${C:\Users\me\.ssh\id_rsa}`), whatever the command.
   for (const item of cmd.reads ?? []) found.push(classifyRead(item, ctx));
   // A secrets file by its name, or by the folder it is in once `cd` moved there.
-  const isSecret = (path: string) =>
-    isSecretPath(path) || isSecretPath(resolveAgainst(path, here).replaceAll("\0", ""));
+  const isSecret = (path: string, filter = false) =>
+    (isSecretPath(path) || isSecretPath(resolveAgainst(path, here).replaceAll("\0", ""))) &&
+    // What a script inside the command reads may be on another computer (`ssh`, a container).
+    !(depth === 0 && !filter && reachesNoSecret(path, cmd.words, here));
 
   if (bin === "git") {
     const verdict = classifyGit(args, {
@@ -302,7 +305,7 @@ function classifyActions(
       topLevel: () => isTopLevel(ctx),
       upstream: (branch) => upstreamBranch(ctx.cwd, branch),
     });
-    const read = gitReads(args).find(isSecret);
+    const read = gitReads(args).find((path) => isSecret(path));
     if (read !== undefined) found.push(risky("secrets", `Accesses the secrets file ${read}`));
     // `git checkout <ref> -- .agent-rishi/project.json` writes Agent Rishi's project config.
     found.push(verdict.risky ? verdict : (projectConfigCommand(cmd, ctx) ?? SAFE));
@@ -358,7 +361,7 @@ function classifyActions(
   }
 
   // Secrets: any argument (or element of a PowerShell list) that reads a credentials file.
-  const secret = secretArgument(bin, args, written, isSecret, pathsOf(cmd));
+  const secret = secretArgument(bin, args, written, isSecret, pathsOf(cmd), true);
   if (secret) found.push(risky("secrets", `Accesses the secrets file ${secret}`));
 
   if (!at.namesOnly && dumpsEnvironment(bin, args, code.code)) {
