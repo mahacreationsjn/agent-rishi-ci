@@ -4,7 +4,6 @@ import {
   type PlanningApprovalDecision,
   type PlanningRun,
   type ResumePlanningRun,
-  type StartPlanningRun,
 } from "@agent-rishi/contracts";
 import { asc, desc, eq, inArray } from "drizzle-orm";
 import type { z } from "zod";
@@ -16,7 +15,7 @@ import { GithubNotConnectedError } from "../github/client";
 import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
 import { savePlanningDocument } from "./planning-document";
-import { planningApprovalNotice, syncPlanningWaitNotices } from "./planning-inbox";
+import { planningNotices, syncPlanningWaitNotices } from "./planning-inbox";
 import {
   currentApproval,
   issueBody,
@@ -27,7 +26,7 @@ import {
 } from "./planning-issues";
 import type { PlanningModels } from "./planning-models";
 import { acceptReport, decideApproval, modelStage, nextAutomaticCycle } from "./planning-state";
-import { failedStep } from "./planning-step";
+import { type NewPlanningRun, retriedStep } from "./planning-step";
 
 interface Dependencies {
   home: string;
@@ -111,7 +110,7 @@ export class PlanningService {
     return row.run;
   }
 
-  create(projectId: string, input: z.infer<typeof StartPlanningRun>): PlanningRun {
+  create(projectId: string, input: NewPlanningRun): PlanningRun {
     const project = this.deps.projects.get(projectId);
     if (project.archivedAt) throw conflict("The project is archived", "project_archived");
     const now = new Date().toISOString();
@@ -134,6 +133,7 @@ export class PlanningService {
       approvedRepository: null,
       workspaceOutput: project.kind === "local" && !project.isGitRepo ? { path: null } : null,
       claimedTask: null,
+      ...(input.askedBy ? { askedBy: input.askedBy } : {}),
       createdAt: now,
       updatedAt: now,
     });
@@ -208,7 +208,7 @@ export class PlanningService {
     else next.askedRepository ??= this.repository(run.projectId);
     this.deps.store.append([
       { type: "planning_run.updated", sessionId: null, payload: { run: next } },
-      ...planningApprovalNotice(this.deps.inbox, next),
+      ...planningNotices(this.deps.inbox, next),
     ]);
     return this.get(next.id);
   }
@@ -333,13 +333,10 @@ export class PlanningService {
         updated = acceptReport(next, observed.report, observed.provider);
       } catch (error) {
         this.deps.log?.(`planning report ${run.id}: ${errorMessage(error)}`);
-        updated = failedStep(next, "invalid_planning_report");
+        updated = retriedStep(next, "invalid_planning_report", errorMessage(error));
       }
     } else if (observed.state === "failed") {
-      updated = failedStep(next, observed.reason);
-      if (observed.tryOtherModel && updated.reason !== "review_cycle_complete") {
-        updated = { ...updated, status: "ready", reason: null };
-      }
+      updated = retriedStep(next, observed.reason, undefined, observed.tryOtherModel);
     } else {
       return;
     }

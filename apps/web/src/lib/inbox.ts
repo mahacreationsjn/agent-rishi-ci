@@ -14,7 +14,7 @@ const GROUPS: { id: InboxItemKind; title: string; filter: Exclude<InboxFilter, "
   { id: "team_approval", title: "Team approvals", filter: "asks" },
   { id: "integration_approval", title: "Integration approvals", filter: "asks" },
   { id: "planning_approval", title: "Plans to approve", filter: "asks" },
-  { id: "planning_model_wait", title: "Planning model availability", filter: "problems" },
+  { id: "planning_model_wait", title: "Planning on hold", filter: "problems" },
   { id: "spec_approval", title: "Specs to approve", filter: "asks" },
   { id: "setup_change", title: "Setup changes", filter: "asks" },
   { id: "budget_stop", title: "Budgets that stopped work", filter: "asks" },

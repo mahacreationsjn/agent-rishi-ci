@@ -50,24 +50,40 @@ function invalid(reason: string): never {
   throw conflict(reason, "invalid_planning_report");
 }
 
+/** A place in the repository, as findings cite it: `src/a.ts`, `stats.js:1-4`, `README.md (Usage)`. */
+const REPOSITORY_REF = /^(?![a-z][a-z0-9+.-]*:\/\/)\S*[\w)\]-](?:\/|\.\w)/i;
+
 /**
  * Verify that when structured `sources` are attached to a ResearchReport (F11.2), every finding
- * reference maps to a persisted source entry with URL, date, source name, and claim.
+ * reference maps to a persisted source entry with URL, date, source name, and claim, or names a
+ * place in the repository: a source has a URL, so a file can't be one. `earlier`: the ids of the
+ * run's reports, which a revised finding may name as well.
  */
-export function validateResearchEvidence(report: ResearchReport): void {
+export function validateResearchEvidence(
+  report: ResearchReport,
+  earlier: readonly string[] = [],
+): void {
   if (!report.sources) return;
-  const known = new Set<string>();
-  for (const s of report.sources) {
-    known.add(s.id);
-    known.add(s.url);
-  }
+  const known = report.sources.flatMap(({ id, url }) => [id, url.replace(/\/$/, "")]);
+  // The source itself, or with a note after it: "https://a.example/x/ (read today)".
+  const names = (ref: string) =>
+    known.some((k) => ref.startsWith(k) && /^\/?(?:$|[\s#(,;])/.test(ref.slice(k.length)));
   for (const finding of report.findings) {
     for (const ref of finding.evidenceRefs) {
-      if (!known.has(ref)) {
+      if (names(ref) || REPOSITORY_REF.test(ref)) continue;
+      if (!earlier.some((id) => ref.includes(id))) {
         invalid(`Research finding "${finding.id}" cites unknown evidence ref "${ref}".`);
       }
     }
   }
+}
+
+/**
+ * A report with its plan's and its own number as the run counts them. A step only ever sees one
+ * plan, so a number a model got wrong says nothing about its work.
+ */
+function numbered(report: unknown, versions: Record<string, number>): unknown {
+  return report && typeof report === "object" ? { ...report, ...versions } : report;
 }
 
 export function acceptReport(run: PlanningRun, text: unknown, provider: string): PlanningRun {
@@ -84,8 +100,15 @@ export function acceptReport(run: PlanningRun, text: unknown, provider: string):
     recordedAt: new Date().toISOString(),
   };
   const plan = latest(run, "plan");
+  const planVersion = plan?.report.planVersion ?? 0;
   const review = latest(run, "review");
-  const next: PlanningRun = { ...run, active: null, status: "ready", reason: null };
+  const next: PlanningRun = {
+    ...run,
+    active: null,
+    status: "ready",
+    reason: null,
+    stepFailures: undefined,
+  };
   const add = (state: Partial<PlanningRun>, report: PlanningReport): PlanningRun => ({
     ...next,
     ...state,
@@ -95,14 +118,14 @@ export function acceptReport(run: PlanningRun, text: unknown, provider: string):
   switch (stage) {
     case "research": {
       const report = ResearchReport.parse(text);
-      validateResearchEvidence(report);
+      validateResearchEvidence(
+        report,
+        run.reports.map(({ id }) => id),
+      );
       return add({ stage: "plan" }, { ...meta, kind: "research", report });
     }
     case "plan": {
-      const report = PlanReport.parse(text);
-      if (report.planVersion !== (plan?.report.planVersion ?? 0) + 1) {
-        return invalid("The plan must use the next plan version.");
-      }
+      const report = PlanReport.parse(numbered(text, { planVersion: planVersion + 1 }));
       const unchanged =
         plan && review?.report.verdict === "changes_requested" && !meaningfulRevision(run, report);
       return add(
@@ -118,12 +141,8 @@ export function acceptReport(run: PlanningRun, text: unknown, provider: string):
       );
     }
     case "review": {
-      const report = PlanningReviewReport.parse(text);
-      if (
-        !plan ||
-        report.planVersion !== plan.report.planVersion ||
-        provider === run.planProvider
-      ) {
+      const report = PlanningReviewReport.parse(numbered(text, { planVersion }));
+      if (!plan || provider === run.planProvider) {
         return invalid("Review must cover the current plan and use a different provider.");
       }
       const keys = new Set(plan.report.tasks.map((task) => task.taskKey));
@@ -153,18 +172,22 @@ export function acceptReport(run: PlanningRun, text: unknown, provider: string):
       return add(state, { ...meta, kind: "review", report });
     }
     case "estimate": {
-      const report = PlanningEstimateReport.parse(text);
+      const estimateVersion = (latest(run, "estimate")?.report.estimateVersion ?? 0) + 1;
+      const given = PlanningEstimateReport.parse(numbered(text, { planVersion, estimateVersion }));
+      const { scopeChangeRequired, ...figures } = given;
+      const report: PlanningEstimateReport =
+        scopeChangeRequired && fitsBudget(run, given) ? figures : given;
       const required = new Set(plan?.report.tasks.map((task) => task.taskKey));
       if (
         !plan ||
         review?.report.verdict !== "approved" ||
         review.report.planVersion !== plan.report.planVersion ||
-        report.planVersion !== plan.report.planVersion ||
-        report.estimateVersion !== (latest(run, "estimate")?.report.estimateVersion ?? 0) + 1 ||
         report.costByTaskUsd.length !== required.size ||
         report.costByTaskUsd.some(({ taskKey }) => !required.has(taskKey))
       ) {
-        return invalid("Estimate must match the current reviewed plan and every task.");
+        return invalid(
+          `Estimate each task of the reviewed plan once: ${[...required].join(", ")}.`,
+        );
       }
       if (report.scopeChangeRequired) {
         const state: Partial<PlanningRun> =
@@ -197,6 +220,11 @@ export function acceptReport(run: PlanningRun, text: unknown, provider: string):
       );
     }
   }
+}
+
+/** The figures decide, not the words: an estimator also writes "None: well within the target". */
+function fitsBudget(run: PlanningRun, { estimatedRangeUsd: { high } }: PlanningEstimateReport) {
+  return high <= (run.targetBudgetUsd ?? high) && !(high >= (run.lowerCapThanUsd ?? Infinity));
 }
 
 function meaningfulRevision(run: PlanningRun, next: PlanReport): boolean {

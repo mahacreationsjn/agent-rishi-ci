@@ -345,7 +345,7 @@ function noticeDetail(n: Notice): string {
       // A held-back message is the task itself: deliver all of it, as a direct message would.
       return ` · ${quote(n.data.text, Number.POSITIVE_INFINITY)}`;
     case "reminder":
-      return ` · ${quote(n.data.note, 2000)} (scheduled for ${n.notBefore ?? n.createdAt})`;
+      return ` · ${quote(n.data.note, 2000)}${n.notBefore ? ` (scheduled for ${n.notBefore})` : ""}`;
     case "factory.update":
       return ` · ${n.data.event}\n${quote(n.data.text, 4000)}`;
   }
