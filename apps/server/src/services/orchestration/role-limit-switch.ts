@@ -1,6 +1,7 @@
 import {
   type AgentEventOf,
   agentEventToNewEvent,
+  type ErrorInfo,
   type InboxItem,
   PROVIDER_SWITCH_CODE,
   type ProviderSwitchData,
@@ -60,6 +61,8 @@ export interface RoleLimitSwitchDeps {
   route?: (session: Session) => RouteCheck | null;
   /** The user's IANA timezone, for the reset time in the notice. */
   timezone: () => string;
+  /** Between tries to leave a session that didn't open (tests). */
+  startRefusedWaitMs?: number;
   now?: () => number;
   log?: (message: string) => void;
 }
@@ -93,6 +96,7 @@ export function roleRouting(deps: {
 
 type Sent = Pick<QueuedMessage, "input" | "from">;
 type TurnRef = { threadId: string; turnId: string };
+const START_REFUSED_TRIES = 20;
 
 /** The inbox item about a role's provider switch: one per role, replaced by its next switch. */
 export function switchInboxId(role: Session["role"], projectId: string | null): string {
@@ -123,8 +127,10 @@ export class RoleLimitSwitch {
   /** The limit a switch under way acts on, by the session that hit it. */
   private readonly hits = new Map<
     string,
-    { retryAt: string | null; at: TurnRef; why: string | null }
+    { retryAt: string | null; at: TurnRef | null; why: string | null }
   >();
+  /** Sessions being left because their provider refused to open them. */
+  private readonly refused = new Set<string>();
   private work: Promise<void> = Promise.resolve();
 
   constructor(private readonly deps: RoleLimitSwitchDeps) {}
@@ -137,7 +143,9 @@ export class RoleLimitSwitch {
   onEvents(events: RawEventEnvelope[]): void {
     for (const e of events) {
       if (!e.sessionId) continue;
-      if (e.type === "agent.turn.started") {
+      if (e.type === "session.updated") {
+        this.startRefused(e.sessionId);
+      } else if (e.type === "agent.turn.started") {
         const event = e.payload as AgentEventOf<"turn.started">;
         const waiting = this.pending.get(e.sessionId);
         if (!waiting) continue;
@@ -151,9 +159,42 @@ export class RoleLimitSwitch {
         if (!movesRole(event.error)) continue;
         if (!this.deps.settings.get().providers.autoSwitchOnLimit) continue;
         this.work = this.work
-          .then(() => this.switch(session, event))
+          .then(async () => {
+            const at = { threadId: event.threadId, turnId: event.turnId };
+            await this.switch(session, event.error, at);
+          })
           .catch((error) => this.deps.log?.(`provider switch: ${errorMessage(error)}`));
       }
+    }
+  }
+
+  /**
+   * A role's session its provider refused to open (`Session.startError`: signed out, too old),
+   * on the role's own provider or on a fallback: the next one takes over. Its messages wait in
+   * its queue and move along, so nothing is sent again.
+   */
+  private startRefused(sessionId: string): void {
+    const session = this.deps.repo.find(sessionId)?.session;
+    if (!session || session.role === "agent" || session.archivedAt) return;
+    const error = session.startError;
+    if (session.status !== "failed" || !error || !movesRole(error)) return;
+    if (this.refused.has(sessionId) || !this.deps.settings.get().providers.autoSwitchOnLimit) {
+      return;
+    }
+    this.refused.add(sessionId);
+    this.work = this.work
+      .then(() => this.leaveRefused(sessionId, error))
+      .catch((failed) => this.deps.log?.(`provider switch: ${errorMessage(failed)}`))
+      .finally(() => this.refused.delete(sessionId));
+  }
+
+  private async leaveRefused(sessionId: string, error: ErrorInfo): Promise<void> {
+    // The message that opened it may still be on its way back to the queue.
+    for (let tries = 0; tries < START_REFUSED_TRIES; tries++) {
+      const session = this.deps.repo.find(sessionId)?.session;
+      if (!session || session.archivedAt || session.status !== "failed") return;
+      if (await this.switch(session, error, null)) return;
+      await new Promise((resolve) => setTimeout(resolve, this.deps.startRefusedWaitMs ?? 300));
     }
   }
 
@@ -162,12 +203,15 @@ export class RoleLimitSwitch {
     return this.work;
   }
 
-  private async switch(session: Session, event: AgentEventOf<"turn.failed">): Promise<void> {
-    const retryAt = event.error.retryAt ?? null;
-    const at = { threadId: event.threadId, turnId: event.turnId };
-    const why = unusableReason(event.error);
+  /** `at`: the turn that failed; null when the session didn't open. True once it is settled. */
+  private async switch(session: Session, error: ErrorInfo, at: TurnRef | null): Promise<boolean> {
+    const retryAt = error.retryAt ?? null;
+    const why = unusableReason(error);
     const route = this.deps.route?.(session) ?? null;
-    if (route) return why ? undefined : this.reroute(session, route, retryAt, at);
+    if (route) {
+      if (!why && at) await this.reroute(session, route, retryAt, at);
+      return true;
+    }
     const now = this.deps.now?.() ?? Date.now();
     const earlier = this.deps.repo.find(session.id)?.startMeta?.fallback ?? null;
     const fallback = afterLimit(earlier, session.provider, retryAt, now);
@@ -188,14 +232,16 @@ export class RoleLimitSwitch {
     });
     if (!to) {
       const data = { reason: "no_fallback", from: session.provider, to: null, retryAt } as const;
-      this.notice(session.id, at, data, this.text(data, why));
-      return;
+      if (at) this.notice(session.id, at, data, this.text(data, why));
+      return true;
     }
     this.hits.set(session.id, { retryAt, at, why });
     try {
-      const first = this.lastSent.get(session.id);
+      // A session that didn't open never got its message: it is still in the queue.
+      const first = at ? this.lastSent.get(session.id) : undefined;
       const created = await this.deps.roles.fallBack(session, { provider: to, fallback, first });
       if (created) this.lastSent.delete(session.id);
+      return Boolean(created);
     } finally {
       this.hits.delete(session.id);
     }
@@ -293,7 +339,7 @@ export class RoleLimitSwitch {
       hit?.why,
     );
     // In the chat that hit the limit (now archived), and in the new one once its turn starts.
-    if (why === "limit" && hit) this.notice(from.id, hit.at, data, message);
+    if (why === "limit" && hit?.at) this.notice(from.id, hit.at, data, message);
     this.pending.set(to.id, { data, message });
     this.deps.inbox.put(this.inboxItem(to, message));
   }

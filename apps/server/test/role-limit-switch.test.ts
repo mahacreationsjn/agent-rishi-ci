@@ -117,6 +117,32 @@ describe("role sessions: switching provider at a usage limit (§8.1)", () => {
   );
 
   it(
+    "moves on from a provider that refuses to open the session, with the waiting messages",
+    withRoles(async (env) => {
+      env.providers([...BOTH, { id: "gemini", readOnly: true }]);
+      const old = await pmAtLimit(env);
+      const [second] = env.livePms();
+      expect(second?.provider).toBe("codex");
+      env.repo.update(second?.id as string, (s) => ({
+        ...s,
+        status: "failed",
+        startError: { code: "open_failed", message: "Codex is not signed in", kind: "auth" },
+      }));
+      await vi.waitFor(async () => {
+        await env.limits.idle();
+        expect(env.livePms().map((p) => p.provider)).toEqual(["gemini"]);
+      });
+      const [pm] = env.livePms();
+      // Once, though it moved twice.
+      expect(env.queue(pm?.id as string)).toEqual([{ from: "user", text: "Ship the fix" }]);
+      expect(env.inbox.find(switchInboxId("pm", "p1"))?.body).toContain(
+        "Switched from codex to gemini: codex can't run it now (Codex is not signed in)",
+      );
+      expect(env.repo.get(old.id).archivedAt).toBeTruthy();
+    }),
+  );
+
+  it(
     "says so once when no other provider can take over from one that can't run",
     withRoles(async (env) => {
       env.providers(BOTH);
