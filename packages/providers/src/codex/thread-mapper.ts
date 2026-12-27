@@ -283,7 +283,7 @@ export class CodexThreadMapper {
     else if (turn.status === "interrupted") this.close({ type: "interrupted" }, turn.id, forkPoint);
     else {
       const info = turn.error?.codexErrorInfo;
-      const kind = classifyCodexError(info);
+      const kind = classifyCodexError(info, turn.error?.message);
       const retryAt = kind === "usage_limit" ? usageLimitResetsAt(this.o.limits()) : undefined;
       this.close(
         {

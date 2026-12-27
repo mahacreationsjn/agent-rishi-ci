@@ -25,6 +25,7 @@ import {
   type RiskAssessment,
   type RiskContext,
 } from "../policy/risk";
+import { ROLE_ADVICE } from "../policy/role-advice";
 import { classifySearch } from "../policy/searches";
 import { workdirRisk } from "../policy/workdir";
 import { stableJson } from "../util/stable-json";
@@ -158,7 +159,7 @@ export class AcpPolicy {
     const declared = this.kindOf(call);
     if (declared) {
       if (this.isReadOnly) {
-        return { kind: "deny", message: `${this.readOnlyPrefix()}: this tool is not allowed.` };
+        return { kind: "deny", message: this.refusal("this tool is not allowed") };
       }
       return {
         kind: "ask",
@@ -259,7 +260,7 @@ export class AcpPolicy {
     if (this.isReadOnly || this.planning) {
       if (touchesAgentRishi(risk) && this.isReadOnly) return this.credentialsDenial();
       if (this.isReadOnly && risk.risky && refusedReadOnly(risk)) {
-        return { kind: "deny", message: `${this.readOnlyPrefix()}: ${risk.reason}.` };
+        return { kind: "deny", message: this.refusal(risk.reason) };
       }
       // Agent sessions (read-only level, or planning) may run the project's checks; roles may not.
       const reason = readOnlyCommandDenial(command, {
@@ -268,7 +269,7 @@ export class AcpPolicy {
         platform: this.ctx.platform,
         dir: resolveAgainst(dir ?? this.ctx.cwd, this.ctx),
       });
-      if (reason) return { kind: "deny", message: `${this.readOnlyPrefix()}: ${reason}.` };
+      if (reason) return { kind: "deny", message: this.refusal(reason) };
       if (this.isReadOnly) return ALLOW;
     }
     return this.gate(risk, "command");
@@ -281,7 +282,7 @@ export class AcpPolicy {
         message: this.planning
           ? "Plan mode: no edits until the plan is approved. Present the plan instead."
           : this.readOnly
-            ? "This session is read-only: it cannot edit files. Act through Agent Rishi tools instead."
+            ? `This session is read-only: it cannot edit files. ${ROLE_ADVICE}`
             : "This session has read-only permissions: it cannot edit files, commit or push. Report what you found instead.",
       };
     }
@@ -292,7 +293,7 @@ export class AcpPolicy {
 
   /** A call that doesn't say what it does: refused when read-only, else asked at every level. */
   private unidentified(action: ApprovalAction, reason: string): AcpPolicyDecision {
-    if (this.isReadOnly) return { kind: "deny", message: `${this.readOnlyPrefix()}: ${reason}.` };
+    if (this.isReadOnly) return { kind: "deny", message: this.refusal(reason) };
     return { kind: "ask", action, reason, onceOnly: true };
   }
 
@@ -302,12 +303,17 @@ export class AcpPolicy {
    */
   private unknown(action: ApprovalAction, reason: string): AcpPolicyDecision {
     if (this.isReadOnly) {
-      return { kind: "deny", message: `${this.readOnlyPrefix()}: this tool is not allowed.` };
+      return { kind: "deny", message: this.refusal("this tool is not allowed") };
     }
     if (this.planning || this.autonomy === "supervised" || action === "file_change") {
       return { kind: "ask", action, reason };
     }
     return ALLOW;
+  }
+
+  private refusal(why: string): string {
+    const advice = this.readOnly && !this.planning ? ` ${ROLE_ADVICE}` : "";
+    return `${this.readOnlyPrefix()}: ${why}.${advice}`;
   }
 
   private readOnlyPrefix(): string {
@@ -319,7 +325,7 @@ export class AcpPolicy {
     return {
       kind: "deny",
       message: this.readOnly
-        ? "This session is read-only: Agent Rishi's own home and credential files are off limits. Act through Agent Rishi tools instead."
+        ? `This session is read-only: Agent Rishi's own home and credential files are off limits. ${ROLE_ADVICE}`
         : "This session has read-only permissions: Agent Rishi's own home and credential files are off limits. Report what you found instead.",
     };
   }

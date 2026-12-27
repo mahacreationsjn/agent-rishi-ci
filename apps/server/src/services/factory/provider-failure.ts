@@ -63,6 +63,8 @@ export function providerFailure(
     return { reason: "at its usage limit", until: plausible(turn.error.retryAt) };
   }
   if (turn.error.kind === "auth") return NOT_SIGNED_IN;
+  // Its model only: the provider may run others.
+  if (turn.error.kind === "model_refused") return { reason: FAILING_TO_START, until: null };
   return null;
 }
 

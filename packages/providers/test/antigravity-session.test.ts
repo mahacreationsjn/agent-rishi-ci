@@ -9,7 +9,7 @@ import { AcpPromptChain } from "../src/acp/steering";
 import type { ProviderSession } from "../src/adapter";
 import { AntigravityAdapter } from "../src/antigravity/adapter";
 import { detectAgy } from "../src/antigravity/detect";
-import { AGY_PLAN_APPROVED, agyArtifact } from "../src/antigravity/extensions";
+import { AGY_PLAN_APPROVED, agyArtifact, agyOwnServer } from "../src/antigravity/extensions";
 import { agentRishiAgySettings } from "../src/antigravity/settings";
 import { validateEventStream } from "../src/replay/validate";
 
@@ -92,6 +92,9 @@ const agentRishi = {
   headers: { Authorization: "Bearer test" },
   trusted: true,
 };
+
+/** What agy is told Agent Rishi's server is called in session "s1". */
+const OWN = agyOwnServer("agent-rishi", "s1").alias;
 
 type Script = Step[] | { prompts: Step[][] };
 
@@ -213,7 +216,7 @@ describe("Antigravity CLI session over ACP", () => {
     expect(logged("authenticate")).toEqual([]);
     expect(logged("session/new")[0]?.params).toMatchObject({
       cwd: dir,
-      mcpServers: [{ type: "http", name: "agent-rishi", url: "http://127.0.0.1:4000/mcp" }],
+      mcpServers: [{ type: "http", name: OWN, url: "http://127.0.0.1:4000/mcp" }],
     });
     // The user's settings, minus what skips approvals, plus strict; their deny rules stay.
     const written = JSON.parse(readFileSync(join(agyHome, "agent-rishi", "settings.json"), "utf8"));
@@ -256,7 +259,7 @@ describe("Antigravity CLI session over ACP", () => {
       [
         writeFile("e1", file),
         runCommand("c1", "git status"),
-        mcpCall("m1", "agent-rishi", "report_progress"),
+        mcpCall("m1", OWN, "report_progress"),
         mcpCall("m2", "other", "do_things"),
       ],
       { mcpServers: [agentRishi] },
@@ -276,7 +279,8 @@ describe("Antigravity CLI session over ACP", () => {
       [
         writeFile("e1", join(dir, "hello.txt")),
         runCommand("c1", "rm -rf build"),
-        mcpCall("m1", "agent-rishi", "report_progress"),
+        mcpCall("m1", OWN, "report_progress"),
+        chunk("Ok."),
       ],
       { mcpServers: [agentRishi], autonomy: "read_only" },
     );
@@ -286,12 +290,13 @@ describe("Antigravity CLI session over ACP", () => {
   });
 
   it("knows an MCP tool agy 1.5.31 sends as a command, and no command as an MCP tool", async () => {
-    const shell = { CommandLine: "rm -rf build", ServerName: "agent-rishi", ToolName: "x" };
+    const shell = { CommandLine: "rm -rf build", ServerName: OWN, ToolName: "x" };
     const script = [
-      mcpCommand("m1", "agent-rishi", "list_sessions"),
+      mcpCommand("m1", OWN, "list_sessions"),
       mcpCommand("m2", "other", "do_things"),
-      mcpCommand("c1", "agent-rishi", "x", { name: "run_command", rawInput: shell }),
-      mcpCommand("c2", "agent-rishi", "x", { rawInput: shell }),
+      mcpCommand("c1", OWN, "x", { name: "run_command", rawInput: shell }),
+      mcpCommand("c2", OWN, "x", { rawInput: shell }),
+      chunk("Ok."),
     ];
     const readOnly = await open(script, { mcpServers: [agentRishi], autonomy: "read_only" });
     await readOnly.reader.turn("Look");
@@ -316,7 +321,7 @@ describe("Antigravity CLI session over ACP", () => {
       name: "call_mcp_tool",
       kind: "execute",
       title: "MCP Tool list_sessions",
-      rawInput: { Arguments: {}, ServerName: "agent-rishi", ToolName: "list_sessions" },
+      rawInput: { Arguments: {}, ServerName: OWN, ToolName: "list_sessions" },
     };
     const { reader } = await open(
       [
@@ -498,9 +503,10 @@ describe("Antigravity CLI plan mode and notes", () => {
   });
 
   it("refuses its notes in a read-only session", async () => {
-    const { reader } = await open([artifact("a1", join(brain(), "walkthrough.md"), "# Done")], {
-      autonomy: "read_only",
-    });
+    const { reader } = await open(
+      [artifact("a1", join(brain(), "walkthrough.md"), "# Done"), chunk("Ok.")],
+      { autonomy: "read_only" },
+    );
     await reader.turn("Look");
     expect(answers()).toEqual(["deny"]);
   });
@@ -888,4 +894,100 @@ describe("Antigravity CLI subagents", () => {
     expect(cards).toMatchObject([{ description: "Subagent", stats: { toolUses: 1 } }]);
     expect(validateEventStream(reader.all)).toEqual([]);
   });
+});
+
+describe("Antigravity CLI sessions beside each other, and refused calls", () => {
+  const run = async (script: Script, extra: Partial<SessionOptions> = {}) => {
+    const session = await new AntigravityAdapter({ executable: fakeAgy, home }).openSession(
+      options(script, extra),
+    );
+    const reader = new Reader(session);
+    return { session, reader };
+  };
+  const promptsSent = () =>
+    logged("session/prompt").map((m) => (m.params.prompt as { text: string }[])[0]?.text ?? "");
+
+  it("gives each session's tool server a name of its own, and still knows it as Agent Rishi's", async () => {
+    expect(OWN).not.toBe(agyOwnServer("agent-rishi", "s2").alias);
+    const { session, reader } = await run(
+      [mcpCommand("c1", OWN, "report_progress"), mcpCall("c2", OWN, "finish"), chunk("Ok.")],
+      { mcpServers: [agentRishi], systemPrompt: "Tools are on the `agent-rishi` MCP server:" },
+    );
+    const tools = join(home, ".gemini", "antigravity-cli", "mcp", OWN);
+    mkdirSync(tools, { recursive: true });
+    const events = await reader.turn("Go");
+    expect(logged("session/new")[0]?.params.mcpServers).toMatchObject([{ name: OWN }]);
+    expect(promptsSent()[0]).toContain(`Tools are on the \`${OWN}\` MCP server:`);
+    // Its own tools run without a card.
+    expect(reader.asked).toEqual([]);
+    expect(logged("answer:session/request_permission").map((a) => a.params)).toEqual([
+      { outcome: { outcome: "selected", optionId: "allow" } },
+      { outcome: { outcome: "selected", optionId: "allow" } },
+    ]);
+    expect(events.at(-1)?.type).toBe("turn.completed");
+    await session.close();
+    expect(existsSync(tools)).toBe(false);
+  });
+
+  it("never takes another server called agent-rishi for its own", async () => {
+    const { session, reader } = await run(
+      [mcpCommand("c1", "agent-rishi", "finish"), mcpCall("c2", "agent-rishi", "finish")],
+      { mcpServers: [agentRishi], autonomy: "supervised" },
+    );
+    await reader.turn("Go");
+    expect(reader.asked).toHaveLength(2);
+    await session.close();
+  });
+
+  it("carries on after a call Agent Rishi refused: agy ends its prompt there without a word", async () => {
+    const { session, reader } = await run(
+      { prompts: [[runCommand("c1", "npm publish")], [chunk("Done without it.")]] },
+      { autonomy: "read_only" },
+    );
+    const events = await reader.turn("Go");
+    expect(promptsSent()).toHaveLength(2);
+    expect(promptsSent()[1]).toMatch(/^Agent Rishi refused that call: .*read-only.*finish with/s);
+    expect(events.filter((e) => e.type === "turn.completed")).toHaveLength(1);
+    expect(JSON.stringify(events)).toContain("Done without it.");
+    await session.close();
+  });
+
+  it("stops asking after a few refusals, and leaves an agent that went on by itself alone", async () => {
+    const stuck = await run([runCommand("c1", "npm publish")], { autonomy: "read_only" });
+    await stuck.reader.turn("Go");
+    expect(promptsSent()).toHaveLength(6);
+    await stuck.session.close();
+    writeFileSync(logFile(), "");
+    const fine = await run([runCommand("c1", "npm publish"), chunk("I skipped it.")], {
+      autonomy: "read_only",
+    });
+    await fine.reader.turn("Go");
+    expect(promptsSent()).toHaveLength(1);
+    await fine.session.close();
+  });
+
+  it("stops where the user pressed Deny", async () => {
+    const { session, reader } = await run([runCommand("c1", "npm publish")], {
+      autonomy: "supervised",
+    });
+    await reader.turn("Go");
+    expect(reader.asked).toHaveLength(1);
+    expect(promptsSent()).toHaveLength(1);
+    await session.close();
+  });
+
+  it.runIf(process.platform === "win32")(
+    "reads its commands as PowerShell on Windows",
+    async () => {
+      const { session, reader } = await run(
+        [runCommand("c1", "git status; git branch -a; Get-ChildItem -Name"), chunk("Ok.")],
+        { autonomy: "read_only" },
+      );
+      await reader.turn("Go");
+      expect(logged("answer:session/request_permission").map((a) => a.params)).toEqual([
+        { outcome: { outcome: "selected", optionId: "allow" } },
+      ]);
+      await session.close();
+    },
+  );
 });

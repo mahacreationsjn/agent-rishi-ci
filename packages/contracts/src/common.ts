@@ -56,6 +56,8 @@ export type ProviderId = z.infer<typeof ProviderId>;
  * - `auth`: the provider's login or credentials need the user.
  * - `setup`: the provider's CLI can't run sessions as installed: it is older than the oldest
  *   version Agent Rishi supports, so the user has to update it. Given when a session can't open.
+ * - `model_refused`: the provider won't run this model for this account (it isn't offered there, or
+ *   asks for a consent the user hasn't given); another model or provider works.
  * - `fatal`: anything else; retrying the same turn won't help.
  */
 export const ErrorKind = z.enum([
@@ -64,6 +66,7 @@ export const ErrorKind = z.enum([
   "context_full",
   "auth",
   "setup",
+  "model_refused",
   "fatal",
 ]);
 export type ErrorKind = z.infer<typeof ErrorKind>;

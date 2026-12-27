@@ -19,8 +19,18 @@ function codeOf(info: CodexErrorInfo): string {
   return typeof info === "string" ? info : (Object.keys(info)[0] ?? "other");
 }
 
-/** Classify a failed Codex turn by its `codexErrorInfo` (§7.3 `ErrorInfo.kind`). */
-export function classifyCodexError(info: CodexErrorInfo | null | undefined): ErrorKind {
+/** "The 'x' model is not supported when using Codex with a ChatGPT account." */
+const REFUSED = /\bmodel\b.{0,40}\bnot supported\b/i;
+
+/**
+ * Classify a failed Codex turn by its `codexErrorInfo` (§7.3 `ErrorInfo.kind`), and a model the
+ * account can't use by its message: Codex has no code for it.
+ */
+export function classifyCodexError(
+  info: CodexErrorInfo | null | undefined,
+  message = "",
+): ErrorKind {
+  if (REFUSED.test(message)) return "model_refused";
   if (!info) return "fatal";
   const code = codeOf(info);
   if (code === "contextWindowExceeded") return "context_full";

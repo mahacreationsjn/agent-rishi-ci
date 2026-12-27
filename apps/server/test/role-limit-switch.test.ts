@@ -84,6 +84,139 @@ describe("role sessions: switching provider at a usage limit (§8.1)", () => {
     }),
   );
 
+  it.each([
+    ["model_refused", "Every provider serving this model trains on request data"],
+    ["auth", "OAuth session expired"],
+    ["setup", "The CLI is too old"],
+  ] as const)(
+    "moves the PM on when its provider can't run it (%s), and says why and what to change",
+    (kind, message) =>
+      withRoles(async (env) => {
+        env.providers(BOTH);
+        const old = await env.roles.ensure("pm", "p1");
+        env.settle(old.id);
+        await env.sessions.send(old.id, text("Ship the fix"), "user");
+        env.failTurn(old.id, "t1", { message, kind });
+        await env.limits.idle();
+
+        const [pm] = env.livePms();
+        expect(env.livePms()).toHaveLength(1);
+        expect(pm?.provider).toBe("codex");
+        expect(env.queue(pm?.id as string)).toEqual([{ from: "user", text: "Ship the fix" }]);
+        const [notice] = switchNotices(env.repo, old);
+        expect(notice?.reason).toBe("unusable");
+        expect(notice?.message).toContain("Switched from claude to codex: claude can't run it now");
+        expect(notice?.message).toContain(message);
+        expect(notice?.message).toContain("Settings → Providers");
+        expect(env.inbox.find(switchInboxId("pm", "p1"))?.body).toBe(notice?.message);
+        // It stays there: nothing says when the first one works again.
+        env.settle(pm?.id as string);
+        vi.setSystemTime(TEST_START.getTime() + 24 * HOUR);
+        expect((await env.roles.ensure("pm", "p1")).id).toBe(pm?.id);
+      })(),
+  );
+
+  it(
+    "takes a model chosen in settings to the conversations that ran on the earlier one",
+    withRoles(async (env) => {
+      env.providers(BOTH);
+      env.setQuietly({ providers: { pm: { provider: "claude", model: "free" } } });
+      const pm = await env.roles.ensure("pm", "p1");
+      env.settle(pm.id);
+      expect(pm.model).toBe("free");
+      await env.set({ providers: { pm: { provider: "claude", model: "paid", effort: "high" } } });
+      expect(env.livePms().map((p) => [p.id, p.model, p.effort])).toEqual([
+        [pm.id, "paid", "high"],
+      ]);
+      // One given a model of its own in its chat keeps it.
+      await env.sessions.update(pm.id, { model: "mine" });
+      await env.set({ providers: { pm: { provider: "claude", model: "other" } } });
+      expect(env.livePms().map((p) => [p.id, p.model])).toEqual([[pm.id, "mine"]]);
+    }),
+  );
+
+  it(
+    "tries the model chosen in settings before another provider when the old one is refused",
+    withRoles(async (env) => {
+      env.providers(BOTH);
+      env.setQuietly({ providers: { pm: { provider: "claude", model: "free" } } });
+      const old = await env.roles.ensure("pm", "p1");
+      env.settle(old.id);
+      // Changed by a version that left the running conversations as they were.
+      env.setQuietly({ providers: { pm: { provider: "claude", model: "paid" } } });
+      await env.sessions.send(old.id, text("Ship the fix"), "user");
+      const refused = { message: "The model isn't offered to you", kind: "model_refused" } as const;
+      env.failTurn(old.id, "t1", refused);
+      await env.limits.idle();
+      const [next] = env.livePms();
+      expect([next?.provider, next?.model]).toEqual(["claude", "paid"]);
+      expect(env.queue(next?.id as string)).toEqual([{ from: "user", text: "Ship the fix" }]);
+      // Refused too: only then another provider.
+      env.settle(next?.id as string);
+      env.failTurn(next?.id as string, "t2", refused);
+      await env.limits.idle();
+      expect(env.livePms().map((p) => p.provider)).toEqual(["codex"]);
+    }),
+  );
+
+  it(
+    "moves on from a provider that refuses to open the session, with the waiting messages",
+    withRoles(async (env) => {
+      env.providers([...BOTH, { id: "gemini", readOnly: true }]);
+      const old = await pmAtLimit(env);
+      const [second] = env.livePms();
+      expect(second?.provider).toBe("codex");
+      env.repo.update(second?.id as string, (s) => ({
+        ...s,
+        status: "failed",
+        startError: { code: "open_failed", message: "Codex is not signed in", kind: "auth" },
+      }));
+      await vi.waitFor(async () => {
+        await env.limits.idle();
+        expect(env.livePms().map((p) => p.provider)).toEqual(["gemini"]);
+      });
+      const [pm] = env.livePms();
+      // Once, though it moved twice.
+      expect(env.queue(pm?.id as string)).toEqual([{ from: "user", text: "Ship the fix" }]);
+      expect(env.inbox.find(switchInboxId("pm", "p1"))?.body).toContain(
+        "Switched from codex to gemini: codex can't run it now (Codex is not signed in)",
+      );
+      expect(env.repo.get(old.id).archivedAt).toBeTruthy();
+    }),
+  );
+
+  it(
+    "says so once when no other provider can take over from one that can't run",
+    withRoles(async (env) => {
+      env.providers(BOTH);
+      env.ready(["claude"]);
+      const old = await env.roles.ensure("pm", "p1");
+      env.settle(old.id);
+      await env.sessions.send(old.id, text("Ship the fix"), "user");
+      env.failTurn(old.id, "t1", { message: "OAuth session expired", kind: "auth" });
+      await env.limits.idle();
+      const [notice] = switchNotices(env.repo, old);
+      expect(notice?.reason).toBe("no_fallback");
+      expect(notice?.message).toContain("claude can't run it now");
+      expect(notice?.message).toContain("no other provider is ready");
+      expect(notice?.message).not.toContain("usage limit");
+    }),
+  );
+
+  it(
+    "leaves a failure that isn't the provider's where it is",
+    withRoles(async (env) => {
+      env.providers(BOTH);
+      const old = await env.roles.ensure("pm", "p1");
+      env.settle(old.id);
+      await env.sessions.send(old.id, text("Ship the fix"), "user");
+      env.failTurn(old.id, "t1", { message: "Bad request", kind: "fatal" });
+      await env.limits.idle();
+      expect(env.livePms().map((p) => p.id)).toEqual([old.id]);
+      expect(switchNotices(env.repo, old)).toEqual([]);
+    }),
+  );
+
   it(
     "takes the provider the role's setting names first, and messages queued meanwhile follow",
     withRoles(async (env) => {

@@ -19,6 +19,7 @@ import { answerPermission } from "./approvals";
 import { acpMcpServers, agentCan, modelsOf, skippedNotice } from "./config";
 import { exitedOutcome, failedPrompt, stopNotice, stopOutcome } from "./errors";
 import { type AcpExtensionHost, type AcpSessionConfig, extensionHost } from "./extensions";
+import { FollowUps } from "./follow-ups";
 import { AcpEventMapper } from "./mapper";
 import { PendingNotices } from "./notices";
 import { type AcpPolicy, policyFor, trustedServers } from "./policy";
@@ -65,8 +66,7 @@ export class AcpSession implements ProviderSession {
   /** A `send()` still starting the agent (or switching its model): no turn or prompt yet. */
   private startingSend: StartingSend | undefined;
   private interrupted = false;
-  /** Sent as the next prompt of the running turn once its prompt ends (`continueWith`). */
-  private followUp: string | undefined;
+  private readonly followUps = new FollowUps(() => this.config.spec.endsOnRefusal === true);
   /** The running turn's prompts: its first, steers, follow-ups (`./steering`). */
   private readonly prompts: AcpPromptChain;
   /** The agent's requests still waiting for Agent Rishi's answer. */
@@ -80,8 +80,7 @@ export class AcpSession implements ProviderSession {
   private mode: string | undefined;
   private modeReports = 0; // How often the agent itself said its mode.
   private planning: boolean;
-  /** Warnings for the next turn's transcript (a notice needs a turn to sit in). */
-  private readonly notices = new PendingNotices();
+  private readonly notices = new PendingNotices(); // For the next turn's transcript.
   /** The last allow-list warning shown, so a restart repeats it only when it changed. */
   private allowListShown: string | undefined;
   /** Mode changes, one after the other (`applyMode`). */
@@ -215,7 +214,7 @@ export class AcpSession implements ProviderSession {
     if (this.startingSend === pending) this.startingSend = undefined;
     this.instructions = undefined;
     this.interrupted = false;
-    this.followUp = undefined;
+    this.followUps.beginTurn();
     this.mapper.beginTurn(pending.turnId);
     this.mapper.userMessage(input);
     this.flushNotice();
@@ -250,7 +249,7 @@ export class AcpSession implements ProviderSession {
       return;
     }
     this.interrupted = true;
-    this.followUp = undefined;
+    this.followUps.beginTurn();
     this.noteDropped(this.prompts.dropHeld());
     this.broker.cancelAll();
     if (this.acpSession) this.rpc?.notify("session/cancel", { sessionId: this.acpSession });
@@ -309,8 +308,7 @@ export class AcpSession implements ProviderSession {
         if (this.mapper.currentTurnId !== turnId) return;
         if (this.interrupted || result?.stopReason !== "end_turn") break;
         if (prompts.holding && prompts.flush()) continue;
-        const follow = this.followUp;
-        this.followUp = undefined;
+        const follow = this.followUps.next();
         if (!follow) break;
         prompts.push([{ type: "text", text: follow }]);
       }
@@ -331,8 +329,7 @@ export class AcpSession implements ProviderSession {
 
   /** Say in the transcript when a Stop dropped steers the agent never got. */
   private noteDropped(count: number): void {
-    if (count === 0) return;
-    this.mapper.notice("info", undeliveredNotice(count), "queued_messages_cancelled");
+    if (count) this.mapper.notice("info", undeliveredNotice(count), "queued_messages_cancelled");
   }
 
   private ensureAgent(): Promise<AcpRpc> {
@@ -387,8 +384,9 @@ export class AcpSession implements ProviderSession {
 
   /** `session/load` the resume token when the agent can; else (or when that fails) a new one. */
   private async openSession(rpc: AcpRpc): Promise<void> {
-    const { label } = this.config.spec;
-    const { servers, skipped } = acpMcpServers(this.opts.mcpServers, agentCan(this.info, "http"));
+    const { label, extensions } = this.config.spec;
+    const http = agentCan(this.info, "http");
+    const { servers, skipped } = acpMcpServers(this.opts.mcpServers, http, extensions?.mcpName);
     this.notices.add(skippedNotice(label, skipped));
     // `session/load` replays the history first, mode and config updates included: none of it
     // is news, and a replayed mode change must not end plan mode.
@@ -519,7 +517,7 @@ export class AcpSession implements ProviderSession {
       readOnly: () => this.policy.isReadOnly,
       exitPlanMode: () => this.exitPlanMode(),
       continueWith: (text) => {
-        if (this.mapper.currentTurnId && !this.interrupted) this.followUp = text;
+        if (this.mapper.currentTurnId && !this.interrupted) this.followUps.ask(text);
       },
     });
   }
@@ -551,6 +549,7 @@ export class AcpSession implements ProviderSession {
       const params = message.params as AcpSessionNotification | undefined;
       const mapper = params?.sessionId ? this.mapperOf(params.sessionId) : undefined;
       if (!params?.update || !mapper) return;
+      if (params.update.sessionUpdate === "agent_message_chunk") this.followUps.spoke();
       if (!this.subagents.handle(params.update, mapper)) mapper.handle(params.update);
       return;
     }
@@ -604,6 +603,7 @@ export class AcpSession implements ProviderSession {
         mcpServers: this.mcpServers,
         trustedServers: this.trusted,
         planApproved: () => this.endPlanning(),
+        refused: (reason) => mapper === this.mapper && this.followUps.refused(reason),
         ...(ext?.permission
           ? { own: (call) => ext.permission?.(req, call, this.host(sessionIdOf(req), mapper)) }
           : {}),

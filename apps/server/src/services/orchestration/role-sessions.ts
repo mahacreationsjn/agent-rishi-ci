@@ -20,6 +20,7 @@ import type { SessionRepo, StoredStartMeta } from "../sessions/repo";
 import type { SessionService } from "../sessions/session-service";
 import { limitReset } from "./role-fallback";
 import { freshRefusal, isOpenRequest } from "./role-fresh";
+import { modelChanges } from "./role-model";
 import { allRoleSessionIds, findRoleSession, roleSessionRefs } from "./role-queries";
 import {
   type FallbackPlan,
@@ -440,9 +441,25 @@ export class RoleSessions {
         this.recordSetting(session.id, previous[session.role].provider);
       }
     }
-    const run = this.applying.then(() => this.retireMoved());
+    const run = this.applying
+      .then(() => this.changeModels(previous))
+      .then(() => this.retireMoved());
     this.applying = run;
     return run;
+  }
+
+  /** A new model or effort for a role reaches the conversations it already has (`./role-model`). */
+  private async changeModels(before: Settings["providers"] | undefined): Promise<void> {
+    const settings = this.deps.settings.get();
+    if (!before) return;
+    const unrouted = this.current().filter((s) => routeList(settings.routing[s.role]).length === 0);
+    const modelsOf = (id: string) =>
+      this.deps.runner.providers().find((p) => p.id === id)?.models ?? [];
+    for (const { id, change } of modelChanges(unrouted, before, settings.providers, modelsOf)) {
+      await this.deps.sessions
+        .update(id, change)
+        .catch((error) => this.deps.log?.(`role sessions: model of ${id}: ${String(error)}`));
+    }
   }
 
   private async retireMoved(): Promise<void> {

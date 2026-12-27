@@ -40,6 +40,8 @@ export function skippedNotice(label: string, skipped: readonly string[]): string
 export function acpMcpServers(
   servers: readonly McpServerConfig[],
   http: boolean,
+  /** The name the agent gets for a server (`AcpExtensions.mcpName`). */
+  nameOf: (name: string) => string = (name) => name,
 ): { servers: AcpMcpServer[]; skipped: string[] } {
   const out: AcpMcpServer[] = [];
   const skipped: string[] = [];
@@ -51,14 +53,14 @@ export function acpMcpServers(
       }
       out.push({
         type: "http",
-        name: server.name,
+        name: nameOf(server.name),
         url: server.url,
         headers: Object.entries(server.headers ?? {}).map(([name, value]) => ({ name, value })),
       });
       continue;
     }
     out.push({
-      name: server.name,
+      name: nameOf(server.name),
       command: server.command,
       args: [...server.args],
       env: Object.entries(server.env ?? {}).map(([name, value]) => ({ name, value })),

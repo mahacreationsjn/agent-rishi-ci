@@ -109,6 +109,11 @@ export interface AcpExtensions {
     host: AcpExtensionHost,
   ): Promise<AcpPermissionResult> | undefined;
   /**
+   * The name the agent gets for the session's MCP server `name`, when it needs another one.
+   * `toolCall` turns it back.
+   */
+  mcpName?(name: string): string;
+  /**
    * Extra `clientCapabilities` fields to advertise in `initialize` (vendor `_meta` flags), e.g.
    * the `subagents` opt-in that makes the agent run subagents as child sessions.
    */
@@ -162,6 +167,12 @@ export interface AcpAgentSpec {
    * waits for an answer; that steer is held and sent again once the answer is out.
    */
   steering?: { waitRefusal?: RegExp };
+  /**
+   * The agent ends its prompt without a word when a call is refused, as if the user had stopped
+   * it. A refusal nobody pressed then gets a next prompt in the same turn that says why, so the
+   * agent carries on without that call (`FollowUps`).
+   */
+  endsOnRefusal?: boolean;
   /**
    * The warning for the agent's own allow-list in the worktree, if it has one with rules: what
    * they list runs without the agent asking, so Agent Rishi never sees it (§11.2). Read each time

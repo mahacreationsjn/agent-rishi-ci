@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readdirSync } from "node:fs";
 import path from "node:path";
 import type { ItemOf, RuntimeResponse } from "@agent-rishi/contracts";
@@ -60,15 +61,51 @@ export function agyArtifact(call: AcpToolState, brainDir: string): AgyArtifact |
  * the model can't give a command this one, whatever else it writes into the input: a call that
  * names no tool, or carries a command line as well, is one nothing can be said about.
  */
-export function agyToolFacts(call: AcpToolCall & { name?: unknown }): AcpToolFacts | undefined {
+export function agyToolFacts(
+  call: AcpToolCall & { name?: unknown },
+  own?: AgyOwnServer,
+): AcpToolFacts | undefined {
+  if (own && typeof call.name === "string") {
+    // Up to 1.5.30 the server is part of the tool's name.
+    for (const [name, server] of [
+      [own.alias, own.name],
+      [own.name, notOurs(own.name)],
+    ] as const) {
+      const prefix = `mcp_${name}_`;
+      if (!call.name.startsWith(prefix)) continue;
+      return { mcp: { server, tool: call.name.slice(prefix.length) }, actualKind: "other" };
+    }
+  }
   if (call.name !== "call_mcp_tool") return undefined;
   const server = str(call.rawInput, "ServerName");
   const tool = str(call.rawInput, "ToolName");
   if (!server || !tool || str(call.rawInput, "CommandLine") !== undefined) {
     return { actualKind: "other", unidentified: true };
   }
-  return { mcp: { server, tool }, actualKind: "other" };
+  const real = server === own?.alias ? own.name : server === own?.name ? notOurs(server) : server;
+  return { mcp: { server: real, tool }, actualKind: "other" };
 }
+
+/** Agent Rishi's MCP server in one session: the name Agent Rishi knows, and the one agy gets. */
+export interface AgyOwnServer {
+  name: string;
+  alias: string;
+}
+
+/**
+ * The name Agent Rishi's MCP server has for agy in session `sessionId`. agy keeps the tool
+ * descriptions its model reads in one folder per server name, shared by every session
+ * (`~/.gemini/antigravity-cli/mcp/<server>`), and each session that starts replaces them: with one
+ * name for all, a project manager starting took the orchestrator's tools away. The same session
+ * keeps its name, so a resumed conversation still finds its tools.
+ */
+export function agyOwnServer(name: string, sessionId: string): AgyOwnServer {
+  const id = createHash("sha256").update(sessionId).digest("hex").slice(0, 8);
+  return { name, alias: `${name}-${id}` };
+}
+
+/** Another server that calls itself what ours is called: never taken for it. */
+const notOurs = (name: string) => `${name} (not Agent Rishi's)`;
 
 /**
  * How Agent Rishi reads Antigravity CLI beyond ACP itself (`permission`):
@@ -82,7 +119,7 @@ export function agyToolFacts(call: AcpToolCall & { name?: unknown }): AcpToolFac
  * - Its questions: Agent Rishi says it takes forms (`elicitation.form`), so Antigravity CLI sends
  *   them as `elicitation/create`, which become question cards (`./questions`).
  */
-export function agyExtensions(brainDir: string): AcpExtensions {
+export function agyExtensions(brainDir: string, server?: AgyOwnServer): AcpExtensions {
   // The conversation's folder: named by the session's id, else the first one it writes a note to
   // that wasn't there when the session started. The others hold other sessions' plans.
   const before = new Set(foldersIn(brainDir));
@@ -95,7 +132,8 @@ export function agyExtensions(brainDir: string): AcpExtensions {
   };
   return {
     clientCapabilities: { elicitation: { form: {} } },
-    toolCall: agyToolFacts,
+    toolCall: (call) => agyToolFacts(call, server),
+    mcpName: (name) => (name === server?.name ? server.alias : name),
     request(method, params, host) {
       if (method !== "elicitation/create") return undefined;
       return answerAgyElicitation((params ?? {}) as AgyElicitation, host);
