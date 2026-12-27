@@ -43,6 +43,8 @@ test("pasted text runs nothing by itself", async ({ page }) => {
     input: { text: "Hello", attachments: [] },
   });
   await page.goto(`${env("AGENT_RISHI_E2E_URL")}/sessions/${sessionId}`);
+  // The page takes no shortcut before it is there.
+  await expect(page.getByText("Echo: Hello")).toBeVisible();
   await page.keyboard.press("Alt+4");
   const rows = page.locator(".xterm-rows");
   await expect(rows).toContainText(/[>$#%]/, { timeout: 30_000 });
