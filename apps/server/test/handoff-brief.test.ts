@@ -71,7 +71,7 @@ function source(patch: Partial<HandoffSource> = {}): HandoffSource {
     providerName: "Claude Code",
     restored: true,
     requests: [user("Add a login page with email and password")],
-    lastReply: "I added the form; the tests still fail on the redirect.",
+    replies: ["I added the form; the tests still fail on the redirect."],
     todos: null,
     lastTurn: null,
     edits: [],
@@ -131,7 +131,12 @@ describe("the handoff brief", () => {
     expect(brief).not.toContain("uncommitted changes");
     expect(brief).not.toContain("## Later requests");
     expect(brief).not.toContain("## Files it edited");
-    expect(buildHandoffBrief(source({ lastReply: null }))).toContain("It didn't reply yet.");
+    const several = buildHandoffBrief(
+      source({ replies: ["Named it `total`.", "z".repeat(3_990), "Ok."] }),
+    );
+    expect(several).toContain("Its last 2 replies, oldest first");
+    expect(several).not.toContain("Named it");
+    expect(buildHandoffBrief(source({ replies: [] }))).toContain("It didn't reply yet.");
   });
 
   it("leaves Agent Rishi's own messages out of the later requests, and counts what it leaves out", () => {

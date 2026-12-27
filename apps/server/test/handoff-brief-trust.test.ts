@@ -69,7 +69,7 @@ function source(requests: ItemOf<"user_message">[], from: Session = factoryBuild
     providerName: "Claude Code",
     restored: true,
     requests,
-    lastReply: "Wrote a failing test.",
+    replies: ["Wrote a failing test."],
     todos: null,
     lastTurn: null,
     edits: [],

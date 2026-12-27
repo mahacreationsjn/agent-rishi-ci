@@ -16,6 +16,9 @@ import {
   turnLine,
 } from "./turn-line";
 
+/** Newest replies a brief without a summary quotes from. */
+const REPLIES_READ = 12;
+
 /**
  * What a handoff reads from its source (§9): whether it can be handed off, and its code and
  * brief, taken at the same moment. `handoff.ts` makes the new session from them.
@@ -170,7 +173,7 @@ export async function handoffWork(
     afterTurn: earlier?.turnNumber,
     // No turn ran since they were read (checked above), so the source's messages are the same.
     requests,
-    lastReply: lastReply(repo, now, upTo),
+    replies: replies(repo, now, upTo),
     todos: latestTodos(repo, now, upTo),
     lastTurn: upTo ?? lastRootTurn(repo, now),
     edits: repo.fileEdits(now, upTo),
@@ -213,12 +216,10 @@ function providerName(runner: RunnerPort, id: string): string {
   return runner.providers().find((p) => p.id === id)?.displayName ?? id;
 }
 
-function lastReply(repo: SessionRepo, session: Session, upTo?: Turn): string | null {
-  const replies = repo.rootItems(session, ["assistant_message"], 5, upTo);
-  for (const item of replies.reverse()) {
-    if (item.kind === "assistant_message" && item.text.trim()) return item.text;
-  }
-  return null;
+function replies(repo: SessionRepo, session: Session, upTo?: Turn): string[] {
+  return repo
+    .rootItems(session, ["assistant_message"], REPLIES_READ, upTo)
+    .flatMap((item) => (item.kind === "assistant_message" ? [item.text] : []));
 }
 
 function latestTodos(repo: SessionRepo, session: Session, upTo?: Turn) {

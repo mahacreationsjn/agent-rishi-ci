@@ -56,8 +56,8 @@ export interface HandoffSource {
   afterTurn?: number;
   /** The source's root-thread user messages, oldest first. */
   requests: ItemOf<"user_message">[];
-  /** Its latest root-thread assistant message, if any. */
-  lastReply: string | null;
+  /** Its latest root-thread assistant messages, oldest first. */
+  replies: readonly string[];
   /** Its latest root-thread todo list, if any. */
   todos: ItemOf<"todo_list"> | null;
   /** Its last root turn. */
@@ -165,9 +165,7 @@ export function laterRequests(src: Pick<HandoffSource, "requests">): string | nu
 function progress(src: HandoffSource): string {
   const parts: string[] = [];
   if (src.summary?.trim()) parts.push(clip(src.summary.trim(), PROGRESS_MAX));
-  else if (src.lastReply?.trim()) {
-    parts.push(`Its last reply:\n\n${quote(clip(src.lastReply.trim(), PROGRESS_MAX))}`);
-  } else parts.push("It didn't reply yet.");
+  else parts.push(lastReplies(src.replies));
   const result = src.session.result;
   if (result) {
     parts.push(
@@ -189,6 +187,22 @@ function progress(src: HandoffSource): string {
     parts.push(`Its last turn ${turn.status === "failed" ? "failed" : "was interrupted"}${why}`);
   }
   return `## Where it got to\n\n${parts.join("\n\n")}`;
+}
+
+/** Without a summary, what it said last: as many whole replies as fit, the last one always. */
+function lastReplies(replies: readonly string[]): string {
+  const said = replies.map((r) => r.trim()).filter(Boolean);
+  const shown = [clip(said.pop() ?? "", PROGRESS_MAX)];
+  let room = PROGRESS_MAX - (shown[0]?.length ?? 0);
+  while (said.length > 0 && (said.at(-1)?.length ?? 0) <= room) {
+    const reply = said.pop() as string;
+    room -= reply.length;
+    shown.unshift(reply);
+  }
+  if (!shown.at(-1)) return "It didn't reply yet.";
+  const heading =
+    shown.length > 1 ? `Its last ${shown.length} replies, oldest first` : "Its last reply";
+  return `${heading}:\n\n${shown.map(quote).join("\n\n")}`;
 }
 
 export function files(src: Pick<HandoffSource, "session" | "edits">): string | null {

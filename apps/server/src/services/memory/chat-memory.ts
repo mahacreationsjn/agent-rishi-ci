@@ -8,7 +8,7 @@ import {
 } from "@agent-rishi/contracts";
 import type { Db } from "../../db/client";
 import { errorMessage, ServiceError } from "../errors";
-import { briefBlock, estimateTokens } from "./brief-block";
+import { briefBlock, estimateTokens, givenIn, line } from "./brief-block";
 import { keyWords, wordMatcher } from "./match";
 import { MemoryManager } from "./memory-manager";
 import { copiedFrom, cut, type MemorySources, TITLE_MAX } from "./sources";
@@ -36,6 +36,8 @@ export interface ChatMemoryDeps {
   inWork?: () => boolean;
   /** Values no entry may hold, such as the Vault's. */
   knownValues?: () => readonly string[];
+  /** The messages a conversation was sent, oldest first, as its transcript keeps them. */
+  sent?: (session: Session) => readonly string[];
   log?: (message: string) => void;
 }
 
@@ -246,7 +248,8 @@ export class ChatMemory {
       estimateTokens(briefBlock([...entries, ...more], [...gone, ...title])) <= limit;
     const holds = new Map(this.verified(scopes).map((m) => [m.id, m]));
     const dropped: string[] = [];
-    for (const [id, { title, version }] of now?.given ?? []) {
+    const known = now?.given ?? this.outdated(session, [...holds.values()]);
+    for (const [id, { title, version }] of known) {
       if (holds.get(id)?.version === version || !fits([], [title])) continue;
       gone.push(title);
       dropped.push(id);
@@ -260,14 +263,22 @@ export class ChatMemory {
       delivered: () => {
         // What didn't fit to be called off stays known, for the next turn.
         const given = new Map(
-          [...(now?.given ?? [])].filter(
-            ([id]) => !dropped.includes(id) && (!whole || !holds.has(id)),
-          ),
+          [...known].filter(([id]) => !dropped.includes(id) && (!whole || !holds.has(id))),
         );
         for (const { id, version, title } of entries) given.set(id, { version, title });
         this.conversations.set(session.id, { given, turns: before.turns + 1 });
       },
     };
+  }
+
+  /**
+   * What a conversation still holds that is no longer so, read from its transcript: after a
+   * restart, a compaction or a while with the memory off, nothing else says what it was given.
+   */
+  private outdated(session: Session, entries: readonly AgentMemory[]): Conversation["given"] {
+    const current = new Set(entries.map(line));
+    const rows = givenIn(this.deps.sent?.(session) ?? []).filter((row) => !current.has(row));
+    return new Map(rows.map((row) => [row, { version: -1, title: cut(row.slice(2), TITLE_MAX) }]));
   }
 
   /** The project's notes and lessons about `text` that the conversation doesn't have. */

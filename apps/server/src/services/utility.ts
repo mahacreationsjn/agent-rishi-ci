@@ -127,7 +127,9 @@ export function runnerOneShot(runner: RunnerPort, withToolKinds?: WithToolKinds)
   };
 }
 
-const PREFERENCE = ["claude", "codex", "opencode"];
+const PREFERENCE = ["claude", "codex", "opencode", "antigravity"];
+/** Each call starts a whole agent conversation, so only jobs somebody waits for fall back to it. */
+const COSTLY = "antigravity";
 const TIMEOUT_MS = 60_000;
 /** Read-aloud waits on the summary, so it gets less time than the other jobs. */
 const SPEECH_TIMEOUT_MS = 30_000;
@@ -145,7 +147,7 @@ const HANDOFF_TIMEOUT_MS = 45_000;
 const HANDOFF_SYSTEM = [
   "You brief a coding agent that takes over another agent's unfinished work in the same repository. It can't see the transcript below, only your summary and the code.",
   "Reply with at most 12 short Markdown bullet lines: what the task is, what was done (and how), decisions and constraints that came up, what remains, and known problems or failing checks.",
-  "Be concrete: name files, commands and errors. Don't invent anything the transcript doesn't show. No preamble and no closing remarks.",
+  "Be concrete: name files, commands and errors. Don't invent anything the transcript doesn't show. You have no part in that work: leave out what you know or are told about your own folder, git state, tools or memory, and what you couldn't check. No preamble and no closing remarks.",
 ].join(" ");
 
 /** Server-side warnings for utility jobs, shown whatever the debug setting (stderr). */
@@ -155,7 +157,7 @@ function defaultWarn(message: string): void {
 
 /**
  * The real `UtilityService`: a one-shot, tool-less call on a small model (§7.4). The provider
- * comes from settings (`auto` = Claude, then Codex, then OpenCode); when the chosen provider
+ * comes from settings (`auto` = Claude, Codex, OpenCode, then Antigravity CLI); when the chosen provider
  * fails, the others are tried. Each job can be switched off in settings. A choice that keeps
  * failing is left alone for a while by the jobs nobody waits for (`utility-pauses.ts`).
  */
@@ -280,7 +282,7 @@ export class ProviderUtilityService implements UtilityService {
     // The routing list in its order, else the configured provider, then the preference.
     const attempts: Array<{ provider: string; model?: string }> = routes
       ? routes.candidates.filter((c) => available.includes(c.provider))
-      : [chosen, ...PREFERENCE]
+      : [chosen, ...PREFERENCE.filter((id) => id !== COSTLY || !opts.background)]
           .filter(
             (id, i, all): id is string => !!id && available.includes(id) && all.indexOf(id) === i,
           )

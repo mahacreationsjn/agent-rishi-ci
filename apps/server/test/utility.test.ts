@@ -41,6 +41,21 @@ const REPORT = [
 ].join("\n");
 
 describe("ProviderUtilityService", () => {
+  it("falls back to Antigravity CLI for a handoff, not for titles", async () => {
+    const down = { claude: new Error("signed out"), codex: new Error("no model") };
+    const { port, calls } = fakeOneShot({ ...down, antigravity: "- Done" }, [
+      "claude",
+      "codex",
+      "antigravity",
+    ]);
+    const svc = service(port);
+    expect(await svc.handoffSummary("User: add login")).toBe("- Done");
+    expect(calls.map((c) => c.providerId)).toEqual(["claude", "codex", "antigravity"]);
+    calls.length = 0;
+    await svc.sessionTitle({ session: sampleSession, finalMessage: null, firstMessage: "Login" });
+    expect(calls.map((c) => c.providerId)).not.toContain("antigravity");
+  });
+
   it("titles a session from its first message on Claude by default", async () => {
     const { port, calls } = fakeOneShot({ claude: '"Fix login redirect bug".\n' });
     const title = await service(port).sessionTitle({
