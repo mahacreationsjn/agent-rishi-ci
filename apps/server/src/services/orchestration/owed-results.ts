@@ -27,7 +27,7 @@ const AT_WORK = new Set(["queued", "starting", "running", "waiting"]);
 export function owedResults(
   events: readonly RawEventEnvelope[],
   deps: {
-    repo: Pick<SessionRepo, "find" | "list" | "rootItems" | "turn">;
+    repo: Pick<SessionRepo, "find" | "item" | "list" | "turn">;
     /** Notices to the orchestrator. */
     toOrchestrator: () => readonly Notice[];
     finalMessage: (sessionId: string, turnId: string) => string | null;
@@ -38,7 +38,7 @@ export function owedResults(
     const { threadId, turnId } = e.payload as AgentEventOf<"turn.completed">;
     const pm = deps.repo.find(e.sessionId)?.session;
     if (pm?.role !== "pm" || !pm.projectId || pm.rootThreadId !== threadId) return [];
-    const cards = deps.repo.rootItems(pm, ["notice"]).find((i) => i.id === `notices-${turnId}`);
+    const cards = deps.repo.item(pm.id, `notices-${turnId}`)?.item;
     if (cards?.kind !== "notice" || cards.code !== NOTICE_BATCH_CODE) return [];
     const batch = NoticeBatchData.safeParse(cards.data);
     const owed =

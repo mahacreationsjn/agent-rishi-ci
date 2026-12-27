@@ -204,7 +204,7 @@ describe("a result the project manager told nobody (§8.2)", () => {
       repo: {
         find: () => ({ session: opts.session ?? pm }),
         list: () => sessions,
-        rootItems: () => [cards],
+        item: (_: string, id: string) => (id === cards.id ? { item: cards } : undefined),
         turn: () => ({ startedAt: ts }),
       } as never,
       toOrchestrator: () =>
