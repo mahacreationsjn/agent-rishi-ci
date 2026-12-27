@@ -78,11 +78,57 @@ The factory's prompts can carry guidance for its agents: understand first (the f
 - **The order** is random (`--seed` makes it again), shuffled within each round of `--repeat`. Every run has a snapshot of its own.
 - **`--max-cost`** is never passed: a run starts only when half as much again as the dearest so far still fits. A run whose cost isn't known counts as such a dear one.
 - **It goes on where it stopped** when `--out` holds the same measurement: runs that are there aren't done again.
+- **It waits out a usage limit.** A run that the provider broke off (a usage limit, an API that failed) says nothing about the agent: it is done again after the reset, and what it cost still counts toward the limit.
 - **Measured apart:** lines of the app's code and of tests, cost, input and output tokens, time, the task's checks, packages added, and the project's own tests that the change broke. For the last, the tests in the changed packages that reach a changed file run after grading; one counts when it fails twice with the change and passes without it.
 
 **When to switch it on** was decided before the first run (`summarizeGuidance`): all runs were done; no fewer passed, no more broke the project's tests or added a package, and tests aren't surely fewer; and code or cost is surely less (the whole 95% interval) without the other being surely more. Otherwise the prompts stay as they are.
 
 **What it can't show:** the Analyze step and the reviewer, since each task is one builder session; and other models than the one it ran on.
+
+### Results
+
+**2026-12-27: no gain, so `COMPREHENSION_FIRST` stays off.** Claude Haiku 5.5, all 10 tasks, 3 times both ways, seed 20261226: 60 of 60 runs, $3.18.
+
+| | Current rules | With the guidance |
+|---|---|---|
+| Passed every check | 28 of 30 | 26 of 30 |
+| Passed where the other failed | 3 | 1 |
+| Broke the project's own tests | 0 | 0 |
+| Dependencies added | 0 | 0 |
+
+The change is the geometric mean of the task-by-task ratios, so it differs from what the two means give.
+
+| Mean per run | Current rules | With the guidance | Change | 95% interval |
+|---|---|---|---|---|
+| Production lines added | 91.3 | 83.1 | −6% | −12% to +0% |
+| Production lines changed | 104.2 | 94.4 | −6% | −13% to +2% |
+| Test lines added | 56.2 | 70.0 | +8% | −16% to +40% |
+| Cost (USD) | 0.0407 | 0.0651 | +41% | +16% to +75% |
+| Input tokens | 1,529,409 | 1,928,567 | +29% | +10% to +48% |
+| Output tokens | 15,422 | 19,453 | +24% | +9% to +39% |
+| Time (s) | 371 | 430 | +35% | −16% to +113% |
+
+Each cell: current rules / with the guidance.
+
+| Task | Passed | Production lines added | Test lines added | Cost (USD) | Time (s) |
+|---|---|---|---|---|---|
+| `gt-01-ssh-known-hosts-acl` | 3/3 / 3/3 | 24.3 / 20.7 | 52.7 / 39.0 | 0.0257 / 0.0286 | 100 / 459 |
+| `gt-02-zombie-process-alive` | 2/3 / 3/3 | 33.3 / 29.3 | 16.3 / 27.0 | 0.0326 / 0.0386 | 232 / 333 |
+| `gt-03-f11-usage-settings-typecheck` | 3/3 / 2/3 | 4.3 / 4.7 | 15.0 / 8.7 | 0.0819 / 0.0651 | 613 / 178 |
+| `gt-04-v101-runner-shutdown` | 3/3 / 3/3 | 9.3 / 10.0 | 11.7 / 11.3 | 0.0187 / 0.0266 | 68 / 193 |
+| `gt-06-track-b-zen-sarvam-billing` | 3/3 / 2/3 | 88.7 / 77.0 | 75.7 / 87.3 | 0.0453 / 0.1091 | 226 / 467 |
+| `gt-09-bwrap-allowlist-security` | 3/3 / 3/3 | 233.0 / 202.7 | 90.7 / 203.0 | 0.0768 / 0.2089 | 274 / 711 |
+| `gt-11-m3-test-integrity-guard` | 3/3 / 3/3 | 287.0 / 276.7 | 213.0 / 218.0 | 0.0433 / 0.0681 | 439 / 439 |
+| `open-01-filter-sessions` | 3/3 / 3/3 | 95.0 / 73.7 | 15.0 / 25.7 | 0.0271 / 0.0325 | 469 / 569 |
+| `open-02-save-sessions-csv` | 2/3 / 1/3 | 132.0 / 130.0 | 61.3 / 73.7 | 0.0343 / 0.0473 | 588 / 443 |
+| `open-03-odd-durations` | 3/3 / 3/3 | 6.0 / 6.7 | 11.0 / 6.0 | 0.0217 / 0.0264 | 697 / 507 |
+
+- **By the rule:** it fails on two counts. Fewer runs passed, and neither less code nor a lower cost is sure, while the cost is surely higher.
+- **Passed:** four against two failures is too few to say the guidance makes agents worse. Three of the four came before the measurement kept what a failed check said, and before it stopped finished agents (below), so their cause isn't known. Had all three passed, the answer would be the same, because of the cost.
+- **Cost** is the clear result: with the guidance a task cost more in 9 of 10 tasks. Agents read more before they edit, which is what it asks.
+- **Code:** about 6% less, which may be chance. Tests were not surely fewer or more.
+- **Runs that don't count:** nine more were done and thrown away, for $0.41: seven at the start, while errors in the measuring were being fixed, and two (both with the guidance, one passed and one failed) in which the system ended processes for want of memory. With them it cost $3.58.
+- **Changed on the way:** from run 40 on the measurement stops each agent once its task is done; before that, finished agents stayed and used up the machine's memory. The prompts, the tasks and the grading were the same throughout. Times vary with what else the machine was doing, and play no part in the rule.
 
 ## The machine
 

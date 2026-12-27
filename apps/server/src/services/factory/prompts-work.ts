@@ -5,8 +5,8 @@
  */
 
 /**
- * Whether briefs carry the guidance below. Off: `pnpm eval:golden --guidance` compares the
- * builder's part with the rules as they are (docs/evals.md), and it goes on only once it helps.
+ * Whether briefs carry the guidance below. Off: `pnpm eval:golden --guidance` compared the
+ * builder's part with the rules as they are, and it cost more without a gain (docs/evals.md).
  */
 export const COMPREHENSION_FIRST = false;
 
