@@ -84,6 +84,70 @@ describe("role sessions: switching provider at a usage limit (§8.1)", () => {
     }),
   );
 
+  it.each([
+    ["model_refused", "Every provider serving this model trains on request data"],
+    ["auth", "OAuth session expired"],
+    ["setup", "The CLI is too old"],
+  ] as const)(
+    "moves the PM on when its provider can't run it (%s), and says why and what to change",
+    (kind, message) =>
+      withRoles(async (env) => {
+        env.providers(BOTH);
+        const old = await env.roles.ensure("pm", "p1");
+        env.settle(old.id);
+        await env.sessions.send(old.id, text("Ship the fix"), "user");
+        env.failTurn(old.id, "t1", { message, kind });
+        await env.limits.idle();
+
+        const [pm] = env.livePms();
+        expect(env.livePms()).toHaveLength(1);
+        expect(pm?.provider).toBe("codex");
+        expect(env.queue(pm?.id as string)).toEqual([{ from: "user", text: "Ship the fix" }]);
+        const [notice] = switchNotices(env.repo, old);
+        expect(notice?.reason).toBe("unusable");
+        expect(notice?.message).toContain("Switched from claude to codex: claude can't run it now");
+        expect(notice?.message).toContain(message);
+        expect(notice?.message).toContain("Settings → Providers");
+        expect(env.inbox.find(switchInboxId("pm", "p1"))?.body).toBe(notice?.message);
+        // It stays there: nothing says when the first one works again.
+        env.settle(pm?.id as string);
+        vi.setSystemTime(TEST_START.getTime() + 24 * HOUR);
+        expect((await env.roles.ensure("pm", "p1")).id).toBe(pm?.id);
+      })(),
+  );
+
+  it(
+    "says so once when no other provider can take over from one that can't run",
+    withRoles(async (env) => {
+      env.providers(BOTH);
+      env.ready(["claude"]);
+      const old = await env.roles.ensure("pm", "p1");
+      env.settle(old.id);
+      await env.sessions.send(old.id, text("Ship the fix"), "user");
+      env.failTurn(old.id, "t1", { message: "OAuth session expired", kind: "auth" });
+      await env.limits.idle();
+      const [notice] = switchNotices(env.repo, old);
+      expect(notice?.reason).toBe("no_fallback");
+      expect(notice?.message).toContain("claude can't run it now");
+      expect(notice?.message).toContain("no other provider is ready");
+      expect(notice?.message).not.toContain("usage limit");
+    }),
+  );
+
+  it(
+    "leaves a failure that isn't the provider's where it is",
+    withRoles(async (env) => {
+      env.providers(BOTH);
+      const old = await env.roles.ensure("pm", "p1");
+      env.settle(old.id);
+      await env.sessions.send(old.id, text("Ship the fix"), "user");
+      env.failTurn(old.id, "t1", { message: "Bad request", kind: "fatal" });
+      await env.limits.idle();
+      expect(env.livePms().map((p) => p.id)).toEqual([old.id]);
+      expect(switchNotices(env.repo, old)).toEqual([]);
+    }),
+  );
+
   it(
     "takes the provider the role's setting names first, and messages queued meanwhile follow",
     withRoles(async (env) => {

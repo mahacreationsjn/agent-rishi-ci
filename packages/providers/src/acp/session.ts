@@ -23,7 +23,7 @@ import { AcpEventMapper } from "./mapper";
 import { PendingNotices } from "./notices";
 import { type AcpPolicy, policyFor, trustedServers } from "./policy";
 import { startAgent } from "./process";
-import { promptBlocks, withInstructions } from "./prompt";
+import { MAX_REFUSAL_FOLLOW_UPS, promptBlocks, refusalFollowUp, withInstructions } from "./prompt";
 import type {
   AcpConfigOption,
   AcpIncoming,
@@ -67,6 +67,10 @@ export class AcpSession implements ProviderSession {
   private interrupted = false;
   /** Sent as the next prompt of the running turn once its prompt ends (`continueWith`). */
   private followUp: string | undefined;
+  /** Why the running prompt's last call was refused, until the agent says something after it. */
+  private refusal: string | undefined;
+  /** Prompts sent after a refusal in this turn (`MAX_REFUSAL_FOLLOW_UPS`). */
+  private refusalFollowUps = 0;
   /** The running turn's prompts: its first, steers, follow-ups (`./steering`). */
   private readonly prompts: AcpPromptChain;
   /** The agent's requests still waiting for Agent Rishi's answer. */
@@ -216,6 +220,8 @@ export class AcpSession implements ProviderSession {
     this.instructions = undefined;
     this.interrupted = false;
     this.followUp = undefined;
+    this.refusal = undefined;
+    this.refusalFollowUps = 0;
     this.mapper.beginTurn(pending.turnId);
     this.mapper.userMessage(input);
     this.flushNotice();
@@ -309,8 +315,9 @@ export class AcpSession implements ProviderSession {
         if (this.mapper.currentTurnId !== turnId) return;
         if (this.interrupted || result?.stopReason !== "end_turn") break;
         if (prompts.holding && prompts.flush()) continue;
-        const follow = this.followUp;
+        const follow = this.followUp ?? this.afterRefusal();
         this.followUp = undefined;
+        this.refusal = undefined;
         if (!follow) break;
         prompts.push([{ type: "text", text: follow }]);
       }
@@ -327,6 +334,13 @@ export class AcpSession implements ProviderSession {
         this.interrupted ? { type: "interrupted" } : failedPrompt(error, this.config.spec.label),
       );
     }
+  }
+
+  /** What to tell an agent that ended its prompt on a refusal (`endsOnRefusal`), if it did. */
+  private afterRefusal(): string | undefined {
+    if (!this.refusal || this.refusalFollowUps >= MAX_REFUSAL_FOLLOW_UPS) return undefined;
+    this.refusalFollowUps++;
+    return refusalFollowUp(this.refusal);
   }
 
   /** Say in the transcript when a Stop dropped steers the agent never got. */
@@ -388,7 +402,11 @@ export class AcpSession implements ProviderSession {
   /** `session/load` the resume token when the agent can; else (or when that fails) a new one. */
   private async openSession(rpc: AcpRpc): Promise<void> {
     const { label } = this.config.spec;
-    const { servers, skipped } = acpMcpServers(this.opts.mcpServers, agentCan(this.info, "http"));
+    const { servers, skipped } = acpMcpServers(
+      this.opts.mcpServers,
+      agentCan(this.info, "http"),
+      (name) => this.config.spec.extensions?.mcpName?.(name) ?? name,
+    );
     this.notices.add(skippedNotice(label, skipped));
     // `session/load` replays the history first, mode and config updates included: none of it
     // is news, and a replayed mode change must not end plan mode.
@@ -551,6 +569,9 @@ export class AcpSession implements ProviderSession {
       const params = message.params as AcpSessionNotification | undefined;
       const mapper = params?.sessionId ? this.mapperOf(params.sessionId) : undefined;
       if (!params?.update || !mapper) return;
+      if (mapper === this.mapper && params.update.sessionUpdate === "agent_message_chunk") {
+        this.refusal = undefined;
+      }
       if (!this.subagents.handle(params.update, mapper)) mapper.handle(params.update);
       return;
     }
@@ -604,6 +625,13 @@ export class AcpSession implements ProviderSession {
         mcpServers: this.mcpServers,
         trustedServers: this.trusted,
         planApproved: () => this.endPlanning(),
+        ...(this.config.spec.endsOnRefusal && mapper === this.mapper
+          ? {
+              refused: (reason: string) => {
+                this.refusal = reason;
+              },
+            }
+          : {}),
         ...(ext?.permission
           ? { own: (call) => ext.permission?.(req, call, this.host(sessionIdOf(req), mapper)) }
           : {}),

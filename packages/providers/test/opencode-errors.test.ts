@@ -36,7 +36,7 @@ describe("OpenCode turn errors", () => {
   // the session's folder doesn't have, and it said nothing about why.
   it("treats a model OpenCode can't route as a setup problem and says where to fix it", () => {
     const noRoute = err("provider.no-route", "Model unavailable: 9router/Worker");
-    expect(classifyOpenCodeError(noRoute, NOW)).toEqual({ kind: "fatal" });
+    expect(classifyOpenCodeError(noRoute, NOW)).toEqual({ kind: "model_refused" });
     const outcome = failure(noRoute);
     expect(outcome).toMatchObject({ type: "failed", code: "opencode_provider_no_route" });
     expect(outcome.type === "failed" && outcome.message).toMatch(
@@ -46,6 +46,23 @@ describe("OpenCode turn errors", () => {
     const deprecated =
       "Model unavailable: azure-cognitive-services/gpt. This provider has been deprecated; use azure/gpt instead.";
     expect(failure(err("provider.no-route", deprecated))).toMatchObject({ message: deprecated });
+  });
+
+  it("knows a model the account can't use from a failing one", () => {
+    const training =
+      'Every provider serving this model trains on request data. Turn on "Allow free endpoints that train on request data" at https://opencode.ai/console/org/settings/privacy#training to use it.';
+    for (const [type, message, status] of [
+      ["provider.invalid-request", training, undefined],
+      ["provider.invalid-request", training, 400],
+      ["api", "models/x is no longer available to new users.", 404],
+    ] as const) {
+      expect(classifyOpenCodeError(err(type, message, status), NOW)).toEqual({
+        kind: "model_refused",
+      });
+    }
+    expect(classifyOpenCodeError(err("api", "This model is not available", 503), NOW).kind).toBe(
+      "transient",
+    );
   });
 
   // Issue #218: an expired OpenAI login behind an `openai/*` model fails the turn with only the

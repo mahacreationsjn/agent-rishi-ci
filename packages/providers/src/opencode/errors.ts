@@ -9,6 +9,12 @@ const TRANSIENT =
 const NO_ROUTE = "provider.no-route";
 /** OpenCode's plain "the session's folder doesn't list this model" message. */
 const MODEL_UNAVAILABLE = /^Model unavailable: \S+$/;
+/**
+ * The model's provider won't run it for this account: a free model that asks for a consent the
+ * user hasn't given, or one that is gone or was never offered to them. (Waiting doesn't help.)
+ */
+const REFUSED =
+  /trains? on (?:your )?(?:request )?data|no longer available|model.{0,80}not (?:supported|available)/i;
 /** An HTTP status OpenCode gave only in the message: "Request failed: 401", "HTTP 403". */
 const STATUS_IN_MESSAGE = /\b(?:request failed|status(?: code)?|http)\W{0,3}([1-5]\d\d)\b/i;
 
@@ -23,7 +29,7 @@ export function classifyOpenCodeError(
 ): { kind: ErrorKind; retryAt?: string } {
   if (!error) return { kind: "fatal" };
   // A model, variant or provider OpenCode can't use ("Model unavailable: x/y"): config, not load.
-  if (error.type === NO_ROUTE) return { kind: "fatal" };
+  if (error.type === NO_ROUTE) return { kind: "model_refused" };
   const status = error.status ?? Number(STATUS_IN_MESSAGE.exec(error.message)?.[1] ?? 0);
   const text = `${error.type} ${error.message}`;
   if (status === 401 || status === 403 || /\bauth|unauthori[sz]ed|api key|credential/i.test(text)) {
@@ -37,6 +43,7 @@ export function classifyOpenCodeError(
   if (status === 429 && QUOTA.test(text)) {
     return { kind: "usage_limit", ...(retryAt ? { retryAt } : {}) };
   }
+  if (status < 429 && REFUSED.test(error.message)) return { kind: "model_refused" };
   if (status === 429 || status >= 500 || TRANSIENT.test(text)) return { kind: "transient" };
   return { kind: "fatal" };
 }

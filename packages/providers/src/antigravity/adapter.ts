@@ -1,9 +1,11 @@
+import { rm } from "node:fs/promises";
 import path from "node:path";
-import type {
-  ModelInfo,
-  ProviderCapabilities,
-  ProviderStatus,
-  SessionOptions,
+import {
+  type ModelInfo,
+  OWN_MCP_SERVER,
+  type ProviderCapabilities,
+  type ProviderStatus,
+  type SessionOptions,
 } from "@agent-rishi/contracts";
 import { modeIds, modelsOf } from "../acp/config";
 import { classifyAcpError } from "../acp/errors";
@@ -18,6 +20,7 @@ import {
 } from "../adapter";
 import { executableFingerprint, ModelFreshness } from "../freshness";
 import { ModelCatalog } from "../models";
+import { knownShell } from "../policy/known-shell";
 import type { ResolvedCommand } from "../util/exec";
 import { findExecutable, type LocateOptions } from "../util/locate";
 import {
@@ -28,7 +31,7 @@ import {
   detectAgy,
   isSupportedAgyVersion,
 } from "./detect";
-import { agyExtensions } from "./extensions";
+import { type AgyOwnServer, agyExtensions, agyOwnServer } from "./extensions";
 import { AGY_EFFORT, agyModelInfos, fallbackAgyModels } from "./models";
 import { AGY_ACP_ARGS, type AgyProbe, listAgyModels, probeAgy } from "./probe";
 import { agyDir, writeAgySettings } from "./settings";
@@ -56,6 +59,10 @@ export const ANTIGRAVITY_AGENT: AcpAgentSpec = {
   effort: AGY_EFFORT,
   steering: { waitRefusal: /waiting for a permission or question answer/i },
   inlineSubagents: AGY_SUBAGENTS,
+  // Checked on 1.5.31: a refused call ends the prompt (`end_turn`) without a word.
+  endsOnRefusal: true,
+  // On Windows it runs every command in Windows PowerShell, whatever shell started it.
+  shell: () => (process.platform === "win32" ? "powershell" : knownShell()),
 };
 
 /**
@@ -221,12 +228,14 @@ export class AntigravityAdapter implements ProviderAdapter {
     }
     // Strict settings: every tool action asks, so Agent Rishi's approvals see all of them.
     const cliDir = writeAgySettings(this.options.home);
-    const session = new AcpSession(opts, {
+    const agy = agyDir(this.options.home);
+    const server = agyOwnServer(OWN_MCP_SERVER, opts.sessionId);
+    const session = new AgySession(withServerName(opts, server), {
       executable: command,
       spec: {
         ...ANTIGRAVITY_AGENT,
         args: [...ANTIGRAVITY_AGENT.args, "--cli_dir_name", cliDir],
-        extensions: agyExtensions(path.join(agyDir(this.options.home), "brain")),
+        extensions: agyExtensions(path.join(agy, "brain"), server),
       },
       onSetup: (setup, info) => this.onSetup(setup, info, command),
       ...(this.options.startTimeoutMs ? { startTimeoutMs: this.options.startTimeoutMs } : {}),
@@ -234,6 +243,7 @@ export class AntigravityAdapter implements ProviderAdapter {
         ? { interruptTimeoutMs: this.options.interruptTimeoutMs }
         : {}),
     });
+    session.ownTools = path.join(agy, "mcp", server.alias);
     try {
       await session.start();
     } catch (error) {
@@ -263,6 +273,28 @@ export class AntigravityAdapter implements ProviderAdapter {
     if (result.info) this.info = result.info;
     return result;
   }
+}
+
+/** A session on agy, which leaves the descriptions of this session's own tools behind. */
+class AgySession extends AcpSession {
+  /** Where agy keeps them (`agyOwnServer`). */
+  ownTools: string | undefined;
+
+  override async close(): Promise<void> {
+    await super.close();
+    if (!this.ownTools) return;
+    await rm(this.ownTools, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/** The instructions name the MCP server the tools are on: as agy knows it. */
+function withServerName(opts: SessionOptions, server: AgyOwnServer): SessionOptions {
+  if (!opts.systemPrompt) return opts;
+  const named = `\`${server.name}\` MCP server`;
+  return {
+    ...opts,
+    systemPrompt: opts.systemPrompt.replaceAll(named, `\`${server.alias}\` MCP server`),
+  };
 }
 
 /** A session that couldn't start because Antigravity CLI isn't signed in says how to sign in. */

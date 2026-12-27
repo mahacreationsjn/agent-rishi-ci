@@ -20,7 +20,14 @@ import type { ProjectService } from "../projects/project-service";
 import type { RunnerPort } from "../runner-port";
 import type { SessionRepo } from "../sessions/repo";
 import type { SessionService } from "../sessions/session-service";
-import { afterLimit, pickFallback, roleName, switchText } from "./role-fallback";
+import {
+  afterLimit,
+  movesRole,
+  pickFallback,
+  roleName,
+  switchText,
+  unusableReason,
+} from "./role-fallback";
 import type { ReplaceReason } from "./role-replacement";
 import type { RoleSessions } from "./role-sessions";
 
@@ -97,7 +104,8 @@ export function switchInboxId(role: Session["role"], projectId: string | null): 
 /**
  * "Switch provider automatically when a limit is hit" (§8.1, `settings.providers
  * .autoSwitchOnLimit`, on by default). When the root turn of the orchestrator's or a PM's
- * session fails as `usage_limit`, the role moves to a fallback provider (`pickFallback`) through
+ * session fails as `usage_limit`, or for what only the user can put right there (`movesRole`:
+ * signed out, a CLI too old, a model the account can't use), the role moves to a fallback provider (`pickFallback`) through
  * the same replace step as a provider move (`RoleSessions.fallBack`), and the message of the
  * failed turn is sent again on the new session. The switch is told in the role's chat (a
  * `provider_switch` notice in the failed turn and in the new session's first turn) and in the
@@ -113,7 +121,10 @@ export class RoleLimitSwitch {
   /** Notices for a new role session, shown in its first turn. */
   private readonly pending = new Map<string, { data: ProviderSwitchData; message: string }>();
   /** The limit a switch under way acts on, by the session that hit it. */
-  private readonly hits = new Map<string, { retryAt: string | null; at: TurnRef }>();
+  private readonly hits = new Map<
+    string,
+    { retryAt: string | null; at: TurnRef; why: string | null }
+  >();
   private work: Promise<void> = Promise.resolve();
 
   constructor(private readonly deps: RoleLimitSwitchDeps) {}
@@ -137,7 +148,7 @@ export class RoleLimitSwitch {
         const session = this.deps.repo.find(e.sessionId)?.session;
         if (!session || session.role === "agent" || session.archivedAt) continue;
         if (session.rootThreadId && session.rootThreadId !== event.threadId) continue;
-        if (event.error.kind !== "usage_limit") continue;
+        if (!movesRole(event.error)) continue;
         if (!this.deps.settings.get().providers.autoSwitchOnLimit) continue;
         this.work = this.work
           .then(() => this.switch(session, event))
@@ -154,8 +165,9 @@ export class RoleLimitSwitch {
   private async switch(session: Session, event: AgentEventOf<"turn.failed">): Promise<void> {
     const retryAt = event.error.retryAt ?? null;
     const at = { threadId: event.threadId, turnId: event.turnId };
+    const why = unusableReason(event.error);
     const route = this.deps.route?.(session) ?? null;
-    if (route) return this.reroute(session, route, retryAt, at);
+    if (route) return why ? undefined : this.reroute(session, route, retryAt, at);
     const now = this.deps.now?.() ?? Date.now();
     const earlier = this.deps.repo.find(session.id)?.startMeta?.fallback ?? null;
     const fallback = afterLimit(earlier, session.provider, retryAt, now);
@@ -176,10 +188,10 @@ export class RoleLimitSwitch {
     });
     if (!to) {
       const data = { reason: "no_fallback", from: session.provider, to: null, retryAt } as const;
-      this.notice(session.id, at, data, this.text(data));
+      this.notice(session.id, at, data, this.text(data, why));
       return;
     }
-    this.hits.set(session.id, { retryAt, at });
+    this.hits.set(session.id, { retryAt, at, why });
     try {
       const first = this.lastSent.get(session.id);
       const created = await this.deps.roles.fallBack(session, { provider: to, fallback, first });
@@ -217,7 +229,7 @@ export class RoleLimitSwitch {
       this.notice(session.id, at, data, message);
       return;
     }
-    this.hits.set(session.id, { retryAt, at });
+    this.hits.set(session.id, { retryAt, at, why: null });
     try {
       const created = await this.deps.roles.reroute(session, this.lastSent.get(session.id));
       if (created) this.lastSent.delete(session.id);
@@ -264,7 +276,7 @@ export class RoleLimitSwitch {
     if (same) return;
     const hit = this.hits.get(from.id);
     const data: ProviderSwitchData = {
-      reason: why === "limit" ? "usage_limit" : "limit_reset",
+      reason: why === "reset" ? "limit_reset" : hit?.why ? "unusable" : "usage_limit",
       from: from.provider,
       to: to.provider,
       retryAt: why === "limit" ? (hit?.retryAt ?? null) : null,
@@ -278,6 +290,7 @@ export class RoleLimitSwitch {
         home: home ? this.name(home) : undefined,
       },
       this.deps.timezone(),
+      hit?.why,
     );
     // In the chat that hit the limit (now archived), and in the new one once its turn starts.
     if (why === "limit" && hit) this.notice(from.id, hit.at, data, message);
@@ -289,13 +302,9 @@ export class RoleLimitSwitch {
     return this.deps.runner.providers().find((p) => p.id === provider)?.displayName ?? provider;
   }
 
-  private text(data: ProviderSwitchData, home?: string): string {
-    const names = {
-      from: this.name(data.from),
-      to: data.to ? this.name(data.to) : "",
-      home: home ? this.name(home) : undefined,
-    };
-    return switchText(data, names, this.deps.timezone());
+  private text(data: ProviderSwitchData, why: string | null): string {
+    const names = { from: this.name(data.from), to: data.to ? this.name(data.to) : "" };
+    return switchText(data, names, this.deps.timezone(), why);
   }
 
   private inboxItem(to: Session, message: string): InboxItem {

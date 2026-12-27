@@ -1,4 +1,4 @@
-import type { ProviderInfo, ProviderSwitchData } from "@agent-rishi/contracts";
+import type { ErrorInfo, ProviderInfo, ProviderSwitchData } from "@agent-rishi/contracts";
 import { localDateTime } from "../automations/cron";
 import { autoOrder } from "../sessions/provider-order";
 
@@ -89,21 +89,48 @@ export function pickFallback(opts: {
 export const roleName = (role: "orchestrator" | "pm") => (role === "pm" ? "PM" : "Orchestrator");
 
 /**
- * The line shown in the role's chat and the inbox. `names` are the providers' names for people
+ * Failures of a turn that move a role to another provider: a usage limit, and what only the user
+ * can put right on the provider it runs on (sign in, update its CLI, choose another model). The
+ * same turn would fail there again and again, while another provider can do the work.
+ */
+export function movesRole(error: ErrorInfo): boolean {
+  return (
+    error.kind === "usage_limit" ||
+    error.kind === "auth" ||
+    error.kind === "setup" ||
+    error.kind === "model_refused"
+  );
+}
+
+/** Why a role can't run on its provider, for the switch's notice; null at a usage limit. */
+export function unusableReason(error: ErrorInfo): string | null {
+  if (error.kind === "usage_limit") return null;
+  const text = error.message.replace(/\s+/g, " ").trim().replace(/\.$/, "");
+  return text.length > 300 ? `${text.slice(0, 299)}…` : text;
+}
+
+/**
+ * The line shown in the role's chat and the inbox. `why` is `unusableReason`'s. `names` are the providers' names for people
  * (`from`, `to` and, for a reset, the provider whose limit reset).
  */
 export function switchText(
   data: ProviderSwitchData,
   names: { from: string; to: string; home?: string },
   tz: string,
+  why: string | null = null,
 ): string {
   const until = data.retryAt ? ` (until ${localDateTime(new Date(data.retryAt), tz)})` : "";
   switch (data.reason) {
     case "usage_limit":
       return `Switched from ${names.from} to ${names.to}: ${names.from} hit its usage limit${until}.`;
+    case "unusable":
+      return `Switched from ${names.from} to ${names.to}: ${names.from} can't run it now (${why ?? "see its chat"}). It stays on ${names.to} until you choose a provider and model for this role in Settings → Providers.`;
     case "limit_reset":
       return `Switched back from ${names.from} to ${names.to}: ${names.home ?? names.to}'s usage limit has reset.`;
     case "no_fallback":
+      if (why) {
+        return `${names.from} can't run it now (${why}) and no other provider is ready to take over, so nothing was switched. Put that right, or choose another provider or model in Settings → Providers, then send your message again.`;
+      }
       return `${names.from} hit its usage limit${until} and no other provider is ready to take over, so nothing was switched. Sign in to another provider (Settings → Providers), or send your message again once the limit has reset.`;
   }
 }
