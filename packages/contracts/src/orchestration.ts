@@ -265,8 +265,7 @@ export const ProviderSwitchData = z.object({
   /**
    * - `usage_limit`: `from` hit its usage limit and the role moved to `to`.
    * - `limit_reset`: the limit of `to` has reset and the role moved back to it from `from`.
-   * - `unusable`: `from` can't run the role (signed out, too old, or it refuses the model), so it
-   *   moved to `to` and stays there until its provider setting is changed.
+   * - `unusable`: `from` can't run the role, which moved to `to` until its setting is changed.
    * - `no_fallback`: `from` can't go on and no other provider could take over (`to` null).
    */
   reason: z.enum(["usage_limit", "limit_reset", "unusable", "no_fallback"]),

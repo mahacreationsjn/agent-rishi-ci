@@ -48,6 +48,7 @@ import {
   NoticeStore,
 } from "./notices";
 import type { OrchestrationDeps } from "./orchestration-deps";
+import { owedResults } from "./owed-results";
 import {
   type AutomationPort,
   type GithubPort,
@@ -55,7 +56,8 @@ import {
   UnavailableGithubPort,
 } from "./ports";
 import { Reminders } from "./reminders";
-import { RoleLimitSwitch, roleRouting } from "./role-limit-switch";
+import { RoleLimitSwitch } from "./role-limit-switch";
+import { roleRouting } from "./role-routing";
 import { type OrchestrationRole, RoleSessions } from "./role-sessions";
 import { ASK_ENDING, relayed } from "./turn-text";
 import { type WakeResult, WakeScheduler } from "./wake-scheduler";
@@ -469,6 +471,14 @@ export class OrchestrationService {
           ...deriveGithubNotices(events, session, this.deps.trustedAuthors),
         ];
         for (const { notice, wake } of derived) this.notify(notice, wake);
+        const owed = owedResults(events, {
+          repo: this.deps.repo,
+          toOrchestrator: () => this.notices.list({ target: "orchestrator" }),
+          finalMessage: (id, turnId) => finalAssistantMessage(this.deps.db, id, turnId),
+        });
+        for (const { id, pm, text } of owed) {
+          this.postToOrchestrator(pm.projectId, pm.id, text, false, id);
+        }
       } catch (error) {
         this.deps.log?.(`orchestration notices: ${errorMessage(error)}`);
       }

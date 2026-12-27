@@ -170,7 +170,7 @@ export interface AcpAgentSpec {
   /**
    * The agent ends its prompt without a word when a call is refused, as if the user had stopped
    * it. A refusal nobody pressed then gets a next prompt in the same turn that says why, so the
-   * agent carries on without that call (`refusalFollowUp`).
+   * agent carries on without that call (`FollowUps`).
    */
   endsOnRefusal?: boolean;
   /**

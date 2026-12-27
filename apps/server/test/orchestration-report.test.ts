@@ -1,6 +1,7 @@
 import type { RawEventEnvelope, Role, Session } from "@agent-rishi/contracts";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { deriveNotices } from "../src/services/orchestration/notices";
+import { owedResults } from "../src/services/orchestration/owed-results";
 import { sampleSession } from "./helpers";
 import { type Harness, startHarness, waitUntil } from "./support/harness";
 
@@ -128,5 +129,109 @@ describe("reportTo: orchestrator", () => {
       );
       expect(orchestrator.role).toBe("orchestrator");
     });
+  });
+});
+
+describe("a result the project manager told nobody (§8.2)", () => {
+  const pm = {
+    ...sampleSession,
+    id: "pm1",
+    role: "pm",
+    projectId: "p1",
+    rootThreadId: "t1",
+  } as Session;
+  const agent = (over: Partial<Session> = {}): Session => ({
+    ...sampleSession,
+    id: "a1",
+    projectId: "p1",
+    status: "idle",
+    startedBy: { kind: "pm", id: "pm1", reportTo: "orchestrator" },
+    ...over,
+  });
+  const event: RawEventEnvelope = {
+    seq: 1,
+    sessionId: "pm1",
+    type: "agent.turn.completed",
+    payload: { type: "turn.completed", threadId: "t1", turnId: "u1" },
+    ts,
+  };
+  const owed = (
+    opts: {
+      reportTo?: "orchestrator";
+      outcome?: "success" | null;
+      told?: { informational: boolean; at: string }[];
+      sessions?: Session[];
+      session?: Session;
+    } = {},
+  ) => {
+    const {
+      reportTo,
+      outcome = null,
+      told = [],
+      sessions = [agent()],
+    } = {
+      reportTo: "orchestrator" as const,
+      ...opts,
+    };
+    const cards = {
+      id: "notices-u1",
+      kind: "notice",
+      code: "orchestration_notices",
+      data: {
+        notices: [
+          {
+            id: "n1",
+            type: "session.finished",
+            projectId: "p1",
+            target: "pm",
+            sessionId: "a1",
+            title: "Finished: Add median",
+            createdAt: ts,
+            deliveredAt: null,
+            data: {
+              sessionId: "a1",
+              workKey: "request:median",
+              purpose: "Add median",
+              startedBy: { kind: "pm", id: "pm1", ...(reportTo ? { reportTo } : {}) },
+              summary: "Done",
+              outcome,
+            },
+          },
+        ],
+      },
+    };
+    return owedResults([event], {
+      repo: {
+        find: () => ({ session: opts.session ?? pm }),
+        list: () => sessions,
+        rootItems: () => [cards],
+        turn: () => ({ startedAt: ts }),
+      } as never,
+      toOrchestrator: () =>
+        told.map((t) => ({
+          type: "pm.message",
+          createdAt: t.at,
+          data: { fromSessionId: "pm1", text: "x", informational: t.informational },
+        })) as never,
+      finalMessage: () => "Median is done: 1f92348.",
+    }).map((o) => [o.id, o.text]);
+  };
+  const passedOn = [["pm.message:result:u1", "Median is done: 1f92348."]];
+
+  it("passes on the manager's own answer when the agent stopped without `finish`", () => {
+    expect(owed()).toEqual(passedOn);
+    // A routine update wakes nobody, and an earlier message was about something else.
+    expect(owed({ told: [{ informational: true, at: ts }] })).toEqual(passedOn);
+    expect(owed({ told: [{ informational: false, at: "2026-11-10T09:00:00.000Z" }] })).toEqual(
+      passedOn,
+    );
+  });
+
+  it("says nothing twice, early, or about work the orchestrator didn't ask for", () => {
+    expect(owed({ outcome: "success" })).toEqual([]);
+    expect(owed({ told: [{ informational: false, at: ts }] })).toEqual([]);
+    expect(owed({ sessions: [agent(), agent({ id: "a2", status: "running" })] })).toEqual([]);
+    expect(owed({ reportTo: undefined })).toEqual([]);
+    expect(owed({ session: agent({ id: "pm1", rootThreadId: "t1" }) })).toEqual([]);
   });
 });

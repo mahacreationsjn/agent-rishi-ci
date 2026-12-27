@@ -25,7 +25,7 @@ export interface AcpApprovalDeps {
   /** The user approved leaving plan mode; the agent changes its mode itself. */
   planApproved?: () => void;
   /** The call was refused with nobody pressing Deny: by policy here, or by the server's. */
-  refused?: (reason: string) => void;
+  refused?: (reason: string) => unknown;
   /** The agent's own answer to this request (`AcpExtensions.permission`), if it has one. */
   own?: (call: AcpToolState) => Promise<AcpPermissionResult> | undefined;
 }
