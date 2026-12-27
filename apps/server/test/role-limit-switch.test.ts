@@ -117,6 +117,49 @@ describe("role sessions: switching provider at a usage limit (§8.1)", () => {
   );
 
   it(
+    "takes a model chosen in settings to the conversations that ran on the earlier one",
+    withRoles(async (env) => {
+      env.providers(BOTH);
+      env.setQuietly({ providers: { pm: { provider: "claude", model: "free" } } });
+      const pm = await env.roles.ensure("pm", "p1");
+      env.settle(pm.id);
+      expect(pm.model).toBe("free");
+      await env.set({ providers: { pm: { provider: "claude", model: "paid", effort: "high" } } });
+      expect(env.livePms().map((p) => [p.id, p.model, p.effort])).toEqual([
+        [pm.id, "paid", "high"],
+      ]);
+      // One given a model of its own in its chat keeps it.
+      await env.sessions.update(pm.id, { model: "mine" });
+      await env.set({ providers: { pm: { provider: "claude", model: "other" } } });
+      expect(env.livePms().map((p) => [p.id, p.model])).toEqual([[pm.id, "mine"]]);
+    }),
+  );
+
+  it(
+    "tries the model chosen in settings before another provider when the old one is refused",
+    withRoles(async (env) => {
+      env.providers(BOTH);
+      env.setQuietly({ providers: { pm: { provider: "claude", model: "free" } } });
+      const old = await env.roles.ensure("pm", "p1");
+      env.settle(old.id);
+      // Changed by a version that left the running conversations as they were.
+      env.setQuietly({ providers: { pm: { provider: "claude", model: "paid" } } });
+      await env.sessions.send(old.id, text("Ship the fix"), "user");
+      const refused = { message: "The model isn't offered to you", kind: "model_refused" } as const;
+      env.failTurn(old.id, "t1", refused);
+      await env.limits.idle();
+      const [next] = env.livePms();
+      expect([next?.provider, next?.model]).toEqual(["claude", "paid"]);
+      expect(env.queue(next?.id as string)).toEqual([{ from: "user", text: "Ship the fix" }]);
+      // Refused too: only then another provider.
+      env.settle(next?.id as string);
+      env.failTurn(next?.id as string, "t2", refused);
+      await env.limits.idle();
+      expect(env.livePms().map((p) => p.provider)).toEqual(["codex"]);
+    }),
+  );
+
+  it(
     "moves on from a provider that refuses to open the session, with the waiting messages",
     withRoles(async (env) => {
       env.providers([...BOTH, { id: "gemini", readOnly: true }]);

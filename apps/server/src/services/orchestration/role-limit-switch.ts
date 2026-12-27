@@ -28,6 +28,7 @@ import {
   switchText,
   unusableReason,
 } from "./role-fallback";
+import { onConfiguredModel } from "./role-model";
 import type { ReplaceReason } from "./role-replacement";
 import type { RoleSessions } from "./role-sessions";
 
@@ -184,10 +185,21 @@ export class RoleLimitSwitch {
       if (!why && at) await this.reroute(session, route, retryAt, at);
       return true;
     }
+    const settings = this.deps.settings.get().providers;
+    // Refused on an earlier setting's model: the one the user has chosen since goes first.
+    const own = settings[session.role];
+    const provider = this.deps.runner.providers().find((p) => p.id === session.provider);
+    if (
+      error.kind === "model_refused" &&
+      own.provider === session.provider &&
+      !onConfiguredModel(session, own, provider?.models ?? [])
+    ) {
+      const first = at ? this.lastSent.get(session.id) : undefined;
+      return Boolean(await this.deps.roles.reroute(session, first));
+    }
     const now = this.deps.now?.() ?? Date.now();
     const earlier = this.deps.repo.find(session.id)?.startMeta?.fallback ?? null;
     const fallback = afterLimit(earlier, session.provider, retryAt, now);
-    const settings = this.deps.settings.get().providers;
     const project = session.projectId ? this.deps.projects.get(session.projectId) : null;
     const to = pickFallback({
       preferred: [
