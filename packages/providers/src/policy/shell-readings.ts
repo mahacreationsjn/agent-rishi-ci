@@ -94,13 +94,24 @@ const CMD_BUILTIN =
 /**
  * A cmd line written for a POSIX shell that would run the same: cmd knows no `'`, `#`, backtick
  * or `;`, escapes with `^`, and skips `,`, `;` and `=` before a command. `(…)` groups, `&`, `|` and
- * redirects are the same, and `%NAME%` stays as it is.
+ * redirects are the same, and `%NAME%` stays as it is. A redirect's file ends at `,`, `;` or `=` as at
+ * a space (`2>/dev/null;`).
  */
 export function cmdLine(src: string): string {
   let out = "";
   let start = true;
+  /** Inside a redirect: `before` its file's name (cmd skips the same marks there), then `in` it. */
+  let file: "before" | "in" | undefined;
   for (let i = 0; i < src.length; ) {
     const c = src[i] as string;
+    if (file && c !== "\n" && /[\s,;=]/.test(c)) {
+      if (file === "in") file = undefined;
+      out += /\s/.test(c) ? c : " ";
+      i += 1;
+      continue;
+    }
+    if (c === ">" || c === "<") file = "before";
+    else if (file) file = /[&|()\n]/.test(c) ? undefined : "in";
     if (start && /[\s,;=@(]/.test(c)) {
       out += /[\s(]/.test(c) ? c : " ";
       i += 1;
