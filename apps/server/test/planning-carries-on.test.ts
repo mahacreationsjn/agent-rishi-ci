@@ -1,0 +1,125 @@
+import type { InboxItem, PlanningRun } from "@agent-rishi/contracts";
+import { describe, expect, it } from "vitest";
+import { planningStoppedNotice } from "../src/services/teams/planning-inbox";
+import { planningPrompt } from "../src/services/teams/planning-prompt";
+import { acceptReport } from "../src/services/teams/planning-state";
+import { reportJson, retriedStep } from "../src/services/teams/planning-step";
+
+const NOW = "2026-11-10T10:00:00.000Z";
+const run = (over: Partial<PlanningRun> = {}): PlanningRun => ({
+  id: "r1",
+  projectId: "p1",
+  goal: "Add a median",
+  targetBudgetUsd: null,
+  stage: "research",
+  status: "running",
+  reason: null,
+  context: [],
+  reports: [],
+  planProvider: null,
+  reviewsDispatched: 0,
+  automaticCycles: 0,
+  active: { sessionId: "s1", counted: true },
+  approval: null,
+  approvedRepository: null,
+  workspaceOutput: null,
+  claimedTask: null,
+  createdAt: NOW,
+  updatedAt: NOW,
+  ...over,
+});
+const research = (evidenceRefs: string[]) => ({
+  problem: "No median",
+  findings: [{ id: "f1", summary: "Only mean is there", evidenceRefs }],
+  constraints: [],
+  openQuestions: [],
+  sources: [
+    { id: "src-1", url: "https://example.com/a", date: "2026-11-01", source: "A", claim: "B" },
+  ],
+});
+
+/** A planning run goes on by itself where nobody has to decide, and says so where somebody has. */
+describe("a planning step that failed", () => {
+  it("accepts evidence from the repository beside web sources, and no made-up source", () => {
+    for (const ref of ["stats.js:1-4", "src/a.ts", "README.md (Usage)", "./x/y", "src-1"]) {
+      expect(acceptReport(run(), research([ref]), "claude").stage, ref).toBe("plan");
+    }
+    for (const ref of ["missing-src", "https://example.com/other", "file:///etc/passwd"]) {
+      expect(() => acceptReport(run(), research([ref]), "claude"), ref).toThrow(/unknown evidence/);
+    }
+  });
+
+  it("reads the report also with words or a fence around it", () => {
+    const fence = "```";
+    for (const text of [
+      '{"a":{"b":1}}',
+      `${fence}json\n{"a":{"b":1}}\n${fence}`,
+      `Here it is:\n\n${fence}json\n{"a":{"b":1}}\n${fence}\n\nDone.`,
+      'My report: {"a":{"b":1}} That is all.',
+    ]) {
+      expect(reportJson(text), text).toEqual({ a: { b: 1 } });
+    }
+    for (const text of ["", "No report", "[1]", '{"a":']) {
+      expect(() => reportJson(text), text).toThrow();
+    }
+  });
+
+  it("asks again twice with what was wrong, then waits for the owner", () => {
+    const again = (r: PlanningRun) =>
+      retriedStep({ ...r, active: run().active }, "invalid_planning_report", "goal: Required");
+    const first = again(run());
+    expect(first).toMatchObject({ status: "ready", reason: null, active: null, stage: "research" });
+    expect(planningPrompt(first, "research")).toContain("not accepted: goal: Required");
+    const second = again(first);
+    expect(second).toMatchObject({ status: "ready", stepFailures: { count: 2 } });
+    const third = again(second);
+    expect(third).toMatchObject({ status: "queued", reason: "invalid_planning_report" });
+    // Resumed, or after a good report, the step has all its tries again.
+    expect(third.stepFailures).toBeUndefined();
+    const good = acceptReport({ ...second, active: run().active }, research(["a.js"]), "claude");
+    expect(good.stepFailures).toBeUndefined();
+    expect(planningPrompt(good, "plan")).not.toContain("not accepted");
+  });
+
+  it("takes another model without using up a try, and never goes past the review limit", () => {
+    const other = retriedStep(run(), "planning_model_limited", undefined, true);
+    expect(other).toMatchObject({ status: "ready", reason: null });
+    expect(other.stepFailures).toBeUndefined();
+    for (const otherModel of [true, false]) {
+      expect(
+        retriedStep(
+          run({ stage: "review", reviewsDispatched: 3 }),
+          "invalid_planning_report",
+          undefined,
+          otherModel,
+        ),
+      ).toMatchObject({ status: "queued", reason: "review_cycle_complete" });
+    }
+  });
+
+  it("puts one notice in the inbox for a run only the owner can move on", () => {
+    let open: InboxItem | undefined;
+    const inbox = {
+      find: () => open,
+      closeEvent: (item: InboxItem) => ({ type: "closed", item }),
+    } as never;
+    const stopped = run({ status: "queued", reason: "invalid_planning_report", active: null });
+    const [created] = planningStoppedNotice(inbox, stopped);
+    expect(created?.type).toBe("inbox.created");
+    open = (created?.payload as { item: InboxItem }).item;
+    expect(open).toMatchObject({
+      projectId: "p1",
+      title: "Planning Team stopped at the researcher",
+    });
+    expect(open.body).toMatch(/Add a median[\s\S]*Planning tab/);
+    expect(planningStoppedNotice(inbox, { ...stopped, status: "ready", reason: null })).toEqual([
+      { type: "closed", item: open },
+    ]);
+    open = undefined;
+    // It goes on by itself: a second review cycle, a step tried again.
+    const cycle = { ...stopped, reason: "review_cycle_complete" };
+    expect(planningStoppedNotice(inbox, cycle)).toEqual([]);
+    expect(planningStoppedNotice(inbox, { ...cycle, automaticCycles: 1 })).toHaveLength(1);
+    expect(planningStoppedNotice(inbox, run())).toEqual([]);
+  });
+});

@@ -16,7 +16,11 @@ import { GithubNotConnectedError } from "../github/client";
 import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
 import { savePlanningDocument } from "./planning-document";
-import { planningApprovalNotice, syncPlanningWaitNotices } from "./planning-inbox";
+import {
+  planningApprovalNotice,
+  planningStoppedNotice,
+  syncPlanningWaitNotices,
+} from "./planning-inbox";
 import {
   currentApproval,
   issueBody,
@@ -27,7 +31,7 @@ import {
 } from "./planning-issues";
 import type { PlanningModels } from "./planning-models";
 import { acceptReport, decideApproval, modelStage, nextAutomaticCycle } from "./planning-state";
-import { failedStep } from "./planning-step";
+import { retriedStep } from "./planning-step";
 
 interface Dependencies {
   home: string;
@@ -209,6 +213,7 @@ export class PlanningService {
     this.deps.store.append([
       { type: "planning_run.updated", sessionId: null, payload: { run: next } },
       ...planningApprovalNotice(this.deps.inbox, next),
+      ...planningStoppedNotice(this.deps.inbox, next),
     ]);
     return this.get(next.id);
   }
@@ -333,13 +338,10 @@ export class PlanningService {
         updated = acceptReport(next, observed.report, observed.provider);
       } catch (error) {
         this.deps.log?.(`planning report ${run.id}: ${errorMessage(error)}`);
-        updated = failedStep(next, "invalid_planning_report");
+        updated = retriedStep(next, "invalid_planning_report", errorMessage(error));
       }
     } else if (observed.state === "failed") {
-      updated = failedStep(next, observed.reason);
-      if (observed.tryOtherModel && updated.reason !== "review_cycle_complete") {
-        updated = { ...updated, status: "ready", reason: null };
-      }
+      updated = retriedStep(next, observed.reason, undefined, observed.tryOtherModel);
     } else {
       return;
     }

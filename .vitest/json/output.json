@@ -1,0 +1,95 @@
+{
+  "numTotalTestSuites": 3,
+  "numPassedTestSuites": 3,
+  "numFailedTestSuites": 0,
+  "numPendingTestSuites": 0,
+  "numTotalTests": 5,
+  "numPassedTests": 5,
+  "numFailedTests": 0,
+  "numPendingTests": 0,
+  "numTodoTests": 0,
+  "snapshot": {
+    "added": 0,
+    "failure": false,
+    "filesAdded": 0,
+    "filesRemoved": 0,
+    "filesRemovedList": [],
+    "filesUnmatched": 0,
+    "filesUpdated": 0,
+    "matched": 0,
+    "total": 0,
+    "unchecked": 0,
+    "uncheckedKeysByFile": [],
+    "unmatched": 0,
+    "updated": 0,
+    "didUpdate": false
+  },
+  "startTime": 1798377542879,
+  "success": true,
+  "testResults": [
+    {
+      "assertionResults": [
+        {
+          "ancestorTitles": ["opening a long-lived session (#321)"],
+          "fullName": "opening a long-lived session (#321) loads a page of the latest transcript, not every item the session ever had",
+          "status": "passed",
+          "title": "loads a page of the latest transcript, not every item the session ever had",
+          "duration": 4043.8709,
+          "failureMessages": [],
+          "meta": {},
+          "tags": [],
+          "benchmarks": []
+        },
+        {
+          "ancestorTitles": ["session snapshot by root turns"],
+          "fullName": "session snapshot by root turns returns the latest turns with their items and the subagent threads they started",
+          "status": "passed",
+          "title": "returns the latest turns with their items and the subagent threads they started",
+          "duration": 109.86230000000069,
+          "failureMessages": [],
+          "meta": {},
+          "tags": [],
+          "benchmarks": []
+        },
+        {
+          "ancestorTitles": ["session snapshot by root turns"],
+          "fullName": "session snapshot by root turns pages back with before, down to the first turn",
+          "status": "passed",
+          "title": "pages back with before, down to the first turn",
+          "duration": 99.2518,
+          "failureMessages": [],
+          "meta": {},
+          "tags": [],
+          "benchmarks": []
+        },
+        {
+          "ancestorTitles": ["session snapshot by root turns"],
+          "fullName": "session snapshot by root turns reaches back to the turn holding an item, also one inside a subagent's thread",
+          "status": "passed",
+          "title": "reaches back to the turn holding an item, also one inside a subagent's thread",
+          "duration": 104.25540000000001,
+          "failureMessages": [],
+          "meta": {},
+          "tags": [],
+          "benchmarks": []
+        },
+        {
+          "ancestorTitles": ["session snapshot by root turns"],
+          "fullName": "session snapshot by root turns rejects a query it can't answer",
+          "status": "passed",
+          "title": "rejects a query it can't answer",
+          "duration": 75.19500000000062,
+          "failureMessages": [],
+          "meta": {},
+          "tags": [],
+          "benchmarks": []
+        }
+      ],
+      "startTime": 1798377545187,
+      "endTime": 1798377549619.195,
+      "status": "passed",
+      "message": "",
+      "name": "C:/ar/apps/server/test/session-snapshot-size.test.ts"
+    }
+  ]
+}

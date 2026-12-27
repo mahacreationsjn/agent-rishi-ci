@@ -54,8 +54,8 @@ const REPORT_COPY = {
   team_approval: ["Team approval", "A team run is waiting for approval."],
   integration_approval: ["Integration approval", "An external action is waiting for approval."],
   planning_model_wait: [
-    "Planning work queued",
-    "Planning will resume when an eligible model is ready.",
+    "Planning on hold",
+    "A Planning Team run waits for a model or for you to resume it.",
   ],
   message: ["Inbox update", "Open the Inbox for details."],
   conflict: ["Session conflict", "A session start conflicts with work already in progress."],

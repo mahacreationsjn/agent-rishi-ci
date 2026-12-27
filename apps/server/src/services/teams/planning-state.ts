@@ -50,9 +50,13 @@ function invalid(reason: string): never {
   throw conflict(reason, "invalid_planning_report");
 }
 
+/** A place in the repository, as findings cite it: `src/a.ts`, `stats.js:1-4`, `README.md (Usage)`. */
+const REPOSITORY_REF = /^(?![a-z][a-z0-9+.-]*:\/\/)\S*[\w)\]-](?:\/|\.\w)/i;
+
 /**
  * Verify that when structured `sources` are attached to a ResearchReport (F11.2), every finding
- * reference maps to a persisted source entry with URL, date, source name, and claim.
+ * reference maps to a persisted source entry with URL, date, source name, and claim, or names a
+ * place in the repository: a source has a URL, so a file can't be one.
  */
 export function validateResearchEvidence(report: ResearchReport): void {
   if (!report.sources) return;
@@ -63,7 +67,7 @@ export function validateResearchEvidence(report: ResearchReport): void {
   }
   for (const finding of report.findings) {
     for (const ref of finding.evidenceRefs) {
-      if (!known.has(ref)) {
+      if (!known.has(ref) && !REPOSITORY_REF.test(ref)) {
         invalid(`Research finding "${finding.id}" cites unknown evidence ref "${ref}".`);
       }
     }
@@ -85,7 +89,13 @@ export function acceptReport(run: PlanningRun, text: unknown, provider: string):
   };
   const plan = latest(run, "plan");
   const review = latest(run, "review");
-  const next: PlanningRun = { ...run, active: null, status: "ready", reason: null };
+  const next: PlanningRun = {
+    ...run,
+    active: null,
+    status: "ready",
+    reason: null,
+    stepFailures: undefined,
+  };
   const add = (state: Partial<PlanningRun>, report: PlanningReport): PlanningRun => ({
     ...next,
     ...state,

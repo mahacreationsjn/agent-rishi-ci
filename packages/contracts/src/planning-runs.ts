@@ -73,6 +73,8 @@ export const PlanningRun = z.strictObject({
     })
     .nullish(),
   claimedTask: PlanningTaskKey.nullable(),
+  /** The current step's sessions that failed in a row, and what the next one is told of it. */
+  stepFailures: z.strictObject({ count: z.int().positive(), problem: z.string() }).optional(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
 });
