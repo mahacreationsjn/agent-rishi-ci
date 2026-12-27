@@ -82,6 +82,14 @@ describe("a planning step that failed", () => {
     expect(planningPrompt(good, "plan")).not.toContain("not accepted");
   });
 
+  it("tells every role that nobody answers, and to settle a choice with a stated default", () => {
+    for (const stage of ["research", "plan", "review", "estimate"] as const) {
+      expect(planningPrompt(run(), stage), stage).toContain("Nobody can be asked");
+    }
+    expect(planningPrompt(run(), "plan")).toContain("as an assumption the owner can change");
+    expect(planningPrompt(run(), "review")).toContain("never ask for a decision of the owner");
+  });
+
   it("takes a finding that names one of the run's earlier reports", () => {
     const first = acceptReport(run(), research(["a.js"]), "claude");
     const id = first.reports[0]?.id as string;
@@ -133,7 +141,16 @@ describe("a planning step that failed", () => {
     // It goes on by itself: a second review cycle, a step tried again.
     const cycle = { ...stopped, reason: "review_cycle_complete" };
     expect(planningStoppedNotice(inbox, cycle)).toEqual([]);
-    expect(planningStoppedNotice(inbox, { ...cycle, automaticCycles: 1 })).toHaveLength(1);
+    const review = {
+      kind: "review",
+      report: { blockingFindings: [{ id: "b", reason: "Which mode wins a tie?" }] },
+    } as unknown as PlanningRun["reports"][number];
+    const [ended] = planningStoppedNotice(inbox, {
+      ...cycle,
+      automaticCycles: 1,
+      reports: [review],
+    });
+    expect(JSON.stringify(ended)).toContain("- Which mode wins a tie?");
     expect(planningStoppedNotice(inbox, run())).toEqual([]);
   });
 

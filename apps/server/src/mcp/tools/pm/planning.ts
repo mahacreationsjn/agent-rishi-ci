@@ -16,14 +16,14 @@ export const startPlanningRun = defineTool({
     const project = projectFor(services, projectId);
     assertUserStarts(services, { caller, sessionId }, project, "start_planning_run");
     const reportTo = reportToOf(services, sessionId);
-    const { id, status } = services.planning.create(projectId, {
+    const { id } = services.planning.create(projectId, {
       ...input,
       ...(sessionId ? { askedBy: { sessionId, ...(reportTo ? { reportTo } : {}) } } : {}),
     });
     const told = reportTo ? "The orchestrator is told" : "You are woken";
     return {
       runId: id,
-      status,
+      status: "started",
       note: `${told} when the plan waits for the user's approval, is in place, or the team stops: schedule no wake-up for it.`,
     };
   },

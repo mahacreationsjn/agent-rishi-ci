@@ -865,6 +865,8 @@ The built-in flow and review policy are available at `GET /api/teams/planning`. 
 - By default one additional automatic review cycle is available. After two cycles, the run stays queued until new evidence, an authorized change of scope or an explicit resume can move it forward. Provider availability alone doesn't reset the review counter. Show routine revisions and waits in the digest. Notify the owner once when their decision can clear a blocker.
 - On every dispatch, including after a wait or fallback, Reviewer uses an eligible provider different from the provider that produced the plan version. If the required role has no eligible model, pause that stage in the queue and report the role, reason and resume condition in the Inbox. Group runs affected by the same outage in one notice and update it in place. Resume from the saved stage when an eligible model is stable again. Waiting for a model spends no review attempt. Other runs continue.
 
+Nobody can be asked while the team works. The roles settle a choice nobody has made with a sensible default and list it as an assumption under the plan's risks. The owner sees it on the approval card and can send the plan back.
+
 #### Steps that fail
 
 - A session that gives no usable report (the wrong shape, a question nobody answers, a dropped connection) is followed by another for the same step, at most twice in a row, which is told what was wrong. Then the run waits, queued. A review that gave no verdict spends none of the plan's reviews.

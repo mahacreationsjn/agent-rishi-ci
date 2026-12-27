@@ -70,10 +70,20 @@ const STOPPED: Record<string, string> = {
   planning_document_failed: "The approved plan could not be saved to the workspace's plans folder.",
 };
 
+const RESUME =
+  "Resume it on the project's Planning tab; what you write there under New evidence reaches the team.";
+
 /** Why only the owner can move the run on, or null while it goes on by itself. */
 export function planningStop(run: PlanningRun): string | null {
   if (run.status !== "queued" || !run.reason || nextAutomaticCycle(run)) return null;
   return STOPPED[run.reason] ?? null;
+}
+
+/** What the reviewer still wanted when its rounds were used up, for the owner to answer. */
+export function openFindings(run: PlanningRun): string[] {
+  if (run.reason !== "review_cycle_complete") return [];
+  const findings = latest(run, "review")?.report.blockingFindings ?? [];
+  return findings.slice(0, 5).map(({ reason }) => `- ${reason.slice(0, 300)}`);
 }
 
 /** One notice per run that only the owner can move on, closed once it goes on or ends. */
@@ -90,7 +100,7 @@ export function planningStoppedNotice(inbox: InboxService, run: PlanningRun): Ne
     id,
     "planning_model_wait",
     `Planning Team stopped${stage ? ` at the ${planningReports[stage].role.replace("-", " ")}` : ""}`,
-    [goal, why, "Resume it on the project's Planning tab."].join("\n"),
+    [goal, why, ...openFindings(run), RESUME].join("\n"),
     run.projectId,
   );
   return [

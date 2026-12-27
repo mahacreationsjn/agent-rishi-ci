@@ -2,7 +2,7 @@ import type { PlanningRun } from "@agent-rishi/contracts";
 import type { EventStore } from "../../events/store";
 import { safely } from "../errors";
 import type { NoticeDraft } from "../orchestration/notices";
-import { planningStop } from "./planning-inbox";
+import { openFindings, planningStop } from "./planning-inbox";
 import { latest } from "./planning-state";
 
 /** What became of a run its asker should hear of; null while the team is at work. */
@@ -34,7 +34,11 @@ function news(run: PlanningRun): { key: string; title: string; note: string } | 
     ? {
         key: `stopped:${run.reports.length}:${run.reason}`,
         title: "The Planning Team stopped",
-        note: `${why} The user can resume it on the project's Planning tab: tell them.`,
+        note: [
+          why,
+          ...openFindings(run),
+          "The user can answer and resume it on the project's Planning tab: tell them.",
+        ].join("\n"),
       }
     : null;
 }
