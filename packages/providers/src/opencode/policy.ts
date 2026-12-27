@@ -24,6 +24,7 @@ import {
   type RiskAssessment,
   type RiskContext,
 } from "../policy/risk";
+import { ROLE_ADVICE } from "../policy/role-advice";
 import { classifySearch } from "../policy/searches";
 import { workdirRisk } from "../policy/workdir";
 import { stableJson } from "../util/stable-json";
@@ -158,7 +159,7 @@ export class OpenCodePolicy {
     const declared = this.kindOf(call);
     if (declared) {
       if (this.isReadOnly) {
-        return { kind: "deny", message: "This session is read-only: this tool is not allowed." };
+        return { kind: "deny", message: this.refusal("this tool is not allowed") };
       }
       return {
         kind: "ask",
@@ -199,7 +200,7 @@ export class OpenCodePolicy {
         // An MCP tool nobody declared, or a tool of the repository's own (`.opencode/tool`): it may
         // change things.
         if (this.isReadOnly && !READING_ACTIONS.includes(request.action)) {
-          return { kind: "deny", message: "This session is read-only: this tool is not allowed." };
+          return { kind: "deny", message: this.refusal("this tool is not allowed") };
         }
         return {
           kind: "ask",
@@ -245,7 +246,7 @@ export class OpenCodePolicy {
       // What every level asks about (an agent CLI's login) and secrets files aren't for a
       // read-only session.
       if (risk.risky && refusedReadOnly(risk)) {
-        return { kind: "deny", message: `This session is read-only: ${risk.reason}.` };
+        return { kind: "deny", message: this.refusal(risk.reason) };
       }
       // Agent sessions at `read_only` may run the project's checks; read-only roles may not.
       const reason = readOnlyCommandDenial(command, {
@@ -254,9 +255,13 @@ export class OpenCodePolicy {
         platform: this.ctx.platform,
         dir,
       });
-      return reason ? { kind: "deny", message: `This session is read-only: ${reason}.` } : ALLOW;
+      return reason ? { kind: "deny", message: this.refusal(reason) } : ALLOW;
     }
     return this.gate(risk, "command");
+  }
+
+  private refusal(why: string): string {
+    return `This session is read-only: ${why}.${this.readOnly ? ` ${ROLE_ADVICE}` : ""}`;
   }
 
   /** Read-only sessions never touch Agent Rishi's own credential files. */
@@ -264,7 +269,7 @@ export class OpenCodePolicy {
     return {
       kind: "deny",
       message: this.readOnly
-        ? "This session is read-only: Agent Rishi's own home and credential files are off limits. Act through Agent Rishi tools instead."
+        ? `This session is read-only: Agent Rishi's own home and credential files are off limits. ${ROLE_ADVICE}`
         : "This session has read-only permissions: Agent Rishi's own home and credential files are off limits. Report what you found instead.",
     };
   }
@@ -274,7 +279,7 @@ export class OpenCodePolicy {
       return {
         kind: "deny",
         message: this.readOnly
-          ? "This session is read-only: it cannot edit files. Act through Agent Rishi tools instead."
+          ? `This session is read-only: it cannot edit files. ${ROLE_ADVICE}`
           : "This session has read-only permissions: it cannot edit files, commit or push. Report what you found instead.",
       };
     }

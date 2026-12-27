@@ -11,6 +11,7 @@ import { asksAtEveryLevel, touchesAgentRishi } from "../policy/assessment";
 import { isInNotes, resolveAgainst } from "../policy/paths";
 import { readOnlyCommandDenial } from "../policy/read-only";
 import type { RiskContext } from "../policy/risk";
+import { ROLE_ADVICE } from "../policy/role-advice";
 import { str } from "../util/text";
 import {
   assessClaudeTool,
@@ -131,7 +132,7 @@ export class ClaudePolicy {
   denial(toolName: string, input: Record<string, unknown>, dir?: string): string | undefined {
     if (this.isReadOnly && touchesAgentRishi(this.assess(toolName, input, dir))) {
       return this.readOnly
-        ? "This session is read-only: Agent Rishi's own home and credential files are off limits. Act through Agent Rishi tools instead."
+        ? `This session is read-only: Agent Rishi's own home and credential files are off limits. ${ROLE_ADVICE}`
         : "This session has read-only permissions: Agent Rishi's own home and credential files are off limits. Report what you found instead.";
     }
     // A planning agent writes its plan into Claude's notes folders, at every level (the
@@ -140,12 +141,12 @@ export class ClaudePolicy {
     if (!this.isReadOnly) return this.planning ? this.planDenial(toolName, input) : undefined;
     if (this.isForeignMcp(toolName) || isUnknownTool(toolName)) {
       return this.readOnly
-        ? "This session is read-only: this tool is not allowed. Act through Agent Rishi tools instead."
+        ? `This session is read-only: this tool is not allowed. ${ROLE_ADVICE}`
         : "This session has read-only permissions: this tool is not allowed. Report what you found instead.";
     }
     if (EDIT_TOOLS.has(toolName)) {
       return this.readOnly
-        ? "This session is read-only: it cannot edit files. Act through Agent Rishi tools instead."
+        ? `This session is read-only: it cannot edit files. ${ROLE_ADVICE}`
         : "This session has read-only permissions: it cannot edit files, commit or push. Report what you found instead.";
     }
     if (COMMAND_TOOLS.has(toolName)) {
@@ -155,7 +156,8 @@ export class ClaudePolicy {
         shell: shellOf(toolName),
         platform: this.ctx.platform,
       });
-      return reason ? `This session is read-only: ${reason}.` : undefined;
+      if (!reason) return undefined;
+      return `This session is read-only: ${reason}.${this.readOnly ? ` ${ROLE_ADVICE}` : ""}`;
     }
     return undefined;
   }
