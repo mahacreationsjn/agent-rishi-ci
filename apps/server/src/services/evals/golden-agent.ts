@@ -111,8 +111,6 @@ export function sessionExecutor(
     const { turns } = Turns.parse(await call("GET", `/sessions/${id}/snapshot?turns=1`));
     const { status, error } = turns.at(-1) ?? {};
     if (status !== "failed" || !["usage_limit", "transient"].includes(error?.kind ?? "")) return;
-    // Agent Rishi would go on with it by itself, while the task is given to a new session.
-    await call("POST", `/sessions/${id}/stop`).catch(() => {});
     const at = error?.retryAt ? Date.parse(error.retryAt) : Number.NaN;
     return { retryAt: Number.isFinite(at) ? at : null };
   };
@@ -162,6 +160,9 @@ export function sessionExecutor(
       await new Promise((r) => setTimeout(r, opts.pollMs ?? 1_000));
     }
     const cut = await brokenOff(id).catch(() => undefined);
+    // An idle agent keeps its process, and after some tasks they fill the machine's memory. One
+    // that was broken off would go on by itself, while the task is given to a new session.
+    if (!error) await call("POST", `/sessions/${id}/stop`).catch(() => {});
     const usage = detail.usage;
     const tokens: GoldenTaskTokens = {
       inputTokens: usage?.inputTokens ?? 0,

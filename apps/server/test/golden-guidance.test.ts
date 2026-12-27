@@ -143,6 +143,13 @@ describe("the measurement", () => {
     };
   };
 
+  it("keeps what a failed check said", async () => {
+    const { result } = measure(0.01, { execute: async () => NOTHING_SPENT });
+    const [run] = (await result).runs;
+    expect(run?.failedChecks).toHaveLength(1);
+    expect(run?.failures).toEqual([`${run?.failedChecks[0]}: Missing a.ts`]);
+  });
+
   it("does every run in a folder of its own and counts what changed", async () => {
     const { roots, result } = measure(0.01);
     const { runs, stopped } = await result;

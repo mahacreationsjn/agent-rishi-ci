@@ -133,6 +133,19 @@ describe("a golden task's agent that asks", () => {
     expect(await run("fatal")).not.toHaveProperty("brokenOff");
   });
 
+  it("is stopped once it is done, so that its process doesn't stay beside the next task", async () => {
+    const { api } = asking([]);
+    const calls: string[] = [];
+    const watched: GoldenApi = async (method, path, body) => {
+      calls.push(`${method} ${path.replace(sampleSession.id, "s")}`);
+      return api(method, path, body);
+    };
+    const run = sessionExecutor(watched, { provider: "claude" }, { pollMs: 1 });
+    expect(await run(task, "/tmp/x")).toMatchObject({ error: null, costUsd: 0.02 });
+    expect(calls.filter((c) => c.endsWith("/stop"))).toEqual(["POST /sessions/s/stop"]);
+    expect(calls.at(-1)).toBe("POST /sessions/s/stop");
+  });
+
   it("is stopped when its time is over", async () => {
     const never = { ...base, status: "completed", kind: "approval_request", requestId: "r1" };
     const { api } = asking([never]);

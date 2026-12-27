@@ -6,6 +6,7 @@ import {
   type CommandCheckRunner,
   evaluateGoldenSuite,
   type GoldenCandidateExecution,
+  type GoldenCheckOutcome,
   type GoldenTestRevealer,
   type GoldenWorkspacePreparer,
 } from "./golden-runner";
@@ -28,6 +29,8 @@ export const GuidanceRun = z.strictObject({
   size: ChangeSize,
   /** Names of the checks that failed. */
   failedChecks: z.array(z.string()),
+  /** What those checks said, to tell the agent's mistake from a machine that ended them. */
+  failures: z.array(z.string()).optional(),
   addedDependencies: z.array(z.string()),
   /** The project's own tests it broke; null when that isn't known. */
   regressions: z.array(z.string()).nullable(),
@@ -189,7 +192,7 @@ export async function compareGuidance(input: {
     );
     let size = changeSize([]);
     let added: string[] = [];
-    let failedChecks: string[] = [];
+    let failed: GoldenCheckOutcome[] = [];
     let broken: string[] | null = null;
     let patches: { path: string; patch: string }[] = [];
     const { runs: results } = await evaluateGoldenSuite({
@@ -209,7 +212,7 @@ export async function compareGuidance(input: {
       },
       onGraded: async (root, checks) => {
         if (exec?.brokenOff) return;
-        failedChecks = checks.filter((c) => !c.passed).map((c) => c.checkId);
+        failed = checks.filter((c) => !c.passed);
         // What the run cost must not be lost because this went wrong.
         broken = await findRegressions(root, patches, hidden).catch(() => null);
       },
@@ -221,7 +224,8 @@ export async function compareGuidance(input: {
       order: planned.order,
       result: results[0] as EvalTaskRunResult,
       size,
-      failedChecks,
+      failedChecks: failed.map((c) => c.checkId),
+      failures: failed.map((c) => `${c.checkId}: ${c.detail}`),
       addedDependencies: added,
       regressions: broken,
     };
