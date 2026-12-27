@@ -64,14 +64,13 @@ export function validateResearchEvidence(
   earlier: readonly string[] = [],
 ): void {
   if (!report.sources) return;
-  const known = new Set<string>();
-  for (const s of report.sources) {
-    known.add(s.id);
-    known.add(s.url);
-  }
+  const known = report.sources.flatMap(({ id, url }) => [id, url.replace(/\/$/, "")]);
+  // The source itself, or with a note after it: "https://a.example/x/ (read today)".
+  const names = (ref: string) =>
+    known.some((k) => ref.startsWith(k) && /^\/?(?:$|[\s#(,;])/.test(ref.slice(k.length)));
   for (const finding of report.findings) {
     for (const ref of finding.evidenceRefs) {
-      if (known.has(ref) || REPOSITORY_REF.test(ref)) continue;
+      if (names(ref) || REPOSITORY_REF.test(ref)) continue;
       if (!earlier.some((id) => ref.includes(id))) {
         invalid(`Research finding "${finding.id}" cites unknown evidence ref "${ref}".`);
       }

@@ -42,10 +42,28 @@ const research = (evidenceRefs: string[]) => ({
 /** A planning run goes on by itself where nobody has to decide, and says so where somebody has. */
 describe("a planning step that failed", () => {
   it("accepts evidence from the repository beside web sources, and no made-up source", () => {
-    for (const ref of ["stats.js:1-4", "src/a.ts", "README.md (Usage)", "./x/y", "src-1"]) {
+    const named = [
+      "https://example.com/a/ (read today)",
+      "https://example.com/a#b",
+      "src-1, table",
+    ];
+    for (const ref of [
+      "stats.js:1-4",
+      "src/a.ts",
+      "README.md (Usage)",
+      "./x/y",
+      "src-1",
+      ...named,
+    ]) {
       expect(acceptReport(run(), research([ref]), "claude").stage, ref).toBe("plan");
     }
-    for (const ref of ["missing-src", "https://example.com/other", "file:///etc/passwd"]) {
+    for (const ref of [
+      "missing-src",
+      "https://example.com/other",
+      "https://example.com/a/b",
+      "src-10",
+      "file:///etc/passwd",
+    ]) {
       expect(() => acceptReport(run(), research([ref]), "claude"), ref).toThrow(/unknown evidence/);
     }
   });
