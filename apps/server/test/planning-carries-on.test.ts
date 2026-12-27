@@ -106,7 +106,7 @@ describe("a planning step that failed", () => {
     const stopped = run({ status: "queued", reason: "invalid_planning_report", active: null });
     const [created] = planningStoppedNotice(inbox, stopped);
     expect(created?.type).toBe("inbox.created");
-    open = (created?.payload as { item: InboxItem }).item;
+    open = (created as { payload: { item: InboxItem } }).payload.item;
     expect(open).toMatchObject({
       projectId: "p1",
       title: "Planning Team stopped at the researcher",
