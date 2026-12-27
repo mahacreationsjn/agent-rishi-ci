@@ -6,6 +6,12 @@ All notable changes to Agent Rishi are documented here. The format follows [Keep
 
 The notes for the next release are in [`changes/`](changes/README.md), one file per change. The release moves them into a version section here.
 
+## [0.12.6] - 2026-12-27
+
+### Fixed
+
+- **Agent Rishi opens after an update.** After an update to 0.12.5, the app, or a browser that had been used shortly before, could stay on "Open Agent Rishi from the terminal link" instead of showing your projects, because it opened the earlier version's page from its cache. The page is now always the running version's own, and this version also opens an app that got stuck that way. It concerned every edition.
+
 ## [0.12.5] - 2026-12-26
 
 ### Added

@@ -63,6 +63,8 @@ describe("security", () => {
     const res = await fetch(`${server.url}/?token=${TOKEN}`, { redirect: "manual" });
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toMatch(/^\/#agent-rishi-page=[\w-]{43}$/);
+    // A page an older version left in the browser's cache doesn't know this sign-in.
+    expect(res.headers.get("clear-site-data")).toBe('"cache"');
     const cookie = res.headers.get("set-cookie") ?? "";
     expect(cookie).toContain(`agent_rishi_token_${server.port}=cdl_`);
     expect(cookie).toMatch(/HttpOnly/i);
