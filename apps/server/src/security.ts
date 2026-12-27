@@ -277,6 +277,8 @@ export function securityMiddleware(opts: SecurityOptions): MiddlewareHandler {
         opts.onLaunched?.();
         const url = new URL(c.req.url);
         url.searchParams.delete("token");
+        // The page an older version left in the cache knows nothing of the key, and would stay locked.
+        c.header("Clear-Site-Data", '"cache"');
         // The page takes its key out of the fragment, which no server is ever sent.
         const key = new URLSearchParams({ [PAGE_KEY_FRAGMENT]: pageKeyFor(opts.token, session) });
         return c.redirect(`${url.pathname}${url.search}#${key}`, 302);

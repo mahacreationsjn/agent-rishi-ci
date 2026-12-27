@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
-import type { Hono } from "hono";
+import type { Hono, MiddlewareHandler } from "hono";
 
 /** Locate built web assets: a bundle's `web/` folder, or `apps/web/dist` in the monorepo. */
 export function findWebDir(explicit?: string): string | undefined {
@@ -19,12 +19,23 @@ export function mountWeb(app: Hono, webDir: string | undefined): void {
     return;
   }
   const index = indexReader(join(webDir, "index.html"));
+  app.use("/*", askAgain);
   app.use("/*", serveStatic({ root: webDir }));
   app.get("*", (c) => {
     if (c.req.path.startsWith("/api/")) return c.notFound();
     return c.html(index() ?? NOT_BUILT);
   });
 }
+
+/**
+ * Without a `Cache-Control` a browser keeps the page for a time of its own choosing, and opens
+ * the old version's page after an update. Only `assets/` may stay: a changed file has a new name.
+ */
+const askAgain: MiddlewareHandler = async (c, next) => {
+  await next();
+  const page = c.res.headers.get("content-type")?.startsWith("text/html");
+  if (page || !c.req.path.startsWith("/assets/")) c.res.headers.set("cache-control", "no-cache");
+};
 
 const NOT_BUILT =
   "<!doctype html><title>Agent Rishi</title><p>The web UI is not built. Run <code>pnpm dev</code> or <code>pnpm build</code>.</p>";
