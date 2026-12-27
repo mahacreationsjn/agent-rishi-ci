@@ -256,7 +256,7 @@ export class ProviderUtilityService implements UtilityService {
 
   async handoffSummary(transcript: string): Promise<string | null> {
     if (!this.deps.settings().utilityModel.jobs.handoffSummaries || !transcript.trim()) return null;
-    const prompt = `Transcript:\n${transcript}`;
+    const prompt = `Transcript:\n${transcript}\n\n(End of the transcript. Whether your own folder is a git repository, or what you can reach, is not part of it.)`;
     const out = await this.run("handoff summary", HANDOFF_SYSTEM, prompt, {
       timeoutMs: HANDOFF_TIMEOUT_MS,
     });
