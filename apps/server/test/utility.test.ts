@@ -41,6 +41,24 @@ const REPORT = [
 ].join("\n");
 
 describe("ProviderUtilityService", () => {
+  it("tells the small model where the work is, and drops what it says of its own folder", async () => {
+    const said =
+      "- Named it total\n- The folder is not a git repository, so nothing was checked\n- Next: tests";
+    const prompts: string[] = [];
+    const { port } = fakeOneShot({ claude: said });
+    const svc = service({
+      ...port,
+      oneShot: (id, req) => {
+        prompts.push(req.prompt);
+        return port.oneShot(id, req);
+      },
+    });
+    expect(await svc.handoffSummary("User: add total", "/wt/app/s1")).toBe(
+      "- Named it total\n- Next: tests",
+    );
+    expect(prompts[0]).toContain("in the git worktree `/wt/app/s1`");
+  });
+
   it("falls back to Antigravity CLI for a handoff, not for titles", async () => {
     const down = { claude: new Error("signed out"), codex: new Error("no model") };
     const { port, calls } = fakeOneShot({ ...down, antigravity: "- Done" }, [

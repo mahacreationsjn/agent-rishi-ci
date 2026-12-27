@@ -138,6 +138,7 @@ export async function handoffWork(
   const requests = repo
     .rootItems(source, ["user_message"], undefined, upTo)
     .flatMap((i) => (i.kind === "user_message" ? [i] : []));
+  const folder = source.worktreePath ?? source.cwd;
   const summary = edited
     ? null
     : await summaryOf(
@@ -149,10 +150,11 @@ export async function handoffWork(
             TRANSCRIPT_ITEMS,
             upTo,
           ),
-          source.worktreePath ?? source.cwd,
+          folder,
           // The task leads the transcript even when the newest items no longer reach back to it.
           requests[0],
         ),
+        folder,
       );
 
   const now = repo.get(source.id);
@@ -194,8 +196,12 @@ function trustedBrief(brief: string, session: Session, requests: ItemOf<"user_me
     : brief;
 }
 
-async function summaryOf(deps: HandoffDeps, transcript: string): Promise<string | null> {
-  return (await deps.utility?.handoffSummary(transcript).catch(() => null)) ?? null;
+async function summaryOf(
+  deps: HandoffDeps,
+  transcript: string,
+  folder: string,
+): Promise<string | null> {
+  return (await deps.utility?.handoffSummary(transcript, folder).catch(() => null)) ?? null;
 }
 
 export const sourceChanged = (when: string) =>

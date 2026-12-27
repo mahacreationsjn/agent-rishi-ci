@@ -39,7 +39,7 @@ export interface UtilityService {
    * Where a session's work got to, for the brief of a handoff (§9), from a compact transcript
    * of it; null when the job is off or no model answered.
    */
-  handoffSummary(transcript: string): Promise<string | null>;
+  handoffSummary(transcript: string, folder?: string): Promise<string | null>;
   /**
    * A one-shot answer from the utility model for a server-side job, such as the software
    * factory's "Identify type" step; null when no model answered.
@@ -254,13 +254,18 @@ export class ProviderUtilityService implements UtilityService {
     return { text: shortSpeech(plain), source: "plain" };
   }
 
-  async handoffSummary(transcript: string): Promise<string | null> {
+  /** `folder`: the worktree the work is in. */
+  async handoffSummary(transcript: string, folder?: string): Promise<string | null> {
     if (!this.deps.settings().utilityModel.jobs.handoffSummaries || !transcript.trim()) return null;
-    const prompt = `Transcript:\n${transcript}\n\n(End of the transcript. Whether your own folder is a git repository, or what you can reach, is not part of it.)`;
+    // A CLI tells its model about the empty folder it runs in, which then read as the work's.
+    const where = `The work is ${folder ? `in the git worktree \`${folder}\`` : "in a git worktree"}. What you were told about your own environment (its folder, whether that is a git repository) is not about it.`;
+    const prompt = `Transcript:\n${transcript}\n\n(End of the transcript.) ${where}`;
     const out = await this.run("handoff summary", HANDOFF_SYSTEM, prompt, {
       timeoutMs: HANDOFF_TIMEOUT_MS,
     });
-    return out ? out.slice(0, 4_000) : null;
+    // Only work in a git repository is handed off.
+    const lines = out?.split("\n").filter((l) => !/\bnot (?:in |inside )?a git repo/i.test(l));
+    return lines?.join("\n").trim().slice(0, 4_000) || null;
   }
 
   complete(job: string, system: string, prompt: string): Promise<string | null> {
