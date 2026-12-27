@@ -21,7 +21,7 @@ import { executableFingerprint, ModelFreshness } from "../freshness";
 import { ModelCatalog } from "../models";
 import { withSandbox } from "../sandbox/session";
 import type { ResolvedCommand } from "../util/exec";
-import { findExecutable, type LocateOptions } from "../util/locate";
+import { findToOpen, type LocateOptions } from "../util/locate";
 import { geminiSessionArgs, writeGeminiAdminPolicies } from "./admin-policy";
 import { geminiAllowListNotice } from "./allow-list";
 import { type GeminiAuth, geminiDir, readGeminiAuth } from "./auth";
@@ -126,13 +126,11 @@ export class GeminiAdapter implements ProviderAdapter {
   private async executable(): Promise<{ command: ResolvedCommand; version: string | null }> {
     if (this.options.executable) return { command: this.options.executable, version: null };
     if (this.found) return this.found;
-    const lookup = await findExecutable("gemini", {
+    this.found = await findToOpen("gemini", "Gemini CLI", {
       ...(this.options.probeTimeoutMs ? { timeoutMs: this.options.probeTimeoutMs } : {}),
       minVersion: GEMINI_MIN_VERSION,
       ...this.options.locate,
     });
-    if (!lookup.command) throw new Error("Gemini CLI is not installed (no `gemini` on PATH)");
-    this.found = { command: lookup.command, version: lookup.version };
     return this.found;
   }
 

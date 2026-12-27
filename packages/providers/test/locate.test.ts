@@ -16,6 +16,7 @@ import { knownLocations } from "../src/util/known-locations";
 import {
   clearExecutableCache,
   findExecutable,
+  findToOpen,
   type LocateOptions,
   quickLocate,
   type Validation,
@@ -335,5 +336,32 @@ describe("refreshProcessPath", () => {
     user = later;
     await refreshProcessPath({ platform: "win32", env, readRegistry });
     expect((await look()).command?.path).toBe(path.join(later, "claude.cmd"));
+  });
+});
+
+describe("looking for a CLI to open a session with", () => {
+  it("asks a slow copy once more, and says what is wrong instead of 'not installed'", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "agent-rishi-slow-"));
+    const file = path.join(dir, win ? "slowcli.exe" : "slowcli");
+    writeFileSync(file, "x", { mode: 0o755 });
+    let asked = 0;
+    const slowFor = (times: number): LocateOptions => ({
+      ...opts([dir]),
+      validate: async (): Promise<Validation> =>
+        ++asked <= times
+          ? { ok: false, reason: "did not answer", retry: true }
+          : { ok: true, version: "2.0.0" },
+    });
+    expect((await findToOpen("slowcli", "Slow CLI", slowFor(1))).version).toBe("2.0.0");
+    clearExecutableCache();
+    asked = 0;
+    await expect(findToOpen("slowcli", "Slow CLI", slowFor(9))).rejects.toThrow(
+      /Slow CLI doesn't run: .*slowcli.* did not answer/,
+    );
+    expect(asked).toBe(2);
+    await expect(findToOpen("nocli", "No CLI", opts([dir]))).rejects.toThrow(
+      "No CLI is not installed (no `nocli` on PATH)",
+    );
+    rmSync(dir, { recursive: true, force: true });
   });
 });
