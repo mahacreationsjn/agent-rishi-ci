@@ -41,7 +41,10 @@ export function retriedStep(
   problem?: string,
   otherModel = false,
 ): PlanningRun {
-  const failed = failedStep(run, reason);
+  // A review nobody gave spends none of the plan's reviews; its tries are limited here.
+  const given = run.stage === "review" && run.active?.counted ? 1 : 0;
+  const unspent = { ...run, reviewsDispatched: Math.max(0, run.reviewsDispatched - given) };
+  const failed = failedStep(unspent, reason);
   if (otherModel && failed.reason === reason) return { ...failed, status: "ready", reason: null };
   const count = (run.stepFailures?.count ?? 0) + 1;
   const known = problem ?? PROBLEMS[reason];

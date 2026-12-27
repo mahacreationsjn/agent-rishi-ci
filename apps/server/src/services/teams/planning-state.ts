@@ -56,9 +56,13 @@ const REPOSITORY_REF = /^(?![a-z][a-z0-9+.-]*:\/\/)\S*[\w)\]-](?:\/|\.\w)/i;
 /**
  * Verify that when structured `sources` are attached to a ResearchReport (F11.2), every finding
  * reference maps to a persisted source entry with URL, date, source name, and claim, or names a
- * place in the repository: a source has a URL, so a file can't be one.
+ * place in the repository: a source has a URL, so a file can't be one. `earlier`: the ids of the
+ * run's reports, which a revised finding may name as well.
  */
-export function validateResearchEvidence(report: ResearchReport): void {
+export function validateResearchEvidence(
+  report: ResearchReport,
+  earlier: readonly string[] = [],
+): void {
   if (!report.sources) return;
   const known = new Set<string>();
   for (const s of report.sources) {
@@ -67,7 +71,8 @@ export function validateResearchEvidence(report: ResearchReport): void {
   }
   for (const finding of report.findings) {
     for (const ref of finding.evidenceRefs) {
-      if (!known.has(ref) && !REPOSITORY_REF.test(ref)) {
+      if (known.has(ref) || REPOSITORY_REF.test(ref)) continue;
+      if (!earlier.some((id) => ref.includes(id))) {
         invalid(`Research finding "${finding.id}" cites unknown evidence ref "${ref}".`);
       }
     }
@@ -105,7 +110,10 @@ export function acceptReport(run: PlanningRun, text: unknown, provider: string):
   switch (stage) {
     case "research": {
       const report = ResearchReport.parse(text);
-      validateResearchEvidence(report);
+      validateResearchEvidence(
+        report,
+        run.reports.map(({ id }) => id),
+      );
       return add({ stage: "plan" }, { ...meta, kind: "research", report });
     }
     case "plan": {

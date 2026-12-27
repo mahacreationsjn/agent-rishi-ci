@@ -81,20 +81,33 @@ describe("a planning step that failed", () => {
     expect(planningPrompt(good, "plan")).not.toContain("not accepted");
   });
 
-  it("takes another model without using up a try, and never goes past the review limit", () => {
+  it("takes a finding that names one of the run's earlier reports", () => {
+    const first = acceptReport(run(), research(["a.js"]), "claude");
+    const id = first.reports[0]?.id as string;
+    const again = { ...first, stage: "research" as const, active: run().active };
+    expect(acceptReport(again, research([`inputs: ${id}`]), "claude").reports).toHaveLength(2);
+  });
+
+  it("takes another model without using up a try, and spends no review nobody gave", () => {
     const other = retriedStep(run(), "planning_model_limited", undefined, true);
     expect(other).toMatchObject({ status: "ready", reason: null });
     expect(other.stepFailures).toBeUndefined();
     for (const otherModel of [true, false]) {
-      expect(
-        retriedStep(
-          run({ stage: "review", reviewsDispatched: 3 }),
-          "invalid_planning_report",
-          undefined,
-          otherModel,
-        ),
-      ).toMatchObject({ status: "queued", reason: "review_cycle_complete" });
+      const last = run({ stage: "review", reviewsDispatched: 3 });
+      expect(retriedStep(last, "invalid_planning_report", undefined, otherModel)).toMatchObject({
+        status: "ready",
+        stage: "review",
+        reviewsDispatched: 2,
+      });
     }
+    const uncounted = run({
+      stage: "review",
+      reviewsDispatched: 1,
+      active: { sessionId: "s1", counted: false },
+    });
+    expect(retriedStep(uncounted, "planning_model_limited", undefined, true)).toMatchObject({
+      reviewsDispatched: 1,
+    });
   });
 
   it("puts one notice in the inbox for a run only the owner can move on", () => {

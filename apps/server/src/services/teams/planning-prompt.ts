@@ -7,7 +7,7 @@ const instructions = {
     "Read the repository for relevant evidence. Preserve findings and unresolved questions from prior research unless evidence resolves or supersedes them. Cite actual paths and evidence. Investigate any review blockers before returning revised findings.",
   plan: "Propose an implementation plan. Preserve task and question IDs when revising. Address specific reviewer findings with changes to the affected tasks or supporting evidence.",
   review:
-    "Review this exact plan against the evidence and repository. Preserve finding IDs for the same blockers. Add a researchQuestion when a blocker needs Researcher. Approve when blocking questions and review findings are resolved.",
+    "Review this exact plan against the evidence and repository. Preserve finding IDs for the same blockers. Add a researchQuestion when a blocker needs Researcher. Approve when blocking questions and review findings are resolved; request changes while the plan's questionResolutions leave a blocking research question open.",
   estimate:
     "Estimate each reviewed task and propose its model. Keep the plan, dependencies, and acceptance criteria intact. Report costs in USD and honor the target if provided. Use scopeChangeRequired when meeting the target requires Planner to revise scope.",
 };
