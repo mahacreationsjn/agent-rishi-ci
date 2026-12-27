@@ -110,6 +110,42 @@ describe("a golden task's agent that asks", () => {
     });
   });
 
+  it("says when the provider broke it off, and until when", async () => {
+    const { api } = asking([]);
+    const retryAt = "2026-12-26T14:00:00.000Z";
+    const stops: string[] = [];
+    const limited =
+      (kind: string): GoldenApi =>
+      async (method, path, body) => {
+        if (path.endsWith("/stop")) stops.push(path);
+        if (!path.includes("/snapshot")) return api(method, path, body);
+        const error = { message: "You've hit your limit", kind, retryAt };
+        return { status: 200, body: { items: [], turns: [{ status: "failed", error }] } };
+      };
+    const run = (kind: string) =>
+      sessionExecutor(limited(kind), { provider: "claude" }, { pollMs: 1 })(task, "/tmp/x");
+    expect(await run("usage_limit")).toMatchObject({
+      brokenOff: { retryAt: Date.parse(retryAt) },
+      error: expect.stringMatching(/broke it off/),
+      costUsd: 0.02,
+    });
+    expect(stops).toHaveLength(1);
+    expect(await run("fatal")).not.toHaveProperty("brokenOff");
+  });
+
+  it("is stopped once it is done, so that its process doesn't stay beside the next task", async () => {
+    const { api } = asking([]);
+    const calls: string[] = [];
+    const watched: GoldenApi = async (method, path, body) => {
+      calls.push(`${method} ${path.replace(sampleSession.id, "s")}`);
+      return api(method, path, body);
+    };
+    const run = sessionExecutor(watched, { provider: "claude" }, { pollMs: 1 });
+    expect(await run(task, "/tmp/x")).toMatchObject({ error: null, costUsd: 0.02 });
+    expect(calls.filter((c) => c.endsWith("/stop"))).toEqual(["POST /sessions/s/stop"]);
+    expect(calls.at(-1)).toBe("POST /sessions/s/stop");
+  });
+
   it("is stopped when its time is over", async () => {
     const never = { ...base, status: "completed", kind: "approval_request", requestId: "r1" };
     const { api } = asking([never]);

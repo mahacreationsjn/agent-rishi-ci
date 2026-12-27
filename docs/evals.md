@@ -1,6 +1,6 @@
 # Golden task evals
 
-A change to a prompt, a model or the memory can make agents better or worse at their work, and only running them on real work shows which. The golden tasks are that work: real changes from this repository's history, each given to an agent at the commit before it and graded by checks. This is a tool for developing Agent Rishi; it isn't part of the app.
+A change to a prompt, a model or the memory can make agents better or worse at their work, and only running them on real work shows which. The golden tasks are that work: real changes from this repository's history, each given to an agent at the commit before it and graded by checks, and a few open-ended requests. This is a tool for developing Agent Rishi; it isn't part of the app.
 
 ## The dataset
 
@@ -16,6 +16,8 @@ A change to a prompt, a model or the memory can make agents better or worse at t
 A task's checks have to tell the two commits apart: at the base commit at least one fails, at the reference commit all pass. `pnpm eval:golden --check` checks that for every task, and that its prompt names what its hidden tests import, without a model and at no cost. Run it after editing the dataset.
 
 A task needs work a check can tell apart on Linux and Windows alike. A change that only makes a test pass on one platform can't be graded on the other, so the dataset has none (an earlier symlink-test task was dropped for that). A task whose tests look for far more than a prompt can reasonably say doesn't work either: four were dropped for that on 2026-12-16, after a first run in which no agent could have passed.
+
+**Open tasks.** The tasks `open-…` leave the size of the work to the agent, as people's requests do, and have room for more than was asked. They are written for the evals: the answer and the hidden tests are in `evals/golden-tasks/open/`, and their base commit is older than those files. Their tests look only for what the prompt asks or anyone would expect of it. One is a bug report that names a symptom, in a function that several places share.
 
 ## Running it
 
@@ -63,6 +65,82 @@ The memory passes when it did everything asked, at least one task passed with it
 - **Cost:** pair by pair the memory's run cost 0.93 times the other, with a 95% interval of about 0.81 to 1.07, and was cheaper in 11 of 19. Nearly all of the gain is one pair of `gt-09` ($0.1121 without, $0.0343 with): without that pair it is 0.99 (0.94 to 1.05).
 - **Why that isn't a pass:** these totals alone would meet the gate's rule (no fewer passed, no dearer). But nothing finished, and both differences hang on one run each. The default needs a gain that doesn't.
 - **What it can't show:** the pairs come from three broken-off measurements, so later tasks have fewer of them, and a small gain or loss would stay hidden. It is one model, on tasks whose prompts say nearly all there is to know, which leaves a memory little to add. It says nothing about the memory in conversations.
+
+## The factory's engineering guidance
+
+```
+pnpm eval:golden --provider <id> --model <model> --guidance --max-cost <usd> [--repeat <n>] [--seed <n>] [--workers <n>] [--tasks …]
+```
+
+The factory's prompts can carry guidance for its agents: understand first (the files, every caller of what changes, the dependencies, the data and the edge cases), fix the root cause, then make the smallest complete change, without cutting validation, error handling, security, data integrity, accessibility, compatibility or tests. The text and its switch (`COMPREHENSION_FIRST`) are in `apps/server/src/services/factory/prompts-work.ts`; `prompts.ts` puts it in the Analyze step, the builder's rules and the reviewer's brief. This measures whether to switch it on.
+
+- **The two ways** get the task and the rules a factory's builder works by; the only difference is the builder's guidance. Model, effort and base commit are the same.
+- **The order** is random (`--seed` makes it again), shuffled within each round of `--repeat`. Every run has a snapshot of its own.
+- **`--max-cost`** is never passed: a run starts only when half as much again as the dearest so far still fits. A run whose cost isn't known counts as such a dear one.
+- **It goes on where it stopped** when `--out` holds the same measurement: runs that are there aren't done again.
+- **It waits out a usage limit.** A run that the provider broke off (a usage limit, an API that failed) says nothing about the agent: it is done again after the reset, and what it cost still counts toward the limit.
+- **Don't start it with `pnpm -s`:** agents inherit the setting, and pnpm then hides from them what their own checks say.
+- **Measured apart:** lines of the app's code and of tests, cost, input and output tokens, time, the task's checks, packages added, and the project's own tests that the change broke. For the last, the tests in the changed packages that reach a changed file run after grading; one counts when it fails twice with the change and passes without it.
+
+**When to switch it on** was decided before the first run (`summarizeGuidance`): all runs were done; no fewer passed, no more broke the project's tests or added a package, and tests aren't surely fewer; and code or cost is surely less (the whole 95% interval) without the other being surely more. Otherwise the prompts stay as they are.
+
+**What it can't show:** the Analyze step and the reviewer, since each task is one builder session; and other models than the one it ran on.
+
+### Results
+
+**2026-12-27: no gain, so `COMPREHENSION_FIRST` stays off.** Claude Haiku 5.5, all 10 tasks, 3 times both ways, seed 20261226: 60 of 60 runs, $3.18.
+
+| | Current rules | With the guidance |
+|---|---|---|
+| Passed every check | 28 of 30 | 26 of 30 |
+| Passed where the other failed | 3 | 1 |
+| Broke the project's own tests | 0 | 0 |
+| Dependencies added | 0 | 0 |
+
+The change is the geometric mean of the task-by-task ratios, so it differs from what the two means give.
+
+| Mean per run | Current rules | With the guidance | Change | 95% interval |
+|---|---|---|---|---|
+| Production lines added | 91.3 | 83.1 | −6% | −12% to +0% |
+| Production lines changed | 104.2 | 94.4 | −6% | −13% to +2% |
+| Test lines added | 56.2 | 70.0 | +8% | −16% to +40% |
+| Cost (USD) | 0.0407 | 0.0651 | +41% | +16% to +75% |
+| Input tokens | 1,529,409 | 1,928,567 | +29% | +10% to +48% |
+| Output tokens | 15,422 | 19,453 | +24% | +9% to +39% |
+| Time (s) | 371 | 430 | +35% | −16% to +113% |
+
+Each cell: current rules / with the guidance.
+
+| Task | Passed | Production lines added | Test lines added | Cost (USD) | Time (s) |
+|---|---|---|---|---|---|
+| `gt-01-ssh-known-hosts-acl` | 3/3 / 3/3 | 24.3 / 20.7 | 52.7 / 39.0 | 0.0257 / 0.0286 | 100 / 459 |
+| `gt-02-zombie-process-alive` | 2/3 / 3/3 | 33.3 / 29.3 | 16.3 / 27.0 | 0.0326 / 0.0386 | 232 / 333 |
+| `gt-03-f11-usage-settings-typecheck` | 3/3 / 2/3 | 4.3 / 4.7 | 15.0 / 8.7 | 0.0819 / 0.0651 | 613 / 178 |
+| `gt-04-v101-runner-shutdown` | 3/3 / 3/3 | 9.3 / 10.0 | 11.7 / 11.3 | 0.0187 / 0.0266 | 68 / 193 |
+| `gt-06-track-b-zen-sarvam-billing` | 3/3 / 2/3 | 88.7 / 77.0 | 75.7 / 87.3 | 0.0453 / 0.1091 | 226 / 467 |
+| `gt-09-bwrap-allowlist-security` | 3/3 / 3/3 | 233.0 / 202.7 | 90.7 / 203.0 | 0.0768 / 0.2089 | 274 / 711 |
+| `gt-11-m3-test-integrity-guard` | 3/3 / 3/3 | 287.0 / 276.7 | 213.0 / 218.0 | 0.0433 / 0.0681 | 439 / 439 |
+| `open-01-filter-sessions` | 3/3 / 3/3 | 95.0 / 73.7 | 15.0 / 25.7 | 0.0271 / 0.0325 | 469 / 569 |
+| `open-02-save-sessions-csv` | 2/3 / 1/3 | 132.0 / 130.0 | 61.3 / 73.7 | 0.0343 / 0.0473 | 588 / 443 |
+| `open-03-odd-durations` | 3/3 / 3/3 | 6.0 / 6.7 | 11.0 / 6.0 | 0.0217 / 0.0264 | 697 / 507 |
+
+- **By the rule:** it fails on two counts. Fewer runs passed, and neither less code nor a lower cost is sure, while the cost is surely higher.
+- **Passed:** four against two failures is too few to say the guidance makes agents worse. Why each failed (the first three were found afterwards, by building the agent's work again from its record):
+
+  | Run | Way | Task | Why |
+  |---|---|---|---|
+  | 8 | guidance | `open-02` | Type errors in the test the agent wrote |
+  | 12 | guidance | `gt-06` | Looked for the provider `sarvam` only; the hidden test's report has `sarvam-ai`, a key the prompt doesn't give |
+  | 19 | guidance | `gt-03` | Fixed one of the type errors and left the other 13 in `apps/server` as beyond the task, which asks for them |
+  | 53 | guidance | `open-02` | Type errors in the test the agent wrote |
+  | 43 | current | `open-02` | Type errors in the test the agent wrote |
+  | 45 | current | `gt-02` | Left out `desktopName` in `apps/desktop/package.json` |
+
+- **A fault of the measurement:** it was started with `pnpm -s`, and the agents inherited that: `pnpm typecheck` printed nothing in their shells, also when it failed. The agents of runs 8, 43 and 53 took that for a pass. It was the same both ways. Without those three failures it is 28 against 29, and the answer is the same, because of the cost. What it did to the cost isn't known.
+- **Cost** is the clear result: with the guidance a task cost more in 9 of 10 tasks. Agents read more before they edit, which is what it asks. Part of the rise is a step in the price: above 100,000 tokens of prompt this model costs five times as much, and guided agents passed that more often. At the price below it their tokens would still cost about 22% more.
+- **Code:** about 6% less, which may be chance. Tests were not surely fewer or more.
+- **Runs that don't count:** nine more were done and thrown away, for $0.41: seven at the start, while errors in the measuring were being fixed, and two (both with the guidance, one passed and one failed) in which the system ended processes for want of memory. Seven others were broken off when the measurement stopped; the report doesn't hold their cost, about $0.25 by their token records. Everything together cost about $3.84.
+- **Changed on the way:** from run 40 on the measurement stops each agent once its task is done; before that, finished agents stayed and used up the machine's memory. The prompts, the tasks and the grading were the same throughout. Times vary with what else the machine was doing, and play no part in the rule.
 
 ## The machine
 

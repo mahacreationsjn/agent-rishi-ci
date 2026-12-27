@@ -1,5 +1,6 @@
 import {
   CreateProjectResponse,
+  ErrorInfo,
   type GoldenTaskTokens,
   type ReasoningEffort,
   type RuntimeResponse,
@@ -41,6 +42,11 @@ const OpenItems = z.object({
       }),
     }),
   ),
+});
+
+/** How the latest turns of a session ended. */
+const Turns = z.object({
+  turns: z.array(z.object({ status: z.string(), error: ErrorInfo.nullish() })).default([]),
 });
 
 const FINISHED = new Set(["idle", "completed", "failed", "stopped", "interrupted"]);
@@ -100,6 +106,15 @@ export function sessionExecutor(
     }
   };
 
+  /** Set when the provider ended the session's last turn: a usage limit, or an API that failed. */
+  const brokenOff = async (id: string): Promise<GoldenCandidateExecution["brokenOff"]> => {
+    const { turns } = Turns.parse(await call("GET", `/sessions/${id}/snapshot?turns=1`));
+    const { status, error } = turns.at(-1) ?? {};
+    if (status !== "failed" || !["usage_limit", "transient"].includes(error?.kind ?? "")) return;
+    const at = error?.retryAt ? Date.parse(error.retryAt) : Number.NaN;
+    return { retryAt: Number.isFinite(at) ? at : null };
+  };
+
   return async (task, root): Promise<GoldenCandidateExecution> => {
     const started = Date.now();
     const { project } = CreateProjectResponse.parse(
@@ -144,6 +159,10 @@ export function sessionExecutor(
       }
       await new Promise((r) => setTimeout(r, opts.pollMs ?? 1_000));
     }
+    const cut = await brokenOff(id).catch(() => undefined);
+    // An idle agent keeps its process, and after some tasks they fill the machine's memory. One
+    // that was broken off would go on by itself, while the task is given to a new session.
+    if (!error) await call("POST", `/sessions/${id}/stop`).catch(() => {});
     const usage = detail.usage;
     const tokens: GoldenTaskTokens = {
       inputTokens: usage?.inputTokens ?? 0,
@@ -161,7 +180,8 @@ export function sessionExecutor(
           ? priceTokens({ ...tokens, reasoningTokens: usage?.reasoningTokens ?? 0 }, price)
           : 0),
       durationMs: Date.now() - started,
-      error,
+      error: error ?? (cut ? "The provider broke it off" : null),
+      ...(cut ? { brokenOff: cut } : {}),
     };
   };
 }

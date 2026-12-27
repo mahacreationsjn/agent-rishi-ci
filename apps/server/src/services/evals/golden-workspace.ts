@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { GoldenTask } from "@agent-rishi/contracts";
@@ -14,6 +14,8 @@ import type { GoldenTestRevealer, GoldenWorkspacePreparer } from "./golden-runne
  */
 
 const INSTALL_TIMEOUT_MS = 15 * 60_000;
+/** The open tasks' answers and hidden tests. */
+const OPEN_TASKS = "evals/golden-tasks/open";
 
 /** Make snapshots of `repo`'s commits, with the project's dependencies installed when asked. */
 export function snapshotWorkspaces(
@@ -60,6 +62,12 @@ export function referenceTests(repo: string): GoldenTestRevealer {
   return async (task, root) => {
     for (const check of task.gradingChecks) {
       if (check.kind !== "vitest") continue;
+      const file = join(root, check.target);
+      if (task.open) {
+        await mkdir(dirname(file), { recursive: true });
+        await copyFile(openFile(repo, task, check.target), file);
+        continue;
+      }
       const res = await runTool(
         "git",
         ["-C", repo, ...gitTrustArgs(), "show", `${task.referenceCommit}:${check.target}`],
@@ -68,10 +76,25 @@ export function referenceTests(repo: string): GoldenTestRevealer {
       if (res.code !== 0) {
         throw new Error(`${check.target} isn't in ${task.referenceCommit}: ${res.stderr.trim()}`);
       }
-      const file = join(root, check.target);
       await mkdir(dirname(file), { recursive: true });
       await writeFile(file, res.stdout);
     }
+  };
+}
+
+/** The file beside the dataset that holds an open task's hidden test. */
+function openFile(repo: string, task: GoldenTask, target: string): string {
+  const file = task.open?.tests[target];
+  if (!file) throw new Error(`${task.id} has no hidden test for ${target}`);
+  return join(repo, OPEN_TASKS, file);
+}
+
+/** Does an open task's work with the answer kept beside the dataset. */
+export function openAnswers(repo: string): (task: GoldenTask, root: string) => Promise<void> {
+  return async (task, root) => {
+    if (!task.open) return;
+    const patch = join(repo, OPEN_TASKS, task.open.answer);
+    await run("git", ["-C", root, "apply", "--ignore-whitespace", patch], root);
   };
 }
 
@@ -89,7 +112,9 @@ export function unnamedImports(repo: string): (task: GoldenTask) => Promise<stri
     const missing = new Set<string>();
     for (const check of task.gradingChecks) {
       if (check.kind !== "vitest") continue;
-      const { stdout } = await git("show", `${task.referenceCommit}:${check.target}`);
+      const stdout = task.open
+        ? await readFile(openFile(repo, task, check.target), "utf8")
+        : (await git("show", `${task.referenceCommit}:${check.target}`)).stdout;
       for (const [, names = ""] of stdout.matchAll(/^import (?:type )?\{([^}]*)\} from/gm)) {
         for (const part of names.split(",")) {
           const name = part

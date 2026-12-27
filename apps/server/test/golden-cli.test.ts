@@ -41,6 +41,21 @@ describe("pnpm eval:golden arguments", () => {
     expect(() => parseGoldenArgs(["--provider", "claude", "--max-cost", "1"])).toThrow(/--memory/);
   });
 
+  it("compares with the guidance, up to a cost", () => {
+    const run = ["--provider", "claude", "--guidance", "--max-cost", "5"];
+    expect(
+      parseGoldenArgs([...run, "--repeat", "3", "--seed", "9", "--workers", "2"]),
+    ).toMatchObject({
+      variant: "claude-guidance",
+      guidance: { repeat: 3, maxCostUsd: 5, seed: 9, workers: 2 },
+      memory: null,
+    });
+    expect(() => parseGoldenArgs(["--provider", "claude", "--guidance"])).toThrow(/--max-cost/);
+    expect(() => parseGoldenArgs([...run, "--memory"])).toThrow(/not both/);
+    expect(() => parseGoldenArgs([...run, "--workers", "0"])).toThrow(/--workers/);
+    expect(() => parseGoldenArgs(["--provider", "claude", "--seed", "1"])).toThrow(/--guidance/);
+  });
+
   it("refuses a run without a provider, and unknown options", () => {
     expect(() => parseGoldenArgs([])).toThrow(/--provider/);
     expect(() => parseGoldenArgs(["--provider", "claude", "--effort", "huge"])).toThrow();
