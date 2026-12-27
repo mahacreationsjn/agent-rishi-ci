@@ -78,6 +78,14 @@ export function validateResearchEvidence(
   }
 }
 
+/**
+ * A report with its plan's and its own number as the run counts them. A step only ever sees one
+ * plan, so a number a model got wrong says nothing about its work.
+ */
+function numbered(report: unknown, versions: Record<string, number>): unknown {
+  return report && typeof report === "object" ? { ...report, ...versions } : report;
+}
+
 export function acceptReport(run: PlanningRun, text: unknown, provider: string): PlanningRun {
   const stage = modelStage(run);
   if (!stage || !run.active?.counted) return invalid("This step has no active dispatch.");
@@ -92,6 +100,7 @@ export function acceptReport(run: PlanningRun, text: unknown, provider: string):
     recordedAt: new Date().toISOString(),
   };
   const plan = latest(run, "plan");
+  const planVersion = plan?.report.planVersion ?? 0;
   const review = latest(run, "review");
   const next: PlanningRun = {
     ...run,
@@ -116,10 +125,7 @@ export function acceptReport(run: PlanningRun, text: unknown, provider: string):
       return add({ stage: "plan" }, { ...meta, kind: "research", report });
     }
     case "plan": {
-      const report = PlanReport.parse(text);
-      if (report.planVersion !== (plan?.report.planVersion ?? 0) + 1) {
-        return invalid("The plan must use the next plan version.");
-      }
+      const report = PlanReport.parse(numbered(text, { planVersion: planVersion + 1 }));
       const unchanged =
         plan && review?.report.verdict === "changes_requested" && !meaningfulRevision(run, report);
       return add(
@@ -135,12 +141,8 @@ export function acceptReport(run: PlanningRun, text: unknown, provider: string):
       );
     }
     case "review": {
-      const report = PlanningReviewReport.parse(text);
-      if (
-        !plan ||
-        report.planVersion !== plan.report.planVersion ||
-        provider === run.planProvider
-      ) {
+      const report = PlanningReviewReport.parse(numbered(text, { planVersion }));
+      if (!plan || provider === run.planProvider) {
         return invalid("Review must cover the current plan and use a different provider.");
       }
       const keys = new Set(plan.report.tasks.map((task) => task.taskKey));
@@ -170,7 +172,8 @@ export function acceptReport(run: PlanningRun, text: unknown, provider: string):
       return add(state, { ...meta, kind: "review", report });
     }
     case "estimate": {
-      const given = PlanningEstimateReport.parse(text);
+      const estimateVersion = (latest(run, "estimate")?.report.estimateVersion ?? 0) + 1;
+      const given = PlanningEstimateReport.parse(numbered(text, { planVersion, estimateVersion }));
       const { scopeChangeRequired, ...figures } = given;
       const report: PlanningEstimateReport =
         scopeChangeRequired && fitsBudget(run, given) ? figures : given;
@@ -179,12 +182,12 @@ export function acceptReport(run: PlanningRun, text: unknown, provider: string):
         !plan ||
         review?.report.verdict !== "approved" ||
         review.report.planVersion !== plan.report.planVersion ||
-        report.planVersion !== plan.report.planVersion ||
-        report.estimateVersion !== (latest(run, "estimate")?.report.estimateVersion ?? 0) + 1 ||
         report.costByTaskUsd.length !== required.size ||
         report.costByTaskUsd.some(({ taskKey }) => !required.has(taskKey))
       ) {
-        return invalid("Estimate must match the current reviewed plan and every task.");
+        return invalid(
+          `Estimate each task of the reviewed plan once: ${[...required].join(", ")}.`,
+        );
       }
       if (report.scopeChangeRequired) {
         const state: Partial<PlanningRun> =

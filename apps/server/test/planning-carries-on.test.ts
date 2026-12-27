@@ -68,6 +68,31 @@ describe("a planning step that failed", () => {
     }
   });
 
+  it("numbers the plan itself, whatever number the planner wrote", () => {
+    const report = {
+      planVersion: 2,
+      goal: "Add a median",
+      inScope: ["median"],
+      outOfScope: [],
+      tasks: [
+        {
+          taskKey: "median",
+          title: "Median",
+          description: "Add it",
+          acceptanceCriteria: ["It works"],
+          dependencies: [],
+        },
+      ],
+      risks: [],
+      questionResolutions: [],
+      addressedFindingIds: [],
+    };
+    const planned = acceptReport(run({ stage: "plan" }), report, "claude");
+    expect(planned.stage).toBe("review");
+    const last = planned.reports.at(-1);
+    expect(last?.kind === "plan" && last.report.planVersion).toBe(1);
+  });
+
   it("revises the scope for the budget only when the figures don't fit it", () => {
     const entry = (kind: string, report: object) =>
       ({ id: kind, kind, report }) as unknown as PlanningRun["reports"][number];
@@ -80,7 +105,7 @@ describe("a planning step that failed", () => {
         run({ stage: "estimate", reports, ...over }),
         {
           planVersion: 1,
-          estimateVersion: 1,
+          estimateVersion: 4,
           costByTaskUsd: [{ taskKey: "median", costUsd: high }],
           estimatedRangeUsd: { low: 0, high },
           requestedCapUsd: high,
@@ -95,6 +120,7 @@ describe("a planning step that failed", () => {
       const fits = estimated(0.6, over, none);
       expect(fits.status).toBe("awaiting_approval");
       const last = fits.reports.at(-1);
+      expect(last?.kind === "estimate" && last.report.estimateVersion).toBe(1);
       expect(last?.kind === "estimate" && last.report.scopeChangeRequired).toBeUndefined();
     }
     expect(estimated(9, { targetBudgetUsd: 5 }, "Drop a task").stage).toBe("plan");
