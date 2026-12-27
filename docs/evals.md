@@ -79,6 +79,7 @@ The factory's prompts can carry guidance for its agents: understand first (the f
 - **`--max-cost`** is never passed: a run starts only when half as much again as the dearest so far still fits. A run whose cost isn't known counts as such a dear one.
 - **It goes on where it stopped** when `--out` holds the same measurement: runs that are there aren't done again.
 - **It waits out a usage limit.** A run that the provider broke off (a usage limit, an API that failed) says nothing about the agent: it is done again after the reset, and what it cost still counts toward the limit.
+- **Don't start it with `pnpm -s`:** agents inherit the setting, and pnpm then hides from them what their own checks say.
 - **Measured apart:** lines of the app's code and of tests, cost, input and output tokens, time, the task's checks, packages added, and the project's own tests that the change broke. For the last, the tests in the changed packages that reach a changed file run after grading; one counts when it fails twice with the change and passes without it.
 
 **When to switch it on** was decided before the first run (`summarizeGuidance`): all runs were done; no fewer passed, no more broke the project's tests or added a package, and tests aren't surely fewer; and code or cost is surely less (the whole 95% interval) without the other being surely more. Otherwise the prompts stay as they are.
@@ -124,10 +125,21 @@ Each cell: current rules / with the guidance.
 | `open-03-odd-durations` | 3/3 / 3/3 | 6.0 / 6.7 | 11.0 / 6.0 | 0.0217 / 0.0264 | 697 / 507 |
 
 - **By the rule:** it fails on two counts. Fewer runs passed, and neither less code nor a lower cost is sure, while the cost is surely higher.
-- **Passed:** four against two failures is too few to say the guidance makes agents worse. Three of the four came before the measurement kept what a failed check said, and before it stopped finished agents (below), so their cause isn't known. Had all three passed, the answer would be the same, because of the cost.
-- **Cost** is the clear result: with the guidance a task cost more in 9 of 10 tasks. Agents read more before they edit, which is what it asks.
+- **Passed:** four against two failures is too few to say the guidance makes agents worse. Why each failed (the first three were found afterwards, by building the agent's work again from its record):
+
+  | Run | Way | Task | Why |
+  |---|---|---|---|
+  | 8 | guidance | `open-02` | Type errors in the test the agent wrote |
+  | 12 | guidance | `gt-06` | Looked for the provider `sarvam` only; the hidden test's report has `sarvam-ai`, a key the prompt doesn't give |
+  | 19 | guidance | `gt-03` | Fixed one of the type errors and left the other 13 in `apps/server` as beyond the task, which asks for them |
+  | 53 | guidance | `open-02` | Type errors in the test the agent wrote |
+  | 43 | current | `open-02` | Type errors in the test the agent wrote |
+  | 45 | current | `gt-02` | Left out `desktopName` in `apps/desktop/package.json` |
+
+- **A fault of the measurement:** it was started with `pnpm -s`, and the agents inherited that: `pnpm typecheck` printed nothing in their shells, also when it failed. The agents of runs 8, 43 and 53 took that for a pass. It was the same both ways. Without those three failures it is 28 against 29, and the answer is the same, because of the cost. What it did to the cost isn't known.
+- **Cost** is the clear result: with the guidance a task cost more in 9 of 10 tasks. Agents read more before they edit, which is what it asks. Part of the rise is a step in the price: above 100,000 tokens of prompt this model costs five times as much, and guided agents passed that more often. At the price below it their tokens would still cost about 22% more.
 - **Code:** about 6% less, which may be chance. Tests were not surely fewer or more.
-- **Runs that don't count:** nine more were done and thrown away, for $0.41: seven at the start, while errors in the measuring were being fixed, and two (both with the guidance, one passed and one failed) in which the system ended processes for want of memory. With them it cost $3.58.
+- **Runs that don't count:** nine more were done and thrown away, for $0.41: seven at the start, while errors in the measuring were being fixed, and two (both with the guidance, one passed and one failed) in which the system ended processes for want of memory. Seven others were broken off when the measurement stopped; the report doesn't hold their cost, about $0.25 by their token records. Everything together cost about $3.84.
 - **Changed on the way:** from run 40 on the measurement stops each agent once its task is done; before that, finished agents stayed and used up the machine's memory. The prompts, the tasks and the grading were the same throughout. Times vary with what else the machine was doing, and play no part in the rule.
 
 ## The machine
