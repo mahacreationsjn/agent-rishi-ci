@@ -50,6 +50,39 @@ describe("a planning step that failed", () => {
     }
   });
 
+  it("revises the scope for the budget only when the figures don't fit it", () => {
+    const entry = (kind: string, report: object) =>
+      ({ id: kind, kind, report }) as unknown as PlanningRun["reports"][number];
+    const reports = [
+      entry("plan", { planVersion: 1, tasks: [{ taskKey: "median" }] }),
+      entry("review", { planVersion: 1, verdict: "approved" }),
+    ];
+    const estimated = (high: number, over: Partial<PlanningRun>, scopeChangeRequired?: string) =>
+      acceptReport(
+        run({ stage: "estimate", reports, ...over }),
+        {
+          planVersion: 1,
+          estimateVersion: 1,
+          costByTaskUsd: [{ taskKey: "median", costUsd: high }],
+          estimatedRangeUsd: { low: 0, high },
+          requestedCapUsd: high,
+          assumptions: [],
+          scopeChangeRequired,
+          modelPlan: [{ taskKey: "median", source: "sign-in:claude", model: "m" }],
+        },
+        "claude",
+      );
+    const none = "None: the estimate is well within the target.";
+    for (const over of [{ targetBudgetUsd: 5 }, { targetBudgetUsd: null }]) {
+      const fits = estimated(0.6, over, none);
+      expect(fits.status).toBe("awaiting_approval");
+      const last = fits.reports.at(-1);
+      expect(last?.kind === "estimate" && last.report.scopeChangeRequired).toBeUndefined();
+    }
+    expect(estimated(9, { targetBudgetUsd: 5 }, "Drop a task").stage).toBe("plan");
+    expect(estimated(3, { lowerCapThanUsd: 3 }, "Drop a task").stage).toBe("plan");
+  });
+
   it("reads the report also with words or a fence around it", () => {
     const fence = "```";
     for (const text of [

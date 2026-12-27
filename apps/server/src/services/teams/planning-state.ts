@@ -171,7 +171,10 @@ export function acceptReport(run: PlanningRun, text: unknown, provider: string):
       return add(state, { ...meta, kind: "review", report });
     }
     case "estimate": {
-      const report = PlanningEstimateReport.parse(text);
+      const given = PlanningEstimateReport.parse(text);
+      const { scopeChangeRequired, ...figures } = given;
+      const report: PlanningEstimateReport =
+        scopeChangeRequired && fitsBudget(run, given) ? figures : given;
       const required = new Set(plan?.report.tasks.map((task) => task.taskKey));
       if (
         !plan ||
@@ -215,6 +218,11 @@ export function acceptReport(run: PlanningRun, text: unknown, provider: string):
       );
     }
   }
+}
+
+/** The figures decide, not the words: an estimator also writes "None: well within the target". */
+function fitsBudget(run: PlanningRun, { estimatedRangeUsd: { high } }: PlanningEstimateReport) {
+  return high <= (run.targetBudgetUsd ?? high) && !(high >= (run.lowerCapThanUsd ?? Infinity));
 }
 
 function meaningfulRevision(run: PlanningRun, next: PlanReport): boolean {

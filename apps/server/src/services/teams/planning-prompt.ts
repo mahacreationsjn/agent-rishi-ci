@@ -9,7 +9,7 @@ const instructions = {
   review:
     "Review this exact plan against the evidence and repository. Preserve finding IDs for the same blockers. Add a researchQuestion when a blocker needs Researcher. Approve when blocking questions and review findings are resolved; request changes while the plan's questionResolutions leave a blocking research question open. A question resolved with a stated default is resolved: never ask for a decision of the owner, who sees the assumptions and decides when approving the plan. Judge whether the default is sensible.",
   estimate:
-    "Estimate each reviewed task and propose its model. Keep the plan, dependencies, and acceptance criteria intact. Report costs in USD and honor the target if provided. Use scopeChangeRequired when meeting the target requires Planner to revise scope.",
+    "Estimate each reviewed task and propose its model. Keep the plan, dependencies, and acceptance criteria intact. Report costs in USD and honor the target if provided. Leave scopeChangeRequired out unless the high estimate exceeds the target and Planner must revise the scope to meet it.",
 };
 
 /** What a step's session is asked: its role, the report's schema and what came before. */
