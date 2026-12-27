@@ -181,6 +181,24 @@ describe("formatting", () => {
     expect(duration(4200)).toBe("4.2s");
     expect(until("2026-11-07T12:38:00.000Z", now)).toBe("in 38 min");
   });
+  it("rounds a duration before splitting it, so nothing reaches 60", () => {
+    for (const [ms, text] of [
+      [999, "999ms"],
+      [999.6, "1.0s"],
+      [9_949, "9.9s"],
+      [9_960, "10s"],
+      [59_499, "59s"],
+      [59_500, "1m 0s"],
+      [60_000, "1m 0s"],
+      [119_499, "1m 59s"],
+      [119_500, "2m 0s"],
+      [3_599_499, "59m 59s"],
+      [3_599_500, "1h 0m"],
+      [7_199_500, "2h 0m"],
+    ] as const) {
+      expect(duration(ms), String(ms)).toBe(text);
+    }
+  });
   it("formats a subagent's reported figures, only those present", () => {
     expect(subagentStatsParts({ totalTokens: 48_213, toolUses: 23, durationMs: 72_000 })).toEqual([
       "48.2k tokens",
