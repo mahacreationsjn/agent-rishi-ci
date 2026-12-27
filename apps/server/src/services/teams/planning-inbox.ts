@@ -70,12 +70,18 @@ const STOPPED: Record<string, string> = {
   planning_document_failed: "The approved plan could not be saved to the workspace's plans folder.",
 };
 
+/** Why only the owner can move the run on, or null while it goes on by itself. */
+export function planningStop(run: PlanningRun): string | null {
+  if (run.status !== "queued" || !run.reason || nextAutomaticCycle(run)) return null;
+  return STOPPED[run.reason] ?? null;
+}
+
 /** One notice per run that only the owner can move on, closed once it goes on or ends. */
 export function planningStoppedNotice(inbox: InboxService, run: PlanningRun): NewEvent[] {
   const id = `planning-stopped:${run.id}`;
   const existing = inbox.find(id);
-  const why = run.reason ? STOPPED[run.reason] : undefined;
-  if (run.status !== "queued" || !why || nextAutomaticCycle(run)) {
+  const why = planningStop(run);
+  if (!why) {
     return existing?.status === "open" ? [inbox.closeEvent(existing, "resolved", null)] : [];
   }
   const stage = modelStage(run);
@@ -91,6 +97,12 @@ export function planningStoppedNotice(inbox: InboxService, run: PlanningRun): Ne
     { type: existing ? "inbox.updated" : "inbox.created", sessionId: null, payload: { item } },
   ];
 }
+
+/** What a run's new state puts in the Inbox, or closes there. */
+export const planningNotices = (inbox: InboxService, run: PlanningRun): NewEvent[] => [
+  ...planningApprovalNotice(inbox, run),
+  ...planningStoppedNotice(inbox, run),
+];
 
 /** The notice a run waiting for a model is counted in; null when it isn't waiting for one. */
 export function planningWaitId(run: PlanningRun): string | null {

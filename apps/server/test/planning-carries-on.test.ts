@@ -1,6 +1,7 @@
 import type { InboxItem, PlanningRun } from "@agent-rishi/contracts";
 import { describe, expect, it } from "vitest";
 import { planningStoppedNotice } from "../src/services/teams/planning-inbox";
+import { planningNews } from "../src/services/teams/planning-news";
 import { planningPrompt } from "../src/services/teams/planning-prompt";
 import { acceptReport } from "../src/services/teams/planning-state";
 import { reportJson, retriedStep } from "../src/services/teams/planning-step";
@@ -134,5 +135,28 @@ describe("a planning step that failed", () => {
     expect(planningStoppedNotice(inbox, cycle)).toEqual([]);
     expect(planningStoppedNotice(inbox, { ...cycle, automaticCycles: 1 })).toHaveLength(1);
     expect(planningStoppedNotice(inbox, run())).toEqual([]);
+  });
+
+  it("tells whoever asked for it when it waits, is in place or stopped, and nobody else", () => {
+    const told = (over: Partial<PlanningRun>) =>
+      planningNews(run({ active: null, ...over })).map((n) => [n.notice.target, n.wake]);
+    const stopped = { status: "queued", reason: "invalid_planning_report" } as const;
+    const pm = { sessionId: "pm1" };
+    expect(told({ ...stopped, askedBy: pm })).toEqual([["pm", true]]);
+    expect(told({ ...stopped, askedBy: { ...pm, reportTo: "orchestrator" } })).toEqual([
+      ["orchestrator", true],
+      ["pm", false],
+    ]);
+    // Started on the Planning tab by the user, or still at work.
+    expect(told(stopped)).toEqual([]);
+    expect(told({ askedBy: pm })).toEqual([]);
+    const saved = planningNews(
+      run({
+        status: "completed",
+        askedBy: pm,
+        workspaceOutput: { path: "plans/00000000-0000-0000-0000-000000000000.md" },
+      }),
+    )[0]?.notice;
+    expect(saved?.type === "reminder" && saved.data.note).toMatch(/Add a median.*saved as plans/);
   });
 });

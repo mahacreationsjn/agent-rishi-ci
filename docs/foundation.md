@@ -871,6 +871,7 @@ The built-in flow and review policy are available at `GET /api/teams/planning`. 
 - A provider that is signed out, too old or refuses the model is passed over by this run for an hour, and the step goes on with another. Without a routing list and a verified connection, the provider set for agent sessions comes first. When none is left the step waits for a model.
 - Research findings cite entries of `sources` (web pages) or places in the repository (`src/a.ts:10`).
 - A queued run that only the owner can move on gets one Inbox notice with the reason, which closes when the run goes on.
+- A run that a project manager started tells whoever asked: the orchestrator when it passed the request on, else the project manager, when the plan waits for approval, is in place, or the team stops. Neither has to look again.
 
 #### Owner approval
 

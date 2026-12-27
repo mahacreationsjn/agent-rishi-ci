@@ -1,5 +1,6 @@
 import { StartPlanningRun } from "@agent-rishi/contracts";
 import { z } from "zod";
+import { reportToOf } from "../../../services/orchestration/passed-on";
 import { defineTool, ToolError } from "../../define";
 import { projectFor } from "../shared/helpers";
 import { assertUserStarts } from "./issue-trust";
@@ -14,8 +15,17 @@ export const startPlanningRun = defineTool({
   handler: async (input, { services, projectId, sessionId, caller }) => {
     const project = projectFor(services, projectId);
     assertUserStarts(services, { caller, sessionId }, project, "start_planning_run");
-    const { id, status } = services.planning.create(projectId, input);
-    return { runId: id, status };
+    const reportTo = reportToOf(services, sessionId);
+    const { id, status } = services.planning.create(projectId, {
+      ...input,
+      ...(sessionId ? { askedBy: { sessionId, ...(reportTo ? { reportTo } : {}) } } : {}),
+    });
+    const told = reportTo ? "The orchestrator is told" : "You are woken";
+    return {
+      runId: id,
+      status,
+      note: `${told} when the plan waits for the user's approval, is in place, or the team stops: schedule no wake-up for it.`,
+    };
   },
 });
 

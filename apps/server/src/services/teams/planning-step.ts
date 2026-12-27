@@ -1,4 +1,12 @@
-import { BUILT_IN_PLANNING_TEAM, type PlanningRun } from "@agent-rishi/contracts";
+import {
+  BUILT_IN_PLANNING_TEAM,
+  type PlanningRun,
+  type StartPlanningRun,
+} from "@agent-rishi/contracts";
+import type { z } from "zod";
+
+/** What a run is started with: the owner's request, and the project manager that passed it on. */
+export type NewPlanningRun = z.infer<typeof StartPlanningRun> & Pick<PlanningRun, "askedBy">;
 
 /** A step whose session gave no usable report is tried this often again before the run waits. */
 const RETRIES = 2;

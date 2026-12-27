@@ -73,6 +73,10 @@ export const PlanningRun = z.strictObject({
     })
     .nullish(),
   claimedTask: PlanningTaskKey.nullable(),
+  /** The project manager that started it, and who else asked for it (`StartedBy.reportTo`). */
+  askedBy: z
+    .strictObject({ sessionId: Id, reportTo: z.literal("orchestrator").optional() })
+    .optional(),
   /** The current step's sessions that failed in a row, and what the next one is told of it. */
   stepFailures: z.strictObject({ count: z.int().positive(), problem: z.string() }).optional(),
   createdAt: Timestamp,

@@ -93,6 +93,7 @@ import { type DetectProviders, runnerProviderDetection } from "./setup/provider-
 import { SetupService } from "./setup/setup-service";
 import { execLocate, type Locate } from "./setup/tool-lookup";
 import { SessionPlanningModels } from "./teams/planning-models";
+import { passOnPlanningNews } from "./teams/planning-news";
 import { PlanningService } from "./teams/planning-service";
 import { RoleTemplateCatalog } from "./teams/role-catalog";
 import { teamHoldsReader } from "./teams/team-budgets";
@@ -705,6 +706,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     options: opts.orchestration,
     log: opts.log,
   });
+  passOnPlanningNews(opts.store, orchestration, opts.log);
   const providerHistory = new ProviderHistoryService({ db: opts.db, runner: opts.runner, runners });
   const worktreeCleanup = new WorktreeCleanup({
     repo: sessionRepo,
