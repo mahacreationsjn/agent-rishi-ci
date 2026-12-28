@@ -39,3 +39,11 @@ export function fromGitBash(value: string, temp: string | undefined, shell?: str
   if (drive?.[1]) return `${drive[1].toUpperCase()}:\\${value.slice(drive[0].length + 1)}`;
   return value;
 }
+
+/**
+ * A POSIX shell's `$$` is its process number, so a name that ends in it (`/tmp/check-$$`) is one
+ * folder, whichever number it gets. PowerShell's `$$` is a word of the line before: left as it is.
+ */
+export function withoutPid(value: string, shell?: string): string {
+  return shell === "posix" ? value.replace(/(?<=[\w-])\$\$(?=$|[\\/"'])/g, "0") : value;
+}

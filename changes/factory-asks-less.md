@@ -7,3 +7,5 @@ section: fixed
 - **A review of a pull request that moved on starts again at once.** A verdict that came just after a new push was refused and the work stood still for ten minutes, then lost one of its revise rounds.
 - **An issue closes when its work merges.** An agent that rewrote its pull request's description could lose the "Fixes #n" it was opened with, and the issue stayed open: the factory puts it back.
 - **Looking for workflows needs no approval.** Reading `.github/workflows/*.yml` in a repository without workflows counted as reading a secrets file, and the factory's agent waited half an hour for an answer.
+- **A changelog line stops nothing.** When a project's CI asked for a line in the changelog and the spec had listed that file as untouched, the pull request went to a person as out of scope.
+- **A temp folder named with `$$`** (`/tmp/check-$$`) is recognised as one, so a command that runs there asks nobody.
