@@ -96,6 +96,26 @@ async function toMerged(id: string): Promise<void> {
 }
 
 describe("spec approval under the PRs-open limit and the kill switch (#373)", () => {
+  it("asks the person before it writes the spec on the issue, however slow GitHub is", async () => {
+    env = createFactoryEnv();
+    await enable();
+    const id = await feature("Add CSV export");
+    const comment = env.gh.comment.bind(env.gh);
+    let answered = false;
+    env.gh.comment = async (...args) => {
+      if (!answered && item(id).specApproval?.state === "pending") {
+        answered = true;
+        expect(inboxOf(id)?.status).toBe("open");
+        // Approved while GitHub still answers: the request must not come back afterwards.
+        await env.factory.decideSpec(env.project.id, id, { decision: "approve" });
+      }
+      return comment(...args);
+    };
+    await submit(id);
+    expect(answered).toBe(true);
+    expect(inboxOf(id)?.status).toBe("resolved");
+  });
+
   it("sends approved specs oldest-first as room frees up, never deadlocking at a limit of 1", async () => {
     env = createFactoryEnv({ limits: { maxConcurrentSessions: 3 } });
     await enable({ maxOpenPrs: 1 });

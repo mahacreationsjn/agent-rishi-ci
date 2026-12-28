@@ -12,3 +12,4 @@ section: fixed
 - **OpenCode on Windows asks about fewer ordinary commands.** Agent Rishi now learns from OpenCode which shell it runs commands in (Git Bash, PowerShell or cmd) and reads them by that shell's rules, instead of asking when any of the three might read a command as a risk.
 - **PowerShell listings that filter Agent Rishi's folder out no longer ask.** `Get-ChildItem | Where-Object { $_.FullName -notmatch '\.agent-rishi' }` only reads; a write in the same block still asks.
 - **A pull request that was rebased after its approval gets its second review again.** The review of the new head was refused as out of date, because the head asked about before was still on record, so the work waited or was reviewed over and over.
+- **A spec that waits for you is in the inbox at once.** The request came only after the spec was written on the GitHub issue, so a slow GitHub delayed it, and one approved in the meantime could be asked about again.
