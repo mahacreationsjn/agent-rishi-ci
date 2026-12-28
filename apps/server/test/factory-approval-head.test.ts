@@ -86,6 +86,30 @@ describe("an approval covers one head commit", () => {
     expect(env.gh.merges.map((m) => m.number)).toEqual([pr.ref.number]);
   });
 
+  it("records the re-review of a reviewer in a worktree of the new head, and merges", async () => {
+    env = createFactoryEnv();
+    await enable();
+    const { id, pr } = await verifying("pending");
+    // As they really run: each in a worktree of its own, detached at the head it reviews.
+    const detach = (head: string) => {
+      const reviewer = item(id).reviewerSessionId as string;
+      env.repo.update(reviewer, (s) => ({ ...s, branch: null, baseBranch: head }));
+      return reviewer;
+    };
+    review(id);
+    const first = detach("a".repeat(40));
+    const next = "b".repeat(40);
+    push(pr, next);
+    await tick();
+    const fresh = detach(next);
+    expect(fresh).not.toBe(first);
+    // It read exactly the head it was asked about, whatever head was asked about before.
+    review(id, { ...APPROVE, summary: "Only main came in" });
+    expect(item(id).reviewerSessionId).toBe(fresh);
+    await tick();
+    expect(env.gh.merges.map((m) => m.number)).toEqual([pr.ref.number]);
+  });
+
   it("counts no second approval from the turn that gave the first", async () => {
     env = createFactoryEnv();
     await enable();
