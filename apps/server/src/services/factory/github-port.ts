@@ -1,24 +1,20 @@
 import {
-  type ChecksState,
   type GitHubIssueRef,
   type GitHubPrRef,
   type GithubIssue,
   githubPrId,
-  type Mergeable,
-  type PrMergeState,
-  type QualityPatchInput,
-  type TestPatchInput,
 } from "@agent-rishi/contracts";
 import type {
   Commenter,
   CommitChecks,
+  FactoryPr,
   IssueAuthor,
   MainHead,
   MainSince,
   PrEvidence,
 } from "./github-port-types";
 
-export type { Commenter, CommitChecks, IssueAuthor, MainHead, MainSince, PrEvidence };
+export type { Commenter, CommitChecks, FactoryPr, IssueAuthor, MainHead, MainSince, PrEvidence };
 
 import { errorMessage } from "../errors";
 import { EVIDENCE_HEADING } from "../github/evidence";
@@ -28,56 +24,6 @@ import { confirmedAssociation } from "../github/write-access";
 import * as commentOps from "./github-port-comments";
 import * as prOps from "./github-port-prs";
 import * as revertOps from "./github-port-revert";
-
-/** A pull request as the merge checks read it. */
-export interface FactoryPr {
-  ref: GitHubPrRef;
-  title: string;
-  body: string;
-  headSha: string | null;
-  headBranch: string;
-  /** The branch it merges into. */
-  baseBranch: string;
-  /** Combined state of CI on the head commit. */
-  checks: ChecksState;
-  failedChecks: string[];
-  /**
-   * Whether it merges cleanly into its base. GitHub runs no `pull_request` workflows while it
-   * is `conflicting`, so no CI reports until the author resolves the conflicts.
-   */
-  mergeable: Mergeable;
-  /**
-   * GitHub's detailed merge state (`PrMergeState`): `behind` means branch protection requires
-   * the PR to be up to date before it merges. Absent: unknown.
-   */
-  mergeState?: PrMergeState;
-  additions: number;
-  deletions: number;
-  files: string[];
-  /**
-   * How many files GitHub counts as changed; more than `files.length` past its 3000-file list.
-   * Absent: `files` is the whole list.
-   */
-  changedFiles?: number;
-  /** Other paths it changes: those renamed files had before (they count as changed too). */
-  renamedFrom?: string[];
-  /**
-   * Added + deleted lines per file, when GitHub reports them; `previousPath` is a renamed or
-   * copied file's old path.
-   */
-  fileLines?: Array<{ path: string; previousPath?: string; lines: number }>;
-  /**
-   * Fingerprint of what the PR at `headSha` itself changes (`prDiffKey`, read pinned to that
-   * commit): the same on a head that only brought the default branch in, so the approval
-   * carries over (`approval.ts`). Null when it can't be told; absent when not read.
-   */
-  diffKey?: string | null;
-  /** Unified patches for changed test files (`tests` integrity gate). */
-  testPatches?: TestPatchInput[];
-  /** GitHub didn't give the diff: the patches are missing, not empty. */
-  diffUnread?: boolean;
-  qualityPatches?: QualityPatchInput[];
-}
 
 /**
  * What the factory needs from GitHub (§9), as a port so tests can run the loop against a
@@ -149,6 +95,7 @@ export interface FactoryGithub {
   updateBranch(projectId: string, number: number, expectedHeadSha: string): Promise<void>;
   /** Comment on a pull request, then close it (a rebuild replaced it). */
   closePr(projectId: string, number: number, comment: string): Promise<void>;
+  setPrBody(projectId: string, number: number, body: string): Promise<void>;
   /**
    * Whether CI can run on the repository: Actions enabled with an active workflow. Null when
    * GitHub doesn't say.
@@ -399,6 +346,10 @@ export class GithubFactoryPort implements FactoryGithub {
 
   updateBranch(projectId: string, number: number, expectedHeadSha: string): Promise<void> {
     return prOps.updateBranch(this.github, projectId, number, expectedHeadSha);
+  }
+
+  setPrBody(projectId: string, number: number, body: string): Promise<void> {
+    return prOps.setPrBody(this.github, projectId, number, body);
   }
 
   closePr(projectId: string, number: number, comment: string): Promise<void> {

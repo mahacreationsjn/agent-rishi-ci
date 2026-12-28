@@ -1,4 +1,12 @@
-import type { ChecksState, GithubAuthorAssociation } from "@agent-rishi/contracts";
+import type {
+  ChecksState,
+  GitHubPrRef,
+  GithubAuthorAssociation,
+  Mergeable,
+  PrMergeState,
+  QualityPatchInput,
+  TestPatchInput,
+} from "@agent-rishi/contracts";
 
 /** What the default branch has that a PR's head doesn't (`FactoryGithub.mainSince`). */
 export interface MainSince {
@@ -38,3 +46,53 @@ export interface IssueAuthor {
 
 /** Who wrote a comment or a review on an issue or pull request, fresh from GitHub. */
 export type Commenter = IssueAuthor;
+
+/** A pull request as the merge checks read it. */
+export interface FactoryPr {
+  ref: GitHubPrRef;
+  title: string;
+  body: string;
+  headSha: string | null;
+  headBranch: string;
+  /** The branch it merges into. */
+  baseBranch: string;
+  /** Combined state of CI on the head commit. */
+  checks: ChecksState;
+  failedChecks: string[];
+  /**
+   * Whether it merges cleanly into its base. GitHub runs no `pull_request` workflows while it
+   * is `conflicting`, so no CI reports until the author resolves the conflicts.
+   */
+  mergeable: Mergeable;
+  /**
+   * GitHub's detailed merge state (`PrMergeState`): `behind` means branch protection requires
+   * the PR to be up to date before it merges. Absent: unknown.
+   */
+  mergeState?: PrMergeState;
+  additions: number;
+  deletions: number;
+  files: string[];
+  /**
+   * How many files GitHub counts as changed; more than `files.length` past its 3000-file list.
+   * Absent: `files` is the whole list.
+   */
+  changedFiles?: number;
+  /** Other paths it changes: those renamed files had before (they count as changed too). */
+  renamedFrom?: string[];
+  /**
+   * Added + deleted lines per file, when GitHub reports them; `previousPath` is a renamed or
+   * copied file's old path.
+   */
+  fileLines?: Array<{ path: string; previousPath?: string; lines: number }>;
+  /**
+   * Fingerprint of what the PR at `headSha` itself changes (`prDiffKey`, read pinned to that
+   * commit): the same on a head that only brought the default branch in, so the approval
+   * carries over (`approval.ts`). Null when it can't be told; absent when not read.
+   */
+  diffKey?: string | null;
+  /** Unified patches for changed test files (`tests` integrity gate). */
+  testPatches?: TestPatchInput[];
+  /** GitHub didn't give the diff: the patches are missing, not empty. */
+  diffUnread?: boolean;
+  qualityPatches?: QualityPatchInput[];
+}

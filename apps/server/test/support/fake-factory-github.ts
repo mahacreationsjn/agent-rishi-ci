@@ -359,6 +359,11 @@ export class FakeFactoryGithub implements FactoryGithub {
     });
   }
 
+  async setPrBody(_projectId: string, number: number, body: string): Promise<void> {
+    const pr = this.prs.get(number);
+    if (pr) pr.body = body;
+  }
+
   async closePr(_projectId: string, number: number, comment: string): Promise<void> {
     const pr = this.prs.get(number);
     if (!pr) throw new Error(`no PR ${number}`);
