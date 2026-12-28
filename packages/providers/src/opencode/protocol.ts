@@ -234,7 +234,11 @@ export type OcEvent =
       data: SessionScoped<{ error: OcError; inputID?: string; cost?: number; tokens?: OcTokens }>;
     }
   | { type: "session.model.selected"; data: SessionScoped<{ model: OcModelRef }> }
-  | { type: "shell.created"; data: { info: { id: string; command?: string; cwd?: string } } }
+  | {
+      type: "shell.created";
+      /** `shell`: the program the command runs in (`C:\\…\\bash.exe`). */
+      data: { info: { id: string; command?: string; cwd?: string; shell?: string } };
+    }
   | { type: "shell.exited"; data: { id: string; exit?: number | null } }
   | { type: "permission.asked"; data: OcPermissionRequest }
   | { type: "permission.replied"; data: SessionScoped<{ requestID: string; reply: string }> }

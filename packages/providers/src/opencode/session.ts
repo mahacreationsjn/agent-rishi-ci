@@ -418,6 +418,7 @@ export class OpenCodeSession implements ProviderSession {
   }
 
   private onEvent(event: OcEvent): void {
+    if (event.type === "shell.created") this.policy.ranIn(event.data.info.shell);
     if (event.type === "permission.asked") {
       void handlePermission(event.data, this.deps());
       return;
