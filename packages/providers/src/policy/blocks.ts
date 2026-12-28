@@ -94,6 +94,20 @@ function called(cmd: SimpleCommand, ctx: WithFunctions): [string, SimpleCommand[
   return body ? [name, body] : undefined;
 }
 
+/** `$_.FullName`, and the operators PowerShell compares it with (`-notmatch`, `-ceq`). */
+const PROPERTY = /^\$(?:_|psitem)(?:\.\w+)+$/i;
+const COMPARES = /^-[ci]?(?:(?:not)?(?:match|like|in|contains)|eq|ne|[gl][te])$/i;
+
+/**
+ * Whether a block's command only compares (`$_.FullName -notmatch 'x'`): an expression, which runs
+ * no program. A shell that isn't PowerShell reads the same braces as words, judged as a command.
+ */
+function onlyCompares(cmd: SimpleCommand): boolean {
+  const [first = "", second = ""] = cmd.words;
+  if (!PROPERTY.test(first) || !COMPARES.test(second)) return false;
+  return ![cmd.nested, cmd.writes, cmd.blocks, cmd.reads].some((part) => part?.length);
+}
+
 /**
  * The command lists `cmd` runs beside itself, each with the context to judge it in: its blocks,
  * and the body of a function it calls, which is judged without that function, so one that calls
@@ -103,7 +117,10 @@ export function ranLists<T extends WithFunctions>(
   cmd: SimpleCommand,
   ctx: T,
 ): Array<{ list: SimpleCommand[]; ctx: T }> {
-  const out = (cmd.blocks ?? []).map((list) => ({ list, ctx }));
+  const out = (cmd.blocks ?? []).map((block) => {
+    const list = block.filter((one, i) => !onlyCompares(one) || block[i + 1]?.piped === true);
+    return { list, ctx };
+  });
   const call = called(cmd, ctx);
   if (call) {
     const functions = new Map(ctx.functions);

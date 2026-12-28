@@ -10,3 +10,4 @@ section: fixed
 - **A changelog line stops nothing.** When a project's CI asked for a line in the changelog and the spec had listed that file as untouched, the pull request went to a person as out of scope.
 - **A temp folder named with `$$`** (`/tmp/check-$$`) is recognised as one, so a command that runs there asks nobody.
 - **OpenCode on Windows asks about fewer ordinary commands.** Agent Rishi now learns from OpenCode which shell it runs commands in (Git Bash, PowerShell or cmd) and reads them by that shell's rules, instead of asking when any of the three might read a command as a risk.
+- **PowerShell listings that filter Agent Rishi's folder out no longer ask.** `Get-ChildItem | Where-Object { $_.FullName -notmatch '\.agent-rishi' }` only reads; a write in the same block still asks.

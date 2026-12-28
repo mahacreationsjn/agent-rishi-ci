@@ -17,10 +17,20 @@ import { toolWrites } from "./write-tools";
  * allow-lists, `./agent-permissions`; Agent Rishi's project config, `./project-config`).
  */
 
+/**
+ * PowerShell's filters, which only pass on what they get. A block they are given
+ * (`Where-Object { … }`) is judged by the commands in it.
+ */
+const PS_FILTERS = [
+  ...["where-object", "where", "?", "select-object", "sort-object", "group-object"],
+  ...["measure-object", "format-table", "format-list", "out-string", "test-path"],
+];
+
 /** Commands that only read, list, search, delete or move between folders: none writes one. */
 const NO_WRITE = new Set([
   ...DATA,
   ...SEARCHES,
+  ...PS_FILTERS,
   "cat",
   "type",
   "get-content",

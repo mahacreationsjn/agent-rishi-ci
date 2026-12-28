@@ -127,4 +127,30 @@ describe("Agent Rishi's project config (#371)", () => {
     expect(classifyWrite(".agent-rishi/notes.md", posix).risky).toBe(false);
     expect(classifyWrite("src/project.json", posix).risky).toBe(false);
   });
+
+  it("leaves a PowerShell listing that filters the folder out alone, and not a write in its block", () => {
+    const list = "Get-ChildItem -Force -Depth 2 |";
+    for (const command of [
+      `${list} Where-Object { $_.FullName -notmatch '\\\\\\.git\\\\' -and $_.FullName -notmatch '\\\\\\.agent-rishi' } | Select-Object -ExpandProperty FullName`,
+      `${list} Where-Object { $_.Name -ne '.agent-rishi' }`,
+      `${list} ? Name -ne .agent-rishi | Sort-Object Name`,
+      "Test-Path .agent-rishi\\project.json",
+    ]) {
+      for (const ctx of [win, { ...win, shell: "powershell" as const }]) {
+        expect(isConfigRisk(command, ctx), command).toBe(false);
+      }
+    }
+    for (const command of [
+      `${list} Where-Object { Set-Content .agent-rishi\\project.json '{}' }`,
+      `${list} Where-Object { $_.Name -ne 'x' } | Set-Content .agent-rishi\\project.json`,
+      `${list} Where-Object Name -ne x > .agent-rishi\\project.json`,
+      `${list} Where-Object { $_.Name -eq (Set-Content .agent-rishi\\project.json '{}') }`,
+      `${list} Where-Object { $_.Name -ne 'x'; Set-Content .agent-rishi\\project.json '{}' }`,
+      "./.fullname .agent-rishi/project.json",
+    ]) {
+      expect(isConfigRisk(command, win), command).toBe(true);
+    }
+    // In bash `$_` is the last argument, so this runs a program.
+    expect(isConfigRisk(": ./w; $_.sh -match .agent-rishi/project.json")).toBe(true);
+  });
 });
