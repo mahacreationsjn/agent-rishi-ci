@@ -29,7 +29,7 @@ import {
 } from "./rebase";
 import { adoptAgentPr } from "./rebuild";
 import { recheckCause } from "./recheck";
-import { checkRevert } from "./revert";
+import { checkRevert, isExactRevert } from "./revert";
 import { ensureReviewer, reviewerStalled } from "./reviewer";
 import { endStopped, stoppedOnPurpose } from "./stops";
 import { mayAutoMerge } from "./trust";
@@ -170,6 +170,7 @@ export async function advanceVerifying(
     tuning: loop.tuning,
     largeChange: item.largeChange ?? null,
     revert: item.source === "revert",
+    exactRevert: isExactRevert(item, pr.headSha),
     investigation: item.investigation,
     base: baseBranchOf(project),
     areas: withVisionFile(vision.parsed.protectedAreas, project.visionPath),

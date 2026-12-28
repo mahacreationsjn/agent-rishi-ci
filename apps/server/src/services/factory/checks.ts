@@ -71,6 +71,8 @@ export interface CheckInputs {
    * it needs no screenshots (it restores what was reviewed with them) and its size isn't counted.
    */
   revert?: boolean;
+  /** It is exactly the inverse of the merge: its tests are the ones that passed before it. */
+  exactRevert?: boolean;
   /** Structured spec/investigation recorded for this work item, if any (for scope checks). */
   investigation?: Investigation | null;
   areas: ProtectedAreas;
@@ -271,13 +273,15 @@ export function evaluateChecks(i: CheckInputs): { checks: MergeCheck[]; outcome:
 
   const tests = files.filter(isTestFile);
   const integrity = analyzeTestIntegrity(i.pr.testPatches ?? [], i.review?.tests.note);
-  if (i.pr.diffUnread && tests.length > 0)
+  if (i.exactRevert) set("tests", "pass", "An exact revert: the tests are as they were before");
+  else if (i.pr.diffUnread && tests.length > 0)
     set(
       "tests",
       "pending",
       "GitHub didn't give the pull request's diff, so its tests weren't checked. Trying again",
     );
-  else if (!integrity.clean) set("tests", "fail", integrity.summary);
+  else if (!integrity.clean)
+    set("tests", i.revert && !i.review ? "pending" : "fail", integrity.summary);
   else if (code.length === 0) set("tests", "pass", "No code changed");
   else if (!i.review)
     set(

@@ -3,3 +3,5 @@ section: fixed
 ---
 
 - **The factory asks only what is yours to decide.** Issues it takes on by itself no longer leave a "Should I take this on?" in the inbox, and its pull requests no longer show as "Ready for review" before it has reviewed them: you hear once, when one is ready to merge.
+- **A broken default branch is repaired by itself again.** The factory's own revert was stopped by the check for removed tests, because it takes the merged change's tests out with it. An exact revert now passes that check, and a revert an agent had to write waits for its reviewer's word.
+- **A review of a pull request that moved on starts again at once.** A verdict that came just after a new push was refused and the work stood still for ten minutes, then lost one of its revise rounds.

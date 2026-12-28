@@ -11,7 +11,7 @@ import {
 } from "@agent-rishi/contracts";
 import { badRequest, conflict, notFound } from "../errors";
 import { reviewedHead, verdictHead, withVerdictHead } from "./approval";
-import { sessionsToArchive } from "./cleanup";
+import { letGoReviewer, sessionsToArchive } from "./cleanup";
 import type { FactoryContext } from "./context";
 import { announceType, issueSummary } from "./intake";
 import type { KeptLessons } from "./lessons";
@@ -20,7 +20,13 @@ import { ownedPr } from "./pr-status";
 import { lateReviewPrompt } from "./prompts";
 import { trackedHead } from "./rebase";
 import { ownershipAfterRetry } from "./rebuild";
-import { approveRecheck, recheckOf, recheckSentFor, withoutRecheck } from "./recheck";
+import {
+  approveRecheck,
+  recheckOf,
+  recheckSentFor,
+  withoutRecheck,
+  withoutRecheckRequest,
+} from "./recheck";
 import { resumeReview } from "./rereview";
 import { environmentBlocked, environmentOnly, withoutStrikes } from "./review-environment";
 
@@ -266,7 +272,16 @@ export function submitReview(
     /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(session.baseBranch) &&
     (session.baseBranch !== reviewedHead(item) || (head && head !== session.baseBranch))
   ) {
-    throw conflict("The pull request has moved past this review workspace", "stale_review_head");
+    // Its workspace can't follow the head: the next tick starts a reviewer on the new one.
+    ctx.store.updateItem(item.id, (i) => ({
+      ...i,
+      ...letGoReviewer(i),
+      nudges: withoutRecheckRequest(i.nudges),
+    }));
+    throw conflict(
+      "Not recorded: the pull request has moved past this review workspace. End your turn; another review starts on its new head.",
+      "stale_review_head",
+    );
   }
   // Security concerns block the merge, so an approval listing one contradicts itself (#339).
   // Refused before anything is kept, lessons included: the reviewer submits again.
