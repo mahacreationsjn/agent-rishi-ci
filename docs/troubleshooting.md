@@ -245,6 +245,7 @@ Under **Supervised** every command asks, also ones that only read; that is what 
 - The folder needs a GitHub remote (`git remote -v`).
 - `gh auth status` must show you signed in. **Settings → GitHub** shows what Agent Rishi sees.
 - If you set `AGENT_RISHI_GITHUB_SYNC=0`, polling is off.
+- A page or a tool that fails with **502** means something behind the server didn't answer: GitHub, or the runner. The [server log](#logs-and-state) names the request and the cause (`api: GET /api/prs/… answered 502 (github_error): …`).
 
 ### An automation didn't run
 

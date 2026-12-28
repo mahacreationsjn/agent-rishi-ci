@@ -204,6 +204,7 @@ It's experimental. Start with the software factory on a test repository with aut
 | [Troubleshooting](docs/troubleshooting.md) | `doctor`, logs and common problems |
 | [Reference](docs/reference.md) | Settings, data folder, command-line options and updates |
 | [Architecture](docs/architecture.md) | How Agent Rishi is built |
+| [Whole-flow checks](docs/whole-flow-checks.md) | The main flows run with real models: results, faults found and what isn't covered |
 
 ## Contributing
 
