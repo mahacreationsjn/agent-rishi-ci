@@ -7,10 +7,14 @@ import {
   type Role,
   SetAutonomyModeResponse,
 } from "@agent-rishi/contracts";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { VISION_TEMPLATE } from "../src/services/factory/vision";
 import { FakeFactoryGithub } from "./support/fake-factory-github";
 import { type Harness, startHarness, waitUntil } from "./support/harness";
+
+// The Fake provider writes each brief back word by word (15 ms a word, about 20 on Windows), so the
+// longest flow takes 40 to 60 seconds of waiting whatever the machine.
+vi.setConfig({ testTimeout: 120_000 });
 
 /**
  * The software and dark factory end to end on a real server and runner with the Fake
