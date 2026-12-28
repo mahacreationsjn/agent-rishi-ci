@@ -39,6 +39,7 @@ import { type Exec, runTool } from "./exec";
 import { ExecutionTargetService } from "./execution/target-service";
 import { type FactoryOptions, FactoryService } from "./factory/factory-service";
 import { type FactoryGithub, GithubFactoryPort } from "./factory/github-port";
+import { takes } from "./factory/intake";
 import { lessonsReady } from "./factory/lessons";
 import { FILE_RESET_NOTICES, reportFileReset } from "./file-reset-notice";
 import { ConfigFiles } from "./files/config-files";
@@ -568,6 +569,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     inbox,
     orchestration: () => services.orchestration,
     github: factoryGithub,
+    factoryTakes: (project, issue) => takes(services.factory.ctx, project, issue),
     home: opts.paths.home,
     ...opts.automations,
     log: opts.log,

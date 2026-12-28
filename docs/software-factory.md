@@ -57,7 +57,7 @@ Lessons are the factory's own notes, kept in Agent Rishi. Rules you want every a
 
 ### Approve specs before building
 
-A misunderstood request is cheapest to correct before anything is built. Turn on **Approve specs before building** in the settings (off by default, software factory only) and every feature stops after Analyze until you have read its spec:
+A misunderstood request is cheapest to correct before anything is built. With **Approve specs before building** in the settings (on by default, software factory only) every feature stops after Analyze until you have read its spec:
 
 - **Where it waits.** The agent's spec and acceptance criteria are posted on the issue as usual, and you get an inbox item **Approve the spec** with the spec in it, the files it may change, those it must leave alone and the packages it adds. The item shows **Approve the spec** in the Factory view's **Needs you** lane, its page shows the spec with the decision buttons, and the daily digest lists it under **Waiting on you**.
 - **Approve spec**: the agent builds it to that spec, as soon as a free agent and room under **PRs open at most** allow it. Specs you approved go out in the order you approved them, as many at a time as there is room for.

@@ -50,6 +50,8 @@ export interface AutomationServiceDeps {
   orchestration: () => OrchestrationService;
   /** Issue authors and the account Agent Rishi uses on GitHub, for triage's trust check. */
   github: TriageGithub;
+  /** Whether the factory takes an issue on by itself (`TriageDeps`). */
+  factoryTakes?: (project: Project, issueNumber: number) => boolean;
   /** `~/.agent-rishi` (global automation files live in `automations/`). */
   home: string;
   templatesDir?: string;
@@ -129,6 +131,7 @@ export class AutomationService implements AutomationPort {
       projects: deps.projects,
       orchestration: deps.orchestration,
       github: deps.github,
+      factoryTakes: deps.factoryTakes,
       triageAutomation: (projectId, opts) => this.triageAutomation(projectId, opts),
       sessionAutonomy: (automation, project) => this.runAutonomy(automation, project),
       reported: (projectId, issueNumber, decision) =>

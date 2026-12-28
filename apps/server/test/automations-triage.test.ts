@@ -263,4 +263,27 @@ describe("issue triage (§10)", () => {
       { type: "project.updated", sessionId: null, payload: { project: Project.parse(project) } },
     ]);
   });
+
+  it("asks nobody about an issue the running factory takes on by itself", async () => {
+    const { data } = h.server.services.factory;
+    h.server.services.store.append([
+      {
+        type: "project.updated",
+        sessionId: null,
+        payload: { project: Project.parse({ ...project, autonomyMode: "software_factory" }) },
+      },
+    ]);
+    data.saveLoop({ ...data.loopOrNew(GH), enabledAt: new Date().toISOString() });
+    const [fresh, old] = [90, 91].map((n) => issue(n, "agent-rishi"));
+    for (const i of [{ ...fresh, createdAt: new Date().toISOString() }, old] as GithubIssue[]) {
+      synced(i);
+      github.issues.push(i);
+    }
+    const ready = (issueNumber: number) =>
+      report({ issueNumber, decision: "ready", summary: "Clear bug." });
+    expect(await ready(90)).toEqual({ status: "recorded" });
+    expect(h.server.services.inbox.find(`triage:${GH}:90`)).toBeUndefined();
+    // Opened before the factory was switched on: the triage policy decides, as without it.
+    expect(await ready(91)).toMatchObject({ status: "started" });
+  });
 });

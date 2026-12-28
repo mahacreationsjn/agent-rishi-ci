@@ -1,10 +1,11 @@
-import type {
-  Classification,
-  FactoryItem,
-  FactoryLoop,
-  GithubIssue,
-  Project,
-  WorkType,
+import {
+  type Classification,
+  type FactoryItem,
+  type FactoryLoop,
+  type GithubIssue,
+  isFactoryMode,
+  type Project,
+  type WorkType,
 } from "@agent-rishi/contracts";
 import { errorMessage } from "../errors";
 import { isFromUntrusted, isUnattendedIssue } from "../github/issues";
@@ -51,6 +52,15 @@ export function takenIn(loop: FactoryLoop, issue: GithubIssue): boolean {
   const since = loop.enabledAt ? Date.parse(loop.enabledAt) - 60_000 : Number.POSITIVE_INFINITY;
   const opened = issue.createdAt ? Date.parse(issue.createdAt) : 0;
   return issue.labels.includes(FACTORY_LABEL) || opened >= since;
+}
+
+/** Whether the project's running factory takes this issue on by itself, or already has. */
+export function takes(ctx: FactoryContext, project: Project, issueNumber: number): boolean {
+  const loop = ctx.store.loop(project.id);
+  if (!loop || !isFactoryMode(project.autonomyMode)) return false;
+  if (ctx.store.items(project.id).some((i) => i.issue?.number === issueNumber)) return true;
+  const issue = ctx.github.openIssues(project.id).find((i) => i.number === issueNumber);
+  return issue !== undefined && takenIn(loop, issue);
 }
 
 /**

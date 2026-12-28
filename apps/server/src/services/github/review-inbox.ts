@@ -1,6 +1,12 @@
-import type { GithubPr, InboxItem, RawEventEnvelope } from "@agent-rishi/contracts";
+import {
+  type GithubPr,
+  type InboxItem,
+  isFactoryMode,
+  type RawEventEnvelope,
+} from "@agent-rishi/contracts";
 import { isFactorySession } from "../factory/starter";
 import type { InboxService } from "../inbox-service";
+import type { ProjectService } from "../projects/project-service";
 import type { SessionRepo } from "../sessions/repo";
 
 /** The `pr_review` inbox item id of a PR (one per PR). */
@@ -17,11 +23,13 @@ export function readyForReview(pr: GithubPr): boolean {
  * The user's PR review queue (§11.1): when a PR owned by an Agent Rishi session is ready for review,
  * a `pr_review` inbox item asks the user to look at it. The item is raised once per PR and is
  * resolved on its own when the PR is merged or closed. A factory session's PR is the factory's
- * to review and merge (it raises its own item when a person has to), so it notifies as factory
- * activity.
+ * to review and merge, so none is raised while the factory runs: it asks itself when a person has
+ * to merge (`readyInboxId`). Left over once the factory is off, the PR is the user's to look at.
  */
 export class PrReviewInbox {
-  constructor(private readonly deps: { inbox: InboxService; repo: SessionRepo }) {}
+  constructor(
+    private readonly deps: { inbox: InboxService; repo: SessionRepo; projects: ProjectService },
+  ) {}
 
   onEvents(events: RawEventEnvelope[]): void {
     for (const e of events) {
@@ -44,13 +52,15 @@ export class PrReviewInbox {
     }
     if (existing || !readyForReview(pr)) return;
     const session = pr.sessionId ? this.deps.repo.find(pr.sessionId)?.session : undefined;
+    const factorys = session !== undefined && isFactorySession(session);
+    if (factorys && isFactoryMode(this.deps.projects.get(pr.projectId).autonomyMode)) return;
     const now = new Date().toISOString();
     const item: InboxItem = {
       id,
       kind: "pr_review",
       status: "open",
       priority: "normal",
-      notify: session && isFactorySession(session) ? "factory" : "needs_you",
+      notify: factorys ? "factory" : "needs_you",
       title: `Ready for review: PR #${pr.number} ${pr.title}`,
       body: session ? (session.title ?? session.purpose) : null,
       projectId: pr.projectId,

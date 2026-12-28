@@ -202,8 +202,17 @@ describe("pr_review inbox items", () => {
     expect(inbox.find(id)).toMatchObject({ status: "resolved" });
   });
 
-  it("marks a factory session's PR as factory activity: the factory reviews and merges it", async () => {
+  it("leaves a factory session's PR to the factory while it runs, and to the user after", async () => {
     const builder = env.addSession({ branch: "agent-rishi/factory", startedBy: FACTORY_STARTER });
+    const run = (autonomyMode: "software_factory" | "assisted") =>
+      env.store.append([
+        {
+          type: "project.updated",
+          sessionId: null,
+          payload: { project: { ...env.githubProject, autonomyMode } },
+        },
+      ]);
+    run("software_factory");
     env.service.start({ sync: false });
     env.gh.addPr("agent-rishi/factory", {}, { draft: false });
     env.gh.touch(1, (i) => {
@@ -212,6 +221,14 @@ describe("pr_review inbox items", () => {
     await env.service.syncNow(P);
     await waitTick();
     const inbox = new InboxService(env.db.db, env.store, () => async () => {});
+    expect(inbox.find(prReviewInboxId(P, 1))).toBeUndefined();
+
+    run("assisted");
+    env.gh.touch(1, (i) => {
+      i.title = "Renamed";
+    });
+    await env.service.syncNow(P);
+    await waitTick();
     expect(inbox.find(prReviewInboxId(P, 1))).toMatchObject({
       kind: "pr_review",
       notify: "factory",
