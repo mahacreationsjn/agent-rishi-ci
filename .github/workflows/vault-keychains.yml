@@ -21,3 +21,14 @@ jobs:
         if: always()
         working-directory: apps/server
         run: node ../../node_modules/vitest/vitest.mjs run vault connections
+      - name: The agent CLIs
+        if: always()
+        run: npm install -g --silent @anthropic-ai/claude-code @openai/codex@0.172.0 @google/gemini-cli && claude --version && codex --version && gemini --version
+      - name: Real CLIs on key connections, with stand-in services
+        if: always()
+        working-directory: apps/server
+        env: { ZZ_WHO: "claude,codex,gemini" }
+        run: |
+          find ~ -maxdepth 2 | sort > /tmp/before.txt
+          ZZ_OUT=$RUNNER_TEMP/keys.txt node ../../node_modules/vitest/vitest.mjs run zz-vault-keys || true
+          echo "=== RESULT"; cut -c1-700 $RUNNER_TEMP/keys.txt; echo "=== NEW IN HOME"; find ~ -maxdepth 2 | sort | comm -13 /tmp/before.txt - | head -40
