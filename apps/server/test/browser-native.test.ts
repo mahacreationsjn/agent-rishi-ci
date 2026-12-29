@@ -141,9 +141,14 @@ describe.skipIf(!hasBrowser)("native browser views through the desktop app (stan
   it("an agent opens the browser on the app's views; the desktop window gets no frames", async () => {
     const window = await Viewer.connect(h.server.url, `sessionId=${sessionId}&native=1`);
     await window.waitFor((m) => m.type === "state" && !m.open);
-    const nav = await mcp.callTool({ name: "browser_navigate", arguments: { url: siteUrl } });
-    expect(nav.isError).toBeFalsy();
-    expect(text(nav)).toContain("Native test");
+    const opened = await mcp.callTool({
+      name: "browser_tabs",
+      arguments: { action: "open", url: siteUrl },
+    });
+    expect(opened.isError).toBeFalsy();
+    expect(text(opened)).toContain("Native test");
+    const listed = await mcp.callTool({ name: "browser_tabs", arguments: { action: "list" } });
+    expect(text(listed)).toContain("Native test");
     expect(hostMessages.filter((m) => m.type === "attach")).toHaveLength(1);
     expect(await tabs()).toMatchObject({ open: true, engine: "native" });
     await window.waitFor(

@@ -1,8 +1,14 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Project, TeamRun, type TeamSession, teamApprovalInboxId } from "@agent-rishi/contracts";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  Project,
+  type Session,
+  TeamRun,
+  type TeamSession,
+  teamApprovalInboxId,
+} from "@agent-rishi/contracts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stringify } from "yaml";
 import { type RunningServer, startServer } from "../src";
 import { usageLedger } from "../src/db/schema";
@@ -296,6 +302,8 @@ describe("YAML team runs", () => {
     expect(names).toEqual(
       expect.arrayContaining(["browser_navigate", "browser_snapshot", "team_write_file"]),
     );
+    expect(names).toContain("browser_history");
+    expect(names).not.toContain("browser_tabs");
     expect(names).not.toContain("browser_click");
     expect(names).not.toContain("browser_evaluate");
     expect(tools.list("agent", { ...caller, templateId: "planner" })).toHaveLength(0);
@@ -328,6 +336,48 @@ describe("YAML team runs", () => {
       (await tools.call("team_write_file", { ...create, path: "second.txt" }, caller)).isError,
     ).toBe(true);
   }, 15_000);
+
+  it("keeps browser tab and history tools for roles with use-browser rights", () => {
+    const { store, tools } = server.services;
+    const session: Session = {
+      ...sampleSession,
+      id: "team-browser-session",
+      projectId,
+      scope: { projectId },
+      team: {
+        teamId: "design",
+        runId: "run-browser",
+        roleId: "researcher",
+        capability: "code-agent",
+        permissions: { rights: ["use-browser"], vaultItemIds: [] },
+      },
+    };
+    store.append([{ type: "session.created", sessionId: session.id, payload: { session } }]);
+    const caller = {
+      role: "agent" as const,
+      caller: "mcp" as const,
+      projectId,
+      sessionId: session.id,
+      templateId: "researcher",
+      signal: new AbortController().signal,
+    };
+    const permit = vi.spyOn(server.services.teams, "permitsSession").mockReturnValue(true);
+    try {
+      const names = tools.list("agent", caller).map(({ name }) => name);
+      expect(names).toEqual(
+        expect.arrayContaining([
+          "browser_navigate",
+          "browser_snapshot",
+          "browser_history",
+          "browser_tabs",
+          "browser_click",
+        ]),
+      );
+      expect(names).not.toContain("team_write_file");
+    } finally {
+      permit.mockRestore();
+    }
+  });
 
   it("holds a Vault step with one notice and resumes it when a scoped connection becomes available", async () => {
     const base = scripted();

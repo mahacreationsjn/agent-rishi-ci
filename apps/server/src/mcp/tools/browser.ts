@@ -211,6 +211,134 @@ export const browserEvaluate = defineTool({
   },
 });
 
+function tabsBlock(tabs: BrowserTab[]): string {
+  return tabs.length === 0 ? "No tabs are open." : `Tabs:\n${tabLine(tabs)}`;
+}
+
+export const browserTabs = defineTool({
+  name: "browser_tabs",
+  description:
+    "List, open, close or activate tabs in your session's browser (the same browser the user sees in Agent Rishi's browser panel). `list` shows the open tabs with their tabId, active marker, title and URL (and says when no browser is open). `open` opens a new tab, optionally at `url`, starting the browser on first use. `close` and `activate` target `tabId`, or the active tab when omitted.",
+  roles: ["agent"],
+  scope: "session",
+  input: z
+    .object({
+      action: z.enum(["list", "open", "close", "activate"]),
+      url: z.string().min(1).max(8_000).optional().describe("open: URL to load in the new tab"),
+      tabId: tabId.describe("close/activate: tab id (t1, t2, ...); default: the active tab"),
+    })
+    .superRefine((v, ctx) => {
+      if (v.url !== undefined && v.action !== "open") {
+        ctx.addIssue({
+          code: "custom",
+          path: ["url"],
+          message: `url is only for open, not ${v.action}`,
+        });
+      }
+      if (v.tabId !== undefined && v.action !== "close" && v.action !== "activate") {
+        ctx.addIssue({
+          code: "custom",
+          path: ["tabId"],
+          message: `tabId is only for close and activate, not ${v.action}`,
+        });
+      }
+    }),
+  handler: async (input, { services, sessionId }) => {
+    switch (input.action) {
+      case "list": {
+        const state = await services.browser.agentActivity.track(sessionId, () =>
+          services.browser.tabs(sessionId),
+        );
+        if (!state.open) {
+          return "No browser is open for this session. Use browser_tabs action open or browser_navigate to open one.";
+        }
+        return tabsBlock(state.tabs);
+      }
+      case "open": {
+        const { tab, tabs } = await services.browser.agentActivity.track(sessionId, async () => {
+          const state = await services.browser.tabs(sessionId);
+          if (!state.open) {
+            const opened = await services.browser.open(sessionId, input.url, { native: true });
+            const first = opened.tabs.find((t) => t.active) ?? opened.tabs[0];
+            if (!first) throw new ToolError("The browser opened without a tab");
+            return { tab: first, tabs: opened.tabs };
+          }
+          const { tab } = await services.browser.command({
+            name: "browser.tabs.open",
+            sessionId,
+            url: input.url,
+          });
+          const { tabs } = await services.browser.tabs(sessionId);
+          return { tab, tabs };
+        });
+        return `Opened tab ${tab.tabId}: ${tab.title || "(untitled)"} - ${tab.url}\n${tabsBlock(tabs)}`;
+      }
+      case "close":
+      case "activate": {
+        const { target, tabs } = await services.browser.agentActivity.track(sessionId, async () => {
+          let id = input.tabId;
+          if (id === undefined) {
+            const state = await services.browser.tabs(sessionId);
+            if (!state.open) {
+              throw new ToolError(
+                "No browser is open for this session. Use browser_tabs action open or browser_navigate to open one.",
+              );
+            }
+            const active = state.tabs.find((t) => t.active);
+            if (!active) {
+              throw new ToolError(
+                `No tab is open to ${input.action}. Use browser_tabs action open first.`,
+              );
+            }
+            id = active.tabId;
+          }
+          if (input.action === "close") {
+            await services.browser.command({ name: "browser.tabs.close", sessionId, tabId: id });
+          } else {
+            await services.browser.command({
+              name: "browser.tabs.activate",
+              sessionId,
+              tabId: id,
+            });
+          }
+          const after = await services.browser.tabs(sessionId);
+          return { target: id, tabs: after.tabs };
+        });
+        const verb = input.action === "close" ? "Closed" : "Activated";
+        return `${verb} tab ${target}.\n${tabsBlock(tabs)}`;
+      }
+    }
+  },
+});
+
+export const browserHistory = defineTool({
+  name: "browser_history",
+  description:
+    "Go back, forward or reload a tab in your session's browser. Targets `tabId`, or the active tab when omitted. Returns the resulting URL and the open tabs.",
+  roles: ["agent"],
+  scope: "session",
+  input: z.object({
+    action: z.enum(["back", "forward", "reload"]),
+    tabId,
+  }),
+  handler: async (input, { services, sessionId }) => {
+    const result = await services.browser.agentCommand({
+      name: "browser.history",
+      sessionId,
+      action: input.action,
+      tabId: input.tabId,
+    });
+    const { tabs } = await services.browser.tabs(sessionId);
+    const done =
+      input.action === "back"
+        ? "Went back"
+        : input.action === "forward"
+          ? "Went forward"
+          : "Reloaded";
+    return `${done}: now at ${result.url}\n${tabsBlock(tabs)}`;
+  },
+});
+
 export const browserOpenDevServer = defineTool({
   name: "browser_open_dev_server",
   description:

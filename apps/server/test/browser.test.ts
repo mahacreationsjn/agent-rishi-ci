@@ -196,6 +196,113 @@ describe.skipIf(!hasBrowser)("session browser (panel routes, /ws/browser, agent 
     expect(servers.servers.map((s) => s.port)).toContain(sitePort);
   }, 60_000);
 
+  it("agent tools: list, open, activate, close tabs and navigate history", async () => {
+    const base = `/sessions/${sessionId}/browser`;
+    const list = await mcp.callTool({ name: "browser_tabs", arguments: { action: "list" } });
+    expect(list.isError).toBeFalsy();
+    expect(text(list)).toMatch(/Tabs:\n\* t\d+ /);
+
+    const before = BrowserTabsResponse.parse((await h.api("GET", `${base}/tabs`)).body);
+    const first = before.tabs.find((t) => t.active);
+    expect(first).toBeTruthy();
+    if (!first) throw new Error("no active tab");
+
+    const opened = await mcp.callTool({
+      name: "browser_tabs",
+      arguments: { action: "open", url: siteUrl },
+    });
+    expect(opened.isError).toBeFalsy();
+    expect(text(opened)).toContain("Panel test");
+    const afterOpen = BrowserTabsResponse.parse((await h.api("GET", `${base}/tabs`)).body);
+    const newTab = afterOpen.tabs.find((t) => t.tabId !== first.tabId);
+    expect(newTab).toBeTruthy();
+    expect(newTab?.active).toBe(true);
+    expect(text(opened)).toContain(`Opened tab ${newTab?.tabId}`);
+
+    // Opening without a URL also opens a new active tab.
+    const blank = await mcp.callTool({ name: "browser_tabs", arguments: { action: "open" } });
+    expect(blank.isError).toBeFalsy();
+    expect(text(blank)).toContain("Opened tab");
+
+    const activated = await mcp.callTool({
+      name: "browser_tabs",
+      arguments: { action: "activate", tabId: first.tabId },
+    });
+    expect(activated.isError).toBeFalsy();
+    expect(text(activated)).toMatch(new RegExp(`\\* ${first.tabId} `));
+    expect(
+      BrowserTabsResponse.parse((await h.api("GET", `${base}/tabs`)).body).tabs.find(
+        (t) => t.active,
+      )?.tabId,
+    ).toBe(first.tabId);
+    const activatedDefault = await mcp.callTool({
+      name: "browser_tabs",
+      arguments: { action: "activate" },
+    });
+    expect(activatedDefault.isError).toBeFalsy();
+    expect(text(activatedDefault)).toContain(`Activated tab ${first.tabId}`);
+
+    await mcp.callTool({
+      name: "browser_navigate",
+      arguments: { url: `${siteUrl}?step=1`, tabId: first.tabId },
+    });
+    const back = await mcp.callTool({ name: "browser_history", arguments: { action: "back" } });
+    expect(back.isError).toBeFalsy();
+    expect(text(back)).toContain(`now at ${siteUrl}`);
+    const forward = await mcp.callTool({
+      name: "browser_history",
+      arguments: { action: "forward", tabId: first.tabId },
+    });
+    expect(text(forward)).toContain(`now at ${siteUrl}?step=1`);
+    const reload = await mcp.callTool({
+      name: "browser_history",
+      arguments: { action: "reload" },
+    });
+    expect(text(reload)).toContain(`now at ${siteUrl}?step=1`);
+
+    const closed = await mcp.callTool({
+      name: "browser_tabs",
+      arguments: { action: "close", tabId: newTab?.tabId },
+    });
+    expect(closed.isError).toBeFalsy();
+    expect(text(closed)).toContain(`Closed tab ${newTab?.tabId}`);
+    expect(text(closed)).not.toContain(` ${newTab?.tabId} `);
+
+    // Closing without a tabId closes the active tab; keep going until none are open.
+    for (;;) {
+      const state = BrowserTabsResponse.parse((await h.api("GET", `${base}/tabs`)).body);
+      if (state.tabs.length === 0) break;
+      const result = await mcp.callTool({ name: "browser_tabs", arguments: { action: "close" } });
+      expect(result.isError).toBeFalsy();
+      expect(text(result)).toContain("Closed tab");
+    }
+    const empty = await mcp.callTool({ name: "browser_tabs", arguments: { action: "list" } });
+    expect(empty.isError).toBeFalsy();
+    expect(text(empty)).toContain("No tabs are open");
+
+    // A closed browser: list says so, history fails clearly, and open starts it again.
+    await h.api("POST", `${base}/close`);
+    const closedList = await mcp.callTool({ name: "browser_tabs", arguments: { action: "list" } });
+    expect(closedList.isError).toBeFalsy();
+    expect(text(closedList)).toMatch(/No browser is open/);
+    const noHistory = await mcp.callTool({
+      name: "browser_history",
+      arguments: { action: "reload" },
+    });
+    expect(noHistory.isError).toBe(true);
+    expect(text(noHistory)).toMatch(/No browser for session|open it first/);
+    const reopened = await mcp.callTool({
+      name: "browser_tabs",
+      arguments: { action: "open", url: siteUrl },
+    });
+    expect(reopened.isError).toBeFalsy();
+    expect(text(reopened)).toContain("Panel test");
+    const after = BrowserTabsResponse.parse((await h.api("GET", `${base}/tabs`)).body);
+    expect(after).toMatchObject({ open: true, engine: "runner" });
+    expect(after.tabs).toHaveLength(1);
+    expect(after.tabs[0]?.active).toBe(true);
+  }, 60_000);
+
   it("closes the session's browser when the session stops", async () => {
     await h.api("POST", `/sessions/${sessionId}/stop`);
     await waitUntil(async () => {

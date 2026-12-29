@@ -18,9 +18,10 @@ import {
 import { sanitizeToolOutput } from "./output-hygiene";
 import { executeWithPolicy, ToolMetricsTracker, validateToolOutput } from "./tool-metrics";
 
-const WEB_TOOLS = ["browser_navigate", "browser_snapshot", "browser_wait"];
+const WEB_TOOLS = ["browser_navigate", "browser_snapshot", "browser_wait", "browser_history"];
 const BROWSER_TOOLS = [
   ...WEB_TOOLS,
+  "browser_tabs",
   "browser_click",
   "browser_type",
   "browser_press",

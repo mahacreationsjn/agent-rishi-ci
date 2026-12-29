@@ -188,6 +188,8 @@ The runner launches one Chromium (your installed **Edge** or **Chrome**; Edge fi
 | Tool | Does |
 |---|---|
 | `browser_navigate` | Open a URL (starts the browser on first use) |
+| `browser_tabs` | List, open, close or activate tabs; `open` starts the browser on first use |
+| `browser_history` | Go back, forward or reload a tab |
 | `browser_snapshot` | An accessibility snapshot with element refs |
 | `browser_click`, `browser_type`, `browser_press` | Act on a ref, or press a key or chord. Without a ref, `browser_type` types into whatever has focus |
 | `browser_mouse` | Click, hover, drag or scroll at a point, for canvases, maps, drag handles, sliders and hover menus that have no useful ref. Points are the page's CSS pixels from the top-left corner of the visible area: the pixels of a viewport `browser_screenshot`, not of a `fullPage` or element (`ref`) one. Points outside the visible area are refused |

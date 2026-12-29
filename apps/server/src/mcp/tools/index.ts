@@ -3,11 +3,13 @@ import { askUser } from "./ask-user";
 import {
   browserClick,
   browserEvaluate,
+  browserHistory,
   browserLogs,
   browserNavigate,
   browserOpenDevServer,
   browserPress,
   browserSnapshot,
+  browserTabs,
   browserType,
   browserWait,
 } from "./browser";
@@ -53,6 +55,8 @@ export const allTools: AnyServerTool[] = [
   browserWait,
   browserEvaluate,
   browserOpenDevServer,
+  browserTabs,
+  browserHistory,
   generateImage,
   generateVideo,
   videoStatus,

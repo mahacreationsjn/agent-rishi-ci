@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { InboxItem } from "@agent-rishi/contracts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { type Harness, startHarness, TOKEN, waitUntil } from "./support/harness";
 
 let h: Harness;
@@ -91,6 +91,8 @@ describe("Agent Rishi MCP endpoint", () => {
       "browser_wait",
       "browser_evaluate",
       "browser_open_dev_server",
+      "browser_tabs",
+      "browser_history",
     ]);
     expect(tools[0]?._meta).toEqual({ "anthropic/alwaysLoad": true });
     // A flat object schema, so every provider accepts it (no top-level anyOf/oneOf).
@@ -260,6 +262,40 @@ describe("Agent Rishi MCP endpoint", () => {
       arguments: { ref: "e3", values: ["Netherlands"] },
     });
     expect(text(select)).toMatch(/No browser for session/);
+    await client.close();
+  });
+
+  it("exposes flat browser_tabs and browser_history schemas and handles a closed browser clearly", async () => {
+    const client = await connect(token);
+    const { tools } = await client.listTools();
+    for (const name of ["browser_tabs", "browser_history"]) {
+      const schema = tools.find((t) => t.name === name)?.inputSchema;
+      expect(schema, name).toMatchObject({ type: "object", required: ["action"] });
+      expect(schema).not.toHaveProperty("anyOf");
+      expect(schema).not.toHaveProperty("oneOf");
+    }
+    const track = vi.spyOn(h.server.services.browser.agentActivity, "track");
+    const listed = await client.callTool({ name: "browser_tabs", arguments: { action: "list" } });
+    expect(listed.isError).toBeFalsy();
+    expect(text(listed)).toMatch(/No browser is open/);
+    expect(track).toHaveBeenCalledWith(sessionId, expect.any(Function));
+    const history = await client.callTool({
+      name: "browser_history",
+      arguments: { action: "reload" },
+    });
+    expect(history.isError).toBe(true);
+    expect(text(history)).toMatch(/No browser for session|open it first/);
+    expect(track).toHaveBeenCalledTimes(2);
+    track.mockRestore();
+    for (const args of [
+      { action: "list", url: "http://localhost:3000" },
+      { action: "open", tabId: "t1" },
+      { action: "activate", url: "http://localhost:3000" },
+    ]) {
+      const bad = await client.callTool({ name: "browser_tabs", arguments: args });
+      expect(bad.isError, JSON.stringify(args)).toBe(true);
+      expect(text(bad)).toContain("Invalid input");
+    }
     await client.close();
   });
 

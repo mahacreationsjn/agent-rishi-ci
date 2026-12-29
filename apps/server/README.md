@@ -27,6 +27,8 @@ The long-lived Agent Rishi server (design §4.1): Hono HTTP API and UI WebSocket
 | `finish` | agent | Structured `session.result` |
 | `browser_navigate` | agent | Open a URL in the session browser (opens it on first use) |
 | `browser_snapshot` | agent | Aria snapshot (YAML) with element refs |
+| `browser_tabs` | agent | `list` open tabs (says when no browser is open), `open` a new tab (`url`, starts the browser on first use), or `close` / `activate` a tab (`tabId`, default active) |
+| `browser_history` | agent | `back`, `forward` or `reload` a tab (`tabId`, default active), returning the resulting URL |
 | `browser_click` / `browser_type` / `browser_press` | agent | Act on a ref / press a key or chord; `browser_type` without a ref types at the focused element (at most 2,000 characters) |
 | `browser_mouse` | agent | `click` / `hover` / `drag` / `scroll` at viewport CSS pixels (the pixels of a viewport screenshot); flat input checked per action by the contracts' `checkBrowserMouse` |
 | `browser_select` | agent | Choose options of a `<select>` by ref, by label or value (`values`; several for a multiple select); returns the selected options |
