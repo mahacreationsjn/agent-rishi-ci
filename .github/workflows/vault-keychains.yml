@@ -1,0 +1,23 @@
+name: Vault on real keychains
+on: { push: { branches: ["ci/vault-keychains*"] } }
+permissions: { contents: read }
+jobs:
+  keychain:
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-latest, macos-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq gnome-keyring libsecret-tools dbus-x11 keyutils >/dev/null
+      - name: The Vault with the real keychain
+        run: ${{ runner.os == 'Linux' && 'dbus-run-session -- ' || '' }}node vault-keychain-check.mjs
+      - name: The Vault's own tests
+        if: always()
+        working-directory: apps/server
+        run: node ../../node_modules/vitest/vitest.mjs run vault connections
