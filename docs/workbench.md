@@ -199,6 +199,8 @@ The runner launches one Chromium (your installed **Edge** or **Chrome**; Edge fi
 | `browser_wait` | For a selector, text or network idle |
 | `browser_evaluate` | Run a small JavaScript expression (5 s timeout, size-capped result) |
 | `browser_open_dev_server` | Open `localhost:<port>`, or the only running dev server |
+| `browser_tabs` | List, open, close or switch tabs (`open` opens the browser on first use) |
+| `browser_history` | Go back, forward or reload the active or a given tab |
 
 - **Dialogs wait for an answer.** When the page opens an `alert`, `confirm` or `prompt` (a "Delete this item?"), the page pauses and the panel shows the dialog over it with **OK** and **Cancel** (and a text field for a prompt). You or the agent can answer it; the panel says who did. A dialog nobody answers is dismissed after 2 minutes, so a page never waits forever. When you or an agent navigate away with the address bar or the browser tools, a page's "Leave site?" is accepted on its own.
 - **Dev servers** running on your machine are discovered, so you and the agents can open them in one click.

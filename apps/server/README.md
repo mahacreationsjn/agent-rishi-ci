@@ -37,6 +37,8 @@ The long-lived Agent Rishi server (design §4.1): Hono HTTP API and UI WebSocket
 | `browser_wait` | agent | Selector, text or network idle |
 | `browser_evaluate` | agent | Guarded JS evaluation (5 s timeout, result size cap, can be disabled in the runner) |
 | `browser_open_dev_server` | agent | Open `localhost:<port>`; without a port, the only running dev server or a list |
+| `browser_tabs` | agent | List, open, close or activate tabs in the session browser (`open` opens the browser on first use) |
+| `browser_history` | agent | Go `back`, `forward` or `reload` in the given or active tab |
 | `generate_image` | all | Images from the Settings engine into the worktree (see below); hidden when no engine is available |
 | `create_pull_request` | agent | Commit (optional), push the session branch through the runner, open or update its PR (see GitHub below) |
 | `attach_evidence` | agent | Files/artifacts to the `agent-rishi/evidence` branch + one comment embedding them, with summary and test output |

@@ -196,6 +196,73 @@ describe.skipIf(!hasBrowser)("session browser (panel routes, /ws/browser, agent 
     expect(servers.servers.map((s) => s.port)).toContain(sitePort);
   }, 60_000);
 
+  it("agent tools: browser_tabs and browser_history manage tabs and history", async () => {
+    const call = (name: string, args: Record<string, unknown>) =>
+      mcp.callTool({ name, arguments: args });
+
+    const listed = await call("browser_tabs", { action: "list" });
+    expect(listed.isError).toBeFalsy();
+    expect(text(listed)).toMatch(/\* t\d+ Panel test - http:\/\/127\.0\.0\.1/);
+
+    const opened = await call("browser_tabs", { action: "open", url: `${siteUrl}?tab=2` });
+    expect(opened.isError).toBeFalsy();
+    const openedText = text(opened);
+    expect(openedText).toContain("?tab=2");
+    const newTabId = /Opened tab (t\d+)/.exec(openedText)?.[1] ?? "";
+    expect(newTabId).toMatch(/^t\d+$/);
+    expect(openedText).toMatch(new RegExp(`\\* ${newTabId} Panel test - `));
+
+    const list = text(await call("browser_tabs", { action: "list" }));
+    const rows = [...list.matchAll(/([ *]) (t\d+) Panel test - (\S+)/g)].map((m) => ({
+      active: m[1] === "*",
+      tabId: m[2] as string,
+    }));
+    expect(rows).toHaveLength(2);
+    expect(rows.find((r) => r.tabId === newTabId)?.active).toBe(true);
+    const other = rows.find((r) => r.tabId !== newTabId)?.tabId;
+    expect(other).toBeTruthy();
+
+    const activated = await call("browser_tabs", { action: "activate", tabId: other });
+    expect(activated.isError).toBeFalsy();
+    expect(text(activated)).toContain(`Activated tab ${other}`);
+    expect(text(activated)).toMatch(new RegExp(`\\* ${other} `));
+
+    await mcp.callTool({
+      name: "browser_navigate",
+      arguments: { url: `${siteUrl}?a=1`, tabId: newTabId },
+    });
+    await mcp.callTool({
+      name: "browser_navigate",
+      arguments: { url: `${siteUrl}?a=2`, tabId: newTabId },
+    });
+    const back = await call("browser_history", { action: "back", tabId: newTabId });
+    expect(back.isError).toBeFalsy();
+    expect(text(back)).toContain("History back:");
+    expect(text(back)).toContain("?a=1");
+    const forward = await call("browser_history", { action: "forward", tabId: newTabId });
+    expect(forward.isError).toBeFalsy();
+    expect(text(forward)).toContain("?a=2");
+    const reload = await call("browser_history", { action: "reload", tabId: newTabId });
+    expect(reload.isError).toBeFalsy();
+    expect(text(reload)).toContain("History reload:");
+    expect(text(reload)).toContain("?a=2");
+
+    const closed = await call("browser_tabs", { action: "close", tabId: newTabId });
+    expect(closed.isError).toBeFalsy();
+    expect(text(closed)).toContain(`Closed tab ${newTabId}`);
+    expect(text(closed)).not.toContain(`* ${newTabId}`);
+
+    // Closing the last tab (the active one by default) reports no tabs open.
+    const last = await call("browser_tabs", { action: "close" });
+    expect(last.isError).toBeFalsy();
+    expect(text(last)).toMatch(/No tabs are open/);
+    const empty = await call("browser_tabs", { action: "list" });
+    expect(empty.isError).toBeFalsy();
+    expect(text(empty)).toBe("No tabs are open.");
+    const noTab = await call("browser_history", { action: "reload" });
+    expect(noTab.isError).toBe(true);
+  }, 60_000);
+
   it("closes the session's browser when the session stops", async () => {
     await h.api("POST", `/sessions/${sessionId}/stop`);
     await waitUntil(async () => {

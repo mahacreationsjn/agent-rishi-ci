@@ -214,4 +214,74 @@ describe.skipIf(!hasBrowser)("native browser views through the desktop app (stan
     expect(text(cookie)).toBe('"who=native"');
     window.ws.close();
   }, 60_000);
+
+  it("opens on the app's views when closed and manages tabs and history through the agent tools", async () => {
+    await h.api("POST", `/sessions/${sessionId}/browser/close`);
+    await waitUntil(async () => ((await tabs()).open ? undefined : true));
+    const attaches = hostMessages.filter((m) => m.type === "attach").length;
+
+    const opened = await mcp.callTool({
+      name: "browser_tabs",
+      arguments: { action: "open", url: siteUrl },
+    });
+    expect(opened.isError).toBeFalsy();
+    expect(text(opened)).toContain("Native test");
+    expect(hostMessages.filter((m) => m.type === "attach")).toHaveLength(attaches + 1);
+    expect(await tabs()).toMatchObject({ open: true, engine: "native" });
+    const firstId = /Opened tab (t\d+)/.exec(text(opened))?.[1] ?? "";
+    expect(firstId).toMatch(/^t\d+$/);
+
+    const listed = text(
+      await mcp.callTool({ name: "browser_tabs", arguments: { action: "list" } }),
+    );
+    expect(listed).toMatch(new RegExp(`\\* ${firstId} Native test - `));
+
+    const second = await mcp.callTool({
+      name: "browser_tabs",
+      arguments: { action: "open", url: `${siteUrl}back` },
+    });
+    expect(second.isError).toBeFalsy();
+    const secondId = /Opened tab (t\d+)/.exec(text(second))?.[1] ?? "";
+    expect(secondId).toMatch(/^t\d+$/);
+    expect(secondId).not.toBe(firstId);
+
+    await mcp.callTool({
+      name: "browser_navigate",
+      arguments: { url: `${siteUrl}forward`, tabId: secondId },
+    });
+    const back = await mcp.callTool({
+      name: "browser_history",
+      arguments: { action: "back", tabId: secondId },
+    });
+    expect(back.isError).toBeFalsy();
+    expect(text(back)).toContain("/back");
+    const forward = await mcp.callTool({
+      name: "browser_history",
+      arguments: { action: "forward", tabId: secondId },
+    });
+    expect(forward.isError).toBeFalsy();
+    expect(text(forward)).toContain("/forward");
+    const reload = await mcp.callTool({
+      name: "browser_history",
+      arguments: { action: "reload" },
+    });
+    expect(reload.isError).toBeFalsy();
+    expect(text(reload)).toContain("/forward");
+
+    const activated = await mcp.callTool({
+      name: "browser_tabs",
+      arguments: { action: "activate", tabId: firstId },
+    });
+    expect(activated.isError).toBeFalsy();
+    expect(text(activated)).toContain(`Activated tab ${firstId}`);
+    expect(text(activated)).toMatch(new RegExp(`\\* ${firstId} `));
+
+    const closed = await mcp.callTool({
+      name: "browser_tabs",
+      arguments: { action: "close", tabId: secondId },
+    });
+    expect(closed.isError).toBeFalsy();
+    expect(text(closed)).toContain(`Closed tab ${secondId}`);
+    expect(text(closed)).not.toContain(`* ${secondId}`);
+  }, 60_000);
 });
