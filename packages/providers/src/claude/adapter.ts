@@ -20,7 +20,7 @@ import { ensureLocated, type LocateOptions, quickLocate } from "../util/locate";
 import type { UtilityModel } from "../utility";
 import { CLAUDE_MIN_VERSION, detectClaude } from "./detect";
 import { forkClaudeConversation } from "./fork";
-import { withoutKeyOnLinux } from "./key-proxy";
+import { withoutKey } from "./key-proxy";
 import { listClaudeModels, toModelInfos } from "./models";
 import { ClaudeUtilityModel } from "./one-shot";
 import { type ClaudeSdkModule, claudeSdkReady, loadClaudeSdk } from "./sdk";
@@ -176,7 +176,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     const executable = this.executable();
     if (!executable) throw new Error("Claude Code is not installed (no `claude` on PATH)");
     const { query, getSubagentMessages } = await (this.options.loadSdk ?? loadClaudeSdk)();
-    const kept = await withoutKeyOnLinux(await withFork(this, opts));
+    const kept = await withoutKey(await withFork(this, opts));
     const session = new ClaudeSession(kept.opts, {
       executable: withSandbox(executable, "claude", opts),
       query,

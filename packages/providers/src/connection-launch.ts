@@ -33,8 +33,9 @@ import { readSmallFile } from "./util/small-file";
  * The CLI uses the key; the agent's own commands must not see it, or the model would (§3.4):
  *
  * - Claude Code: `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` drops `ANTHROPIC_API_KEY` (and the other
- *   credentials it recognises) from Bash, hooks and stdio MCP servers. On Linux it never gets the
- *   key: a loopback proxy adds it (`claude/key-proxy.ts`).
+ *   credentials it recognises) from Bash, hooks and stdio MCP servers. On Linux, and in a
+ *   session with environment secrets, it never gets the key: a loopback proxy adds it
+ *   (`claude/key-proxy.ts`).
  * - Codex: `shell_environment_policy.exclude` names `CONNECTION_KEY_ENV` for the thread; its
  *   stdio MCP servers get only the variables Codex passes them by default.
  * - Gemini CLI and OpenCode: the key is never in their environment or config, so nothing they
@@ -231,18 +232,22 @@ export function geminiConnectionAuth(
 /**
  * Gemini CLI's settings for a connection session: API-key auth, and (should a key reach its
  * environment some other way) its shell commands' environment filtered
- * (`environmentVariableRedaction`, which also blocks other secret-looking names).
+ * (`environmentVariableRedaction`). That filter drops every secret-looking name, also one its
+ * `allowed` list has, so it is off (Gemini CLI's own default) in a session that was granted
+ * environment secrets: the key itself is never in the environment (`geminiConnectionAuth`).
  */
-export const GEMINI_CONNECTION_SETTINGS = {
-  security: {
-    auth: { selectedType: "gemini-api-key" },
-    environmentVariableRedaction: { enabled: true, blocked: ["GEMINI_API_KEY"] },
-  },
-} as const;
+export function geminiConnectionSettings(granted: boolean) {
+  return {
+    security: {
+      auth: { selectedType: "gemini-api-key" },
+      environmentVariableRedaction: { enabled: !granted, blocked: ["GEMINI_API_KEY"] },
+    },
+  };
+}
 
 /**
  * The session's own Gemini CLI home, whose `.gemini/settings.json` holds only
- * `GEMINI_CONNECTION_SETTINGS`. Kept per session (its chats live there too, for resume), in
+ * `geminiConnectionSettings`. Kept per session (its chats live there too, for resume), in
  * Agent Rishi's home.
  */
 function geminiHome(opts: SessionOptions): string {
@@ -252,7 +257,7 @@ function geminiHome(opts: SessionOptions): string {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   writeFileDurably(
     join(dir, "settings.json"),
-    `${JSON.stringify(GEMINI_CONNECTION_SETTINGS, null, 2)}\n`,
+    `${JSON.stringify(geminiConnectionSettings(Object.keys(opts.env ?? {}).length > 0), null, 2)}\n`,
     { mode: 0o600 },
   );
   return home;

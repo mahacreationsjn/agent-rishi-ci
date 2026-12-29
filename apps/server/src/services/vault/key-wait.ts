@@ -13,15 +13,19 @@ export const NOT_KEPT =
 export const KEY_WAIT_MS = 5_000;
 
 /**
- * `read`, given up after `ms`. When it answers after all, `late` is called: the user unlocked the
- * keychain in the meantime.
+ * `read`, given up after `ms`. When it answers after all, `late` is called: the user answered the
+ * keychain's question in the meantime.
  */
 export function soon<T>(read: Promise<T>, late: () => void, ms = KEY_WAIT_MS): Promise<T> {
   let given = false;
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       given = true;
-      reject(new Error("it hasn't answered yet. Is it locked? The Vault opens once you unlock it"));
+      reject(
+        new Error(
+          "it hasn't answered yet. Is it locked? Answer its question, or unlock it and start Agent Rishi again",
+        ),
+      );
     }, ms);
     read.then(
       (value) => {
