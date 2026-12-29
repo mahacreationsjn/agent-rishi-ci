@@ -39,7 +39,7 @@ import { parseEnvText } from "./env-import";
 import { erasing } from "./erase";
 import { allows, describeBounds, describeUse, toGrant } from "./grants";
 import { HiddenValues } from "./hidden-values";
-import { NOT_KEPT } from "./reasons";
+import { NO_KEYCHAIN, NOT_KEPT, soon } from "./key-wait";
 import { redactEvent, redactText } from "./redaction";
 
 /** Where and by whom a value is to be applied, matched against grants (§3.3). */
@@ -66,6 +66,7 @@ export interface VaultServiceDeps {
    */
   allowMemoryKey?: boolean;
   now?: () => Date;
+  waitMs?: number;
   log?: (message: string) => void;
 }
 
@@ -110,14 +111,11 @@ export class VaultService {
     const { keys } = this.deps;
     const kept = this.deps.allowMemoryKey || (keys.backend !== "memory" && keys.lasting !== false);
     if (!kept && (items === 0 || keys.backend === "memory")) {
-      return this.settle(
-        "unavailable",
-        "There is no OS keychain to keep the Vault's key in, so the Vault can't keep anything. On Linux, install and unlock a Secret Service keyring (GNOME Keyring or KWallet), then restart Agent Rishi.",
-      );
+      return this.settle("unavailable", NO_KEYCHAIN);
     }
     let stored: string | null;
     try {
-      stored = await keys.get("vault.dataKey");
+      stored = await soon(keys.get("vault.dataKey"), () => void this.open(), this.deps.waitMs);
     } catch (error) {
       const why = `The OS keychain could not be read (${String(error)}).`;
       return items > 0 ? this.settle("locked", why) : this.settle("unavailable", why);
