@@ -13,7 +13,7 @@ import {
   refusedReadOnly,
   touchesAgentRishi,
 } from "../policy/assessment";
-import { knownShell } from "../policy/known-shell";
+import { dialectOf, knownShell } from "../policy/known-shell";
 import { resolveAgainst } from "../policy/paths";
 import { readOnlyCommandDenial } from "../policy/read-only";
 import {
@@ -92,12 +92,24 @@ export class OpenCodePolicy {
 
   constructor(
     private autonomy: AutonomyLevel,
-    private readonly ctx: RiskContext,
+    private ctx: RiskContext,
     /** Read-only sessions (orchestrator, PMs). */
     private readonly readOnly = false,
     /** The owner's declarations of what MCP tools do (§7). */
     private toolKinds: readonly ToolKindRule[] = [],
   ) {}
+
+  /**
+   * OpenCode said which shell it ran a command in: the next ones are read as that shell reads
+   * them. On Windows nothing else tells (Git Bash, PowerShell or cmd, by its own rules and the
+   * user's config), and until then a command is judged in every reading.
+   */
+  ranIn(program: string | undefined): void {
+    if (!program) return;
+    const { shell: _before, ...ctx } = this.ctx;
+    const shell = dialectOf(program);
+    this.ctx = shell ? { ...ctx, shell } : ctx;
+  }
 
   /** Replace the declared tool kinds; the next permission request uses them. */
   setToolKinds(rules: readonly ToolKindRule[]): void {

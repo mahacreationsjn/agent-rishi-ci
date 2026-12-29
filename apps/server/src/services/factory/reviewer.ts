@@ -247,7 +247,9 @@ async function requestRecheck(
   if (recheckSentFor(item) !== null) return item;
   const newHead = pr.headSha ?? "HEAD";
   const at = ctx.now().toISOString();
-  const sent = withAskedHead(recheckSent(pr.headSha, at), pr.headSha, at);
+  // On the item's own marks: the head asked about before goes, or its verdict would be for that one.
+  const asked = (nudges: FactoryItem["nudges"]) =>
+    withAskedHead({ ...nudges, ...recheckSent(pr.headSha, at) }, pr.headSha, at);
   const base = baseBranchOf(project);
   const cause = recheckCause(item) ?? "conflicts";
   const why = recheckWhy(cause, oldHead, pr.headSha);
@@ -285,7 +287,7 @@ async function requestRecheck(
       return {
         ...i,
         note: `${why}: ${commits ? "re-review running" : "the reviewer re-checks the conflict resolution"}`,
-        nudges: { ...nudges, ...sent },
+        nudges: asked(nudges),
       };
     });
   }
@@ -308,7 +310,7 @@ async function requestRecheck(
         return {
           ...next,
           note: `${why}: a fresh reviewer ${commits ? "re-reviews them" : "re-checks the conflict resolution"}`,
-          nudges: { ...next.nudges, ...sent },
+          nudges: asked(next.nudges),
         };
       });
     },

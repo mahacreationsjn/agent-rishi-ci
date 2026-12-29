@@ -16,6 +16,9 @@ import {
   turnLine,
 } from "./turn-line";
 
+/** Newest replies a brief without a summary quotes from. */
+const REPLIES_READ = 12;
+
 /**
  * What a handoff reads from its source (§9): whether it can be handed off, and its code and
  * brief, taken at the same moment. `handoff.ts` makes the new session from them.
@@ -135,6 +138,7 @@ export async function handoffWork(
   const requests = repo
     .rootItems(source, ["user_message"], undefined, upTo)
     .flatMap((i) => (i.kind === "user_message" ? [i] : []));
+  const folder = source.worktreePath ?? source.cwd;
   const summary = edited
     ? null
     : await summaryOf(
@@ -146,10 +150,11 @@ export async function handoffWork(
             TRANSCRIPT_ITEMS,
             upTo,
           ),
-          source.worktreePath ?? source.cwd,
+          folder,
           // The task leads the transcript even when the newest items no longer reach back to it.
           requests[0],
         ),
+        folder,
       );
 
   const now = repo.get(source.id);
@@ -170,7 +175,7 @@ export async function handoffWork(
     afterTurn: earlier?.turnNumber,
     // No turn ran since they were read (checked above), so the source's messages are the same.
     requests,
-    lastReply: lastReply(repo, now, upTo),
+    replies: replies(repo, now, upTo),
     todos: latestTodos(repo, now, upTo),
     lastTurn: upTo ?? lastRootTurn(repo, now),
     edits: repo.fileEdits(now, upTo),
@@ -191,8 +196,12 @@ function trustedBrief(brief: string, session: Session, requests: ItemOf<"user_me
     : brief;
 }
 
-async function summaryOf(deps: HandoffDeps, transcript: string): Promise<string | null> {
-  return (await deps.utility?.handoffSummary(transcript).catch(() => null)) ?? null;
+async function summaryOf(
+  deps: HandoffDeps,
+  transcript: string,
+  folder: string,
+): Promise<string | null> {
+  return (await deps.utility?.handoffSummary(transcript, folder).catch(() => null)) ?? null;
 }
 
 export const sourceChanged = (when: string) =>
@@ -213,12 +222,10 @@ function providerName(runner: RunnerPort, id: string): string {
   return runner.providers().find((p) => p.id === id)?.displayName ?? id;
 }
 
-function lastReply(repo: SessionRepo, session: Session, upTo?: Turn): string | null {
-  const replies = repo.rootItems(session, ["assistant_message"], 5, upTo);
-  for (const item of replies.reverse()) {
-    if (item.kind === "assistant_message" && item.text.trim()) return item.text;
-  }
-  return null;
+function replies(repo: SessionRepo, session: Session, upTo?: Turn): string[] {
+  return repo
+    .rootItems(session, ["assistant_message"], REPLIES_READ, upTo)
+    .flatMap((item) => (item.kind === "assistant_message" ? [item.text] : []));
 }
 
 function latestTodos(repo: SessionRepo, session: Session, upTo?: Turn) {

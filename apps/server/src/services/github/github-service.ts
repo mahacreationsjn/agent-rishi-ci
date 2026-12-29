@@ -117,7 +117,7 @@ export class GithubService {
       repoOf: (projectId) => this.repoOrNull(projectId),
       log: deps.log,
     });
-    this.reviewInbox = new PrReviewInbox({ inbox: deps.inbox, repo: deps.repo });
+    this.reviewInbox = new PrReviewInbox(deps);
     this.prFiles = new PrFilesCache(this.client);
   }
 

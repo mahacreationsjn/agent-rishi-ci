@@ -2,6 +2,7 @@ import { AGENT_RISHI_VERSION } from "@agent-rishi/contracts";
 import { Octokit } from "@octokit/rest";
 import { errorMessage, ServiceError } from "../errors";
 import type { GithubAuth, GithubToken } from "./auth";
+import { readingAgain } from "./read-again";
 
 /** GitHub is not connected (no `gh` login and no keychain token), or rejected the token. */
 export class GithubNotConnectedError extends ServiceError {
@@ -130,7 +131,7 @@ export class GithubClient {
           baseUrl: this.deps.baseUrl,
           log: silentLog,
           // `request.log` silences @octokit/request's deprecation warnings too.
-          request: { log: silentLog, ...(this.deps.fetch ? { fetch: this.deps.fetch } : {}) },
+          request: { log: silentLog, fetch: readingAgain(this.deps.fetch ?? fetch) },
         }),
       };
     }

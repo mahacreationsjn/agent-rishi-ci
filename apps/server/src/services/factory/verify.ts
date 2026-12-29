@@ -6,6 +6,7 @@ import {
   type ReviewVerdict,
 } from "@agent-rishi/contracts";
 import { errorMessage } from "../errors";
+import { closingIssueNumbers } from "../github/graphql";
 import { settleApproval, verdictHead } from "./approval";
 import { auditOf } from "./audit";
 import { codeFiles, evaluateChecks, hasTestResults, sameChecks } from "./checks";
@@ -29,7 +30,7 @@ import {
 } from "./rebase";
 import { adoptAgentPr } from "./rebuild";
 import { recheckCause } from "./recheck";
-import { checkRevert } from "./revert";
+import { checkRevert, isExactRevert } from "./revert";
 import { ensureReviewer, reviewerStalled } from "./reviewer";
 import { endStopped, stoppedOnPurpose } from "./stops";
 import { mayAutoMerge } from "./trust";
@@ -85,6 +86,7 @@ export async function advanceVerifying(
     prDecidedOutside(ctx, item, pr.ref);
     return loop;
   }
+  await keepIssueLink(ctx, item, pr);
   const mergeWait =
     pr.ref.state === "draft"
       ? "Waiting for the PR author to mark the draft ready for review"
@@ -170,6 +172,7 @@ export async function advanceVerifying(
     tuning: loop.tuning,
     largeChange: item.largeChange ?? null,
     revert: item.source === "revert",
+    exactRevert: isExactRevert(item, pr.headSha),
     investigation: item.investigation,
     base: baseBranchOf(project),
     areas: withVisionFile(vision.parsed.protectedAreas, project.visionPath),
@@ -220,6 +223,18 @@ export async function advanceVerifying(
   }
   joinQueue(ctx, current);
   return loop;
+}
+
+/**
+ * An agent that rewrote its pull request's description (`gh pr edit`) can lose the "Fixes #n" it
+ * was opened with, and the issue would stay open after the merge, whoever merges.
+ */
+async function keepIssueLink(ctx: FactoryContext, item: FactoryItem, pr: FactoryPr): Promise<void> {
+  const issue = item.source === "revert" ? undefined : item.issue?.number;
+  if (!issue || closingIssueNumbers(pr.body).includes(issue)) return;
+  await ctx.github
+    .setPrBody(item.projectId, pr.ref.number, `${pr.body.trim()}\n\nFixes #${issue}`)
+    .catch((error: unknown) => ctx.log?.(`factory: issue link: ${errorMessage(error)}`));
 }
 
 /** Screenshots (UI changes) and test output (code changes), cached once found. */

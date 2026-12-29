@@ -22,7 +22,8 @@ import { executableFingerprint, ModelFreshness } from "../freshness";
 import { ModelCatalog } from "../models";
 import { knownShell } from "../policy/known-shell";
 import type { ResolvedCommand } from "../util/exec";
-import { findExecutable, type LocateOptions } from "../util/locate";
+import { findToOpen, type LocateOptions } from "../util/locate";
+import type { UtilityModel } from "../utility";
 import {
   AGY_LOGIN_COMMAND,
   AGY_MIN_VERSION,
@@ -33,6 +34,7 @@ import {
 } from "./detect";
 import { type AgyOwnServer, agyExtensions, agyOwnServer } from "./extensions";
 import { AGY_EFFORT, agyModelInfos, fallbackAgyModels } from "./models";
+import { AntigravityUtilityModel } from "./one-shot";
 import { AGY_ACP_ARGS, type AgyProbe, listAgyModels, probeAgy } from "./probe";
 import { agyDir, writeAgySettings } from "./settings";
 import { AGY_SUBAGENTS } from "./subagents";
@@ -125,13 +127,11 @@ export class AntigravityAdapter implements ProviderAdapter {
   private async executable(): Promise<{ command: ResolvedCommand; version: string | null }> {
     if (this.options.executable) return { command: this.options.executable, version: null };
     if (this.found) return this.found;
-    const lookup = await findExecutable("agy", {
+    this.found = await findToOpen("agy", "Antigravity CLI", {
       ...(this.options.probeTimeoutMs ? { timeoutMs: this.options.probeTimeoutMs } : {}),
       minVersion: AGY_MIN_VERSION,
       ...this.options.locate,
     });
-    if (!lookup.command) throw new Error("Antigravity CLI is not installed (no `agy` on PATH)");
-    this.found = { command: lookup.command, version: lookup.version };
     return this.found;
   }
 
@@ -251,6 +251,13 @@ export class AntigravityAdapter implements ProviderAdapter {
       throw signInError(error);
     }
     return session;
+  }
+
+  utilityModel(): UtilityModel {
+    return new AntigravityUtilityModel(
+      async () => (await this.executable()).command,
+      () => writeAgySettings(this.options.home),
+    );
   }
 
   /** A session reported its models: they are the account's current ones. */

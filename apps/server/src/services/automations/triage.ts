@@ -52,6 +52,8 @@ export interface TriageDeps {
    * approved (undefined: the project's default). The policy's own level when absent.
    */
   sessionAutonomy?: (automation: Automation, project: Project) => AutonomyLevel | undefined;
+  /** The factory runs in this project and takes this issue on by itself. */
+  factoryTakes?: (project: Project, issueNumber: number) => boolean;
   /** A report arrived: complete the triage runs waiting on this issue. */
   reported?: (projectId: string, issueNumber: number, decision: string) => void;
 }
@@ -129,6 +131,9 @@ export class TriageService {
     const policy = this.sessionPolicy(automation, project);
     const { issue } = this.syncedIssue(project, report.issueNumber);
     const trust = await this.workTrust(project, report.issueNumber);
+    // Its loop has the issue already, or takes it in next: nobody is asked about it.
+    if (trust.trusted && this.deps.factoryTakes?.(project, issue.number))
+      return { status: "recorded" };
     if (automation && policy.autoStart && project.autonomyMode !== "manual" && trust.trusted) {
       const itemId = triageItemId(project.id, issue.number);
       const managed = this.deps.sessions.factoryBudgetAdmissionEnabled?.();

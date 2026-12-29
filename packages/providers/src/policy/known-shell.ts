@@ -15,3 +15,14 @@ export function knownShell(
   if (platform === "win32") return undefined;
   return !env.SHELL || POSIX.has(path.posix.basename(env.SHELL)) ? "posix" : undefined;
 }
+
+/** How the shell at `program` reads a command (`C:\Program Files\Git\bin\bash.exe`); undefined for one not known here. */
+export function dialectOf(program: string): ShellDialect | undefined {
+  const name = path.win32
+    .basename(program)
+    .toLowerCase()
+    .replace(/\.exe$/, "");
+  if (POSIX.has(name)) return "posix";
+  if (name === "pwsh" || name === "powershell") return "powershell";
+  return name === "cmd" ? "cmd" : undefined;
+}

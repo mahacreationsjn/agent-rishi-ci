@@ -237,6 +237,17 @@ export async function updateBranch(
   github.sync.soon(projectId);
 }
 
+/** Replace a pull request's description. */
+export async function setPrBody(
+  github: GithubService,
+  projectId: string,
+  number: number,
+  body: string,
+): Promise<void> {
+  const { owner, repo } = github.githubRepo(projectId);
+  await github.client.run((o) => o.rest.pulls.update({ owner, repo, pull_number: number, body }));
+}
+
 /** Comment on a pull request, then close it. */
 export async function closePr(
   github: GithubService,

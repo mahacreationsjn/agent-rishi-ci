@@ -39,7 +39,7 @@ export interface UtilityService {
    * Where a session's work got to, for the brief of a handoff (§9), from a compact transcript
    * of it; null when the job is off or no model answered.
    */
-  handoffSummary(transcript: string): Promise<string | null>;
+  handoffSummary(transcript: string, folder?: string): Promise<string | null>;
   /**
    * A one-shot answer from the utility model for a server-side job, such as the software
    * factory's "Identify type" step; null when no model answered.
@@ -127,7 +127,9 @@ export function runnerOneShot(runner: RunnerPort, withToolKinds?: WithToolKinds)
   };
 }
 
-const PREFERENCE = ["claude", "codex", "opencode"];
+const PREFERENCE = ["claude", "codex", "opencode", "antigravity"];
+/** Each call starts a whole agent conversation, so only jobs somebody waits for fall back to it. */
+const COSTLY = "antigravity";
 const TIMEOUT_MS = 60_000;
 /** Read-aloud waits on the summary, so it gets less time than the other jobs. */
 const SPEECH_TIMEOUT_MS = 30_000;
@@ -145,7 +147,7 @@ const HANDOFF_TIMEOUT_MS = 45_000;
 const HANDOFF_SYSTEM = [
   "You brief a coding agent that takes over another agent's unfinished work in the same repository. It can't see the transcript below, only your summary and the code.",
   "Reply with at most 12 short Markdown bullet lines: what the task is, what was done (and how), decisions and constraints that came up, what remains, and known problems or failing checks.",
-  "Be concrete: name files, commands and errors. Don't invent anything the transcript doesn't show. No preamble and no closing remarks.",
+  "Be concrete: name files, commands and errors. Don't invent anything the transcript doesn't show. You have no part in that work: leave out what you know or are told about your own folder, git state, tools or memory, and what you couldn't check. No preamble and no closing remarks.",
 ].join(" ");
 
 /** Server-side warnings for utility jobs, shown whatever the debug setting (stderr). */
@@ -155,7 +157,7 @@ function defaultWarn(message: string): void {
 
 /**
  * The real `UtilityService`: a one-shot, tool-less call on a small model (§7.4). The provider
- * comes from settings (`auto` = Claude, then Codex, then OpenCode); when the chosen provider
+ * comes from settings (`auto` = Claude, Codex, OpenCode, then Antigravity CLI); when the chosen provider
  * fails, the others are tried. Each job can be switched off in settings. A choice that keeps
  * failing is left alone for a while by the jobs nobody waits for (`utility-pauses.ts`).
  */
@@ -252,13 +254,18 @@ export class ProviderUtilityService implements UtilityService {
     return { text: shortSpeech(plain), source: "plain" };
   }
 
-  async handoffSummary(transcript: string): Promise<string | null> {
+  /** `folder`: the worktree the work is in. */
+  async handoffSummary(transcript: string, folder?: string): Promise<string | null> {
     if (!this.deps.settings().utilityModel.jobs.handoffSummaries || !transcript.trim()) return null;
-    const prompt = `Transcript:\n${transcript}`;
+    // A CLI tells its model about the empty folder it runs in, which then read as the work's.
+    const where = `The work is ${folder ? `in the git worktree \`${folder}\`` : "in a git worktree"}. What you were told about your own environment (its folder, whether that is a git repository) is not about it.`;
+    const prompt = `Transcript:\n${transcript}\n\n(End of the transcript.) ${where}`;
     const out = await this.run("handoff summary", HANDOFF_SYSTEM, prompt, {
       timeoutMs: HANDOFF_TIMEOUT_MS,
     });
-    return out ? out.slice(0, 4_000) : null;
+    // Only work in a git repository is handed off.
+    const lines = out?.split("\n").filter((l) => !/\bnot (?:in |inside )?a git repo/i.test(l));
+    return lines?.join("\n").trim().slice(0, 4_000) || null;
   }
 
   complete(job: string, system: string, prompt: string): Promise<string | null> {
@@ -280,7 +287,7 @@ export class ProviderUtilityService implements UtilityService {
     // The routing list in its order, else the configured provider, then the preference.
     const attempts: Array<{ provider: string; model?: string }> = routes
       ? routes.candidates.filter((c) => available.includes(c.provider))
-      : [chosen, ...PREFERENCE]
+      : [chosen, ...PREFERENCE.filter((id) => id !== COSTLY || !opts.background)]
           .filter(
             (id, i, all): id is string => !!id && available.includes(id) && all.indexOf(id) === i,
           )

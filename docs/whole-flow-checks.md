@@ -1,0 +1,84 @@
+# Whole-flow checks with real models
+
+The automated tests script GitHub and the agents' judgement. That finds most faults, but not the ones that appear only when a real agent words a command its own way, a real pull request moves while it is reviewed, or a provider runs out in the middle. So before a release the main flows are run from start to finish in the packaged app, with real models and, for the factory, a real GitHub repository. This page records how, what the last round found and what it didn't cover.
+
+## What a round covers
+
+| Flow | From | To |
+|---|---|---|
+| **Memory and shared context** | The user tells the orchestrator something | The PM, agents, a hand-off to another provider and a restarted app all know it, and stop using it once it is forgotten |
+| **Software factory** | A GitHub issue | A merged pull request and a closed issue, through the docs, bug and feature pipelines |
+| **Regression** | A merge that turns the default branch red | An automatic revert, the loop going on, and the reverted work done again and merged |
+| **Dark factory** | Nothing: the scout looks for work | An issue it filed itself, built, reviewed and merged |
+
+Each run uses a fresh Agent Rishi home, the packaged app of the edition under test, and a throwaway private repository with a small library that has two planted faults. The round has rules of its own:
+
+- **An agent that has to ask a person is a failure**, except where the flow is meant to stop (spec approval, a merge with auto-merge off).
+- **The result is checked outside the app too:** the code on the default branch is run, and the issues' state is read from GitHub.
+- **CI is stood in for.** The check script runs the library's tests on every pushed commit and posts the result as commit statuses. GitHub Actions itself isn't part of the round.
+- **One run at a time**, so runs don't slow each other into false timeouts.
+- **A fault is fixed at its cause**, with a test that fails without the fix, and the flow is run again.
+- **Keep the logs.** Copy `logs/desktop-server.log` out of each test home before deleting it.
+
+## The round of 2026-12-28
+
+### Results
+
+The last run of each flow, all passed. Letters give the commit: **a** `35899a8`, **b** `1663203`, **c** `7dbd6ab`.
+
+| | Windows, base | Windows, Solo | Linux, base | Linux, Solo | Linux, Enterprise |
+|---|---|---|---|---|---|
+| Memory and shared context | passed | passed | passed | passed | passed |
+| Docs, bug and feature pipelines | passed (a) | passed (c) | passed (a) | passed (c) | passed (b) |
+| Stop now, then go on | passed (a) | passed (c) | passed (a) | passed (c) | passed (b) |
+| Regression, revert, work done again | not run | passed (c) | not run | passed (c) | not run |
+| Dark factory | passed (c) | passed (c) | passed (c) | passed (c) | passed (c) |
+
+- **Models.** On Linux Claude Haiku 5.5 built and Codex reviewed. On Windows Antigravity CLI built, and the reviewer was chosen automatically: OpenCode until its usage limit, then Antigravity CLI in a session of its own.
+- **Memory** ran on the memory commits, up to `ba2fbf8`: 27 checks on Windows, 28 on Linux. Linux Solo and Enterprise ran just before the last of them, the wait for a slow CLI.
+- **The whole test suite** passed on Windows on `7dbd6ab` (6,691 tests), as did CI on Linux and on Windows.
+
+### What it found
+
+Every fault below is fixed, with a test.
+
+**Memory and hand-offs**
+
+| What happened | Cause | Now |
+|---|---|---|
+| A conversation went on using a fact the user had made Agent Rishi forget | After a restart, what a conversation had been given was no longer known, so nobody told it | What it was given is read back from its transcript, and it is told the fact no longer holds, also when memory is switched off |
+| The PM asked again for a permission the user had given the orchestrator | It didn't take the orchestrator's word | It does, for remembered facts the user allowed in a file or task |
+| A hand-off had no summary | No provider that writes them was available | Antigravity CLI writes it when nobody else can, with every tool refused; without a summary the brief quotes the last replies |
+| A summary spoke of the small model's own folder | It wasn't told where the work was | It is |
+| "Not installed" for a CLI that was there | Right after the computer started, the CLI took too long to answer | The message waits for it |
+
+**Work that stopped or went round**
+
+| What happened | Cause | Now |
+|---|---|---|
+| The automatic revert of a bad merge was blocked, and the default branch stayed red | It takes the merged change's tests out, which the check for removed tests refused | An exact revert passes that check |
+| A pull request rebased after its approval never got through its second review | The head asked about before stayed on record beside the new one, so every verdict on the new head was refused as out of date | Only the head asked about last is on record |
+| A verdict on a head that had moved left the work standing for ten minutes | The reviewer kept the item although its worktree couldn't follow | It is let go, and another starts on the new head at the next check |
+| An issue stayed open after its work merged | An agent rewrote the pull request's description and lost "Fixes #n" | The factory puts the line back |
+| A changelog line sent a pull request to a person as out of scope | The spec had listed the changelog as a file to leave alone, while CI asked for the line | Changelog files never count as out of scope |
+| The request to approve a spec came late, and could come back after the answer | It was raised only after the comment on GitHub was written | It is raised first |
+
+**Questions nobody needed to answer.** In an unattended factory each one costs half an hour, until it is declined.
+
+| What was asked about | Cause | Now |
+|---|---|---|
+| "Should I take this on?" for issues the factory takes by itself, and "Ready for review" for pull requests it reviews itself | Triage and the review inbox didn't look at the factory | They leave trusted issues and its own pull requests to it while it runs |
+| Reading `.github/workflows/*.yml` in a repository without workflows | A wildcard that matched nothing counted as one that might reach secrets | A missing `.github/workflows` holds none |
+| A temp folder named with `$$` in a POSIX shell | The process number wasn't recognised, so the folder counted as unknown | It is read as a number |
+| Ordinary commands from OpenCode on Windows | The shell wasn't known, so a command was judged as Git Bash, PowerShell and cmd would each read it | OpenCode says which shell it ran a command in, and later commands are read by that shell's rules |
+| A PowerShell listing that leaves out `.agent-rishi` | The comparison in `Where-Object { … }` was taken for a program that writes the folder it names | It is read as the expression it is; a write in the same block still asks |
+
+**GitHub.** Once, the Enterprise window got a 502 from Agent Rishi's server. It didn't stop the work, and **its cause was not proven**: the server had logged nothing, and that run's home was already deleted. It didn't come back in 49 reads of a pull request in the same app, before, during and after its merge, nor in the six factory runs that followed. The likeliest cause is one dropped connection to GitHub, because a read was never tried twice. Now a read that got no answer is asked again once (a write never is), and every 502 is in the server's log with its request and cause.
+
+### Not covered
+
+- Enterprise on Windows, and any edition on macOS.
+- The regression step on the base and Enterprise editions.
+- Gemini CLI and Cursor as builders or reviewers. On Windows, Codex and Gemini CLI couldn't be used as reviewers with the test machine's accounts. The factory went on with another provider each time, so that path was tested, but the review then often ran on the builder's own provider.
+- GitHub Actions as the source of CI, and repositories with branch protection.
+- Large repositories: the library has a handful of files.

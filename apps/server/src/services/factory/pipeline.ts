@@ -223,6 +223,8 @@ export async function submitAnalysis(
     specApproval: approvalOnSubmit(ctx, i, gated),
     note: gated ? "Waiting for you to approve the spec" : null,
   }));
+  // Before the comment: the person can decide at once, and a slow GitHub delays nobody.
+  if (gated) raiseSpecInbox(ctx, updated);
   const scopeMd = formatSpecScopeMarkdown(report);
   await comment(
     ctx,
@@ -245,7 +247,5 @@ export async function submitAnalysis(
         : "Next: Implement.",
     ].join("\n"),
   );
-  if (!gated) return { recorded: true, next: implementStep(updated) };
-  raiseSpecInbox(ctx, updated);
-  return { recorded: true, next: SPEC_AWAITS_APPROVAL };
+  return { recorded: true, next: gated ? SPEC_AWAITS_APPROVAL : implementStep(updated) };
 }

@@ -2,7 +2,7 @@ import os from "node:os";
 import path from "node:path";
 import { currentFolderLength } from "./current-folder";
 import { fromDevicePath } from "./device-paths";
-import { fromFileUrl, fromGitBash, windowsName } from "./path-forms";
+import { fromFileUrl, fromGitBash, windowsName, withoutPid } from "./path-forms";
 import { realpath, staysInside } from "./real-paths";
 import type { ShellDialect } from "./shell-builder";
 
@@ -210,7 +210,7 @@ export function isKnownFolder(target: string, ctx: PathContext): boolean {
   const raw = here > 0 ? `.${written.slice(here)}` : written;
   if (/^[+-]\d*$/.test(raw) || /^~[^\\/]/.test(raw)) return false;
   if (/[*?[`]|^\(|\{[^}]*\}/.test(raw)) return false;
-  const value = expand(target, ctx);
+  const value = withoutPid(expand(target, ctx), ctx.shell);
   if (/[$%]/.test(value)) return false;
   if (rooted(value, ctx)) return true;
   if (ctx.cdPath && !/^\.\.?(?:[\\/]|$)/.test(raw)) return false;

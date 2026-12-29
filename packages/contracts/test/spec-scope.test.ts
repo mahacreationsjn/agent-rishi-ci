@@ -92,4 +92,16 @@ describe("SpecScopeFields and scope deviation", () => {
     });
     expect(report.dependencyManifestHits).toEqual(changedFiles);
   });
+
+  it("lets the changelog through, which a project's CI may ask for, whatever the spec guessed", () => {
+    const check = (file: string) =>
+      evaluateScopeDeviation({
+        changedFiles: [file],
+        outOfScopeFiles: ["CHANGELOG.md", "changes/**", ".changeset/**", "docs/**"],
+      }).hasDeviation;
+    for (const file of ["CHANGELOG.md", "changes/add-mode.md", ".changeset/red-fox.md"]) {
+      expect(check(file), file).toBe(false);
+    }
+    for (const file of ["docs/guide.md", "changes/build.js"]) expect(check(file), file).toBe(true);
+  });
 });

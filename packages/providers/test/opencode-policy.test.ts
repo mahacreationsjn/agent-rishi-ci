@@ -138,4 +138,30 @@ describe("OpenCode policy", () => {
     p.setAutonomy("read_only");
     expect(p.decide(edit("a.txt"))).toMatchObject({ kind: "deny" });
   });
+
+  it("reads commands as the shell OpenCode ran the last one in, on Windows", () => {
+    const temp = "C:\\Users\\me\\AppData\\Local\\Temp";
+    const win = new OpenCodePolicy("auto", {
+      cwd: "C:\\work\\tree",
+      platform: "win32",
+      home: "C:\\Users\\me",
+      tempRoots: [temp],
+      env: {},
+    });
+    const check = shell(
+      `node -e 'import("./src/a.js").then(({mode}) => { const cases = [[[], undefined], [[1,2,2,3],2], [[-1,-10,-1,-10],-10], [[3,1,2],1]]; for (const [xs, expected] of cases) { const got = mode(xs); } })'`,
+    );
+    const inTemp = shell(
+      'T="/c/Users/me/AppData/Local/Temp/check-$$"; mkdir -p "$T"; (cd "$T" && node --test); rm -rf "$T"',
+    );
+    for (const call of [check, inTemp]) expect(win.decide(call).kind).toBe("ask");
+    win.ranIn("C:\\Program Files\\Git\\bin\\bash.exe");
+    for (const call of [check, inTemp]) expect(win.decide(call)).toEqual({ kind: "allow" });
+    expect(win.decide(shell("rm -rf /c/Users/me/other")).kind).toBe("ask");
+    // PowerShell reads them another way, and a shell nobody knows in every way.
+    for (const other of ["C:\\Windows\\System32\\cmd.exe", "C:\\tools\\nu.exe"]) {
+      win.ranIn(other);
+      expect(win.decide(check).kind, other).toBe("ask");
+    }
+  });
 });

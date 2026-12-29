@@ -72,6 +72,10 @@ describe("factory reverts (§10.1, Merge)", () => {
     expect(env.starts.some((r) => r.workKey === reviewKey)).toBe(false);
     const revertPr = env.gh.prs.get(revert.pr?.number ?? 0);
     expect(revertPr?.body).not.toMatch(/test results/i);
+    // It takes the merge's own tests out again, which weakens nothing.
+    const gone = ["-  expect(total([1])).toBe(1);", "-  expect(total([])).toBe(0);"];
+    const patch = ["@@ -1,4 +1,2 @@", " it('totals', () => {", ...gone, " });"].join("\n");
+    if (revertPr) revertPr.testPatches = [{ path: "src/lists.test.ts", patch }];
     // CI on the revert must pass before it merges.
     await s.tick();
     expect(s.item(revert.id).stage).toBe("verifying");

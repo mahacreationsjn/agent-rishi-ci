@@ -21,6 +21,10 @@ export const queryOf = <T extends z.ZodType>(schema: T) => zValidator("query", s
 /** Map thrown errors to JSON responses; `ServiceError` keeps its status and code. */
 export function errorResponse(error: unknown, c: Context, log?: (m: string) => void) {
   if (error instanceof ServiceError) {
+    // Something behind the server failed (GitHub, a runner): without this line nothing says what.
+    if (error.status === 502) {
+      log?.(`api: ${c.req.method} ${c.req.path} answered 502 (${error.code}): ${error.message}`);
+    }
     return c.json({ error: { code: error.code, message: error.message } }, error.status);
   }
   log?.(`api error: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);

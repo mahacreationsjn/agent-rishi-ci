@@ -369,3 +369,21 @@ describe("Agent Rishi's own home", () => {
     }
   });
 });
+
+describe("a folder named after the shell's process number", () => {
+  it("is known in a POSIX shell, where `$$` is a number", () => {
+    const temp = { ...posix, tempRoots: ["/tmp"] };
+    for (const cmd of [
+      'T="/tmp/check-$$"; mkdir -p "$T" && (cd "$T" && node --test)',
+      "cd /tmp/check-$$ && npm init -y",
+    ]) {
+      expect(classifyCommand(cmd, { ...temp, shell: "posix" }), cmd).toEqual({ risky: false });
+    }
+    for (const cmd of ["cd /srv/check-$$ && npm init -y", "cd $$/x && npm init -y"]) {
+      expect(classifyCommand(cmd, { ...temp, shell: "posix" }).risky, cmd).toBe(true);
+    }
+    // PowerShell's `$$` is a word of the line before.
+    const ps = classifyCommand('cd "/tmp/check-$$"; npm init -y', { ...temp, shell: "powershell" });
+    expect(ps.risky).toBe(true);
+  });
+});

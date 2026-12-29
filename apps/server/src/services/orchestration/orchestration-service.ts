@@ -113,6 +113,10 @@ export class OrchestrationService {
       lessons: deps.lessons ?? (() => []),
       on: () => deps.settings.get().memory.inConversations,
       inWork: () => deps.settings.get().memory.inAgentWork,
+      sent: (session) =>
+        deps.repo
+          .rootItems(session, ["user_message"])
+          .flatMap((item) => (item.kind === "user_message" ? [item.input.text] : [])),
     });
     this.github = deps.github ?? new UnavailableGithubPort();
     this.automation = deps.automation ?? new UnavailableAutomationPort();

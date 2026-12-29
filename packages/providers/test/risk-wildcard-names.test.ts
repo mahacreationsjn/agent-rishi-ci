@@ -75,6 +75,8 @@ describe("a wildcard over ordinary files", () => {
       "grep -n name conf/*.yml",
       "wc -l conf/auth*",
       "cat keys/a*.json",
+      // A repository without workflows: GitHub reads that folder, so no secret belongs there.
+      "cat .github/workflows/*.yml",
     ]) {
       expect(asks(command), command).toBe(false);
     }

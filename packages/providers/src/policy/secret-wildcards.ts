@@ -55,7 +55,7 @@ const MAX_NAMES = 5_000;
 /**
  * True when `path`, a word of the command `words`, ends in a wildcard that the shell expands in a
  * folder of this computer that holds no secrets file it matches. Anything that can't be seen (an
- * unknown or missing folder, a wildcard in the folder's own name, a link the line makes) is false.
+ * unknown or missing folder but `.github/workflows`, a wildcard in the folder's own name, a link the line makes) is false.
  */
 export function reachesNoSecret(path: string, words: readonly string[], ctx: RiskContext): boolean {
   if (!READERS.has(binName(words[0])) || (ctx.platform ?? process.platform) !== process.platform) {
@@ -72,8 +72,9 @@ export function reachesNoSecret(path: string, words: readonly string[], ctx: Ris
   let names: string[];
   try {
     names = readdirSync(dir);
-  } catch {
-    return false;
+  } catch (error) {
+    const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
+    return missing && /[\\/]\.github[\\/]workflows[\\/]?$/.test(dir);
   }
   if (names.length > MAX_NAMES) return false;
   return !names.some((name) => {

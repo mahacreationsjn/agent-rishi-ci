@@ -22,6 +22,8 @@ export interface ExecutableLookup {
   version: string | null;
   /** Copies found before the working one (or all of them) that do not run. */
   broken: BrokenExecutable[];
+  /** A copy only took too long to answer `--version`, as on a computer busy starting up. */
+  slow?: boolean;
 }
 
 /** Result of checking that a copy runs. */
@@ -105,6 +107,7 @@ export async function findExecutable(
   const broken: BrokenExecutable[] = [];
   /** Copies that run but are older than `minVersion`, in the order found. */
   const outdated: { command: ResolvedCommand; version: string | null; key?: string }[] = [];
+  let slow = false;
   for (const file of candidateFiles(name, opts)) {
     const seen = inspectFile(file, win);
     if (seen.kind === "absent" || seen.kind === "skip") continue;
@@ -116,6 +119,7 @@ export async function findExecutable(
     const result = await validateCached(command, [file, seen.target], opts);
     if (!result.ok) {
       broken.push({ path: file, reason: result.reason });
+      slow ||= result.retry === true;
       continue;
     }
     const key = cacheKey([file, seen.target]);
@@ -132,7 +136,33 @@ export async function findExecutable(
   const [first] = outdated;
   return first
     ? { command: first.command, version: first.version, broken }
-    : { version: null, broken };
+    : { version: null, broken, ...(slow ? { slow } : {}) };
+}
+
+/** How long a copy gets on the second look, when it was only slow on the first. */
+const PATIENT_MS = 30_000;
+
+/**
+ * `findExecutable` for opening a session, where giving up fails the user's message: a copy that
+ * was only slow is asked once more, with more time. Throws with why when there is none.
+ */
+export async function findToOpen(
+  name: string,
+  label: string,
+  opts: LocateOptions,
+): Promise<{ command: ResolvedCommand; version: string | null }> {
+  let found = await findExecutable(name, opts);
+  if (!found.command && found.slow) {
+    found = await findExecutable(name, { ...opts, timeoutMs: PATIENT_MS });
+  }
+  const { command, version, broken } = found;
+  if (command) return { command, version };
+  const [copy] = broken;
+  throw new Error(
+    copy
+      ? `${label} doesn't run: ${copy.path} ${copy.reason}`
+      : `${label} is not installed (no \`${name}\` on PATH)`,
+  );
 }
 
 function meets(version: string | null, min: string): boolean {

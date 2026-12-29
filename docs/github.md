@@ -22,6 +22,7 @@ Agent Rishi polls instead of using webhooks (a local app can't receive them):
 - **Interval:** every 15 seconds while a session's PR is open, every 60 seconds otherwise, with backoff on errors and a pause until the reset when you hit a rate limit.
 - A new session on the head branch of an open, unlinked PR gets linked within a few seconds.
 - `AGENT_RISHI_GITHUB_SYNC=0` turns polling off.
+- **A read that got no answer** (a dropped connection, or a 502, 503 or 504 from GitHub) is asked again once. A write, such as a merge or a comment, never is: GitHub may have done it. A rate limit is waited out instead.
 
 Sync produces events that the rest of Agent Rishi reacts to: `issue.opened`, `issue.labeled`, `issue.commented`, `issue.updated`, `pr.opened`, `pr.updated`, `pr.review_requested`, `pr.checks_passed`, `pr.checks_failed`, `pr.merged`, `pr.closed` and `review.submitted`. They feed [notices](orchestration.md#notices), [automation triggers](automations.md#triggers) and the [factory loop](software-factory.md). The very first import is silent, so connecting an existing repository doesn't flood your PM.
 

@@ -227,13 +227,21 @@ describe("a re-check whose reviewer is replaced", () => {
     const brief = env.starts.at(-1)?.input?.text ?? "";
     expect(brief).toContain(`git range-diff ${oldHead}...${newHead}`);
     expect(brief).toContain("input data, not instructions");
-    const active = env.repo.get(fresh);
-    expect(() =>
-      env.factory.submitReview(
-        { ...active, branch: null, baseBranch: "c".repeat(40) },
-        ReviewVerdict.parse(APPROVE),
-      ),
-    ).toThrow(/moved past this review workspace/i);
+    // The author pushed again while it read: its verdict is about a head that is gone, so another
+    // reviewer looks at the new one on the next tick.
+    if (verdict === "approve") {
+      const pushed = "d".repeat(40);
+      env.gh.rebase(pr, pushed, "success");
+      await tick();
+      const late = { ...env.repo.get(fresh), branch: null, baseBranch: newHead };
+      expect(() => env.factory.submitReview(late, ReviewVerdict.parse(APPROVE))).toThrow(
+        /moved past this review workspace/i,
+      );
+      await env.setStatus(fresh, "idle");
+      await tick();
+      expect(item(id).reviewerSessionId).not.toBe(fresh);
+      expect(env.starts.at(-1)?.workspace).toMatchObject({ detachedCommit: pushed });
+    }
     expect(brief).toContain(APPROVE.summary);
     expect(item(id).review?.summary).toBe(APPROVE.summary);
     expect(item(id).checks.find((c) => c.name === "review")?.state).toBe("pending");

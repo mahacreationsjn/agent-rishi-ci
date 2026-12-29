@@ -33,7 +33,9 @@ export const SpecScopeFields = z.object({
     )
     .max(30)
     .optional()
-    .describe("Repo-relative paths, directories, or globs that must not be modified by this PR"),
+    .describe(
+      "Repo-relative paths, directories, or globs that must not be modified by this PR; not the changelog, which CI may want a line in",
+    ),
 });
 export type SpecScopeFields = z.infer<typeof SpecScopeFields>;
 
@@ -126,6 +128,13 @@ function isOutOfScope(file: string, pattern: string): boolean {
   return globMatches(file.toLowerCase(), compileGlob(pattern.toLowerCase())) !== false;
 }
 
+/**
+ * The changelog, which many projects' CI wants a line in: a spec that listed it as untouched
+ * guessed, and the line the project asks for is no reason to stop for a person.
+ */
+const CHANGELOG =
+  /(?:^|\/)(?:(?:changelog|changes|history|news)(?:\.(?:md|mdx|txt|rst))?|\.?change(?:s|sets?)\/[^/]+\.md)$/i;
+
 function isDependencyManifest(normalizedPath: string): boolean {
   const base = normalizedPath.split("/").pop()?.toLowerCase() ?? "";
   return DEPENDENCY_MANIFEST_NAMES.has(base);
@@ -150,7 +159,8 @@ export function evaluateScopeDeviation(input: EvaluateScopeDeviationInput): Scop
     const file = normalizeScopePath(rawFile);
     if (!file) continue;
 
-    if (outOfScope.some((pattern) => isOutOfScope(file, pattern)) && !seenOut.has(file)) {
+    const kept = !CHANGELOG.test(file) && outOfScope.some((p) => isOutOfScope(file, p));
+    if (kept && !seenOut.has(file)) {
       seenOut.add(file);
       outOfScopeHits.push(file);
     }

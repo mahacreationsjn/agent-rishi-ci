@@ -6,7 +6,7 @@ import {
 } from "@agent-rishi/contracts";
 import { errorMessage } from "../errors";
 import { AFTER_REVERT_DUE, FAILED_ON_MAIN } from "./after-revert";
-import { withVerdictHead } from "./approval";
+import { verdictHead, withVerdictHead } from "./approval";
 import { baseBranchOf, type FactoryContext, factoryNotice } from "./context";
 import type { FactoryPr } from "./github-port";
 import { regressionInboxId, regressionPausePrefix } from "./revert-blocked";
@@ -46,6 +46,13 @@ function liveReverts(ctx: FactoryContext, projectId: string): FactoryItem[] {
 /** A revert that merged (by the factory, or by a person on GitHub), not one that only finished. */
 function revertMerged(revert: FactoryItem): boolean {
   return revert.stage === "merged" && (revert.mergeSha !== null || revert.pr?.state === "merged");
+}
+
+/** Whether the revert's `head` was found to be exactly the inverse of the merge (`checkRevert`). */
+export function isExactRevert(item: FactoryItem, head: string | null | undefined): boolean {
+  return (
+    item.source === "revert" && !!head && !item.reviewerSessionId && verdictHead(item) === head
+  );
 }
 
 /** The verdict an exact revert gets instead of an agent review. */

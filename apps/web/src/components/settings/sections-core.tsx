@@ -320,7 +320,7 @@ export function UtilitySettings() {
     [
       "handoffSummaries",
       "Handoff summaries",
-      "What a session did, in the brief of a handoff. Off: its last reply.",
+      "What a session did, in the brief of a handoff. Off: its last replies.",
     ],
   ] as const;
   const utilityAuto = settings.utilityModel.provider === "auto";
