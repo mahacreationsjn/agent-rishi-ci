@@ -24,6 +24,18 @@ for (const name of [
 }
 
 /**
+ * Agent Rishi has its agents' git ignore bare repositories they come across
+ * (`safe.bareRepository=explicit`, `agentCliEnv`). The suites make bare repositories of their own
+ * and work in them, so without this an agent could never see them pass on this very project.
+ */
+const gitParameters = process.env.GIT_CONFIG_PARAMETERS?.replace(
+  /\s*'safe\.bareRepository=explicit'/g,
+  "",
+).trim();
+if (gitParameters) process.env.GIT_CONFIG_PARAMETERS = gitParameters;
+else delete process.env.GIT_CONFIG_PARAMETERS;
+
+/**
  * Suites that drive real processes with timing-sensitive waits: Chromium, terminals, Fake
  * turns in worktrees, dev-server discovery and detached runner processes. They compete for
  * CPU and process start-up (PowerShell, netstat, tsx) and their waits time out on a loaded

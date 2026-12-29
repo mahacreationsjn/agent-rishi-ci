@@ -3,6 +3,7 @@ import { badRequest, conflict } from "../errors";
 import type { FactoryContext } from "./context";
 import { hasBudget } from "./policy";
 import { specPending } from "./spec-approval";
+import { verifyOpenedPr } from "./unrecorded-pr";
 import { readVision } from "./vision";
 
 /** Switching modes and the kill switch (§10.1). */
@@ -40,6 +41,7 @@ export async function stopWork(ctx: FactoryContext, projectId: string): Promise<
   const stopped = await ctx.sessions.stopAll(projectId);
   for (const item of ctx.store.items(projectId, ["building", "verifying"])) {
     if (item.stage === "building" && specPending(item)) continue;
+    verifyOpenedPr(ctx, item);
     ctx.store.updateItem(item.id, (i) =>
       i.stage === "building" && !i.pr
         ? { ...i, stage: "backlog", builderSessionId: null, note: "Stopped by the kill switch" }

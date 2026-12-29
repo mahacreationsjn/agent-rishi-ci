@@ -1,4 +1,5 @@
 import {
+  FACTORY_DECISION_INBOX_PREFIX,
   type InboxItem,
   InboxSettlement,
   inboxReport,
@@ -175,9 +176,10 @@ export function InboxEntry({ item, focused = false }: { item: InboxItem; focused
             <h2 className="text-[14px] font-medium">{item.title}</h2>
           )}
           {item.body &&
-            // Changed setup commands come as a code block to read before allowing them; other
-            // bodies keep their line breaks (a changed automation's diff, a PM's change list).
-            (item.kind === "setup_change" ? (
+            // Changed setup commands come as a code block to read before allowing them, and a
+            // factory's decision with its question and reasons marked; other bodies keep their
+            // line breaks (a changed automation's diff, a PM's change list).
+            (item.kind === "setup_change" || item.id.startsWith(FACTORY_DECISION_INBOX_PREFIX) ? (
               <div className="mt-2 text-[13px]">
                 <Markdown>{item.body}</Markdown>
               </div>

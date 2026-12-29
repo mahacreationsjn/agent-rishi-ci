@@ -89,7 +89,12 @@ import { isTransientRunnerError, isTurnRunningError, OutboxHolds } from "./outbo
 import { planModeUnsupported, readOnlyUnsupported } from "./permissions";
 import { autoOrder } from "./provider-order";
 import type { Answerer, QuestionBroker } from "./questions";
-import { clearDispatched, reconcileOperation, recordDispatched } from "./reconcile";
+import {
+  awaitNextMessage,
+  clearDispatched,
+  reconcileOperation,
+  recordDispatched,
+} from "./reconcile";
 import { applyPendingConfig, closeHosted, hostedModel, updateSession } from "./reconfigure";
 import type { PendingStart, RoutableStart, SessionRepo, StoredStartMeta } from "./repo";
 import { planReview } from "./review";
@@ -1080,6 +1085,10 @@ export class SessionService {
     factoryIntent?: string,
     beforeDispatch?: () => void,
   ): Promise<SendMessageResponse & { awaitingFactoryAdmission?: boolean }> {
+    // A start Agent Rishi can't tell the outcome of waits for a person: their message is the answer.
+    if (from === "user" && this.deps.repo.find(id)?.startMeta?.pending?.uncertain) {
+      awaitNextMessage(this.deps.repo, id);
+    }
     const session = this.deps.repo.get(id);
     // A newer session holds the role: this one stays archived (§8.1).
     if (isArchivedRoleSession(session)) throw archivedRoleRefusal(session);

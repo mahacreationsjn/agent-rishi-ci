@@ -1,4 +1,8 @@
-import type { ConflictRecord, Snapshot } from "@agent-rishi/contracts";
+import {
+  type ConflictRecord,
+  FACTORY_DECISION_INBOX_PREFIX,
+  type Snapshot,
+} from "@agent-rishi/contracts";
 import { act, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMockClient } from "@/lib/api/mock";
@@ -34,6 +38,25 @@ describe("inbox focus from a toast", () => {
     await screen.findByText("Security audit (Billing API) flagged 2 medium findings");
     await waitFor(() => expect(scrolledTo()).toContain("inbox-item-ib-audit"));
     expect(document.getElementById("inbox-item-ib-audit")?.dataset.focused).toBe("true");
+  });
+
+  it("shows a factory decision's marked parts as such, not their asterisks", async () => {
+    const client = createMockClient();
+    const snapshot = await client.getSnapshot();
+    const item = {
+      ...inboxItem("decision", "message", {
+        title: "Factory decided: Which finding first?",
+        body: "**Question:** Which finding first?\n\n**Decision:** The smallest one.",
+      }),
+      id: `${FACTORY_DECISION_INBOX_PREFIX}1a2b`,
+    };
+    renderWithClient(
+      <InboxPage />,
+      Object.assign(client, { getSnapshot: async () => ({ ...snapshot, inbox: [item] }) }),
+      { withRouter: true },
+    );
+    await screen.findByText("Decision:");
+    expect(document.body.textContent).not.toContain("**");
   });
 
   it("renders a budget report with the exact local scope and labeled amounts", async () => {

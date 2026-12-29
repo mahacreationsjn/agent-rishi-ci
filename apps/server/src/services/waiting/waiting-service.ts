@@ -16,6 +16,7 @@ import { automationRuns, planningRuns, teamRuns, turns } from "../../db/schema";
 import type { ConnectionService } from "../connections/connection-service";
 import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
+import { UNCERTAIN_START } from "../sessions/reconcile";
 import type { SessionRepo } from "../sessions/repo";
 import { planningWaitId } from "../teams/planning-inbox";
 import { budgetCardId, runBudgetCardId } from "./budget-card";
@@ -68,7 +69,6 @@ export class WaitingService {
       const waitingModel = pending?.waitingModel;
       const hold = pending?.heldBy?.[0];
       const conflictIds = meta?.queuedBehind ?? [];
-
       let blockerKind: WaitingBlockerKind = "other";
       let blockerKey = `session:${session.id}`;
       let blocker = "Waiting in queue";
@@ -77,7 +77,9 @@ export class WaitingService {
       let actionRequired = false;
       let inboxItemId: string | null = null;
 
-      if (hold) {
+      if (pending?.uncertain)
+        ({ blocker, clearedBy, autoResumes, actionRequired } = UNCERTAIN_START);
+      else if (hold) {
         blockerKind = "budget";
         blockerKey = `budget:${hold.budgetId}`;
         blocker = hold.reason;

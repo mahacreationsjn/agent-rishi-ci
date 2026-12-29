@@ -108,7 +108,7 @@ function issueBlock(item: FactoryItem): string {
 
 /** What every builder does once the change is written. */
 const PR_STEPS = [
-  "- Run the project's tests and linters until they pass.",
+  "- Run the project's tests and linters until they pass. A check that fails because of the environment you run in, not your change, stays failed: say which and why under `## Test results`. Never change git's settings, the repository's configuration or Agent Rishi's variables to get past one.",
   "- Commit, then open the pull request with `create_pull_request` (it links the issue with `Fixes #N`). Its body must include a `## Test results` section: the commands you ran and what passed.",
   "- Attach the raw test output with `attach_evidence` (`testOutput`).",
   "- If you changed anything visible in a UI, start the dev server, take browser screenshots of the change and attach them with `attach_evidence` (`files`).",

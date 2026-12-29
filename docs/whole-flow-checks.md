@@ -110,6 +110,25 @@ The encryption was attacked on a throwaway Vault, and the whole way of a secret 
 
 **Not covered:** Cursor; a connection's key with the companies' own services; answering macOS's unlock window (the machines have no screen); Codex's commands on a key on Windows, where its sandbox can't read the test's folder.
 
+## A dark factory on Agent Rishi itself, 2026-12-29
+
+The first dark factory run on a real project: Agent Rishi's own repository, in a WSL folder, from the installed Solo 0.12.8 on Windows, with a free OpenCode model for every agent. It was only watched; the faults were fixed afterwards.
+
+| Step | Result |
+|---|---|
+| The scout plans a round, an area reviewer reports three findings, one becomes an issue | passed, 16 minutes |
+| The feature is analyzed and its spec waits for a person before any code | passed, 3 minutes |
+| The builder writes the change with tests and documents, inside the spec's files | passed, 3 minutes |
+| It opens a pull request, and CI passes | passed, after 40 minutes, most of them on the faults below |
+| Stop now, then on again | failed: the pull request was forgotten and the work built a second time |
+| Review, revise rounds, waiting for the merge | not reached |
+
+- **Found and fixed:** 19 unchanged files read as changed, because Windows can't see Linux's permission to run a file; one builder switched that comparison off in the project's own repository to get its pull request opened, and dropped a git protection to get tests to pass, both without asking; seven of this project's tests couldn't pass for an agent at all; an opened pull request was lost to a stop and to the token cap; worktrees of a WSL project were never removed; project managers stayed queued after a restart while the Inbox said they would carry on.
+- **A real WSL repository** was then used with the code before and after. Before, a commit of one text file also took a script's permission to run; after, it doesn't, and the worktree is removed.
+- **Tokens:** building the feature once took 6.5 million, 6.1 of them cached input. A cap of 10 million stopped the item before its review.
+
+**Not covered:** a factory's review, revise and merge steps in a WSL project, which need another run.
+
 ## Updating the desktop app, 2026-12-29
 
 No installed app had ever offered an update: the check was switched off unless a test switched it on, and the tests did. So this round used the app as people have it, with no environment variable set. The fixed app was built as 0.12.6 and had to find the published 0.12.7 by itself.

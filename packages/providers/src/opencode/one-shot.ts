@@ -61,12 +61,23 @@ export class OpenCodeUtilityModel implements UtilityModel {
       if (signal.aborted) {
         throw signal.reason instanceof Error ? signal.reason : new Error("Aborted");
       }
-      throw error;
+      throw freeModelRefusal(error) ?? error;
     } finally {
       dispose();
       await server?.close();
     }
   }
+}
+
+/**
+ * OpenCode's gateway answers its free models only in OpenCode's own sessions; a plain generation
+ * is refused as "Free usage limit reached", whatever was used. Said as what it is.
+ */
+export function freeModelRefusal(error: unknown): Error | undefined {
+  if (!(error instanceof Error) || !/free models work in opencode/i.test(error.message)) return;
+  return new Error(
+    "OpenCode runs its free models only in agent sessions, not for small jobs like this one. Sign in to another agent CLI, or choose a paid model in Settings › Utility model",
+  );
 }
 
 /** The cheap utility model, or undefined (OpenCode's default) when the lists can't be read. */

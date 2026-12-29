@@ -159,7 +159,8 @@ function defaultWarn(message: string): void {
  * The real `UtilityService`: a one-shot, tool-less call on a small model (§7.4). The provider
  * comes from settings (`auto` = Claude, Codex, OpenCode, then Antigravity CLI); when the chosen provider
  * fails, the others are tried. Each job can be switched off in settings. A choice that keeps
- * failing is left alone for a while by the jobs nobody waits for (`utility-pauses.ts`).
+ * failing is left alone for a while by the jobs nobody waits for, and tried last by the rest
+ * (`utility-pauses.ts`).
  */
 export class ProviderUtilityService implements UtilityService {
   constructor(
@@ -305,8 +306,15 @@ export class ProviderUtilityService implements UtilityService {
       return null;
     }
     this.reportedNoProvider = false;
-    for (const { provider: providerId, model } of attempts) {
-      if (opts.background && this.pauses.paused(providerId, model)) continue;
+    // One that keeps failing (signed out, at its limit) is left alone by the jobs nobody waits
+    // for, and tried last by the others, which would wait for it to fail again first.
+    const paused = (c: { provider: string; model?: string }) =>
+      this.pauses.paused(c.provider, c.model);
+    const order = [
+      ...attempts.filter((c) => !paused(c)),
+      ...(opts.background ? [] : attempts.filter(paused)),
+    ];
+    for (const { provider: providerId, model } of order) {
       const refused = this.deps.refusal?.(providerId, model);
       if (refused) {
         this.warn(`utility: ${job} skips ${providerId}: ${refused}`);

@@ -12,6 +12,7 @@ import { dumpsEnvironment } from "./env-dumps";
 import { type ListOutput, namesOnly } from "./env-names";
 import { feedOf, firstInList, TOO_MANY_LOCATIONS, withKept } from "./first-in-list";
 import { classifyGit, githubRefChange, gitReads, isTopLevel } from "./git";
+import { dropsGitSetting, emptiesGitGuard, gitGuardRisk } from "./git-guard";
 import { inlineCodePaths, inlineCodeWrites } from "./inline-code";
 import { inlineScripts } from "./inline-scripts";
 import { classifyInstall } from "./installs";
@@ -42,6 +43,7 @@ import type { SimpleCommand } from "./shell";
 import { shellReadings } from "./shell-readings";
 import { type Feed, within } from "./stdin-scripts";
 import { classifyRead, classifyWrite, type RiskContext } from "./targets";
+import { settingsInEnv } from "./tool-scripts";
 import { UNRESOLVED, unresolvedTarget } from "./variables";
 import { judgeOnce, LONGEST_LINE, newWork, overworked, TOO_MUCH } from "./work";
 import { wrapperWrites } from "./wrappers";
@@ -86,7 +88,7 @@ export function classifyCommand(command: string, given: RiskContext): RiskAssess
   };
   // Every part is weighed, and the most severe verdict returned (#627): a risk Full allows (a
   // downloaded script, a force push) must not hide a later write outside the worktree.
-  const found: RiskAssessment[] = [];
+  const found: RiskAssessment[] = [emptiesGitGuard(command)];
   if (evaluatesDownload(command)) {
     found.push(risky("network", "Executes a downloaded script"));
   }
@@ -231,8 +233,8 @@ function classifyActions(
   at: Placement,
 ): RiskAssessment {
   if (cmd.unclear !== undefined) return risky("outside_worktree", cmd.unclear);
-  const { tokens, elevated, chdir } = unwrap(cmd.words);
-  const found: RiskAssessment[] = [];
+  const { tokens, assigns, elevated, chdir } = unwrap(cmd.words);
+  const found: RiskAssessment[] = [gitGuardRisk(cmd)];
   if (elevated) found.push(risky("other", "Runs a command with elevated privileges"));
   const bin = binName(tokens[0]);
   const args = tokens.slice(1);
@@ -305,6 +307,9 @@ function classifyActions(
       topLevel: () => isTopLevel(ctx),
       upstream: (branch) => upstreamBranch(ctx.cwd, branch),
     });
+    if (settingsInEnv(assigns).some(dropsGitSetting)) {
+      found.push(risky("outside_worktree", "Has git obey bare repositories it comes across"));
+    }
     const read = gitReads(args).find((path) => isSecret(path));
     if (read !== undefined) found.push(risky("secrets", `Accesses the secrets file ${read}`));
     // `git checkout <ref> -- .agent-rishi/project.json` writes Agent Rishi's project config.

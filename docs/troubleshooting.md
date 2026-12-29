@@ -254,6 +254,10 @@ Under **Supervised** every command asks, also ones that only read; that is what 
 - If you set `AGENT_RISHI_GITHUB_SYNC=0`, polling is off.
 - A page or a tool that fails with **502** means something behind the server didn't answer: GitHub, or the runner. The [server log](#logs-and-state) names the request and the cause (`api: GET /api/prs/… answered 502 (github_error): …`).
 
+### A session says it can't tell whether it ran
+
+Agent Rishi stopped while the session was starting with a request, and nothing shows whether its agent had begun. It isn't sent again by itself, since the work could then be done twice. Look at its branch or worktree, then send the session a message to carry on, or stop it. An orchestrator or project manager that was only being opened needs nothing: its next message opens it.
+
 ### An automation didn't run
 
 Check, in order: the master switch (**Settings → General → Automations**), the project's automations switch, the automation's own switch, whether the PM paused it, and its **Runs** tab. Skipped runs say why (`overlap`, `quiet_hours`, `daily_cap`, `factory_intake`, ...). A file automation with a YAML error is listed with the error on the Automations page.

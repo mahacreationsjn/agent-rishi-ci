@@ -247,6 +247,10 @@ The daily budget only stops new work: work in flight carries on even while the l
 
 **Retry** gives it a fresh allowance: the cap counts again from the retry, while its cost still shows everything it spent. The cap is checked each pass, so an item can go over it by what its sessions spend in one pass. The cards turn pink from 80% of the cap.
 
+**A cap in tokens counts cached input in full.** An agent sends its conversation again with every step, and the model reads nearly all of it from its cache: in a feature built in one session, about 6.1 of 6.5 million tokens were cached input. That is cheap in USD but large in tokens, so a token cap that leaves room for a review and a revise round is in the tens of millions. The reason an item stopped for says how much of its spend was cached.
+
+**A pull request that is already open is kept.** An item whose builder opened its pull request just before the cap (or **Stop now**) ended its turn goes on with that pull request: it isn't built again, and **Retry** gives it a review.
+
 **Session limits** are a second, optional guard in the same settings: the most turns, tool calls and minutes of work a builder or a reviewer session may use on one item. None is set by default, since healthy work varies a lot; set one to catch an agent going in circles. An item that goes over one is stopped the way the per-item cap stops it (verifying work still moves on through the steps no agent takes part in), and **Retry** counts afresh.
 
 ### What needs you

@@ -14,6 +14,7 @@ import { markStuck } from "./outcomes";
 import { recoverable } from "./recover";
 import { isBusy } from "./session-state";
 import { BUILDER_FAILED_REASON } from "./turn-race";
+import { verifyOpenedPr } from "./unrecorded-pr";
 
 /**
  * The per-item spend cap (`FactoryLimits.itemBudget`, §10.1). The daily budget only stops new
@@ -81,7 +82,7 @@ export async function enforceItemBudgets(
     if (capBreach) {
       await stopBusySessions(ctx, item, capBreach);
       // Like the spend cap: verifying work moves on through the steps no agent takes part in.
-      if (item.stage === "verifying") continue;
+      if (item.stage === "verifying" || verifyOpenedPr(ctx, item)) continue;
       loop = await markStuck(ctx, loop, item, capBreach, RAISE_OPERATIONAL_CAP);
       continue;
     }
@@ -89,8 +90,10 @@ export async function enforceItemBudgets(
     const spent = capSpendOf(turns.get(item.id) ?? [], item.itemBudgetSince);
     const over = itemBudgetReached(spent, limits);
     if (!over) continue;
-    if (item.stage === "verifying") await stopBusySessions(ctx, item, over);
-    else loop = await stopOverBudget(ctx, loop, item, over, limits);
+    // Its PR is open: like other verifying work, it stops only before its next agent turn.
+    if (item.stage === "verifying" || verifyOpenedPr(ctx, item)) {
+      await stopBusySessions(ctx, item, over);
+    } else loop = await stopOverBudget(ctx, loop, item, over, limits);
   }
   return loop;
 }
