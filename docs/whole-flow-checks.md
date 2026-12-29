@@ -101,4 +101,11 @@ The encryption was attacked on a throwaway Vault, and the whole way of a secret 
 - **A restart on Linux** was run with the built app and an empty kernel keyring: the version before locked its Vault for good; this one doesn't start one there, and warns about an older one.
 - **Found and fixed:** the lost key on Linux; environment secrets that were never applied; a shortened GCM tag accepted; old ciphertext left in the database; a connection "verified" without its key; `keyctl` not asked about; and, once secrets reached sessions, their values in the runner's journal.
 
-**Not covered:** macOS; a real Secret Service on Linux (scripted in the tests); a connection's key in Claude Code, Codex and Gemini CLI with a paid account; Cursor and Gemini CLI with environment secrets.
+**Later the same day**, what had been left out:
+
+- **Real keychains,** with the built app on GitHub's machines. GNOME Keyring (Linux) and Keychain (macOS): a Vault is made, its key is in the keychain, and it opens again after a restart. On Linux a key from the kernel's keyring moves over. With a locked keychain the app starts and the Vault is locked.
+- **A connection's key in the real Claude Code, Codex and Gemini CLI,** with stand-ins for the three services, on Windows, Linux and macOS (Codex on Linux and macOS): the key reached its own service and no other, the agent's commands never saw it, it was hidden when the model repeated it, and nothing was asked once its grant was gone.
+- **Ordinary secret names** (`DATABASE_URL`, `NPM_TOKEN`, `STRIPE_SECRET_KEY`, …) in those sessions on Windows and Linux (Codex on Linux), printed on purpose. No value was in a transcript, the server's log or the runner's journal, with Antigravity CLI, OpenCode, Claude Code and Codex on their own sign-ins as well.
+- **Found and fixed:** on macOS the app didn't start with a locked keychain; on Linux Claude Code on a key ran no command and left empty files in the home, among them a `.bash_profile` that hid the user's own settings; Claude Code and Gemini CLI on a key dropped granted secrets with ordinary names.
+
+**Not covered:** Cursor; a connection's key with the companies' own services; answering macOS's unlock window (the machines have no screen); Codex's commands on a key on Windows, where its sandbox can't read the test's folder.

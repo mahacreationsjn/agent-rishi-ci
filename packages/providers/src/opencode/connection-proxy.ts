@@ -4,8 +4,9 @@ import type { AddressInfo } from "node:net";
 import { Readable } from "node:stream";
 
 /**
- * A loopback proxy that adds a connection's key to OpenCode's requests, so the key is never in
- * the OpenCode server's environment or config. OpenCode passes its environment on to the stdio
+ * A loopback proxy that adds a connection's key to a CLI's requests: OpenCode's, and Claude Code's
+ * on Linux (`claude/key-proxy.ts`). The key is then never in the OpenCode server's environment or
+ * config. OpenCode passes its environment on to the stdio
  * MCP servers it starts, whose commands Agent Rishi's guard plugin doesn't see, so a key there
  * would reach them. Here OpenCode only knows the proxy's address, whose path holds a random
  * secret: anything else on the computer gets 404 without it.
@@ -47,6 +48,8 @@ export async function startConnectionProxy(
   baseUrl: string,
   key: string,
   fetchImpl: typeof fetch = fetch,
+  /** The header the service takes the key in. */
+  header: "authorization" | "x-api-key" = "authorization",
 ): Promise<ConnectionProxy> {
   const secret = randomBytes(24).toString("base64url");
   const prefix = `/${secret}`;
@@ -81,7 +84,7 @@ export async function startConnectionProxy(
       if (value === undefined || DROP_REQUEST.has(name.toLowerCase())) continue;
       headers.set(name, Array.isArray(value) ? value.join(", ") : value);
     }
-    headers.set("authorization", `Bearer ${key}`);
+    headers.set(header, header === "authorization" ? `Bearer ${key}` : key);
     const abort = new AbortController();
     res.on("close", () => abort.abort());
     const hasBody = req.method !== "GET" && req.method !== "HEAD";

@@ -144,7 +144,11 @@ describe("running a session on a connection", () => {
     const opts = withConnection(
       "gemini",
       options(conn("gemini", "https://generativelanguage.googleapis.com/v1beta"), {
-        env: { GEMINI_API_KEY: "users-own", GOOGLE_GEMINI_BASE_URL: "https://gw.example.test" },
+        env: {
+          GEMINI_API_KEY: "users-own",
+          GOOGLE_GEMINI_BASE_URL: "https://gw.example.test",
+          DATABASE_URL: "postgres://db",
+        },
       }),
     );
     expect(opts.env).toMatchObject({
@@ -159,10 +163,19 @@ describe("running a session on a connection", () => {
     expect(JSON.parse(readFileSync(settings, "utf8"))).toEqual({
       security: {
         auth: { selectedType: "gemini-api-key" },
-        environmentVariableRedaction: { enabled: true, blocked: ["GEMINI_API_KEY"] },
+        environmentVariableRedaction: { enabled: false, blocked: ["GEMINI_API_KEY"] },
       },
     });
     expect(readFileSync(settings, "utf8")).not.toContain(KEY);
+    // Without environment secrets, its commands' environment is filtered as well.
+    const plain = withConnection(
+      "gemini",
+      options(conn("gemini", "https://generativelanguage.googleapis.com/v1beta"), {
+        env: undefined,
+      }),
+    );
+    const filtered = join(plain.env?.GEMINI_CLI_HOME ?? "", ".gemini", "settings.json");
+    expect(readFileSync(filtered, "utf8")).toContain('"enabled": true');
     expect(opts.env?.GEMINI_CLI_HOME?.startsWith(home)).toBe(true);
   });
 

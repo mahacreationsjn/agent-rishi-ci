@@ -37,7 +37,7 @@ export async function startUpdateEnv(): Promise<UpdateEnv> {
   }
   const base = realpathSync.native(mkdtempSync(join(tmpdir(), "agent-rishi-e2e-update-")));
   const home = join(base, "home");
-  const entry = installPublishedCopy(base, { linkDeps: true });
+  const entry = installPublishedCopy(base, { copyDeps: true });
   const registry = await startFakeRegistry();
   registry.publish(NEXT_VERSION, packCli({ version: NEXT_VERSION, stripDependencies: true }));
   const env: NodeJS.ProcessEnv = {

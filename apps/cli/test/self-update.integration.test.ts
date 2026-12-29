@@ -54,7 +54,7 @@ describe.skipIf(!built)("self-update with a fake registry (§16)", () => {
     }
     home = join(base, "home");
     // Linked runtime deps in <base>/node_modules also serve the version installed under <base>/home.
-    entry = installPublishedCopy(base, { linkDeps: true });
+    entry = installPublishedCopy(base, { copyDeps: true });
     current = run(["--version"]);
     registry = await startFakeRegistry();
     registry.publish(NEXT, packCli({ version: NEXT, stripDependencies: true }));
