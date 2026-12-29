@@ -6,6 +6,43 @@ All notable changes to Agent Rishi are documented here. The format follows [Keep
 
 The notes for the next release are in [`changes/`](changes/README.md), one file per change. The release moves them into a version section here.
 
+## [0.12.7] - 2026-12-29
+
+### Fixed
+
+- **Durations just below a full minute.** The app no longer shows "1m 60s", "60s" or "59m 60s": it rounds first, so these read "2m 0s", "1m 0s" and "1h 0m".
+- **The orchestrator and project managers on Antigravity CLI.** They no longer lose their tools when another session starts, and no longer end their turn without an answer when a command is refused. On Windows, read-only commands such as `git status` in PowerShell are recognised.
+- **The factory asks only what is yours to decide.** Issues it takes on by itself no longer leave a "Should I take this on?" in the inbox, and its pull requests no longer show as "Ready for review" before it has reviewed them: you hear once, when one is ready to merge.
+- **A broken default branch is repaired by itself again.** The factory's own revert was stopped by the check for removed tests, because it takes the merged change's tests out with it. An exact revert now passes that check, and a revert an agent had to write waits for its reviewer's word.
+- **A review of a pull request that moved on starts again at once.** A verdict that came just after a new push was refused and the work stood still for ten minutes, then lost one of its revise rounds.
+- **An issue closes when its work merges.** An agent that rewrote its pull request's description could lose the "Fixes #n" it was opened with, and the issue stayed open: the factory puts it back.
+- **Looking for workflows needs no approval.** Reading `.github/workflows/*.yml` in a repository without workflows counted as reading a secrets file, and the factory's agent waited half an hour for an answer.
+- **A changelog line stops nothing.** When a project's CI asked for a line in the changelog and the spec had listed that file as untouched, the pull request went to a person as out of scope.
+- **A temp folder named with `$$`** (`/tmp/check-$$`) is recognised as one, so a command that runs there asks nobody.
+- **OpenCode on Windows asks about fewer ordinary commands.** Agent Rishi now learns from OpenCode which shell it runs commands in (Git Bash, PowerShell or cmd) and reads them by that shell's rules, instead of asking when any of the three might read a command as a risk.
+- **PowerShell listings that filter Agent Rishi's folder out no longer ask.** `Get-ChildItem | Where-Object { $_.FullName -notmatch '\.agent-rishi' }` only reads; a write in the same block still asks.
+- **A pull request that was rebased after its approval gets its second review again.** The review of the new head was refused as out of date, because the head asked about before was still on record, so the work waited or was reviewed over and over.
+- **A spec that waits for you is in the inbox at once.** The request came only after the spec was written on the GitHub issue, so a slow GitHub delayed it, and one approved in the meantime could be asked about again.
+- **One dropped connection to GitHub no longer fails a page or a tool.** A read that GitHub didn't answer is asked again once; a write never is. Whatever still fails behind the server is now in its log with the request and the cause.
+- **What you have forgotten stays forgotten.** A running conversation is told that a remembered fact no longer holds, also when Agent Rishi was restarted, or its memory switched off, since the conversation was given it.
+- **Your permission reaches the project manager.** When you allow a remembered fact in a file or a task, the project manager takes the orchestrator's word for it instead of asking again.
+- **Handoffs carry more.** Antigravity CLI writes the summary when no other provider can, a brief without a summary quotes the last replies instead of one, and summaries no longer mention the small model's own folder.
+- **A slow start is no missing CLI.** When Antigravity CLI or Gemini CLI takes long to answer, as right after the computer started, a message waits for it instead of failing with "not installed".
+- **The Planning Team no longer stops at the first hitch.** Findings may cite files of the repository beside web sources, a plan that fits its budget no longer goes back for one, open choices are settled with a stated default you can change, a report in the wrong shape is asked for again with what was wrong, and a step whose provider is signed out or refuses the model goes on with another one, starting with the provider you chose for agents. A run that only you can move on now shows in the inbox, and the orchestrator or project manager you asked tells you when the plan waits for you, is in place, or the team stops.
+- **Results that never reached you.** When an agent stopped without recording its result and the project manager told nobody, work you gave the orchestrator could end without a word. The project manager's closing answer now goes to the orchestrator, which tells you.
+- **Choosing another model for project managers or the orchestrator.** The conversations they already have take the new model too. Before, only new ones did, so a project manager stuck on a refused model kept failing after you had changed it.
+- **A provider that can't run the orchestrator or a project manager.** When it is signed out, too old, or refuses the model (such as a free OpenCode model that asks to train on your data), they move to another ready provider and say why, instead of failing again and again.
+- **The Vault no longer loses everything at a restart on Linux.** Without a Secret Service keyring its key went to the kernel's memory, and the Vault was locked for good after the computer restarted. It now says that it needs a keyring. A Vault an earlier version made that way warns you while its key is still there, and moves the key once a keyring is installed.
+- **Environment secrets reach the sessions you grant them to.** They were saved and granted, but never given to a session. Names that decide how programs run, and the ones an agent's CLI would sign in with, are held back, and the activity says so.
+- **A changed or withdrawn secret counts at once.** The session gets the new value with its next message, and one that lost a secret while it works is closed.
+- **A connection whose key was deleted or is no longer granted** isn't shown as verified any more.
+- **Old values leave the database.** The encrypted copy of a replaced or deleted secret is wiped from its files, and a secret an agent printed no longer stays readable in the runner's journal.
+- **`keyctl print`** asks before it shows a key from the Linux keyring, like the other keychain commands, and a value with a shortened integrity check is refused.
+- **Agent Rishi starts with a locked keychain.** On macOS it waited for the keychain to be unlocked, for ever if nobody did, and didn't open. Now it starts after five seconds with the Vault locked, and opens the Vault once you answer the keychain's question. If you unlock the keychain another way, start Agent Rishi again.
+- **Claude Code on an API key works on Linux.** Its commands needed a program (`socat`) that most computers don't have, so none ran, and it left empty files in your home folder, among them a `.bash_profile` that hid your own shell settings. Agent Rishi now adds the key on the way instead of handing it to the CLI, so neither happens. If you ran such a session before, delete an empty `~/.bash_profile` and `~/.zshrc`.
+- **Environment secrets with ordinary names reach Claude Code and Gemini CLI on an API key.** Both CLIs drop variables that look like credentials (`NPM_TOKEN`, `STRIPE_SECRET_KEY`, `DATABASE_URL`) from their commands there, also ones you had granted.
+- **Needless questions on Windows.** A command that throws output away before a `;` (`ls folder 2>/dev/null; ...`) no longer asks for approval as if it wrote a file outside the worktree.
+
 ## [0.12.6] - 2026-12-27
 
 ### Fixed
