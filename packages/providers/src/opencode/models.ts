@@ -4,6 +4,9 @@ import { DEFAULT_MODEL_ID } from "../util/model";
 import { modelId } from "./config";
 import type { OcModel, OcModelRef, OcProvider } from "./protocol";
 
+/** OpenCode's own gateway, whose free models run only in agent sessions (`freeModelRefusal`). */
+const OPENCODE_GATEWAY = "opencode";
+
 const CONFIGURED_MODEL =
   "The model configured in OpenCode (opencode.json), or OpenCode's own default";
 
@@ -100,7 +103,9 @@ function basePrice(m: OcModel): number | undefined {
 /**
  * The utility model on OpenCode when Settings name none (§7.4): the cheapest model from the
  * provider of OpenCode's default model, by listed input + output price per million tokens
- * (base price), a free one included. Staying on that provider keeps side jobs on the account
+ * (base price). A free one counts too, except OpenCode's own: its gateway answers those only in
+ * agent sessions, so its cheapest paid model is taken, unless the default is itself free (then
+ * nobody chose to pay, and the job fails saying so). Staying on that provider keeps side jobs on the account
  * the user already chose (Sonnet's provider gives Haiku, never another provider's free tier).
  * Disabled, deprecated and unpriced models are skipped (the default too), and the default wins
  * ties. Undefined when nothing qualifies (no default, no prices): OpenCode then uses its own
@@ -118,10 +123,12 @@ export function cheapUtilityModel(
       m.enabled !== false &&
       m.status !== "deprecated",
   );
+  const freeDefault = basePrice(defaultModel) === 0;
   let best: { model: OcModel; price: number } | undefined;
   for (const model of candidates) {
     const price = basePrice(model);
     if (price === undefined) continue;
+    if (price === 0 && !freeDefault && model.providerID === OPENCODE_GATEWAY) continue;
     if (!best || price < best.price) best = { model, price };
   }
   return best ? { providerID: best.model.providerID, id: best.model.id } : undefined;

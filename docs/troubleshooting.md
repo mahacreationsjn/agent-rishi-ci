@@ -112,7 +112,7 @@ OpenCode with no connected provider is a warning rather than an error: its own f
 
 ### No session titles or follow-ups with OpenCode's free models
 
-The log says `Free usage limit reached. Free models work in OpenCode`. OpenCode's free models run whole sessions, but OpenCode refuses them for the short one-shot calls titles, follow-ups and read-aloud summaries use (Settings → **Utility model**). Choose a model from another signed-in provider there. Follow-ups the agent suggests itself still appear.
+The log says `Free usage limit reached. Free models work in OpenCode`. OpenCode's free models run whole agent sessions, but OpenCode refuses them for the short one-shot calls titles, follow-ups and read-aloud summaries use (Settings → **Utility model**), in a session without tools too. Choose a model from another signed-in provider there. Follow-ups the agent suggests itself still appear.
 
 ### A long conversation on an API-key connection fails with "Invalid request"
 

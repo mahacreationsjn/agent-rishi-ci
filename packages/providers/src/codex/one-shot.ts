@@ -2,6 +2,8 @@ import type { ResolvedCommand } from "../util/exec";
 import { explicitModel } from "../util/model";
 import { scratchFolder } from "../util/scratch-folder";
 import { type OneShotRequest, oneShotSignal, type UtilityModel } from "../utility";
+import { classifyCodexError } from "./errors";
+import { readCodexModels } from "./models";
 import { startAppServer } from "./process";
 import type { ServerNotification } from "./protocol";
 import type { ThreadStartResponse } from "./protocol/v2";
@@ -13,7 +15,8 @@ export const CODEX_UTILITY_MODEL = "";
 /**
  * One-shot Codex call for the utility model: an ephemeral thread in a read-only sandbox with
  * approvals off, low reasoning effort, and no tools (`toolsOff`): the text it reads may come from
- * anyone. Returns the final agent message.
+ * anyone. Returns the final agent message. When no model was chosen and the account doesn't have
+ * the configured one, the job runs once more on a model Codex lists for that account.
  */
 export class CodexUtilityModel implements UtilityModel {
   readonly providerId = "codex";
@@ -27,12 +30,17 @@ export class CodexUtilityModel implements UtilityModel {
     const { signal, dispose } = oneShotSignal(request);
     let finish: (text: string) => void = () => {};
     let fail: (error: Error) => void = () => {};
-    const done = new Promise<string>((resolve, reject) => {
-      finish = resolve;
-      fail = reject;
-    });
-    // Awaited only once the turn started; a failure before that is thrown on its own.
-    done.catch(() => undefined);
+    /** The answer of the turn started next. */
+    const nextAnswer = () => {
+      const answer = new Promise<string>((resolve, reject) => {
+        finish = resolve;
+        fail = reject;
+      });
+      // Awaited only once the turn started; a failure before that is thrown on its own.
+      answer.catch(() => undefined);
+      return answer;
+    };
+    let done = nextAnswer();
     const aborted = () => (signal.reason instanceof Error ? signal.reason : new Error("Aborted"));
     if (signal.aborted) {
       dispose();
@@ -90,24 +98,44 @@ export class CodexUtilityModel implements UtilityModel {
         scratchFolder(),
       );
       const config = { ...toolsOff(servers), "features.image_generation": false };
-      live();
-      const thread = await rpc.request<ThreadStartResponse>("thread/start", {
-        cwd: scratchFolder(),
-        ephemeral: true,
-        approvalPolicy: "never",
-        sandbox: "read-only",
-        ...(model ? { model } : {}),
-        config,
-        ...(request.system ? { baseInstructions: request.system } : {}),
-      });
-      threadId = thread.thread.id;
-      live();
-      await rpc.request("turn/start", {
-        threadId,
-        input: [{ type: "text", text: request.prompt, text_elements: [] }],
-        effort: "low",
-      });
-      return await done;
+      /** The model the last thread ran on, as Codex names it. */
+      let ranOn: string | undefined;
+      const run = async (on: string | undefined): Promise<string> => {
+        live();
+        const thread = await rpc.request<ThreadStartResponse>("thread/start", {
+          cwd: scratchFolder(),
+          ephemeral: true,
+          approvalPolicy: "never",
+          sandbox: "read-only",
+          ...(on ? { model: on } : {}),
+          config,
+          ...(request.system ? { baseInstructions: request.system } : {}),
+        });
+        threadId = thread.thread.id;
+        ranOn = thread.model;
+        live();
+        await rpc.request("turn/start", {
+          threadId,
+          input: [{ type: "text", text: request.prompt, text_elements: [] }],
+          effort: "low",
+        });
+        return done;
+      };
+      try {
+        return await run(model);
+      } catch (error) {
+        const refused =
+          error instanceof Error && classifyCodexError(null, error.message) === "model_refused";
+        if (model || !refused) throw error;
+        // The model in the user's Codex config isn't in their plan: nothing ran yet.
+        const offered = await readCodexModels(rpc).catch(() => []);
+        const others = offered.filter((m) => m.id !== ranOn);
+        const other = others.find((m) => m.isDefault) ?? others[0];
+        if (!other) throw error;
+        last = "";
+        done = nextAnswer();
+        return await run(other.id);
+      }
     } finally {
       signal.removeEventListener("abort", onAbort);
       dispose();

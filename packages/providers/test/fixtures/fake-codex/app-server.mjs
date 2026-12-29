@@ -24,6 +24,9 @@
 // is archived, then the answer sent, once it has passed.
 // FAKE_CODEX_TURN=lost answers every turn/start with Codex's "thread not found", as for a thread
 // the app-server has unloaded, even right after a resume.
+// FAKE_CODEX_REFUSES=<model>,… fails the turns of a thread on one of these models as a ChatGPT
+// account that doesn't have it does; every other turn then answers "via <model>". A thread started
+// without a model runs on "gpt-configured".
 // FAKE_CODEX_SANDBOX=<type> reports that sandbox (`readOnly`, `workspaceWrite`) in every
 // thread/start and thread/resume answer, as Codex does for a thread it keeps loaded.
 // FAKE_CODEX_THREADS names a JSON file of the threads in the Codex home (`{ id, preview }`):
@@ -42,6 +45,8 @@ const opened = {
 const mode = process.env.FAKE_CODEX_MODEL_LIST;
 const turnMode = process.env.FAKE_CODEX_TURN;
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
+const refuses = process.env.FAKE_CODEX_REFUSES?.split(",");
+let threadModel = "gpt-configured";
 let turns = 0;
 let nextRequestId = 9000;
 const waiting = new Map();
@@ -172,6 +177,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       if (mode === "hang") return;
       return send({ id: msg.id, result: { userAgent: "fake-codex/0.0.0" } });
     case "thread/start":
+      threadModel = msg.params?.model ?? "gpt-configured";
       return send({ id: msg.id, result: { thread: { id: "thread-1" }, ...opened } });
     case "thread/resume":
       if (isArchived(msg, msg.params?.threadId)) return;
@@ -243,6 +249,18 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       echoUserMessage(turn.id, msg.params);
       if (turnMode === "hang") return;
       if (turnMode === "exit") return setTimeout(() => process.exit(3), 50);
+      if (refuses) {
+        const params = { threadId: "thread-1", turnId: turn.id };
+        const refused = refuses.includes(threadModel);
+        const message = `The '${threadModel}' model is not supported when using Codex with a ChatGPT account.`;
+        const item = { id: "a1", type: "agentMessage", text: `via ${threadModel}` };
+        setTimeout(() => {
+          if (!refused) send({ method: "item/completed", params: { ...params, item } });
+          const ended = refused ? { ...turn, status: "failed", error: { message } } : turn;
+          send({ method: "turn/completed", params: { ...params, turn: ended } });
+        }, 20);
+        return;
+      }
       // Like the real server: the turn completes after the response has been handled.
       setTimeout(async () => {
         for (const [i, r] of scripted.entries()) {
