@@ -83,7 +83,14 @@ Environment variables: `AGENT_RISHI_HOME` (data directory), `AGENT_RISHI_DEBUG=1
 
 ## Updating
 
-> **Agent Rishi updates from git:** `git pull`, `pnpm install` and `pnpm build`, then restart it. Self-update is off (there is no npm package or release feed of its own), so the update banner below never shows and `agent-rishi update` says to use git. The rest of this section describes the update machinery the code still contains.
+How Agent Rishi updates depends on how you run it:
+
+- **The desktop app** updates itself from its edition's GitHub Releases, with a banner that offers the new version. See [The desktop app](desktop.md#updates).
+- **A checkout** updates from git: `git pull`, `pnpm install` and `pnpm build`, then restart it. `agent-rishi update` says the same.
+
+### Self-update from npm (off)
+
+> There is no npm package of Agent Rishi, so this part is switched off: the banner never shows for a checkout. This section describes the machinery the code still contains.
 
 Agent Rishi checks npm for a new version when it starts and every 6 hours (only the package name is sent; turn it off under **Settings > General > Updates**). When one is out, a banner says so: **What's new** shows the release notes, **Update now** installs it and restarts Agent Rishi, and the page reconnects on its own. Running agents are drained and resumed, the same as after any runner restart.
 
@@ -94,5 +101,4 @@ Agent Rishi checks npm for a new version when it starts and every 6 hours (only 
 - **If it can't restart itself** (for example when started some other way), the banner says "Update installed, restart Agent Rishi to finish" with the command to run.
 - **Running from source** (a clone of this repository) never switches versions: pull and rebuild (`git pull && pnpm install && pnpm build`).
 - **Never install it from npm.** Agent Rishi isn't published there, so a package with its name is somebody else's. Self-update refuses the public npm registry for the same reason.
-- **The desktop app** updates itself from GitHub Releases with the same banner and the same setting; see [The desktop app](desktop.md#updates).
 

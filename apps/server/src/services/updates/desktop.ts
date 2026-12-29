@@ -9,7 +9,7 @@ import {
   type UpdateStatus,
 } from "@agent-rishi/contracts";
 import { conflict, errorMessage } from "../errors";
-import { fetchReleaseNotes, type NotesSources } from "./registry";
+import { fetchReleaseNotes, type NotesSources, RELEASE_REPOSITORY } from "./registry";
 
 /**
  * The desktop app's updater (§17), as the server sees it: the state mirrored from the main
@@ -29,6 +29,8 @@ export interface DesktopUpdateServiceDeps {
   /** `AGENT_RISHI_UPDATE_CHECK=0`: never check (tests, air-gapped machines). */
   checksDisabled?: boolean;
   notes?: NotesSources;
+  /** The `owner/name` this edition's releases are in; the main repository when absent. */
+  repository?: string;
   fetch?: typeof fetch;
   current?: string;
   now?: () => number;
@@ -38,7 +40,6 @@ export interface DesktopUpdateServiceDeps {
 }
 
 const SIX_HOURS = 6 * 3600_000;
-export const DESKTOP_RELEASES_URL = "https://github.com/sventkrtl/agent-rishi/releases/latest";
 
 /**
  * Update checks for the desktop app (§17). Same contract and policy as the npm self-update
@@ -120,7 +121,7 @@ export class DesktopUpdateService {
       mode: this.deps.mode(),
       checkedAt: d.checkedAt,
       error: enabled ? (d.unsupported ?? checkError) : null,
-      command: DESKTOP_RELEASES_URL,
+      command: `https://github.com/${this.deps.repository ?? RELEASE_REPOSITORY}/releases/latest`,
       source: "desktop",
       state,
       target: state === "idle" ? null : d.latest,

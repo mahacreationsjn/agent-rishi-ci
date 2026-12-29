@@ -220,7 +220,7 @@ Opt-in proxies next to the browser's speech APIs (which stay the default). Keys 
 
 ## Update check (§16)
 
-`GET /api/updates?refresh=1` -> `UpdateStatus`. `UpdateService` asks `https://registry.npmjs.org/agent-rishi/latest` at most once a day (or on `refresh`), only while `settings.updates.check` is on; `AGENT_RISHI_UPDATE_CHECK=0` turns it off (tests set it). The UI shows the result in Settings > About and a one-time toast per new version.
+`GET /api/updates?refresh=1` -> `UpdateStatus`. Checks run on start, every 6 hours and on `refresh`, unless `settings.updates.mode` is `off`. In the desktop app `DesktopUpdateService` drives the app's own updater against its edition's GitHub Releases; `AGENT_RISHI_UPDATE_CHECK=0` turns that off (tests set it). `UpdateService`, the npm self-update, stays off unless `AGENT_RISHI_UPDATE_CHECK=1` and a registry other than the public one are set, because no npm package is ours. The UI shows the result in Settings > About and the update banner.
 
 ## Autonomy modes, the software factory and the dark factory (§10.1, experimental)
 

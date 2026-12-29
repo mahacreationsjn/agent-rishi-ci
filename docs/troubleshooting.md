@@ -191,9 +191,16 @@ Agent Rishi doesn't ship the Claude Agent SDK. The first time it's needed (on th
 
 npm uses your normal configuration (`.npmrc`, `npm_config_registry`, proxy settings). If the folder ends up broken, delete `~/.agent-rishi/deps/` and retry. A `.install.lock` left by a crashed install is cleared automatically once its process is gone, or after 10 minutes.
 
-### An update failed or won't apply
+### The desktop app never offers an update
 
-One-click updates install into `~/.agent-rishi/app/<version>/` with npm, then Agent Rishi restarts into the new version (see [Updating](reference.md#updating)).
+- **It is version 0.12.7 or older.** Those versions never looked, and **Settings › About** says "Update checks are off". Install the [latest release](desktop.md#install) once by hand, over the old one; your data stays.
+- **"This app's releases aren't public"** in About: the app can't see its release repository. Install new versions by hand.
+- **"Couldn't reach GitHub"**: try **Check now** in a minute.
+- Otherwise look at **Settings › General › Updates**, and for `updater:` lines in `logs/desktop.log` in the data folder.
+
+### An npm update failed or won't apply
+
+This is about a copy installed from npm, which Agent Rishi doesn't offer today. One-click updates install into `~/.agent-rishi/app/<version>/` with npm, then Agent Rishi restarts into the new version (see [Updating](reference.md#updating)).
 
 - **"Couldn't update to X: npm install exited ..."**: npm's reason follows, usually a network, proxy or registry problem. npm uses your normal configuration (`.npmrc`, proxy settings). Fix it, then press **Retry**, or run `agent-rishi update` to see npm's full output.
 - **"Update installed. Restart Agent Rishi to finish"**: Agent Rishi couldn't restart itself (it wasn't started by the `agent-rishi` command, or the new version didn't answer within two minutes). Run `agent-rishi stop`, then start it again the usual way; the new version starts.

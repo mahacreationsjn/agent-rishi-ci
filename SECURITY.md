@@ -25,4 +25,4 @@ Out of scope: what an agent does with the permissions you gave it (for example u
 
 ## Supported versions
 
-Security fixes go into the latest release. Update from git: `git pull`, `pnpm install` and `pnpm build`, then restart Agent Rishi. There is no npm package: one with this name is not ours.
+Security fixes go into the latest release. The desktop app offers it by itself from 0.12.8 on; install it once by hand over an older version. Update a checkout from git: `git pull`, `pnpm install` and `pnpm build`, then restart Agent Rishi. There is no npm package: one with this name is not ours.

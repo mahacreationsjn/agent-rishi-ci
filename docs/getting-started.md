@@ -6,7 +6,7 @@ From `agent-rishi` to your first agent session in a couple of minutes, without t
 
 | Requirement | Check | Notes |
 |---|---|---|
-| Node.js 24 or newer | `node --version` | Agent Rishi refuses to start on older versions |
+| Node.js 24 or newer | `node --version` | Only to run from the source; the desktop app has its own. Agent Rishi refuses to start on older versions |
 | git | `git --version` | Set `user.name` and `user.email`: `git config --global user.name "Your Name"` |
 | Claude Code, Codex CLI, OpenCode 2.2+, the Cursor CLI and/or Gemini CLI 0.68+ | `claude --version`, `codex --version`, `opencode --version`, `agent --version`, `gemini --version` | At least one, **signed in** (`claude auth login`, `codex login`, `opencode auth login`, `agent login`, or `gemini` and its sign-in prompt; OpenCode's own free models work without an account) |
 | GitHub CLI *(optional)* | `gh auth status` | Needed for issues, PRs, evidence, triage and the factory |
@@ -22,7 +22,9 @@ Agent Rishi uses your installed CLIs and their logins, including claude.ai, Chat
 
 ## 2. Start Agent Rishi
 
-Agent Rishi runs from its git checkout (there is no npm package):
+**With the desktop app:** [install it](desktop.md#install) and open it. It brings its own Node.js, and the setup checklist below is the first thing you see.
+
+**From the source** (there is no npm package):
 
 ```sh
 git clone https://github.com/sventkrtl/agent-rishi.git && cd agent-rishi

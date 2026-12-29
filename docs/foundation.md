@@ -1,6 +1,6 @@
 # Agent Rishi Foundation and editions
 
-> Status: **proposed**, 2026-11-27. Not in force until the owner approves it by merging. Once approved, the "Changes to Locked decisions" in §14 are carried into [DESIGN.md](DESIGN.md) section by section as each part is built, and this file records what is still to come.
+> Status: **approved and in force.** The Foundation and both editions are built and released; each section says what is built (**Built (F…)**) and what isn't. Open questions are in §17.
 
 Agent Rishi grows into two editions built on one shared base:
 

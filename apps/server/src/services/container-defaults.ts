@@ -15,22 +15,29 @@ export function defaultImageEngines(secrets: SecretStore): ImageEngineRegistry {
   });
 }
 
-/** Self-update (npm, or the desktop app's updater): off by default, see `checksDisabled`. */
+/**
+ * Self-update. The installed desktop app follows `settings.updates.mode` with its own release
+ * feed. The npm one stays off unless asked for (`selfUpdateOn`): no npm package is ours.
+ */
 export function createUpdates(
   opts: Pick<ServicesOptions, "settings" | "updates" | "selfUpdate" | "paths" | "log">,
 ): Updates {
   const common = {
     mode: () => opts.settings.get().updates.mode,
-    // Off unless asked for (the update tests): Agent Rishi updates from its git repository, and
-    // no npm package or release feed is its own.
-    checksDisabled: process.env.AGENT_RISHI_UPDATE_CHECK !== "1",
-    notes: notesSources(),
+    notes: notesSources(process.env, opts.selfUpdate?.releaseRepository),
     fetch: opts.updates?.fetch,
     intervalMs: opts.updates?.intervalMs,
     log: opts.log,
   };
   const desktop = opts.selfUpdate?.desktop;
-  if (desktop) return new DesktopUpdateService({ ...common, desktop });
+  if (desktop) {
+    return new DesktopUpdateService({
+      ...common,
+      checksDisabled: process.env.AGENT_RISHI_UPDATE_CHECK === "0",
+      desktop,
+      repository: opts.selfUpdate?.releaseRepository,
+    });
+  }
   return new UpdateService({
     ...common,
     checksDisabled: !selfUpdateOn(),

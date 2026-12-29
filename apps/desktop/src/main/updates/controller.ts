@@ -39,8 +39,19 @@ const CHECK_RETRY_DELAYS_MS = [2_000, 6_000];
  * published (its installers are attached after it is created). Nothing to install yet.
  */
 export function isMissingUpdateFile(message: string): boolean {
-  return /cannot find latest(-[a-z]+)?\.yml/i.test(message) || /\b404\b/.test(message);
+  return /cannot find latest(-[a-z]+)?\.yml/i.test(message);
 }
+
+/**
+ * GitHub answers 404 for the release feed of a repository the app can't see, such as a private
+ * one. That says nothing about versions, so it must not read as "up to date".
+ */
+export function isHiddenFeed(message: string): boolean {
+  return /\b404\b/.test(message) && !isMissingUpdateFile(message);
+}
+
+const HIDDEN_FEED =
+  "this app's releases aren't public, so it can't look for new versions. Install them by hand.";
 
 /** A failure worth retrying: GitHub 5xx or 429, a timeout, or a dropped connection. */
 export function isTransientUpdateError(message: string): boolean {
@@ -138,7 +149,9 @@ export class UpdateController {
         }
         const friendly = isTransientUpdateError(message)
           ? "Couldn't reach GitHub to check for updates. Try again in a minute."
-          : message;
+          : isHiddenFeed(message)
+            ? HIDDEN_FEED
+            : message;
         this.fail(new Error(friendly), { checkedAt: this.nowIso() });
       }
     }
