@@ -1,0 +1,31 @@
+name: Update for real
+on: { push: { branches: ["ci/update-real*"] } }
+permissions: { contents: read }
+jobs:
+  update:
+    strategy: { fail-fast: false, matrix: { os: [windows-latest, ubuntu-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - name: Call this build 0.12.6
+        run: sed -i 's/0\.12\.7/0.12.6/' apps/cli/package.json apps/desktop/package.json packages/contracts/src/version.ts && grep -n '0.12.6' apps/desktop/package.json packages/contracts/src/version.ts
+      - run: pnpm build
+      - run: cd apps/desktop && node scripts/package.mjs --edition solo --edition-release --arch x64
+      - name: Install it and let it update (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          powershell -NoProfile -Command "Start-Process -Wait -FilePath (Get-Item apps/desktop/release-editions/solo/win32/agent-rishi-solo-setup-0.12.6.exe).FullName -ArgumentList '/S'"
+          node update-real.mjs "$LOCALAPPDATA/Programs/agent-rishi-solo/Agent Rishi Solo.exe"
+          powershell -NoProfile -Command "(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object DisplayName -like 'Agent Rishi*').DisplayName"
+      - name: Run the AppImage and let it update (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libfuse2t64 xvfb >/dev/null; sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          mkdir -p ~/app && cp apps/desktop/release-editions/solo/linux/*0.12.6-x86_64.AppImage ~/app/ && chmod +x ~/app/*.AppImage
+          xvfb-run -a dbus-run-session node update-real.mjs "$(ls ~/app/*.AppImage)" ~/app
