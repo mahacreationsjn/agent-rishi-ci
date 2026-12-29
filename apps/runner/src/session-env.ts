@@ -21,12 +21,19 @@ export function agentSessionOptions(
 }
 
 /**
- * What a session is given from the Vault, longest first: its connection's key and its environment
- * secrets (the only variables the server sends). The runner hides them in everything the session
- * emits, before it is written to the journal.
+ * What sessions were given from the Vault: their connections' keys and their environment secrets
+ * (the only variables the server sends). The runner hides them in everything a session emits,
+ * before it is written to the journal, until it stops: an agent opened again without a secret may
+ * still have it in its conversation, and repeat it.
  */
-export function sessionSecrets(opts: SessionOptions): string[] {
-  const env = Object.values(opts.env ?? {}).filter((value) => value.length >= VAULT_VALUE_MIN);
-  const key = opts.apiConnection?.key;
-  return sortValues(new Set([...env, ...(key ? [key] : [])]));
+export class GivenSecrets {
+  private readonly all = new Set<string>();
+
+  /** Add a session's own; every one given so far, longest first. */
+  add(opts: SessionOptions): string[] {
+    for (const value of Object.values(opts.env ?? {}))
+      if (value.length >= VAULT_VALUE_MIN) this.all.add(value);
+    if (opts.apiConnection?.key) this.all.add(opts.apiConnection.key);
+    return sortValues(this.all);
+  }
 }

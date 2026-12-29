@@ -137,9 +137,27 @@ describe("a session on an API-key connection", () => {
     });
     await until(() => emitted.some((e) => e.kind === "agent" && e.event.type === "item.completed"));
     expect(opened()?.env?.DATABASE_TOKEN).toBe(KEY);
-    const text = JSON.stringify(emitted);
-    for (const part of [KEY, KEY.slice(0, 12), KEY.slice(12)]) expect(text).not.toContain(part);
-    expect(text).toContain("[redacted]");
+    const hidden = () => {
+      const text = JSON.stringify(emitted);
+      for (const part of [KEY, KEY.slice(0, 12), KEY.slice(12)]) expect(text).not.toContain(part);
+      expect(text).toContain("[redacted]");
+    };
+    hidden();
+    // Opened again without it, the agent may still remember the value and repeat it.
+    await host.stop("s1");
+    emitted.length = 0;
+    const again = echoing();
+    const registry = (host as unknown as { registry: ProviderRegistry }).registry;
+    registry.get = () => again.adapter;
+    await host.start({
+      name: "session.start",
+      sessionId: "s1",
+      providerId: "opencode",
+      options: plain,
+      checkpoints: false,
+    });
+    await until(() => emitted.some((e) => e.kind === "agent" && e.event.type === "item.completed"));
+    hidden();
   });
 
   it("hides the key in a command's error, even one that comes after the session ended", async () => {

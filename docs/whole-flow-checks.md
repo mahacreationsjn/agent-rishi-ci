@@ -82,3 +82,23 @@ Every fault below is fixed, with a test.
 - Gemini CLI and Cursor as builders or reviewers. On Windows, Codex and Gemini CLI couldn't be used as reviewers with the test machine's accounts. The factory went on with another provider each time, so that path was tested, but the review then often ran on the builder's own provider.
 - GitHub Actions as the source of CI, and repositories with branch protection.
 - Large repositories: the library has a handful of files.
+
+## The Vault, 2026-12-29
+
+The encryption was attacked on a throwaway Vault, and the whole way of a secret was run with real agent CLIs: saved, granted, used, replaced, taken away, deleted.
+
+| | OpenCode | Antigravity CLI | Claude Code | Codex |
+|---|---|---|---|---|
+| | Windows | Windows | Linux | Linux |
+| A granted environment secret reaches the agent's commands | passed | passed | passed | passed |
+| A replaced value arrives with the next message | passed | passed | passed | passed |
+| Taken away, it is gone with the next message | passed | passed | passed | passed |
+| A key the CLI would sign in with is held back | passed | no such key was tried | passed | passed |
+| No value in the transcript or the server's log | passed | passed | passed | passed |
+
+- **The encryption held:** 200,000 seals had 200,000 different nonces, none of 512 values with one bit changed opened, nor did a value under another key, item, owner or kind.
+- **A connection's key** (OpenCode, a stand-in AI service) reached that service alone, not the agent's environment, and was hidden when the model repeated it. OpenCode's own database keeps what the model said.
+- **A restart on Linux** was run with the built app and an empty kernel keyring: the version before locked its Vault for good; this one doesn't start one there, and warns about an older one.
+- **Found and fixed:** the lost key on Linux; environment secrets that were never applied; a shortened GCM tag accepted; old ciphertext left in the database; a connection "verified" without its key; `keyctl` not asked about; and, once secrets reached sessions, their values in the runner's journal.
+
+**Not covered:** macOS; a real Secret Service on Linux (scripted in the tests); a connection's key in Claude Code, Codex and Gemini CLI with a paid account; Cursor and Gemini CLI with environment secrets.
