@@ -33,7 +33,8 @@ import { readSmallFile } from "./util/small-file";
  * The CLI uses the key; the agent's own commands must not see it, or the model would (§3.4):
  *
  * - Claude Code: `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` drops `ANTHROPIC_API_KEY` (and the other
- *   credentials it recognises) from Bash, hooks and stdio MCP servers.
+ *   credentials it recognises) from Bash, hooks and stdio MCP servers. On Linux it never gets the
+ *   key: a loopback proxy adds it (`claude/key-proxy.ts`).
  * - Codex: `shell_environment_policy.exclude` names `CONNECTION_KEY_ENV` for the thread; its
  *   stdio MCP servers get only the variables Codex passes them by default.
  * - Gemini CLI and OpenCode: the key is never in their environment or config, so nothing they
