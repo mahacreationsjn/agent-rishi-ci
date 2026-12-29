@@ -127,7 +127,28 @@ The first dark factory run on a real project: Agent Rishi's own repository, in a
 - **A real WSL repository** was then used with the code before and after. Before, a commit of one text file also took a script's permission to run; after, it doesn't, and the worktree is removed.
 - **Tokens:** building the feature once took 6.5 million, 6.1 of them cached input. A cap of 10 million stopped the item before its review.
 
-**Not covered:** a factory's review, revise and merge steps in a WSL project, which need another run.
+**Not covered in that run:** a factory's review, revise and merge steps in a WSL project. The next section has them.
+
+## The whole factory in a WSL project, 2026-12-30
+
+The fixed Solo, built from the branch, on Windows, with a small project in a WSL folder, a throwaway private repository and real models. A script acted as the repository's CI and as the person who approves and merges.
+
+| Step | Result |
+|---|---|
+| Three issues go down their own pipelines; the feature's spec waits for approval | passed |
+| With auto-merge off, a docs change waits for a person's merge and then ends | passed |
+| A bug and a feature: CI fails, the builder fixes it, another session reviews, it merges by itself | passed, one and two revise rounds |
+| Conflicts with the default branch, resolved by the builder | passed |
+| CI on the default branch fails after a merge: revert, pause, resume, the work done again | passed |
+| Dark factory: the scout files an issue, which is built, reviewed and merged | passed |
+| A script keeps its permission to run; the project's own git settings stay as they were | passed |
+| Stop now just as a pull request opens, then on again | passed: the pull request was kept, reviewed and merged, and nothing was built twice |
+
+- **Found and fixed on the way:** git's first answer about a WSL folder sometimes took 11 seconds, and the project was then added as one without git; builders at a usage limit were reminded of their pull request, which cancelled the retry they were waiting for and failed the work; small jobs kept asking a Codex model the account doesn't have. With the fix, every issue's type was found by Codex on a model the account has.
+- **Reviewers:** Codex, OpenCode and Gemini CLI couldn't take the reviews (a model outside the plan, a usage limit, no quota), and each time the factory moved on to the next provider. With one provider left, it reviewed its own builder's work, in a session of its own.
+- **A free model isn't enough for a factory:** OpenCode's free limit was reached after a few sessions and took over an hour to reset.
+
+**Not covered:** a builder that carries on after a real usage limit's reset (tests only), and a project manager while every provider refused it: it stayed failed in the Inbox, and the factory went on without it.
 
 ## Updating the desktop app, 2026-12-29
 
