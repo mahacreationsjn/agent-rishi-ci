@@ -384,15 +384,19 @@ describe("Cursor session over ACP", () => {
       { planMode: true },
     );
     const seen: unknown[] = [];
+    const modes = () => logged("session/set_mode").map((m) => m.params.modeId);
     reader.answer = (item) => {
       seen.push(...reader.all.filter((e) => e.type === "session.updated" && e.planMode === false));
+      seen.push(...modes().filter((mode) => mode !== "plan"));
       expect(item).toMatchObject({ action: "plan" });
       return { kind: "approval", decision: "allow_once" };
     };
     const events = await reader.turn("Plan it");
     // The first change was undone; only the approved one counts.
     expect(seen).toEqual([]);
-    expect(logged("session/set_mode").map((m) => m.params.modeId)).toEqual(["plan", "plan"]);
+    expect(modes().slice(0, 2)).toEqual(["plan", "plan"]);
+    // Approved, Agent Rishi may ask for the agent's mode before the agent says it is in it.
+    expect(modes().slice(2)).not.toContain("plan");
     expect(events).toContainEqual({ type: "session.updated", planMode: false });
   });
 

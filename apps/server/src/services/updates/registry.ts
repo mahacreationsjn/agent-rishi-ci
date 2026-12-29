@@ -3,8 +3,8 @@ import { PACKAGE_NAME } from "./app-dir";
 
 /** The public npm registry; `AGENT_RISHI_UPDATE_REGISTRY` overrides it (tests only). */
 export const DEFAULT_REGISTRY = "https://registry.npmjs.org";
-const RELEASES_API = "https://api.github.com/repos/sventkrtl/agent-rishi/releases/tags/v{version}";
-const RELEASE_PAGE = "https://github.com/sventkrtl/agent-rishi/releases/tag/v{version}";
+/** Where releases are published, unless an edition has a repository of its own. */
+export const RELEASE_REPOSITORY = "sventkrtl/agent-rishi";
 const CHANGELOG = "https://raw.githubusercontent.com/sventkrtl/agent-rishi/main/CHANGELOG.md";
 const TIMEOUT_MS = 5_000;
 
@@ -48,14 +48,19 @@ export async function fetchLatestVersion(
 export interface NotesSources {
   /** GitHub Release JSON (`{ body, html_url }`); `{version}` is replaced. */
   releaseApi?: string;
+  /** The `owner/name` the releases are in; the main repository when absent. */
+  repository?: string;
   /** Raw CHANGELOG.md used when the release has no body; `""` skips it. */
   changelog?: string;
 }
 
 /** Notes sources; `AGENT_RISHI_RELEASE_NOTES_URL` points the release lookup elsewhere (tests). */
-export function notesSources(env: NodeJS.ProcessEnv = process.env): NotesSources {
+export function notesSources(
+  env: NodeJS.ProcessEnv = process.env,
+  repository?: string,
+): NotesSources {
   const override = env.AGENT_RISHI_RELEASE_NOTES_URL;
-  return override ? { releaseApi: override, changelog: "" } : {};
+  return { repository, ...(override ? { releaseApi: override, changelog: "" } : {}) };
 }
 
 /**
@@ -68,12 +73,18 @@ export async function fetchReleaseNotes(
   doFetch: typeof fetch = fetch,
 ): Promise<ReleaseNotes> {
   const fill = (template: string) => template.replaceAll("{version}", encodeURIComponent(version));
-  let url = fill(RELEASE_PAGE);
+  const repository = sources.repository ?? RELEASE_REPOSITORY;
+  let url = fill(`https://github.com/${repository}/releases/tag/v{version}`);
   try {
-    const res = await doFetch(fill(sources.releaseApi ?? RELEASES_API), {
-      headers: { accept: "application/vnd.github+json" },
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
+    const res = await doFetch(
+      fill(
+        sources.releaseApi ?? `https://api.github.com/repos/${repository}/releases/tags/v{version}`,
+      ),
+      {
+        headers: { accept: "application/vnd.github+json" },
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      },
+    );
     if (res.ok) {
       const body = (await res.json()) as { body?: unknown; html_url?: unknown };
       if (typeof body.html_url === "string") url = body.html_url;

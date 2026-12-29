@@ -44,6 +44,8 @@ export interface SelfUpdateHost {
    * Releases) instead of npm, through `DesktopUpdateService` (§17).
    */
   desktop?: DesktopUpdater;
+  /** The GitHub repository (`owner/name`) an edition's releases are in, when not the main one. */
+  releaseRepository?: string;
 }
 
 /** What the API and the UI hub use; implemented for npm installs and for the desktop app. */

@@ -4,7 +4,7 @@ Automations are background work you switch on per project: a weekly security aud
 
 **Everything starts off.** New, imported and PM-created automations, and the starter set a new project gets, are all off until you switch them on.
 
-![A project's automations with their schedules, last runs and the next occurrences](images/automations.png)
+![A project's automations with their schedules, and what runs next](images/automations.png)
 
 ## Where to find them
 

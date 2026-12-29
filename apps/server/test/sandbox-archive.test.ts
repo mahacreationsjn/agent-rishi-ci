@@ -132,7 +132,13 @@ async function startIdleSession(
   expect(started.body.status).toBe("started");
   const id = started.body.sessionId as string;
   await server.services.sessions.launching.get(id);
-  await waitUntil(() => server.services.sessionRepo.get(id).status === "idle");
+  await waitUntil(() => {
+    const { status } = server.services.sessionRepo.get(id);
+    if (status === "failed") {
+      throw new Error(`the session failed: ${server.services.inbox.list()[0]?.body}`);
+    }
+    return status === "idle";
+  });
   return { id, cwd: server.services.sessionRepo.get(id).cwd };
 }
 

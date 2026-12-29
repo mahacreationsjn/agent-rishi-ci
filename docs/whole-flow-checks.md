@@ -109,3 +109,19 @@ The encryption was attacked on a throwaway Vault, and the whole way of a secret 
 - **Found and fixed:** on macOS the app didn't start with a locked keychain; on Linux Claude Code on a key ran no command and left empty files in the home, among them a `.bash_profile` that hid the user's own settings; Claude Code and Gemini CLI on a key dropped granted secrets with ordinary names.
 
 **Not covered:** Cursor; a connection's key with the companies' own services; answering macOS's unlock window (the machines have no screen); Codex's commands on a key on Windows, where its sandbox can't read the test's folder.
+
+## Updating the desktop app, 2026-12-29
+
+No installed app had ever offered an update: the check was switched off unless a test switched it on, and the tests did. So this round used the app as people have it, with no environment variable set. The fixed app was built as 0.12.6 and had to find the published 0.12.7 by itself.
+
+| Solo | Windows (GitHub's machine) | Linux AppImage (GitHub's machine) |
+|---|---|---|
+| Finds the new version by itself | passed, in seconds | passed, in seconds |
+| **Update now** downloads, installs and starts it | passed, 30 s | passed, 4 s |
+| The data is still there | passed | passed |
+
+- **In the window** on another Windows computer, the banner offered the version, **What's new** showed Solo's own release notes, and **Settings › About** said the same.
+- **The base edition,** whose release repository is private, says that it can't look. Before, it said "You're on the latest version".
+- **Before every release:** open the version before with no environment variable set, and see that it offers the new one once that is published.
+
+**Not covered:** the `.deb`'s update (it asks for a password), Enterprise's own feed, **Install automatically** on quit, and macOS.

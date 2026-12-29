@@ -68,8 +68,9 @@ Node 24+ and pnpm 10 (`corepack enable`).
 
 ## Releasing
 
-Agent Rishi is not published: there is no npm package and no release feed, and self-update is off (`agent-rishi update` says to update from git). A release is a version bump on `main`, deployed from the owner's laptop.
+There is no npm package, and the CLI's self-update is off (`agent-rishi update` says to update from git). The desktop app is released: installers for the base edition go to this repository's GitHub Releases, those of Solo and Enterprise to their own public repositories (`editions/README.md`), and installed apps look for updates there. A release is a version bump on `main` with a tag and draft releases, which the owner publishes.
 
 1. Run `node scripts/release/bump-version.mjs <patch|minor|major>`. It bumps `apps/cli/package.json`, `apps/desktop/package.json` and `SOURCE_VERSION` in `packages/contracts/src/version.ts` (a test keeps them in sync), assembles the fragments in `changes/` into the new version's section of `CHANGELOG.md` (grouped by section) and deletes them, staging the removal. `pnpm changelog:preview` prints that section first and changes nothing.
 2. After `pnpm typecheck && pnpm lint && pnpm test` and `pnpm build` pass, commit it as `chore(release): X.Y.Z` with a `vX.Y.Z` tag.
-3. Deploy: on the machine that runs it, `git pull`, `pnpm install`, `pnpm build`, then restart the server (`node apps/cli/dist/cli.js --home <dir> --port <port> --no-open`).
+3. Build and test the installers of every edition (`CONTRIBUTING.md`, `editions/README.md`), and check that the version before finds the new one: an installed app must offer the update without any environment variable set.
+4. Deploy a checkout: on the machine that runs it, `git pull`, `pnpm install`, `pnpm build`, then restart the server (`node apps/cli/dist/cli.js --home <dir> --port <port> --no-open`).

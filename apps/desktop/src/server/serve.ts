@@ -60,6 +60,7 @@ export async function serve(opts: {
       restartCommand: "Quit Agent Rishi from the tray and open it again",
       launcherVersion: AGENT_RISHI_VERSION,
       desktop,
+      releaseRepository: edition?.releaseRepository,
     },
     log: serverLog(),
   });

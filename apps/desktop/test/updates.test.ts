@@ -158,6 +158,16 @@ describe("update controller", () => {
     expect(load).not.toHaveBeenCalled();
   });
 
+  it("says so when the releases can't be seen, instead of calling this the latest version", async () => {
+    const { controller, updater } = make();
+    updater.checkForUpdates = async () => {
+      // What GitHub answers for the feed of a private repository.
+      throw new Error('404 \n"method: GET url: https://github.com/o/r/releases.atom\\n\\n"');
+    };
+    await expect(controller.run("check")).rejects.toThrow(/aren't public/);
+    expect(controller.state).toMatchObject({ phase: "error", latest: null });
+  });
+
   it("joins concurrent checks into one", async () => {
     const { controller, calls } = make();
     await Promise.all([controller.run("check"), controller.run("check")]);

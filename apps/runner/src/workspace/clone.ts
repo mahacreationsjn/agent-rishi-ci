@@ -113,7 +113,10 @@ export async function prepareClone(
   const fresh = !existsSync(path);
   try {
     const depth = cmd.depth ? ["--depth", String(cmd.depth), "--no-single-branch"] : [];
-    await git(join(home, "ws"), [...SAFE, "clone", "-q", ...depth, "--", remoteUrl, path], auth);
+    // From a folder on the same disk git would share its files, and on Windows now and then gives
+    // up with "hardlink different from source". Any other clone ignores the option.
+    const clone = ["clone", "-q", "--no-hardlinks", ...depth, "--", remoteUrl, path];
+    await git(join(home, "ws"), [...SAFE, ...clone], auth);
     const branch = await checkoutBranch(cmd, path, short, auth);
     await writeFile(join(path, ".git", READY_FILE), `${branch ?? cmd.detachedCommit}\n`);
     return { cwd: path, branch, created: true };

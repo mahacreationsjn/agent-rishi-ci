@@ -48,7 +48,7 @@ export const UpdateStatus = z.object({
   latest: z.string().nullable(),
   /** `latest` is newer than `current`. */
   updateAvailable: z.boolean(),
-  /** The mode is not `off` (and `AGENT_RISHI_UPDATE_CHECK` is not `0`); when false nothing is fetched. */
+  /** The mode is not `off` and checks aren't switched off for this process; when false nothing is fetched. */
   enabled: z.boolean(),
   mode: UpdateMode,
   checkedAt: Timestamp.nullable(),

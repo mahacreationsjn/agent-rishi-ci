@@ -6,16 +6,20 @@ You don't need Node.js or npm for the desktop app. You still need the tools your
 
 ## Install
 
-> **No published installers:** build the desktop app from the checkout with `pnpm desktop:build` (or `pnpm desktop:dist` for installers). Its automatic updates are off, like the CLI's.
+Download the installer for your edition and system:
 
-Download the installer for your system from the [latest GitHub Release](https://github.com/sventkrtl/agent-rishi/releases/latest):
+- **Agent Rishi Solo:** [Solo releases](https://github.com/sventkrtl/agent-rishi-solo-releases/releases/latest), for Windows and Linux.
+- **Agent Rishi Enterprise:** [Enterprise releases](https://github.com/sventkrtl/agent-rishi-enterprise-releases/releases/latest), for Linux.
+- **Agent Rishi**, the base both are built on: this repository's [releases](https://github.com/sventkrtl/agent-rishi/releases/latest), for Windows and Linux.
+
+[Editions](../editions/README.md) says what each is for. Installers for macOS aren't published: build one on a Mac with `pnpm desktop:dist`. The table names the files of the base edition; the others carry their edition's name, such as `agent-rishi-solo-setup-<version>.exe`.
 
 | System | File | Notes |
 |---|---|---|
-| Windows 10/11 (x64) | `Agent Rishi-Setup-<version>.exe` | Installs for your user only (no admin prompt) into `%LOCALAPPDATA%\Programs\Agent Rishi`, with Start menu and desktop shortcuts and an uninstaller (Settings > Apps) |
+| Windows 10/11 (x64) | `Agent-Rishi-Setup-<version>.exe` | Installs for your user only (no admin prompt) into `%LOCALAPPDATA%\Programs\Agent Rishi`, with Start menu and desktop shortcuts and an uninstaller (Settings > Apps) |
 | macOS (Apple silicon) | `Agent Rishi-<version>-arm64.dmg` | Drag Agent Rishi to Applications |
 | macOS (Intel) | `Agent Rishi-<version>-x64.dmg` | |
-| Linux (x64) | `Agent Rishi-<version>-x86_64.AppImage` | `chmod +x` it and run it; it can update itself |
+| Linux (x64) | `Agent-Rishi-<version>-x86_64.AppImage` | `chmod +x` it and run it; it can update itself |
 | Debian/Ubuntu (x64) | `agent_rishi_<version>_amd64.deb` | `sudo apt install ./agent_rishi_<version>_amd64.deb` |
 
 ### Unsigned builds
@@ -118,8 +122,12 @@ The desktop app updates itself from GitHub Releases, following **Settings > Gene
 - **Install automatically**: new versions download in the background and install when you quit Agent Rishi (or right away with **Restart now** in the banner, or **Restart to update** in the tray).
 - **Off**: no checks.
 
+**Settings › About** says what the last check found, with **Check now** and **Update now**.
+
 Notes:
 
+- **Versions up to 0.12.7 never looked for updates,** whatever the setting said, and About showed "Update checks are off". Install 0.12.8 or newer once by hand, over the old version; your data stays. From then on the app finds new versions by itself.
+- **Each edition asks its own release repository.** The base edition's is this one. While that repository is private, the app can't see its releases: About says so, and you install new versions by hand.
 - The npm self-update (`agent-rishi update`, side-by-side versions in `~/.agent-rishi/app`) is off in the desktop app; the app replaces itself instead. If the app attached to a server you started with `agent-rishi`, the banner is about that npm install, and the app updates itself on its own (with a notification and the tray menu).
 - macOS needs an app signed with a Developer ID to update (see [Unsigned builds](#unsigned-builds)). The Debian package updates through the downloaded `.deb` (it asks for your password); the AppImage replaces itself.
 - If an update fails, the banner shows why, with **Retry**. You can always install a newer release by hand over the old one.
@@ -129,6 +137,7 @@ Notes:
 | What | Where |
 |---|---|
 | Your data (database, settings, worktrees, logs) | `~/.agent-rishi` (shared with `agent-rishi`; `AGENT_RISHI_HOME` or `--home` to change it) |
+| The same for the editions | `~/.agent-rishi-solo` and `~/.agent-rishi-enterprise`, in place of `~/.agent-rishi` in every row here |
 | The app's own profile (window state, cookies, cache) | `~/.agent-rishi/desktop` |
 | Session browser cookies and storage (native views) | In memory only, per session; gone when the session's browser closes or the app quits (after the hand-off) |
 | Downloads from the session browser | Your Downloads folder |
@@ -136,7 +145,7 @@ Notes:
 | Exit diagnostics | `~/.agent-rishi/logs/desktop-diagnostics.json` (Help > Export Diagnostics saves a copy) |
 | Claude Code support (installed on first use) | `~/.agent-rishi/deps` |
 | The app itself | Windows: `%LOCALAPPDATA%\Programs\Agent Rishi`; macOS: `/Applications/Agent Rishi.app`; Linux: wherever you keep the AppImage, or `/opt/Agent Rishi` for the `.deb` |
-| Downloaded updates | Windows: `%LOCALAPPDATA%\agent-rishi-updater`; macOS: `~/Library/Caches/agent-rishi-updater`; Linux: `~/.cache/agent-rishi-updater` |
+| Downloaded updates | Windows: `%LOCALAPPDATA%\agent-rishi-updater`; macOS: `~/Library/Caches/agent-rishi-updater`; Linux: `~/.cache/agent-rishi-updater`. The editions use `agent-rishi-solo-updater` and `agent-rishi-enterprise-updater` |
 
 Claude Code support (the Claude Agent SDK) is not part of the app: on first use it is downloaded from the npm registry into `~/.agent-rishi/deps`, checked against its published checksum, without needing npm.
 
