@@ -6,6 +6,14 @@ All notable changes to Agent Rishi are documented here. The format follows [Keep
 
 The notes for the next release are in [`changes/`](changes/README.md), one file per change. The release moves them into a version section here.
 
+## [0.12.8] - 2026-12-29
+
+### Fixed
+
+- **The desktop app finds its updates.** It never looked for a new version, whatever **Settings › General › Updates** said, and About showed "Update checks are off". It now looks when it starts and every 6 hours, and offers what it finds. Install this version once by hand; the next ones come by themselves.
+- **"You're on the latest version" is true.** An app that can't see its release repository, as when that is private, said so anyway. It now tells you that it can't look, and that you install new versions by hand.
+- **What's new in Solo and Enterprise** shows that edition's own release notes. It asked another repository, and showed none.
+
 ## [0.12.7] - 2026-12-29
 
 ### Fixed
