@@ -15,6 +15,7 @@ import type { InboxService } from "../inbox-service";
 import type { ModelService } from "../models/model-service";
 import type { ProjectService } from "../projects/project-service";
 import type { RunnerDeps } from "../runner-port";
+import type { VaultSessionEnv } from "../vault/session-env";
 import type { OperationOrder } from "./claims";
 import type { SpendReservationPort } from "./launcher-helpers";
 import type { Outbox } from "./outbox";
@@ -60,6 +61,8 @@ export interface LauncherDeps extends RunnerDeps {
    */
   connections?: Pick<ConnectionService, "sessionConnection"> &
     Partial<Pick<ConnectionService, "ensureToolCheck">>;
+  /** The Vault's environment secrets a session's grants cover (`docs/foundation.md` §3.1). */
+  secretEnv?: Pick<VaultSessionEnv, "open">;
   /**
    * The model profile (`docs/foundation.md` §5), checked again at every start and resume: one
    * changed since the session was made refuses it from then on. Absent: allow all.

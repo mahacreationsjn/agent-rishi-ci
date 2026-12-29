@@ -656,7 +656,18 @@ export class SessionLauncher {
       ...(project?.agentCiEnv === false ? { ciEnv: false } : {}),
       ...agentSandbox(this.deps.projects, project, runner),
       ...(session.connectionId ? { apiConnection: this.apiConnection(session, runner) } : {}),
+      ...this.secretEnv(session, runner),
     });
+  }
+
+  /**
+   * The Vault's environment secrets the session may use, read for this start only. They stay on
+   * this computer: a remote or sandboxed runner gets none (`docs/security.md`, Runners).
+   */
+  private secretEnv(session: Session, runner: RunnerPort): Pick<SessionOptions, "env"> {
+    if (clonesWorkspaces(runner) || isRemoteRunner(runner)) return {};
+    const env = this.deps.secretEnv?.open(session) ?? {};
+    return Object.keys(env).length > 0 ? { env } : {};
   }
 
   /**

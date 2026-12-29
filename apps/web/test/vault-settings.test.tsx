@@ -42,6 +42,28 @@ describe("Settings › Vault", () => {
     );
   });
 
+  it("says where an environment secret goes, and which are never given", async () => {
+    const user = userEvent.setup();
+    renderWithClient(<VaultSettings />);
+    await user.click(await screen.findByLabelText(".env contents"));
+    await user.paste("DATABASE_URL=postgres://app:s3cretpass@db/app\nNODE_OPTIONS=--inspect-brk\n");
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    const [url, node] = await screen.findAllByTestId("vault-item");
+    await user.click(within(url as HTMLElement).getByRole("button", { name: /DATABASE_URL/ }));
+    expect((url as HTMLElement).textContent).toMatch(/Set as DATABASE_URL in the sessions a grant/);
+    await user.click(within(node as HTMLElement).getByRole("button", { name: /NODE_OPTIONS/ }));
+    expect((node as HTMLElement).textContent).toMatch(/No session is given NODE_OPTIONS/);
+  });
+
+  it("warns when the key won't survive a restart, and takes no new values then", async () => {
+    const client = createMockClient();
+    const status = async () => ({ state: "ready" as const, reason: "Lost on restart.", items: 1 });
+    renderWithClient(<VaultSettings />, { ...client, vault: { ...client.vault, status } });
+    expect((await screen.findByTestId("vault-status")).textContent).toMatch(/Lost on restart/);
+    expect(screen.queryByLabelText("Secret value")).toBeNull();
+    expect(screen.queryByLabelText(".env contents")).toBeNull();
+  });
+
   it("imports a .env file and says which lines it left out", async () => {
     const user = userEvent.setup();
     renderWithClient(<VaultSettings />);

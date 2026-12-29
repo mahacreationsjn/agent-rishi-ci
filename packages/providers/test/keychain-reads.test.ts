@@ -20,6 +20,10 @@ describe("commands that read the system's keychain", () => {
     'python3 -c \'import keyring; print(keyring.get_password("agent-rishi", "openai"))\'',
     `node -e "new (require('@napi-rs/keyring').Entry)('agent-rishi','openai').getPassword()"`,
     "Get-StoredCredential -Target agent-rishi",
+    "keyctl print 12345",
+    "keyctl pipe $(keyctl search @u user keyring:vault.dataKey@agent-rishi)",
+    "keyctl read 12345",
+    "python3 -c 'import keyutils; print(keyutils.read_key(12345))'",
   ])("ask at every level: %s", (command) => {
     expect(judge(command)).toMatchObject({ risky: true, action: "secrets", always: true });
   });
@@ -27,6 +31,8 @@ describe("commands that read the system's keychain", () => {
   it.each([
     "security find-identity -v -p codesigning",
     "secret-tool --version",
+    "keyctl show",
+    "keyctl list @u",
     "npm run security",
     "node -e 'console.log(1)'",
     "grep -r keyring src",

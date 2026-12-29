@@ -123,6 +123,25 @@ describe("a session on an API-key connection", () => {
     expect(text).toContain("[redacted]");
   });
 
+  it("hides an environment secret as well, in a session without a connection", async () => {
+    const { adapter, opened } = echoing();
+    const emitted: RunnerEvent[] = [];
+    host = new SessionHost(new ProviderRegistry([adapter]), (e) => emitted.push(e));
+    const { apiConnection: _none, ...plain } = options;
+    await host.start({
+      name: "session.start",
+      sessionId: "s1",
+      providerId: "opencode",
+      options: { ...plain, env: { DATABASE_TOKEN: KEY } },
+      checkpoints: false,
+    });
+    await until(() => emitted.some((e) => e.kind === "agent" && e.event.type === "item.completed"));
+    expect(opened()?.env?.DATABASE_TOKEN).toBe(KEY);
+    const text = JSON.stringify(emitted);
+    for (const part of [KEY, KEY.slice(0, 12), KEY.slice(12)]) expect(text).not.toContain(part);
+    expect(text).toContain("[redacted]");
+  });
+
   it("hides the key in a command's error, even one that comes after the session ended", async () => {
     const { adapter } = echoing();
     let sends = 0;

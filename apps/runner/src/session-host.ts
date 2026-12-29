@@ -7,7 +7,6 @@ import {
   type RunnerEvent,
   type RunnerSessionInfo,
   redactDeep,
-  sortValues,
   type ToolKindRule,
   toolKindsDigest,
 } from "@agent-rishi/contracts";
@@ -25,7 +24,7 @@ import { createCheckpoint, nextCheckpointIndex } from "./git/checkpoints";
 import { cwdMissing, isWorkTree } from "./git/exec";
 import { type Hosted, hiddenError, pumped, type SessionHostOptions, sleep } from "./hosted";
 import { isClosing, notRunning, OpeningSession, stoppedWhileOpening } from "./opening-session";
-import { agentSessionOptions } from "./session-env";
+import { agentSessionOptions, sessionSecrets } from "./session-env";
 
 export { CommandError };
 
@@ -121,8 +120,7 @@ export class SessionHost {
    * conversation twice (one of them with an MCP token the server has retired).
    */
   async start(cmd: RunnerCommandOf<"session.start">): Promise<{ resumeToken: string | null }> {
-    const key = cmd.options.apiConnection?.key;
-    const values = key ? sortValues([key]) : [];
+    const values = sessionSecrets(cmd.options);
     try {
       return await this.open(cmd, values);
     } catch (error) {

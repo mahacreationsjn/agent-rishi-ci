@@ -8,6 +8,8 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 
 export const DATA_KEY_BYTES = 32;
 const IV_BYTES = 12;
+/** The whole of GCM's check: a shorter one is accepted by default, and easier to forge. */
+const TAG_BYTES = 16;
 const VERSION = "v1";
 
 /** Raised when a value doesn't open: wrong key, other associated data, or damaged. */
@@ -48,7 +50,9 @@ export function open(key: Buffer, sealed: string, ctx: SealContext): string {
     throw new VaultSealError("The value is not in a form this version can read");
   }
   try {
-    const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(iv, "base64url"));
+    const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(iv, "base64url"), {
+      authTagLength: TAG_BYTES,
+    });
     decipher.setAAD(associatedData(ctx));
     decipher.setAuthTag(Buffer.from(tag, "base64url"));
     return Buffer.concat([

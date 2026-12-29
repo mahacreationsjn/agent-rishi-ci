@@ -1,4 +1,4 @@
-import type { SessionOptions } from "@agent-rishi/contracts";
+import { type SessionOptions, sortValues, VAULT_VALUE_MIN } from "@agent-rishi/contracts";
 
 /**
  * Options an agent session is opened with (§4.2): the server's, with `CI=true` in its
@@ -18,4 +18,15 @@ export function agentSessionOptions(
 ): SessionOptions {
   if (opts.ciEnv === false) return opts;
   return { ...opts, env: { CI: base.CI || "true", ...opts.env } };
+}
+
+/**
+ * What a session is given from the Vault, longest first: its connection's key and its environment
+ * secrets (the only variables the server sends). The runner hides them in everything the session
+ * emits, before it is written to the journal.
+ */
+export function sessionSecrets(opts: SessionOptions): string[] {
+  const env = Object.values(opts.env ?? {}).filter((value) => value.length >= VAULT_VALUE_MIN);
+  const key = opts.apiConnection?.key;
+  return sortValues(new Set([...env, ...(key ? [key] : [])]));
 }

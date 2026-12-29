@@ -3,7 +3,6 @@ import { errorMessage } from "../errors";
 import { type RunnerDeps, runnerForSession } from "../runner-port";
 import { closeHosted } from "../sessions/reconfigure";
 import type { SessionRepo } from "../sessions/repo";
-import type { ConnectionService } from "./connection-service";
 
 const CHECK_MS = 15_000;
 
@@ -18,7 +17,8 @@ export class StaleKeys {
 
   constructor(
     private readonly deps: RunnerDeps & {
-      connections: Pick<ConnectionService, "staleKey">;
+      /** Whether a running session holds a key or an environment secret it lost (`staleSecret`). */
+      stale: (session: Session) => boolean;
       repo: Pick<SessionRepo, "list">;
       log?: (message: string) => void;
     },
@@ -36,10 +36,10 @@ export class StaleKeys {
   async check(): Promise<void> {
     const working = this.deps.repo
       .list({ status: [...ACTIVE_SESSION_STATUSES] })
-      .filter((s: Session) => s.connectionId && s.status !== "queued" && s.status !== "created");
+      .filter((s: Session) => s.status !== "queued" && s.status !== "created");
     for (const session of working) {
-      if (!this.deps.connections.staleKey(session, true)) continue;
-      this.deps.log?.(`session ${session.id}: its connection's key was withdrawn; closing it`);
+      if (!this.deps.stale(session)) continue;
+      this.deps.log?.(`session ${session.id}: a secret it was given was withdrawn; closing it`);
       await closeHosted(runnerForSession(this.deps, session.id), session.id).catch((e: unknown) =>
         this.deps.log?.(`session ${session.id}: closing it: ${errorMessage(e)}`),
       );

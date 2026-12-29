@@ -322,7 +322,11 @@ export const SessionOptions = z.object({
    */
   forkFrom: z.string().min(1).optional(),
   mcpServers: z.array(McpServerConfig).default([]),
-  /** Extra env vars for the agent process (Agent Rishi secrets are never included). */
+  /**
+   * Extra env vars for the agent process: from the server, only the Vault's environment secrets
+   * the session was granted (`docs/foundation.md` §3.1), which the runner hides in what the
+   * session emits. Agent Rishi's own secrets are never included.
+   */
   env: z.record(z.string(), z.string()).optional(),
   /**
    * False: the runner leaves `CI` out of the agent's environment instead of adding `CI=true`
