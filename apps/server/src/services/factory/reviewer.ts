@@ -1,6 +1,7 @@
 import type { FactoryItem, FactoryLoop, Project, Session } from "@agent-rishi/contracts";
 import { withAskedHead } from "./approval";
 import { type ProviderCause, unavailableText } from "./availability";
+import { awaitedRetry } from "./awaiting-retry";
 import { letGoReviewer } from "./cleanup";
 import type { FactoryContext } from "./context";
 import { failReview } from "./failures";
@@ -373,6 +374,7 @@ export async function reviewerStalled(
     }));
     return loop;
   }
+  if (awaitedRetry(ctx.repo, s)) return loop;
   const nudged = item.nudges.reviewer;
   if (!nudged) {
     const intent = `${item.id}:reviewer-nudge`;

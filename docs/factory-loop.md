@@ -198,6 +198,8 @@ Within each, what waited longest goes first. **Reviews, fixes and rebases come b
 
 Providers are checked again every few minutes. These skips are kept across a restart.
 
+**An agent that reaches the limit mid-work waits.** Its item says until when, and the agent carries on by itself a minute after the reset. The factory sends it no reminder meanwhile, and doesn't judge a pull request before the fix it was working on is done. A review moves to another provider instead of waiting.
+
 **A provider that isn't signed in** gets one inbox item, such as "OpenCode isn't signed in (openai/gpt-5.5): run `opencode auth login`", instead of a "Run failed" item for each failed session. Later failures update that item (counting the attempts), and it closes by itself once a factory session on that provider completes a turn. After signing in, press **Check now** to use the provider again at once.
 
 **When the reviewer's provider isn't available,** the **When the reviewer's provider is unavailable** setting decides:
