@@ -36,7 +36,10 @@ import {
   VaultSealError,
 } from "./crypto";
 import { parseEnvText } from "./env-import";
+import { erasing } from "./erase";
+import { allows, describeBounds, describeUse, toGrant } from "./grants";
 import { HiddenValues } from "./hidden-values";
+import { NOT_KEPT } from "./reasons";
 import { redactEvent, redactText } from "./redaction";
 
 /** Where and by whom a value is to be applied, matched against grants (§3.3). */
@@ -105,7 +108,8 @@ export class VaultService {
     this.values.clear();
     const items = this.itemCount();
     const { keys } = this.deps;
-    if (keys.backend === "memory" && !this.deps.allowMemoryKey) {
+    const kept = this.deps.allowMemoryKey || (keys.backend !== "memory" && keys.lasting !== false);
+    if (!kept && (items === 0 || keys.backend === "memory")) {
       return this.settle(
         "unavailable",
         "There is no OS keychain to keep the Vault's key in, so the Vault can't keep anything. On Linux, install and unlock a Secret Service keyring (GNOME Keyring or KWallet), then restart Agent Rishi.",
@@ -176,7 +180,7 @@ export class VaultService {
         this.deps.log?.(`vault: item ${row.id} can't be decrypted`);
       }
     }
-    return this.settle("ready", null);
+    return this.settle("ready", kept ? null : NOT_KEPT);
   }
 
   status(): VaultStatus {
@@ -207,7 +211,7 @@ export class VaultService {
    * all at once. Lines left out, and variables the Vault already has, come back with why.
    */
   importEnv(text: string): ImportVaultEnvResponse {
-    this.readyKey();
+    this.sealingKey();
     const { entries, skipped } = parseEnvText(text);
     const existing = new Set(
       this.db
@@ -234,7 +238,7 @@ export class VaultService {
     requests: CreateVaultItemRequest[],
     action: "item.created" | "item.imported",
   ): VaultItem[] {
-    const key = this.readyKey();
+    const key = this.sealingKey();
     const at = this.now();
     const made = requests.map((request) => {
       const row: ItemRow = {
@@ -266,33 +270,40 @@ export class VaultService {
 
   update(id: string, request: UpdateVaultItemRequest): VaultItem {
     const row = this.row(id);
-    const key = request.value === undefined ? null : this.readyKey();
+    const key = request.value === undefined ? null : this.sealingKey();
     const at = this.now();
     const next: ItemRow = { ...row, name: request.name ?? row.name, updatedAt: at };
     if (key && request.value !== undefined)
       next.sealed = seal(key, request.value, itemContext(row));
-    this.db.transaction((tx) => {
-      tx.update(vaultItems)
-        .set({ name: next.name, sealed: next.sealed, updatedAt: at })
-        .where(eq(vaultItems.id, id))
-        .run();
-      if (next.name !== row.name) {
-        this.record(tx, "item.renamed", next, { detail: `was "${row.name}"` });
-      }
-      if (request.value !== undefined) this.record(tx, "item.value_changed", next, {});
-    });
-    if (request.value !== undefined) this.remember(id, request.value);
+    const save = () =>
+      this.db.transaction((tx) => {
+        tx.update(vaultItems)
+          .set({ name: next.name, sealed: next.sealed, updatedAt: at })
+          .where(eq(vaultItems.id, id))
+          .run();
+        if (next.name !== row.name) {
+          this.record(tx, "item.renamed", next, { detail: `was "${row.name}"` });
+        }
+        if (request.value !== undefined) this.record(tx, "item.value_changed", next, {});
+      });
+    if (request.value === undefined) save();
+    else {
+      erasing(this.db, save);
+      this.values.set(id, request.value);
+    }
     return this.toItem(next);
   }
 
   /** Delete an item and its grants. Works while locked; an emptied locked Vault opens again. */
   async delete(id: string): Promise<void> {
     const row = this.row(id);
-    this.db.transaction((tx) => {
-      tx.delete(vaultGrants).where(eq(vaultGrants.itemId, id)).run();
-      tx.delete(vaultItems).where(eq(vaultItems.id, id)).run();
-      this.record(tx, "item.deleted", row, {});
-    });
+    erasing(this.db, () =>
+      this.db.transaction((tx) => {
+        tx.delete(vaultGrants).where(eq(vaultGrants.itemId, id)).run();
+        tx.delete(vaultItems).where(eq(vaultItems.id, id)).run();
+        this.record(tx, "item.deleted", row, {});
+      }),
+    );
     this.values.delete(id);
     if (this.state !== "ready" && this.itemCount() === 0) await this.open();
   }
@@ -422,6 +433,23 @@ export class VaultService {
     return value;
   }
 
+  /** Record that a granted item was kept from `use`, and why. */
+  refuse(itemId: string, use: VaultUse, detail: string): void {
+    const sessionId = use.sessionId ?? null;
+    const row = this.row(itemId);
+    this.db.transaction((tx) => this.record(tx, "item.use_refused", row, { sessionId, detail }));
+  }
+
+  /** The items a session was given in its environment (a use without a destination), ever. */
+  usedBy(sessionId: string): string[] {
+    const uses = this.db
+      .selectDistinct({ id: vaultAudit.itemId, detail: vaultAudit.detail })
+      .from(vaultAudit)
+      .where(and(eq(vaultAudit.sessionId, sessionId), eq(vaultAudit.action, "item.used")))
+      .all();
+    return uses.flatMap((u) => (u.detail?.endsWith("destination none") ? [u.id] : []));
+  }
+
   /** Every readable value, longest first: for redaction outside the event log (exports). */
   knownValues(): readonly string[] {
     return this.values.all;
@@ -450,6 +478,13 @@ export class VaultService {
     throw new ServiceError(503, "vault_unavailable", reason);
   }
 
+  /** The key for a new value: refused while the key itself wouldn't survive a restart. */
+  private sealingKey(): Buffer {
+    const key = this.readyKey();
+    if (this.reason) throw conflict(this.reason, "vault_key_not_kept");
+    return key;
+  }
+
   private opens(key: Buffer, sealed: string): boolean {
     try {
       return open(key, sealed, this.checkContext()) === KEY_CHECK_TEXT;
@@ -460,10 +495,6 @@ export class VaultService {
 
   private checkContext(): SealContext {
     return { id: KEY_CHECK, owner: this.deps.owner.id, purpose: KEY_CHECK };
-  }
-
-  private remember(id: string, value: string): void {
-    this.values.set(id, value);
   }
 
   private itemCount(): number {
@@ -514,34 +545,4 @@ export class VaultService {
 
 function itemContext(row: Pick<ItemRow, "id" | "owner" | "kind">): SealContext {
   return { id: row.id, owner: row.owner, purpose: row.kind };
-}
-
-function toGrant(row: GrantRow): VaultGrant {
-  return { ...row, scope: row.scope as VaultGrant["scope"] };
-}
-
-/** Whether a grant covers this use: every bound it sets matches, and it hasn't ended. */
-function allows(grant: GrantRow, use: VaultUse, at: string): boolean {
-  if (grant.expiresAt !== null && grant.expiresAt <= at) return false;
-  if (grant.role !== null && grant.role !== use.role) return false;
-  if (grant.projectId !== null && grant.projectId !== use.projectId) return false;
-  return grant.destination === null || grant.destination === use.destination;
-}
-
-function describeBounds(g: Pick<GrantRow, "role" | "projectId" | "destination" | "expiresAt">) {
-  const parts = [
-    `role ${g.role ?? "any"}`,
-    `project ${g.projectId ?? "any"}`,
-    `destination ${g.destination ?? "any"}`,
-  ];
-  if (g.expiresAt) parts.push(`until ${g.expiresAt}`);
-  return parts.join(", ");
-}
-
-function describeUse(use: VaultUse): string {
-  return [
-    `role ${use.role ?? "none"}`,
-    `project ${use.projectId ?? "none"}`,
-    `destination ${use.destination ?? "none"}`,
-  ].join(", ");
 }

@@ -14,9 +14,11 @@ import type { SimpleCommand } from "./shell";
 const HARMLESS = new Set(["find-certificate", "find-identity", "verify-cert", "help", "error"]);
 /** `secret-tool`'s that show a secret. */
 const SHOWS = new Set(["lookup", "search"]);
+/** `keyctl`'s that print a key from the Linux kernel's keyring; the others show names and ids. */
+const PRINTS = new Set(["print", "pipe", "read"]);
 /** Libraries and calls that read a keychain, in an interpreter's one-liner. */
 const IN_CODE =
-  /\bkeyring\b|\bkeytar\b|\bsecretstorage\b|\bCredRead|\bCredEnumerate|\bPasswordVault\b|\bSecItemCopyMatching\b|\bSecKeychain|org\.freedesktop\.secrets/i;
+  /\bkeyring\b|\bkeyutils\b|\bkeytar\b|\bsecretstorage\b|\bCredRead|\bCredEnumerate|\bPasswordVault\b|\bSecItemCopyMatching\b|\bSecKeychain|org\.freedesktop\.secrets/i;
 /** Options that hand an interpreter its code. */
 const CODE = /^(?:-[a-z]*[cep]|--eval|--print|-command|-encodedcommand)$/i;
 /** PowerShell's, from the modules people install for it. */
@@ -37,6 +39,8 @@ export function keychainCommand(cmd: SimpleCommand): RiskAssessment | undefined 
         : undefined;
     case "secret-tool":
       return first && SHOWS.has(first) ? ASKS : undefined;
+    case "keyctl":
+      return first && PRINTS.has(first) ? ASKS : undefined;
     case "keyring":
       return first === "get" ? ASKS : undefined;
     default:

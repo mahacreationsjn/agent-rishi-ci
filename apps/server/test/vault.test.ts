@@ -61,6 +61,19 @@ describe("Vault sealing", () => {
     expect(() => open(key, sealed, { ...ctx, purpose: "env-secret" })).toThrow(VaultSealError);
   });
 
+  it("refuses a value whose check was cut short, which is easier to forge", () => {
+    const key = newDataKey();
+    const [v, iv, tag, body] = seal(key, KEY_VALUE, ctx).split(".");
+    for (const bytes of [15, 12, 8, 4, 0]) {
+      const short = Buffer.from(tag as string, "base64url")
+        .subarray(0, bytes)
+        .toString("base64url");
+      expect(() => open(key, [v, iv, short, body].join("."), ctx), `${bytes}`).toThrow(
+        VaultSealError,
+      );
+    }
+  });
+
   it("refuses a damaged value", () => {
     const key = newDataKey();
     const [v, iv, tag, body] = seal(key, KEY_VALUE, ctx).split(".");

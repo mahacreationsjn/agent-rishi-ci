@@ -277,10 +277,25 @@ describe("connections", () => {
     const made = await service.create({ name: "A", provider: "anthropic", vaultItemId: key.id });
     for (const g of vault.listGrants(key.id)) vault.revoke(g.id);
     const calls = seen.length;
+    // Shown at once, before anyone checks it again.
+    for (const now of [service.get(made.id), service.list()[0]]) {
+      expect(now).toMatchObject({
+        level: "configured",
+        verifiedAt: null,
+        lastCheck: { ok: false },
+      });
+      expect(now?.lastCheck?.message).toMatch(/isn't granted/);
+    }
     const after = await service.check(made.id);
     expect(after.level).toBe("configured");
     expect(after.lastCheck?.message).toMatch(/isn't granted/);
     expect(seen.length).toBe(calls);
+    // Chosen again, it is granted and verified again; deleted, it says that.
+    const back = await service.update(made.id, { vaultItemId: key.id });
+    expect(back.level).toBe("verified");
+    await vault.delete(key.id);
+    expect(service.get(made.id)).toMatchObject({ level: "configured" });
+    expect(service.get(made.id).lastCheck?.message).toMatch(/deleted from the Vault/);
   });
 
   it("refuses a key for another provider, or an environment variable", async () => {

@@ -116,6 +116,7 @@ export * from "./tools";
 export * from "./updates";
 export * from "./usage";
 export * from "./vault";
+export * from "./vault-env";
 export * from "./version";
 export * from "./video";
 export * from "./vision";

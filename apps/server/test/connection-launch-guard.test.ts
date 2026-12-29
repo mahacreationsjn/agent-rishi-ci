@@ -31,10 +31,13 @@ let asked: Array<{ connectionId: string; model?: string | null }>;
 /** Whether it knows the models' limits, and whether a start asked for them. */
 let knowsLimits: boolean;
 let askedLimits: Array<boolean | undefined>;
+/** The sessions whose environment secrets were read. */
+let opened: string[];
 let checks: Array<{ connectionId: string; model: string; sessionId: string; role: string }>;
 
-function launcherWith(refuse = false): SessionLauncher {
+function launcherWith(refuse = false, remote = false): SessionLauncher {
   const runner = {
+    ...(remote ? { remote: () => ({ backend: "ssh" }) } : {}),
     isConnected: () => true,
     runnerId: () => "r1",
     providers: () => [],
@@ -76,6 +79,12 @@ function launcherWith(refuse = false): SessionLauncher {
     orchestratorDir: join(env.dir, "orchestrator"),
     tokens: new McpTokenStore(env.db.db),
     connections,
+    secretEnv: {
+      open: (s) => {
+        opened.push(s.id);
+        return { DATABASE_URL: "postgres://secret" };
+      },
+    },
     models: {
       assertAllowed: () => {
         if (refuse) throw Object.assign(new Error("not allowed"), { code: "model_not_allowed" });
@@ -88,6 +97,7 @@ beforeEach(() => {
   env = createGithubEnv();
   sent = [];
   asked = [];
+  opened = [];
   checks = [];
   capable = true;
   knowsLimits = true;
@@ -114,6 +124,22 @@ describe("starting a session on a connection", () => {
     expect(starts()[0]).toMatchObject({
       options: { apiConnection: { connectionId: "con_1", key: TEST_KEY } },
     });
+  });
+
+  it("gives environment secrets to a session on this computer, and never to another one", async () => {
+    const start = async (remote: boolean) => {
+      const session = env.addSession({ status: "starting", provider: "claude", model: "claude-x" });
+      await launcherWith(false, remote)
+        .launch(session.id, { workspace: { mode: "existing", path: env.dir }, input })
+        .catch(() => {});
+      return session.id;
+    };
+    const here = await start(false);
+    expect(starts()[0]).toMatchObject({ options: { env: { DATABASE_URL: "postgres://secret" } } });
+    sent = [];
+    await start(true);
+    expect(opened).toEqual([here]);
+    expect(JSON.stringify(sent)).not.toContain("postgres://secret");
   });
 
   it.each([true, false])(

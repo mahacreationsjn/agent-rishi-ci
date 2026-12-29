@@ -105,6 +105,7 @@ import { billingFromSetup } from "./usage/billing";
 import { BudgetRelease } from "./usage/release";
 import { UsageService, type UsageServiceOptions } from "./usage/usage-service";
 import { ProviderUtilityService, runnerOneShot, type UtilityService } from "./utility";
+import { sessionEnvOf } from "./vault/session-env";
 import { VaultService } from "./vault/vault-service";
 import { videoDelivery } from "./videos/delivery";
 import { VideoService } from "./videos/video-service";
@@ -375,6 +376,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     createGitBroker({ exec, token: async () => (await github.auth.token())?.value ?? null });
   const owner = ensureLocalOwner(opts.db);
   const vault = opts.vault ?? new VaultService({ db: opts.db, keys: opts.secrets, owner });
+  const secretEnv = sessionEnvOf(vault, runners, opts.log);
   const connections = new ConnectionService({
     db: opts.db,
     vault,
@@ -421,6 +423,7 @@ export function createServices(opts: ServicesOptions): AppServices {
   const launcher = new SessionLauncher({
     toolKinds,
     connections,
+    secretEnv,
     models,
     repo: sessionRepo,
     projects,
@@ -501,7 +504,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       runner: opts.runner,
       runners,
       repo: sessionRepo,
-      connections,
+      stale: (s) => connections.staleKey(s, true) || secretEnv.stale(s, true),
       log: opts.log,
     }),
     db: opts.db,
@@ -629,7 +632,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     budgetRelease.wake();
     waitingModels.wake();
   };
-  sessions.turnHooks.staleKey = (session) => connections.staleKey(session);
+  sessions.turnHooks.staleKey = (s) => connections.staleKey(s) || secretEnv.stale(s);
   connections.setBudgetGate(budgetGate);
   connections.setOnChanged(() => waitingModels.wake());
   launcher.setBudgetGate(budgetGate, onHeldChanged, usage);

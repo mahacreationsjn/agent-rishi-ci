@@ -25,6 +25,7 @@ import { connections } from "../../db/schema";
 import { badRequest, errorMessage, notFound, ServiceError } from "../errors";
 import type { VaultService } from "../vault/vault-service";
 import { modelChecks, modelLimits, models, passingCheck } from "./connection-models";
+import { asItIs } from "./lost-key";
 import { baseUrlFor, listModels, ModelListError, privateAddress } from "./model-list";
 import { checkToolUse, type ToolCheckOutcome } from "./tool-check";
 
@@ -137,7 +138,7 @@ export class ConnectionService {
       .from(connections)
       .orderBy(connections.createdAt)
       .all()
-      .map(toConnection);
+      .map((row) => this.shown(row));
   }
 
   /** Whether its models run on this computer or a private network, so using them costs nothing. */
@@ -147,7 +148,11 @@ export class ConnectionService {
   }
 
   get(id: string): Connection {
-    return toConnection(this.row(id));
+    return this.shown(this.row(id));
+  }
+
+  private shown(row: Row): Connection {
+    return asItIs(toConnection(row), this.stillGranted(row), this.deps.vault, this.now());
   }
 
   /** Save a connection and check it straight away. */

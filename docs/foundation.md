@@ -49,14 +49,14 @@ Secrets, connections, profiles, role templates and teams carry them. Nothing che
 
 ## 3. Vault
 
-The Vault holds the secrets agents use. **Agent Rishi puts a secret where it is needed; the model never sees its value.**
+The Vault holds the secrets agents use. **Agent Rishi puts a secret where it is needed, and hides its value in everything it stores or shows.** A connection's key never reaches the agent's commands, so the model can't see it. An environment secret has to: a command the agent runs can use it, and one that prints it shows it to the model.
 
 ### 3.1 Items
 
 | Kind | Example | Where Agent Rishi applies it | When |
 |---|---|---|---|
 | `api-credential` | A model provider's API key | The environment of the session process that uses the connection, or a header the server adds | First |
-| `env-secret` | A database URL, an MCP server's token | The environment of the chosen project's sessions or MCP server, nothing else | Second |
+| `env-secret` | A database URL, a staging token | The environment of the sessions its grants cover, on this computer; nothing else | Second |
 | `login` (optional TOTP key) | A staging dashboard | Typed into the matching sign-in form by the runner's browser, never by the agent | Later |
 
 Payment cards are not stored.
@@ -64,7 +64,8 @@ Payment cards are not stored.
 ### 3.2 Storage
 
 - Items are encrypted with AES-256-GCM in Agent Rishi's data folder. Each value's associated data binds it to its item id, owner and purpose, so a copied value doesn't decrypt elsewhere.
-- Only the data key lives in the OS keychain (through the existing `SecretStore`).
+- Only the data key lives in the OS keychain (through the existing `SecretStore`). On Linux that means the Secret Service: the kernel's keyring, which the keychain library falls back to without saying so, is empty after a restart, so no Vault is started on it.
+- A value opens only with GCM's whole 16-byte tag. A replaced or deleted value's ciphertext is wiped from the database's files (`erase.ts`); copies in database backups stay until those are rotated.
 - **Fail closed.** A missing or wrong key stops the Vault; it never overwrites or re-creates data it can't read. Unreadable items can still be deleted.
 - Storage sits behind an interface, so a company can later plug in its own secret manager.
 
@@ -92,7 +93,9 @@ Agent Rishi itself can read a value while it applies it, and a website keeps wha
 - **Fail closed.** Three states:
   - `ready`.
   - `locked`: the key is missing, damaged or doesn't match the items' check value. Nothing is read, made or overwritten, and the key is never re-created while items remain. Items can still be renamed and deleted; deleting the last one starts an empty Vault.
-  - `unavailable`: no OS keychain. The in-memory fallback can't hold the key, because it would be lost on restart.
+  - `unavailable`: no OS keychain, or on Linux no Secret Service. The in-memory fallbacks can't hold the key, because it would be lost on restart.
+
+  A Linux install whose key an earlier version put in the kernel's keyring still opens until the restart that would lose it. It is `ready` with a `reason` that says so, takes no new values (`vault_key_not_kept`), and moves the key once there is a Secret Service.
 
   A value that doesn't open, for example one copied onto another item, marks only that item unreadable.
 - **Restoring a backup:** on the same computer, a restored database opens with the keychain's key. On another computer it is `locked`.
@@ -105,11 +108,17 @@ Agent Rishi itself can read a value while it applies it, and a website keeps wha
   - Import a `.env` file (`POST /api/vault/import-env`). Each `NAME=value` becomes an `env-secret` named after it, all in one transaction. Lines left out, and variables already in the Vault, come back with the reason, never the value.
   - See the Vault's activity.
   - A locked or unavailable Vault says why and offers nothing to add.
+- **Environment secrets in sessions** (`session-env.ts`):
+  - A session gets each `env-secret` a grant without a destination covers by role and project, when its CLI opens. Two items with one name: the one changed last. Every use is in the activity.
+  - **Not given, whatever the grant says** (`envSecretWithheld`): names that decide how programs run (`PATH`, `NODE_OPTIONS`, `LD_*`, …), and the ones that session's CLI signs in with. A project's `ANTHROPIC_API_KEY` in a Claude Code session would move it, and its bill, from the user's plan to that key. The activity says it was held back and why.
+  - **Changes.** A CLI reads its environment once. A session whose secrets changed is opened again before its next turn, with its conversation; one that lost a secret while it works is closed within 15 seconds, like one that lost its connection's key.
+  - **Only on this computer.** A sandbox, WSL or SSH runner gets none.
+  - The runner hides every value it was given in what sessions emit, before its journal is written, until it stops. An agent CLI's own files are the CLI's: a value an agent printed can be in its conversation there.
+- **A connection that lost its key** (deleted, or its grant removed or ended) shows as not verified at once, and says why.
 - **Still to come:**
+  - environment secrets for MCP servers (`mcp:<name>` grants);
   - CSV import from a password manager, with `login` items;
-  - applying values to sessions (F6b, for API-key connections);
   - the Inbox request for an ungranted item;
-  - redaction in the runner's own journal once values reach the runner;
   - `login` items.
 
 ## 4. Connections

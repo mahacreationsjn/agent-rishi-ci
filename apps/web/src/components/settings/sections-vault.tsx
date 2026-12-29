@@ -34,6 +34,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useClient } from "@/lib/api";
 import { useSnapshotData } from "@/lib/queries";
 import { Segmented, SettingRow, SettingsSection } from "./settings-ui";
+import { EnvSecretUse, VaultNotice } from "./vault-notes";
 
 const vaultKey = ["vault"] as const;
 
@@ -72,7 +73,11 @@ const selectClass = "h-8 rounded-md border border-border bg-background px-2 text
 
 function useVaultInvalidate() {
   const queryClient = useQueryClient();
-  return () => void queryClient.invalidateQueries({ queryKey: vaultKey });
+  return () => {
+    void queryClient.invalidateQueries({ queryKey: vaultKey });
+    // A connection that lost its key, or got it back, says so.
+    void queryClient.invalidateQueries({ queryKey: ["connections"] });
+  };
 }
 
 function itemSummary(item: VaultItem): string {
@@ -95,24 +100,15 @@ export function VaultSettings() {
   });
   const items = useQuery({ queryKey: [...vaultKey, "items"], queryFn: () => client.vault.items() });
   const ready = status.data?.state === "ready";
+  // With a reason, it opens but its key isn't kept: a new value would be lost with it.
+  const takesValues = ready && !status.data?.reason;
   return (
     <>
       <SettingsSection
         title="Vault"
-        description="Secrets your agents use. Agent Rishi applies a value where you've granted it; the model never sees it, and Agent Rishi hides it in transcripts. A saved value can't be shown again."
+        description="Secrets your agents use. Agent Rishi applies a value where you've granted it and hides it in transcripts. A saved value can't be shown again."
       >
-        {status.data && !ready && (
-          <div
-            className="px-4 py-3.5 text-[13px] text-status-waiting"
-            role="alert"
-            data-testid="vault-status"
-          >
-            <div className="font-medium">
-              {status.data.state === "locked" ? "The Vault is locked" : "The Vault is unavailable"}
-            </div>
-            <div className="mt-0.5 text-2xs leading-relaxed">{status.data.reason}</div>
-          </div>
-        )}
+        {status.data && <VaultNotice status={status.data} />}
         {items.data?.length === 0 && (
           <div className="px-4 py-3.5 text-[13px] text-muted-foreground">No secrets yet.</div>
         )}
@@ -120,8 +116,8 @@ export function VaultSettings() {
           <VaultItemRow key={item.id} item={item} ready={ready} />
         ))}
       </SettingsSection>
-      {ready && <AddSecret />}
-      {ready && <ImportEnv />}
+      {takesValues && <AddSecret />}
+      {takesValues && <ImportEnv />}
       <VaultActivity />
     </>
   );
@@ -224,6 +220,9 @@ function VaultItemDetails({ item, ready }: { item: VaultItem; ready: boolean }) 
           </Button>
         </div>
       )}
+      {item.kind === "env-secret" &&
+        !isGithubIssuesCredential(item) &&
+        !isGithubCommentCredential(item) && <EnvSecretUse name={item.envName} />}
       <Grants item={item} />
       <Button size="sm" variant="ghost" onClick={() => setConfirming(true)}>
         <Trash2 /> Delete
