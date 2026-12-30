@@ -15,7 +15,8 @@ export function onlyReads(role: RoleTemplateFile): boolean {
 }
 
 export function permissionGate(run: TeamRun): boolean {
-  return needsTeamPermissions(run.roles) && !run.permissionApproval;
+  const asks = needsTeamPermissions(run.roles) || run.unlistedModels?.length;
+  return Boolean(asks) && !run.permissionApproval;
 }
 
 export function roleSession(run: TeamRun, role: RoleTemplateFile): TeamSession {
@@ -54,7 +55,8 @@ export function permissionDetails(run: TeamRun): string {
       ].join("\n"),
     )
     .join("\n\n");
-  return hasCodingRole
+  const rights = hasCodingRole
     ? `Coding task team execution requires Technical Scope & Write Approval:\n\n${body}`
     : body;
+  return [...(run.unlistedModels ?? []), rights].filter(Boolean).join("\n\n");
 }

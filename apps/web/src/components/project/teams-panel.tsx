@@ -7,6 +7,7 @@ import { SectionLabel } from "@/components/common/bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useClient } from "@/lib/api";
+import { reportModelText, teamRunReason } from "./team-run-words";
 
 export function TeamsPanel({ projectId }: { projectId: string }) {
   const id = useId();
@@ -163,16 +164,7 @@ function TeamRunRow({ run }: { run: TeamRun }) {
         : [],
     ),
   ];
-  const reason =
-    run.reason === "review_limit"
-      ? "Review limit reached. Add context or resume when ready."
-      : run.reason === "invalid_report"
-        ? "The role's answer wasn't the report its file declares. Add context or resume to ask it again."
-        : run.reason === "parallel_validation_failed"
-          ? "Not every validator gave its report. Resume to ask only those again."
-          : run.reason?.startsWith("Declared ")
-            ? run.reason
-            : null;
+  const reason = teamRunReason(run);
 
   return (
     <details className="rounded-xl border border-border px-4 py-3">
@@ -263,6 +255,7 @@ function TeamRunRow({ run }: { run: TeamRun }) {
           <details key={report.id}>
             <summary className="cursor-pointer text-muted-foreground">
               {report.stepId} · {report.roleId} · {report.provider}
+              {report.model && ` · ${reportModelText(report.model)}`}
             </summary>
             <Link
               to="/sessions/$sessionId"

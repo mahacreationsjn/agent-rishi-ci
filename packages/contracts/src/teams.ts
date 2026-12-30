@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Id, StepFailures, Timestamp } from "./common";
+import { AnsweringModels, ReportModel } from "./model-proof";
 import {
   ROLE_FIELDS,
   RoleTemplateFile,
@@ -99,6 +100,8 @@ export const TeamReport = z.strictObject({
   sessionId: Id,
   roleId: RoleTemplateId,
   provider: z.string(),
+  /** Absent: a report from before this was kept, or one of several sessions. */
+  model: ReportModel.optional(),
   schemaVersion: z.literal(1),
   inputReportIds: z.array(Id),
   recordedAt: Timestamp,
@@ -131,6 +134,7 @@ export const ParallelSlotState = z.strictObject({
   error: z.string().nullable().default(null),
   counted: z.boolean().default(false),
   failures: StepFailures.optional(),
+  answered: AnsweringModels.optional(),
 });
 export type ParallelSlotState = z.infer<typeof ParallelSlotState>;
 
@@ -164,6 +168,8 @@ export const TeamRun = z.strictObject({
   stepFailures: StepFailures.optional(),
   parallel: z.array(ParallelSlotState).nullable().optional(),
   gateId: Id.nullable(),
+  /** Exact models of its roles outside the owner's list, as the approval names them. */
+  unlistedModels: z.array(z.string()).optional(),
   /** Permission confirmation covers this run’s immutable role definitions. */
   permissionApproval: z.strictObject({ gateId: Id, approvedAt: Timestamp }).optional(),
   runLimitUsd: z.number().positive().optional(),

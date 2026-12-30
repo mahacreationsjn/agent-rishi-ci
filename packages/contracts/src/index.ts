@@ -62,6 +62,7 @@ export * from "./media";
 export * from "./memory";
 export * from "./model-policy";
 export * from "./model-profiles";
+export * from "./model-proof";
 export * from "./network";
 export * from "./operational-caps";
 export * from "./orchestration";
