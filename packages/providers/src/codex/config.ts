@@ -14,6 +14,7 @@ import type {
   SandboxMode,
   SandboxPolicy,
 } from "./protocol/v2";
+import { othersToolsOff } from "./restricted";
 
 /**
  * Native sandbox + approval policy per autonomy level (§11.2):
@@ -113,6 +114,8 @@ export function codexConfigOverrides(
   opts: SessionOptions,
   tempRoots: readonly string[] = osTempRoots(),
   excluded: readonly string[] = [],
+  /** The MCP servers Codex has configured, for a session with `ownToolsOnly`. */
+  configured: readonly string[] = [],
 ): Record<string, JsonValue> {
   const { networkAccess } = codexPolicy(opts.autonomy, opts.readOnly);
   const config: Record<string, JsonValue> = {
@@ -120,6 +123,10 @@ export function codexConfigOverrides(
   };
   const roots = codexWritableRoots(opts, tempRoots);
   if (roots.length) config["sandbox_workspace_write.writable_roots"] = roots;
+  if (opts.ownToolsOnly) {
+    const own = new Set(opts.mcpServers.map((s) => s.name));
+    Object.assign(config, othersToolsOff(configured.filter((name) => !own.has(name))));
+  }
   for (const server of opts.mcpServers) Object.assign(config, mcpOverride(server));
   // A session on an OpenAI API-key connection: its own model provider, no OpenAI sign-in.
   Object.assign(config, codexConnectionOverrides(opts, excluded));

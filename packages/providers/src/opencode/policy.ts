@@ -14,6 +14,7 @@ import {
   touchesAgentRishi,
 } from "../policy/assessment";
 import { dialectOf, knownShell } from "../policy/known-shell";
+import { OWN_TOOLS_ONLY } from "../policy/own-tools";
 import { resolveAgainst } from "../policy/paths";
 import { readOnlyCommandDenial } from "../policy/read-only";
 import {
@@ -87,6 +88,12 @@ export function riskContext(opts: SessionOptions): RiskContext {
   };
 }
 
+/** The policy for a session's options. */
+export function openCodePolicy(opts: SessionOptions): OpenCodePolicy {
+  const { autonomy, readOnly, toolKinds, ownToolsOnly } = opts;
+  return new OpenCodePolicy(autonomy, riskContext(opts), readOnly, toolKinds, ownToolsOnly);
+}
+
 export class OpenCodePolicy {
   private readonly sessionAllow = new Set<string>();
 
@@ -97,6 +104,8 @@ export class OpenCodePolicy {
     private readonly readOnly = false,
     /** The owner's declarations of what MCP tools do (§7). */
     private toolKinds: readonly ToolKindRule[] = [],
+    /** Other servers' tools are refused (`SessionOptions.ownToolsOnly`). */
+    private readonly ownToolsOnly = false,
   ) {}
 
   /**
@@ -155,6 +164,11 @@ export class OpenCodePolicy {
     return this.readOnly || this.autonomy === "read_only";
   }
 
+  /** Every tool but OpenCode's reading ones asks, so that the policy can refuse it. */
+  get asksEveryTool(): boolean {
+    return this.isReadOnly || this.ownToolsOnly;
+  }
+
   /**
    * Switch the level; it applies from the next permission request. Read-only forgets the
    * session's remembered approvals, so switching back later asks again.
@@ -173,6 +187,7 @@ export class OpenCodePolicy {
       if (this.isReadOnly) {
         return { kind: "deny", message: this.refusal("this tool is not allowed") };
       }
+      if (this.ownToolsOnly) return { kind: "deny", message: OWN_TOOLS_ONLY };
       return {
         kind: "ask",
         action: "tool",
@@ -213,6 +228,9 @@ export class OpenCodePolicy {
         // change things.
         if (this.isReadOnly && !READING_ACTIONS.includes(request.action)) {
           return { kind: "deny", message: this.refusal("this tool is not allowed") };
+        }
+        if (this.ownToolsOnly && !READING_ACTIONS.includes(request.action)) {
+          return { kind: "deny", message: OWN_TOOLS_ONLY };
         }
         return {
           kind: "ask",

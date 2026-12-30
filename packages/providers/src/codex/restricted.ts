@@ -33,6 +33,12 @@ const OFF = [
 export function toolsOff(mcpServers: readonly string[]): Record<string, JsonValue> {
   const config: Record<string, JsonValue> = { web_search: "disabled" };
   for (const feature of OFF) config[`features.${feature}`] = false;
+  return { ...config, ...serversOff(mcpServers) };
+}
+
+/** Config overrides that switch these MCP servers off. Throws as `toolsOff` does. */
+function serversOff(mcpServers: readonly string[]): Record<string, JsonValue> {
+  const config: Record<string, JsonValue> = {};
   for (const name of mcpServers) {
     if (!/^[\w-]+$/.test(name)) {
       throw new Error(
@@ -42,6 +48,19 @@ export function toolsOff(mcpServers: readonly string[]): Record<string, JsonValu
     config[`mcp_servers.${name}.enabled`] = false;
   }
   return config;
+}
+
+/**
+ * Config overrides that leave a session its own tools (`SessionOptions.ownToolsOnly`): the apps
+ * of the user's ChatGPT account, their plugins and the MCP servers they configured are off.
+ */
+export function othersToolsOff(mcpServers: readonly string[]): Record<string, JsonValue> {
+  return {
+    "features.apps": false,
+    "features.plugins": false,
+    "features.remote_plugin": false,
+    ...serversOff(mcpServers),
+  };
 }
 
 /** The names of the MCP servers Codex has configured, from `config/read`. */

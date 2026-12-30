@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { OWN_MCP_SERVER } from "@agent-rishi/contracts";
 import type { AnswerReview } from "../approvals";
+import { OWN_TOOLS_ONLY } from "../policy/own-tools";
 import {
   ACCEPT,
   CONFIRM_ID,
@@ -28,7 +30,7 @@ import type {
  * - Codex's own approval for one of the user's MCP tools: an empty form whose `_meta` says
  *   `codex_approval_kind: "mcp_tool_call"`. Decided like any other tool call (approved by policy
  *   under Auto and Full, a card naming the server, tool and arguments under Supervised, declined
- *   under Read-only).
+ *   under Read-only, and in a session with only its own tools).
  * - A server's form: a question card built from its schema; the answers go back as its content.
  * - A server's link (URL mode, to sign in, say): a card showing it, which the user opens.
  * Anything else is declined, as before.
@@ -54,6 +56,9 @@ export async function handleElicitation(p: Params, ac: ApprovalContext): Promise
   // Outside a turn nothing waits on it, and there is no turn to show it in.
   if (!p.turnId) return DECLINED;
   const where = { threadId: p.threadId, turnId: p.turnId };
+  const others = ac.ownToolsOnly === true && p.serverName !== OWN_MCP_SERVER;
+  // A form or a link of another server's, in a session nobody watches.
+  if (others && asMeta(p._meta).codex_approval_kind !== "mcp_tool_call") return DECLINED;
   if (p.mode === "url") return openLink(p, where, ac);
   const meta = asMeta(p._meta);
   if (meta.codex_approval_kind === "mcp_tool_call") return toolApproval(p, meta, where, ac);
@@ -92,11 +97,12 @@ async function toolApproval(
     options: offersSession ? ["allow_once", "allow_session", "deny"] : ["allow_once", "deny"],
   };
   const ctx = ac.ctx(where.threadId, where.turnId);
-  if ((ac.autonomy?.() ?? "supervised") === "read_only") {
+  const readOnly = (ac.autonomy?.() ?? "supervised") === "read_only";
+  if (readOnly || (ac.ownToolsOnly === true && server !== OWN_MCP_SERVER)) {
     ac.broker.record(ctx, {
       ...item,
       status: "declined",
-      reason: READ_ONLY,
+      reason: readOnly ? READ_ONLY : OWN_TOOLS_ONLY,
       decision: "deny",
       decidedBy: "policy",
     });

@@ -14,6 +14,7 @@ import {
 } from "@agent-rishi/contracts";
 import { agentRishiSystemPrompt, MCP_SERVER_NAME } from "../../mcp/prompt";
 import { errorMessage, ServiceError } from "../errors";
+import { hasOwnToolsOnly } from "../factory/starter";
 import { agentSandbox } from "../projects/agent-sandbox";
 import {
   clonesWorkspaces,
@@ -655,6 +656,7 @@ export class SessionLauncher {
       agentRishiHome: this.deps.home,
       artifactsDir: this.deps.artifacts?.sessionDir(session.id),
       mcpServers,
+      ...(hasOwnToolsOnly(project, session) ? { ownToolsOnly: true } : {}),
       ...(ownBranch(session) ? { ownBranch: ownBranch(session) } : {}),
       ...(project?.agentCiEnv === false ? { ciEnv: false } : {}),
       ...agentSandbox(this.deps.projects, project, runner),

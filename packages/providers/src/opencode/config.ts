@@ -100,23 +100,24 @@ export function mcpPermission(server: string, tool: string): string {
  * asks too, after the user's own rules (the last match wins), so Agent Rishi's policy sends it to
  * the owner whatever OpenCode's config allows.
  *
- * A read-only session (`readOnly`: the MCP servers Agent Rishi gave it) asks about every tool but
- * OpenCode's own reading ones and those of its trusted servers, and the policy refuses it: nothing
- * says whether such a tool (another MCP server's, one the repository defines) only reads.
+ * A read-only session, and one with only its own tools (`guarded`: the MCP servers Agent Rishi gave
+ * it), asks about every tool but OpenCode's own reading ones and those of its trusted servers, and
+ * the policy refuses it: nothing says what such a tool (another MCP server's, one the repository
+ * defines) does.
  */
 export function sessionPermissions(
   toolKinds: readonly ToolKindRule[] = [],
-  readOnly: readonly McpServerConfig[] | false = false,
+  guarded: readonly McpServerConfig[] | false = false,
 ): OcPermissionRule[] {
-  if (toolKinds.length === 0 && !readOnly) return [...SESSION_PERMISSIONS];
+  if (toolKinds.length === 0 && !guarded) return [...SESSION_PERMISSIONS];
   const all = (action: string, effect: "ask" | "allow") => ({ action, resource: "*", effect });
   return [
     // First: the rules below are about single tools.
-    ...(readOnly
+    ...(guarded
       ? [
           all("*", "ask"),
           ...READING_ACTIONS.map((action) => all(action, "allow")),
-          ...readOnly
+          ...guarded
             .filter((s) => s.transport === "http" && s.trusted)
             .map((s) => all(mcpPermission(s.name, EVERY_TOOL), "allow")),
         ]

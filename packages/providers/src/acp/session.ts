@@ -12,7 +12,6 @@ import {
 import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
 import { ApprovalBroker } from "../approvals";
 import { AsyncQueue } from "../async-queue";
-import { knownShell } from "../policy/known-shell";
 import { explicitModel } from "../util/model";
 import { undeliveredNotice } from "../util/text";
 import { answerPermission } from "./approvals";
@@ -125,10 +124,7 @@ export class AcpSession implements ProviderSession {
       ...(config.spec.inputExcludesCache ? { inputExcludesCache: true } : {}),
     });
     this.broker = new ApprovalBroker(emit);
-    this.policy = policyFor(
-      opts,
-      config.spec.shell?.() ?? knownShell({ ...process.env, ...opts.env }),
-    );
+    this.policy = policyFor(opts, config.spec);
     this.planning = opts.planMode && !!config.spec.modes.plan;
     this.policy.planning = this.planning;
     this.model = explicitModel(opts.model);

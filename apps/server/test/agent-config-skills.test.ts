@@ -22,6 +22,7 @@ import { AgentConfigService } from "../src/services/agent-config/agent-config-se
 import { notFound, ServiceError } from "../src/services/errors";
 import type { ProjectService } from "../src/services/projects/project-service";
 import type { SessionRepo } from "../src/services/sessions/repo";
+import { sampleSession } from "./helpers";
 import { removeTree } from "./support/remove-tree";
 
 function put(path: string, content: string): void {
@@ -88,7 +89,7 @@ describe("skill switches", () => {
           return { id, path: repo };
         },
       } as unknown as ProjectService,
-      repo: { get: () => session } as unknown as SessionRepo,
+      repo: { get: () => ({ ...sampleSession, ...session }) } as unknown as SessionRepo,
       backupDir: backups,
       disabledHooksFile: join(dir, "disabled-hooks.json"),
       mcpProxyUrl: () => null,

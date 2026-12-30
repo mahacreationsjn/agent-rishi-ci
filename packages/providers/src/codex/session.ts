@@ -28,7 +28,7 @@ import { CodexEventMapper } from "./mapper";
 import { startAppServer } from "./process";
 import type { ServerNotification } from "./protocol";
 import type { Model, TurnStartParams } from "./protocol/v2";
-import { denyServerRequest } from "./restricted";
+import { configuredServers, denyServerRequest } from "./restricted";
 import type { CodexRpc } from "./rpc";
 import type { CodexSessionConfig } from "./session-config";
 import { openCodexThread, startTurn } from "./thread-open";
@@ -419,6 +419,7 @@ export class CodexSession implements ProviderSession {
             broker: this.broker,
             risk,
             autonomy: () => (this.opts.readOnly ? "read_only" : this.autonomy),
+            ownToolsOnly: this.opts.ownToolsOnly,
             ctx: (threadId, turnId) => this.mapper.requestCtx(threadId, turnId),
             filePaths: this.patches.of,
           });
@@ -456,6 +457,9 @@ export class CodexSession implements ProviderSession {
     const { approvalPolicy, sandbox } = codexPolicy(opts.autonomy, opts.readOnly);
     const resumeId = this.mapper.codexThreadId;
     const excluded = opts.apiConnection ? await userExcludes(rpc, opts.cwd) : [];
+    const configured = opts.ownToolsOnly
+      ? await configuredServers((method, params) => rpc.request(method, params), opts.cwd)
+      : [];
     const res = await openCodexThread(
       rpc,
       resumeId,
@@ -463,7 +467,7 @@ export class CodexSession implements ProviderSession {
         cwd: this.opts.cwd,
         approvalPolicy,
         sandbox,
-        config: codexConfigOverrides(opts, undefined, excluded),
+        config: codexConfigOverrides(opts, undefined, excluded, configured),
         // "Default" is left out so Codex uses the model from the user's config.
         ...(explicitModel(this.opts.model) ? { model: explicitModel(this.opts.model) } : {}),
         ...(this.opts.systemPrompt ? { developerInstructions: this.opts.systemPrompt } : {}),

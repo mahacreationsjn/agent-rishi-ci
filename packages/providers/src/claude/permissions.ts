@@ -8,6 +8,7 @@ import {
 } from "@agent-rishi/contracts";
 import type { PermissionMode } from "@anthropic-ai/claude-agent-sdk";
 import { asksAtEveryLevel, touchesAgentRishi } from "../policy/assessment";
+import { OWN_TOOLS_ONLY } from "../policy/own-tools";
 import { isInNotes, resolveAgainst } from "../policy/paths";
 import { readOnlyCommandDenial } from "../policy/read-only";
 import type { RiskContext } from "../policy/risk";
@@ -77,6 +78,8 @@ export class ClaudePolicy {
     private readonly readOnly = false,
     /** Agent Rishi's own MCP servers, by name: their tools run without asking. */
     private readonly trustedServers: readonly string[] = [],
+    /** Other MCP servers' tools are refused (`SessionOptions.ownToolsOnly`). */
+    private readonly ownToolsOnly = false,
   ) {}
 
   /** A tool of an MCP server that isn't Agent Rishi's: nothing says what it changes. */
@@ -126,10 +129,12 @@ export class ClaudePolicy {
   }
 
   /**
-   * Why a call is refused outright (read-only sessions, plan mode), or undefined. `dir` is the
+   * Why a call is refused outright (read-only sessions, plan mode, another server's tool in a
+   * session nobody watches), or undefined. `dir` is the
    * shell's current directory, as for `gate`.
    */
   denial(toolName: string, input: Record<string, unknown>, dir?: string): string | undefined {
+    if (this.ownToolsOnly && this.isForeignMcp(toolName)) return OWN_TOOLS_ONLY;
     if (this.isReadOnly && touchesAgentRishi(this.assess(toolName, input, dir))) {
       return this.readOnly
         ? `This session is read-only: Agent Rishi's own home and credential files are off limits. ${ROLE_ADVICE}`

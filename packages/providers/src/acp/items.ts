@@ -233,7 +233,7 @@ const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  * ACP's own tool kinds. A call of one of these kinds is that kind of call (a command, an edit,
  * a read, ...) whatever its name or title says, so it is never taken for an MCP tool.
  */
-const BUILTIN_KINDS: ReadonlySet<string> = new Set([
+export const BUILTIN_KINDS: ReadonlySet<string> = new Set([
   "read",
   "edit",
   "delete",

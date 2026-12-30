@@ -11,6 +11,8 @@ export interface ApprovalContext {
    * approved by policy instead of reaching the user (§11.2). Default `supervised`: ask for all.
    */
   autonomy?: () => AutonomyLevel;
+  /** Other MCP servers' tools and questions are refused (`SessionOptions.ownToolsOnly`). */
+  ownToolsOnly?: boolean;
   /**
    * Where a request's item goes, from the Codex thread and turn that raised it (a sub-agent's
    * requests go to its child thread).

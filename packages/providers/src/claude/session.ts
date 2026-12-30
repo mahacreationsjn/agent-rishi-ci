@@ -121,6 +121,7 @@ export class ClaudeSession implements ProviderSession {
       },
       opts.readOnly,
       opts.mcpServers.filter((s) => s.transport === "http" && s.trusted).map((s) => s.name),
+      opts.ownToolsOnly,
     );
     this.policy.setToolKinds(opts.toolKinds ?? []);
     this.planMode = opts.planMode;
