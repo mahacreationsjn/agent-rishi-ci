@@ -224,6 +224,27 @@ describe("a step whose context was compacted", () => {
     expect(card.body).toContain("Its context was compacted while it worked");
   });
 
+  it("spends no review round, and the review is what goes on when resumed", async () => {
+    project.write("reviewer", role("reviewer", [{ name: "accepted", type: "boolean" }]));
+    const review = { kind: "review_loop", id: "review", planner: "design", reviewer: "reviewer" };
+    project.write("t", team([{ ...review, maxRounds: 1, approveField: "accepted" }]));
+    let compacted: "input" | "no" = "input";
+    const reviewed = ({ provider }: RoleStart): TeamModelObservation => ({
+      ...{ state: "finished", provider, report: { accepted: true } },
+      compacted,
+    });
+    const { run, starts, service, id } = start(
+      (s) => (s.team.roleId === "design" ? answers()(s) : reviewed(s)),
+      { codex: [], claude: [] },
+    );
+    await expect.poll(() => run().status, wait).toBe("queued");
+    expect(run()).toMatchObject({ reason: "input_lost", loop: { phase: "review", reviews: 0 } });
+    compacted = "no";
+    service.resume(id);
+    await expect.poll(() => run().status, wait).toBe("completed");
+    expect(starts.map((s) => s.team.roleId)).toEqual(["design", "reviewer", "reviewer"]);
+  });
+
   it("fails only the validator it happened to", async () => {
     const families = ["a", "b"];
     project.write("t", team([{ kind: "parallel_validate", id: "v", role: "critic", families }]));

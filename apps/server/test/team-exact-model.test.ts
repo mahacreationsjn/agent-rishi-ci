@@ -200,6 +200,27 @@ describe("a team run with an exact model", () => {
     expect(starts).toHaveLength(1);
   });
 
+  it("says so in a loop's last review too, and spends no round on it", async () => {
+    project.write("planner", role("planner"));
+    const accepted = { report: [{ name: "accepted", type: "boolean" }] };
+    project.write("reviewer", role("reviewer", { exact: exact() }, accepted));
+    const review = { kind: "review_loop", id: "review", planner: "planner", reviewer: "reviewer" };
+    project.write("t", team([{ ...review, maxRounds: 1, approveField: "accepted" }]));
+    const { service } = project.run(
+      (s) =>
+        s.team.roleId === "planner"
+          ? finished(s, [])
+          : { ...finished(s, ["another"]), report: { accepted: true } },
+      { codex: [], claude: [] },
+    );
+    const { id } = service.create(project.projectId, "t", "Look");
+    await expect.poll(() => service.get(id).status, wait).toBe("queued");
+    expect(service.get(id)).toMatchObject({
+      reason: "other_model_answered:sarvam-105b:another",
+      loop: { phase: "review", reviews: 0 },
+    });
+  });
+
   it("takes the full name an alias stands for, and names the file allows", async () => {
     // Claude Code's session goes by the full name once it runs, whatever it was asked for.
     const alias = { source: "sign-in:claude", model: "opus", answersAs: ["m-0901"] };

@@ -116,20 +116,24 @@ export function withoutFailures(run: TeamRun): TeamRun {
   return rest;
 }
 
-/**
- * The run after an answer that isn't the report its role declares: the role is asked again, told
- * what was wrong, and only when that didn't help either does the run wait for the owner. A review
- * nobody gave spends none of the loop's rounds.
- */
-function askAgain(run: TeamRun, step: TeamStep, role: RoleTemplateFile, problem: string): TeamRun {
+/** The run waiting for the owner after an answer it can't use: no review, so no round is spent. */
+function unusable(run: TeamRun, step: TeamStep, reason: string): TeamRun {
   const review = step.kind === "review_loop" && run.loop.phase === "review";
-  const failed: TeamRun = {
+  return {
     ...withoutFailures(run),
     active: null,
     status: "queued",
-    reason: "invalid_report",
+    reason,
     loop: review ? { ...run.loop, reviews: Math.max(0, run.loop.reviews - 1) } : run.loop,
   };
+}
+
+/**
+ * The run after an answer that isn't the report its role declares: the role is asked again, told
+ * what was wrong, and only when that didn't help either does the run wait for the owner.
+ */
+function askAgain(run: TeamRun, step: TeamStep, role: RoleTemplateFile, problem: string): TeamRun {
+  const failed = unusable(run, step, "invalid_report");
   const stepFailures = onlyReads(role) ? oneMore(run.stepFailures, problem) : undefined;
   return stepFailures ? { ...failed, status: "ready", reason: null, stepFailures } : failed;
 }
@@ -199,16 +203,17 @@ export function afterAnswer(
   answer: TeamModelObservation,
   refused: (error: unknown) => void,
 ): TeamRun {
-  const waiting: TeamRun = { ...withoutFailures(run), status: "queued", active: null };
-  let result: TeamRun = { ...waiting, reason: "invalid_report" };
   const wrong =
     answer.state === "finished" ? wrongModel(role.model, answer.model, answer.aliases) : null;
   // Asked again, it would come from the same place: the owner decides.
-  if (wrong) result = { ...waiting, reason: wrong };
+  if (wrong) return unusable(run, step, wrong);
   // Nor would the same input fit the next time.
-  else if ("compacted" in answer && answer.compacted === "input") {
-    result = { ...waiting, reason: "input_lost" };
-  } else if (answer.state === "finished") {
+  if ("compacted" in answer && answer.compacted === "input") {
+    return unusable(run, step, "input_lost");
+  }
+  const waiting: TeamRun = { ...withoutFailures(run), status: "queued", active: null };
+  let result: TeamRun = { ...waiting, reason: "invalid_report" };
+  if (answer.state === "finished") {
     try {
       const { provider, report, model, compacted } = answer;
       result = acceptTeamReport(run, step, role, provider, report, model, compacted);
