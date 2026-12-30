@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { Id, Timestamp } from "./common";
+import { Id, StepFailures, Timestamp } from "./common";
 import { PlanningReport, PlanningTaskKey } from "./planning-reports";
 
 export const planningApprovalInboxId = (runId: string) => `planning-approval:${runId}`;
@@ -77,8 +77,7 @@ export const PlanningRun = z.strictObject({
   askedBy: z
     .strictObject({ sessionId: Id, reportTo: z.literal("orchestrator").optional() })
     .optional(),
-  /** The current step's sessions that failed in a row, and what the next one is told of it. */
-  stepFailures: z.strictObject({ count: z.int().positive(), problem: z.string() }).optional(),
+  stepFailures: StepFailures.optional(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
 });

@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type {
   BudgetHold,
-  ModelInfo,
   Session,
   TeamBudgetRaise,
   TeamGateDecision,
@@ -16,18 +15,20 @@ import type { EventStore } from "../../events/store";
 import { conflict, errorMessage, notFound, safely } from "../errors";
 import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
+import type { OfferedModels } from "./parallel-families";
 import { driveParallelValidation } from "./parallel-validate";
 import type { SessionPlanningModels } from "./planning-models";
 import type { TeamCatalog } from "./team-catalog";
 import { syncTeamModelNotices, teamGateEvents } from "./team-notices";
 import { needsTeamPermissions, permissionGate, roleSession } from "./team-permissions";
 import {
-  acceptTeamReport,
   advanceTeamStep,
+  afterAnswer,
   excludedProviders,
   reportInputs,
   teamPrompt,
   teamRole,
+  withoutFailures,
 } from "./team-state";
 
 interface Dependencies {
@@ -37,7 +38,7 @@ interface Dependencies {
   catalog: TeamCatalog;
   inbox: InboxService;
   models: Pick<SessionPlanningModels, "chooseRole" | "startRole" | "retire" | "observe">;
-  availableModels?: (provider: string, connectionId: string | null) => readonly ModelInfo[];
+  availableModels?: OfferedModels;
   release: () => void;
   limits: (team: TeamSession) => BudgetHold[];
   log?: (line: string) => void;
@@ -135,10 +136,13 @@ export class TeamService {
       .get();
     const run = row?.run;
     const step = run?.definition.steps[run.step];
+    const working =
+      run?.active?.sessionId === session.id ||
+      run?.parallel?.some((s) => s.status === "running" && s.sessionId === session.id);
     if (
       !run?.permissionApproval ||
       !step ||
-      run.active?.sessionId !== session.id ||
+      !working ||
       run.projectId !== session.projectId ||
       run.definition.id !== session.team.teamId
     )
@@ -224,7 +228,7 @@ export class TeamService {
       throw conflict("This team run is not queued for manual resume", "team_run_not_queued");
     }
     return this.save({
-      ...run,
+      ...withoutFailures(run),
       status: "ready",
       reason: null,
       context: context ? [...run.context, context] : run.context,
@@ -432,32 +436,9 @@ export class TeamService {
       if (next !== run) this.save(next);
       return;
     }
-    let result: TeamRun = { ...next, status: "queued", reason: "invalid_report", active: null };
-    if (observed.state === "finished") {
-      try {
-        result = acceptTeamReport(next, step, role, observed.provider, observed.report);
-      } catch (error) {
-        this.deps.log?.(`team report ${run.id}: ${errorMessage(error)}`);
-      }
-    } else if (observed.state === "failed") {
-      result = {
-        ...result,
-        reason: observed.reason,
-        status: observed.tryOtherModel ? "ready" : "queued",
-      };
-    }
-    if (
-      result.step === run.step &&
-      step.kind === "review_loop" &&
-      result.loop.reviews >= step.maxRounds
-    ) {
-      result = {
-        ...result,
-        status: "queued",
-        reason: "review_limit",
-        loop: { ...result.loop, phase: "plan" },
-      };
-    }
+    const result = afterAnswer(next, step, role, observed, (error) =>
+      this.deps.log?.(`team report ${run.id}: ${errorMessage(error)}`),
+    );
     this.save(result);
     await this.deps.models.retire(active.sessionId);
   }

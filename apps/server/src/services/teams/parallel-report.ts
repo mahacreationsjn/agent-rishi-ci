@@ -28,14 +28,13 @@ export function numConfidence(raw: unknown): number {
   return 0.5;
 }
 
-/** A validator's report, when it is what its role declares; undefined for anything else. */
+/** A validator's report when it is what its role declares, else what is wrong with it. */
 export function validReport(
   role: RoleTemplateFile,
   value: unknown,
-): ParallelSlotState["report"] | undefined {
-  const fields = reportFields(role).safeParse(value);
-  const report = fields.success && z.record(z.string(), TeamReportValue).safeParse(fields.data);
-  return report ? report.data : undefined;
+): { report: ParallelSlotState["report"] } | { problem: string } {
+  const fields = reportFields(role).pipe(z.record(z.string(), TeamReportValue)).safeParse(value);
+  return fields.success ? { report: fields.data } : { problem: z.prettifyError(fields.error) };
 }
 
 /** As many of the entries as a report field holds, and how many were left out. */

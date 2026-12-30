@@ -167,10 +167,12 @@ function TeamRunRow({ run }: { run: TeamRun }) {
     run.reason === "review_limit"
       ? "Review limit reached. Add context or resume when ready."
       : run.reason === "invalid_report"
-        ? "The role returned an invalid report."
-        : run.reason?.startsWith("Declared ")
-          ? run.reason
-          : null;
+        ? "The role's answer wasn't the report its file declares. Add context or resume to ask it again."
+        : run.reason === "parallel_validation_failed"
+          ? "Not every validator gave its report. Resume to ask only those again."
+          : run.reason?.startsWith("Declared ")
+            ? run.reason
+            : null;
 
   return (
     <details className="rounded-xl border border-border px-4 py-3">

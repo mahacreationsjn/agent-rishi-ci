@@ -11,7 +11,7 @@ import type { RoleTemplateCatalog } from "./role-catalog";
 import { readTeamFiles } from "./role-files";
 
 export function stepRoles(step: TeamStep): string[] {
-  if (step.kind === "role") return [step.role];
+  if (step.kind === "role" || step.kind === "parallel_validate") return [step.role];
   if (step.kind === "review_loop") return [step.planner, step.reviewer];
   return [];
 }
