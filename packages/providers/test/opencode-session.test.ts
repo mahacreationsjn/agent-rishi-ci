@@ -1,6 +1,6 @@
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { AgentEvent, ItemOf, SessionOptions } from "@agent-rishi/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ProviderSession } from "../src/adapter";
@@ -154,6 +154,8 @@ describe("OpenCode session", () => {
         { action: "external_directory", resource: "*", effect: "ask" },
       ]),
     });
+    // Without a title OpenCode sends the whole first message a second time, to name it.
+    expect(create?.body).toMatchObject({ title: `Agent Rishi · ${basename(dir)}` });
     expect(requests(/instructions\/entries\/agent-rishi$/)[0]?.body).toEqual({
       value: "You are an Agent Rishi agent.",
     });
@@ -184,6 +186,27 @@ describe("OpenCode session", () => {
     await session.setAutonomy?.("auto");
     await session.setAutonomy?.("read_only");
     expect(rules()).toContainEqual(others);
+  });
+
+  it("still runs when OpenCode takes no title for a new session", async () => {
+    process.env.FAKE_OPENCODE_MODE = "no-title";
+    const { reader } = await open();
+    expect((await reader.turn("hello")).at(-1)).toMatchObject({ type: "turn.completed" });
+    const made = requests(/^\/api\/session$/, "POST").map((r) => r.body as object);
+    expect(made.map((body) => "title" in body)).toEqual([true, false]);
+  });
+
+  it("counts only what a resumed session uses from then on", async () => {
+    const { session, reader } = await open();
+    const first = await reader.turn("totals");
+    // 100 for the answer and 30 for a call beside it, which only the session's total has.
+    const used = (events: AgentEvent[]) =>
+      events.flatMap((e) => (e.type === "usage.updated" ? [e.usage.inputTokens] : [])).at(-1);
+    expect(used(first)).toBe(130);
+    const resumeToken = session.resumeToken();
+    await session.close();
+    const again = await open({ resumeToken });
+    expect(used(await again.reader.turn("totals"))).toBe(130);
   });
 
   it("still runs when OpenCode can't archive the session", async () => {
