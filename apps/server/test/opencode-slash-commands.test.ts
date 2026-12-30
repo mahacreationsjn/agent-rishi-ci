@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AgentConfigService } from "../src/services/agent-config/agent-config-service";
 import type { ProjectService } from "../src/services/projects/project-service";
 import type { SessionRepo } from "../src/services/sessions/repo";
+import { sampleSession } from "./helpers";
 import { removeTree } from "./support/remove-tree";
 
 function put(path: string, content = ""): void {
@@ -35,7 +36,7 @@ describe("OpenCode's `/` commands and skills from its files", () => {
     service = new AgentConfigService({
       home,
       projects: { get: (id: string) => ({ id, path: repo }) } as unknown as ProjectService,
-      repo: { get: () => session } as unknown as SessionRepo,
+      repo: { get: () => ({ ...sampleSession, ...session }) } as unknown as SessionRepo,
       backupDir: join(dir, "backups"),
       disabledHooksFile: join(dir, "disabled-hooks.json"),
       mcpProxyUrl: () => null,
