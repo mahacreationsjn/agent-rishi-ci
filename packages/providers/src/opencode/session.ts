@@ -372,9 +372,7 @@ export class OpenCodeSession implements ProviderSession {
       models: this.models,
       systemPrompt: this.opts.systemPrompt,
       permissions: this.rules(),
-      adopt: (id) => {
-        this.mapper.rootSession = id;
-      },
+      adopt: (session) => this.mapper.adopt(session.id, session),
     });
     if (opened.notice) this.notices.add("resume_failed", opened.notice);
     if (opened.inlineInstructions) this.inlineInstructions = opened.inlineInstructions;

@@ -1,3 +1,4 @@
+import { basename } from "node:path";
 import type { ReasoningEffort } from "@agent-rishi/contracts";
 import type { SessionConfigChange } from "../adapter";
 import { explicitModel } from "../util/model";
@@ -82,8 +83,8 @@ export interface OpenSessionOptions {
   models: OpenCodeModelChoice;
   /** Agent Rishi's role prompt. */
   systemPrompt: string | undefined;
-  /** Gets the session's id as soon as it is known, before it is archived and instructed. */
-  adopt: (id: string) => void;
+  /** Gets the session as soon as it is known, before it is archived and instructed. */
+  adopt: (session: OcSession) => void;
   /** The session's permission rules (`sessionPermissions`). */
   permissions: readonly OcPermissionRule[];
 }
@@ -96,6 +97,24 @@ export interface OpenedSession {
   notice?: string;
   /** The role prompt, when OpenCode refused it as an instruction: it goes before the next prompt. */
   inlineInstructions?: string;
+}
+
+/**
+ * A new session, with a title: OpenCode asks the model to name one that has none, which sends the
+ * whole first message a second time. An OpenCode that takes no title here gets none.
+ */
+async function create(
+  client: OpenCodeClient,
+  directory: string,
+  body: Record<string, unknown>,
+): Promise<OcSession> {
+  const post = (more: object) =>
+    client.post<{ data: OcSession }>("/api/session", { location: { directory }, ...body, ...more });
+  const made = await post({ title: `Agent Rishi · ${basename(directory)}` }).catch((error) => {
+    if (error instanceof OpenCodeHttpError && error.status === 400) return post({});
+    throw error;
+  });
+  return made.data;
 }
 
 /** Resume the OpenCode session when there is one, else create it. */
@@ -117,14 +136,11 @@ export async function openOrResume(opts: OpenSessionOptions): Promise<OpenedSess
       notice = `Could not resume OpenCode session ${resumeId}; started a new one.`;
     }
   }
-  session ??= (
-    await client.post<{ data: OcSession }>("/api/session", {
-      location: { directory: opts.directory },
-      permissions: opts.permissions,
-      ...(ref ? { model: ref } : {}),
-    })
-  ).data;
-  opts.adopt(session.id);
+  session ??= await create(client, opts.directory, {
+    permissions: opts.permissions,
+    ...(ref ? { model: ref } : {}),
+  });
+  opts.adopt(session);
   await archive(client, session.id);
   const instructions = opts.systemPrompt?.trim();
   const refused = instructions ? !(await setInstructions(client, session.id, instructions)) : false;

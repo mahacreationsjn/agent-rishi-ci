@@ -12,6 +12,7 @@ import {
 } from "./items";
 import { Compactions, streamedText, toolKey } from "./mapper-state";
 import type { OcEvent, OcEventOf } from "./protocol";
+import { type CallUse, SessionTotals } from "./session-totals";
 import { OpenCodeSubagents, type ThreadCtx } from "./subagents";
 import { OpenCodeTodos } from "./todos";
 import { TurnUsage, type UsageAccount } from "./usage";
@@ -43,9 +44,11 @@ export class OpenCodeEventMapper {
   private readonly ended = new Set<string>();
   private turnCount = 0;
   private account: UsageAccount | undefined;
-  private model: string | undefined;
+  /** The model the session runs (Agent Rishi id), once known. */
+  currentModel: string | undefined;
   private readonly open = new Map<string, { ctx: ThreadCtx; item: Item }>();
   private readonly compactions = new Compactions();
+  private readonly totals = new SessionTotals();
   private readonly tools = new Map<string, ToolState & { session: string }>();
   private readonly subagents: OpenCodeSubagents;
   private readonly todos: OpenCodeTodos;
@@ -65,13 +68,10 @@ export class OpenCodeEventMapper {
     return this.turnId;
   }
 
-  /** The model the session runs (Agent Rishi id), once known. */
-  get currentModel(): string | undefined {
-    return this.model;
-  }
-
-  set currentModel(model: string | undefined) {
-    this.model = model;
+  /** The session OpenCode runs this one in, and what it had used before, if that is known. */
+  adopt(session: string, used: CallUse | undefined): void {
+    this.rootSession = session;
+    if (used?.tokens) this.totals.begin(session, used);
   }
 
   /** The thread context of an OpenCode session (root or subagent), while a turn runs. */
@@ -107,7 +107,7 @@ export class OpenCodeEventMapper {
     if (this.turnId) this.endTurn({ type: "interrupted" });
     this.turnId = turnId;
     this.turnCount += 1;
-    this.account = { turnId, usage: new TurnUsage(this.opts.contextWindow?.(this.model)) };
+    this.account = { turnId, usage: new TurnUsage(this.opts.contextWindow?.(this.currentModel)) };
     this.opts.emit({ type: "turn.started", threadId: this.rootThreadId, turnId });
   }
 
@@ -115,6 +115,7 @@ export class OpenCodeEventMapper {
     switch (event.type) {
       case "session.created":
         if (event.data.parentID) {
+          this.totals.begin(event.data.sessionID);
           this.subagents.onSessionCreated(event.data.sessionID, event.data.parentID);
         }
         return;
@@ -141,7 +142,10 @@ export class OpenCodeEventMapper {
         return;
       case "session.step.ended":
       case "session.step.failed":
-        this.addUsage(event.data.sessionID, event.data.tokens, event.data.cost);
+        this.addUsage(event.data.sessionID, "step", event.data);
+        return;
+      case "session.usage.updated":
+        this.addUsage(event.data.sessionID, "total", event.data);
         return;
       // One notice per compaction: its outcome replaces "compacting" (same id).
       case "session.compaction.started":
@@ -154,7 +158,7 @@ export class OpenCodeEventMapper {
         );
         return;
       case "session.compaction.ended":
-        this.addUsage(event.data.sessionID, event.data.tokens, event.data.cost);
+        this.addUsage(event.data.sessionID, "compaction", event.data);
         this.notice(
           event.data.sessionID,
           "info",
@@ -164,7 +168,7 @@ export class OpenCodeEventMapper {
         );
         return;
       case "session.compaction.failed":
-        this.addUsage(event.data.sessionID, event.data.tokens, event.data.cost);
+        this.addUsage(event.data.sessionID, "compaction", event.data);
         this.notice(
           event.data.sessionID,
           "warning",
@@ -241,7 +245,6 @@ export class OpenCodeEventMapper {
     this.closeThread(this.rootThreadId, ok);
     const ctx = { threadId: this.rootThreadId, turnId };
     this.turnId = undefined;
-    this.account = undefined;
     this.ended.add(turnId);
     for (const [id, tool] of this.tools) {
       if (!this.subagents.ctxFor(tool.session)) this.tools.delete(id);
@@ -285,8 +288,8 @@ export class OpenCodeEventMapper {
   }
 
   private noteModel(model: string): void {
-    if (model === this.model) return;
-    this.model = model;
+    if (model === this.currentModel) return;
+    this.currentModel = model;
     this.opts.emit({ type: "session.updated", model });
   }
 
@@ -440,20 +443,17 @@ export class OpenCodeEventMapper {
     this.opts.emit({ type: "item.completed", ...ctx, item });
   }
 
-  /** Where use counts: a subagent's in the turn that started it, even after it ended. */
+  /** Where use counts: in the latest turn, a subagent's in the one that started it. */
   private accountOf(session: string): UsageAccount | undefined {
     return session === this.rootSession ? this.account : this.subagents.accountOf(session);
   }
 
-  private addUsage(
-    session: string,
-    tokens: Parameters<TurnUsage["add"]>[0],
-    cost: number | undefined,
-  ): void {
+  private addUsage(session: string, from: "step" | "compaction" | "total", use: CallUse): void {
     const account = this.accountOf(session);
-    if (!account || (!tokens && !cost)) return;
+    const more = account && (use.tokens || use.cost) ? this.totals.add(session, from, use) : null;
+    if (!account || !more) return;
     const { turnId, usage } = account;
-    usage.add(tokens, cost, session === this.rootSession);
+    usage.add(more.tokens, more.cost, from !== "total" && session === this.rootSession);
     this.opts.emit({
       type: "usage.updated",
       threadId: this.rootThreadId,

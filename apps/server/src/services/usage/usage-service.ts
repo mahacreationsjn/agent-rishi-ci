@@ -70,7 +70,7 @@ import {
 } from "./budgets";
 import { answerResolution, endEpisode, episodeKey, keyOf, round } from "./episode-helpers";
 import { toLedgerRow } from "./ledger-row";
-import { BUNDLED_PRICES, findPrice } from "./prices";
+import { bundledPrices, findPrice } from "./prices";
 import { buildReport, type ReportNames, toCsv } from "./report";
 import {
   estimateTurnCostUsd,
@@ -308,7 +308,7 @@ export class UsageService {
   settingsResponse(): UsageSettingsResponse {
     return {
       settings: this.settings(),
-      bundledPrices: BUNDLED_PRICES,
+      bundledPrices: bundledPrices(),
       enforced: this.enforced(),
     };
   }

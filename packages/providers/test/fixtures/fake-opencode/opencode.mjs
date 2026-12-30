@@ -6,7 +6,7 @@
 // "v1" (`--version` reports 1.19.5), "hang" (never prints its URL), "slow-models" (the first
 // three `/api/model` reads are empty and no model is found until then), "no-archive" (PATCH
 // rejects `archived`, like an OpenCode without archiving), "slow-prompt" (a prompt is answered
-// 250 ms after it runs), "old-child" (a subagent's session takes no new rules).
+// 250 ms after it runs), "no-title" (a new session takes no title), "old-child" (a subagent's session takes no new rules).
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 
@@ -255,6 +255,19 @@ const SCRIPTS = {
     }
     if (run.interrupted) throw Object.assign(new Error("interrupted"), { interrupted: true });
   },
+  // OpenCode 2.4's running total, with a call no step reports.
+  async totals(sid, msg) {
+    const side = { input: 30, output: 1, reasoning: 0, cache: { read: 0, write: 0 } };
+    const s = sessions[sid];
+    const add = (t) => {
+      const [a, b] = [s.tokens, t];
+      s.tokens = { input: a.input + b.input, output: a.output + b.output, reasoning: a.reasoning + b.reasoning, cache: { read: a.cache.read + b.cache.read, write: 0 } };
+    };
+    add(side);
+    emit("session.usage.updated", { sessionID: sid, cost: 0, tokens: s.tokens });
+    say(sid, msg, "Counted.");
+    add(tokens);
+  },
   async fail(sid) {
     throw Object.assign(new Error("boom"), { opencode: { type: "provider.auth", message: "Invalid API key", status: 401 } });
   },
@@ -353,8 +366,11 @@ const server = createServer((req, res) => {
     if (path === "/api/experimental/generate/text" && mode === "slow-models" && (modelReads <= 3 || body.model?.id === "gone")) return send(res, 404, { message: `Model not found: ${body.model?.providerID}/${body.model?.id}` });
     if (path === "/api/experimental/generate/text") return send(res, 200, { data: { text: ` echo: ${body.prompt} via ${body.model ? `${body.model.providerID}/${body.model.id}` : "default"} ` } });
     if (path === "/api/session" && req.method === "POST") {
+      if (mode === "no-title" && "title" in body) {
+        return send(res, 400, { _tag: "InvalidRequestError", message: "Unexpected key title", kind: "Payload" });
+      }
       const sid = id("ses");
-      sessions[sid] = { id: sid, ...body, cost: 0, tokens };
+      sessions[sid] = { id: sid, ...body, cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } } };
       save();
       emit("session.created", { sessionID: sid, title: body.title });
       return send(res, 200, { data: sessions[sid] });

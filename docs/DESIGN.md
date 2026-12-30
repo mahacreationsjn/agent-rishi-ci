@@ -331,6 +331,7 @@ A conversation is a **thread** made of **turns**, and each turn holds **items**.
 - **The session is idle meanwhile.** Stop in the composer stays on and ends the background subagents; while a turn runs, Stop ends that turn only, and a second Stop the subagents. After a stop the CLI may take one short turn to say so.
 - **Approvals and questions** it raises are shown as any subagent's are.
 - **Usage** (OpenCode): its calls count in the turn that started it, also after that turn ended, so budgets see them as they happen. Such a late report leaves out the context size, which is the running turn's.
+- **Title** (OpenCode): Agent Rishi names each new session itself. OpenCode asks the model to name one without a title, and sends it the whole first message for that, which doubled what a short role session's input cost.
 - **If the CLI exits,** they end as interrupted.
 
 ### 7.4 Utility model
@@ -937,7 +938,7 @@ Any agent can generate images through the `generate_image` MCP tool, whatever it
 
 Detailed, trustworthy reports on spend and usage across every provider, project and kind of work.
 
-- **Ledger.** Every turn records a **usage delta**. It's computed from the provider's own figures: Claude reports cumulative session totals, so Agent Rishi stores the per-turn difference; OpenCode reports each model call with its tokens and cost, so a turn is their sum. Each delta holds:
+- **Ledger.** Every turn records a **usage delta**. It's computed from the provider's own figures: Claude reports cumulative session totals, so Agent Rishi stores the per-turn difference; OpenCode reports each model call with its tokens and cost, so a turn is their sum. The calls it makes beside the answers (naming a conversation, summarizing it) are in no step, only in the session's running total (`session.usage.updated`, OpenCode 2.4), so what that total holds beyond the steps is counted too. Each delta holds:
   - input, output, cache-read and cache-write tokens
   - reasoning tokens where reported
   - cost in USD as reported by the provider
@@ -948,6 +949,8 @@ Detailed, trustworthy reports on spend and usage across every provider, project 
   - **OpenCode** model ids such as `anthropic/<model>` and `openai/<model>` are priced from the Claude and Codex tables when OpenCode reports no cost.
   - **OpenCode's free models** (`opencode/…-free`) are priced at zero, so they never count as unpriced.
   - **Sarvam's own models** (`sarvam-105b` and its conversations variant) are in the table, converted from rupees, before GST. The open-weight models Sarvam also serves are not: other providers and local servers use the same ids at other prices, so their price is the owner's to enter.
+  - **A rate announced from a day on** (Gemini 3.8 and 3.6 Flash, 2027-01-01) is in the table with its day, and a turn is priced at the rate of its own day.
+  - **Not in the ledger:** the utility model's small jobs (§7.4), whose CLIs' figures Agent Rishi doesn't read. They run on a CLI's own sign-in, never on a connection's key.
 - **Rate limits.** Agent Rishi records each provider's limit status as it reports it: Claude's 5-hour and weekly windows, and Codex rate-limit snapshots from `app-server`. It shows how much of each window is used and when it resets, and can warn before a limit is reached.
 - **Reports screen:**
   - a time range (today, 7 or 30 days, custom) and a total

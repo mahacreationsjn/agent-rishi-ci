@@ -264,3 +264,17 @@ The real Claude Code, Codex, Antigravity CLI and OpenCode (a free model) on Wind
 - **The tests were tested:** each part was taken out on purpose, and a test failed every time.
 
 **Not covered:** a project whose agents work in a clone (a container, WSL or another computer; tests only), Gemini CLI and Cursor.
+
+## What OpenCode's calls cost, 2026-12-31
+
+The real OpenCode 2.4.5 on Windows against a stand-in API that adds up what it is asked for. A session read files and started a subagent, got a second message and was compacted.
+
+| Tokens after all three | The API's count | Usage |
+|---|---|---|
+| Before: fresh input / cached / output | 272,080 / 136,036 / 240, 12 calls | 270,922 / 135,458 / 220 |
+| Now | 270,922 / 135,458 / 220, 11 calls | the same, to the token |
+
+- The difference before was the call that names a conversation. It sends the whole first message again: in a trial with a paid model, it had been half the input of three short role sessions.
+- That call isn't made any more. A call beside the answers that OpenCode still makes, such as a repeated summary, is counted from the session's own total.
+
+**Not covered:** the small jobs of the utility model, which aren't in Usage, and what other agent CLIs do beside their answers.

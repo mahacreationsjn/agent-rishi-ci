@@ -26,11 +26,11 @@ export function classifyCacheSupport(
  * no cache-read discount. Accounts for extra cache-write cost over standard input tokens.
  */
 export function rowCacheSavingsUsd(
-  row: TokenCounts & { provider: string; model: string },
+  row: TokenCounts & { provider: string; model: string; ts?: string },
   overrides: ModelPrice[] = [],
 ): number | null {
   if (row.cacheReadTokens === 0 && row.cacheWriteTokens === 0) return null;
-  const price = findPrice(row.provider, row.model, overrides);
+  const price = findPrice(row.provider, row.model, overrides, row.ts);
   if (!price || price.cacheReadPerMTok >= price.inputPerMTok) return null;
   const readSavings = (row.cacheReadTokens * (price.inputPerMTok - price.cacheReadPerMTok)) / 1e6;
   const writePenalty =
@@ -42,7 +42,7 @@ export function rowCacheSavingsUsd(
  * Total net cache savings across rows (USD), or null when no row has verifiable cache pricing.
  */
 export function totalCacheSavingsUsd(
-  rows: ReadonlyArray<TokenCounts & { provider: string; model: string }>,
+  rows: ReadonlyArray<TokenCounts & { provider: string; model: string; ts?: string }>,
   overrides: ModelPrice[] = [],
 ): number | null {
   let total = 0;

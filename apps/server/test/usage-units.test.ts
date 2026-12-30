@@ -21,6 +21,7 @@ import { billingFromAuthMethod } from "../src/services/usage/billing";
 import { reportedCost, sourceOf } from "../src/services/usage/ledger";
 import {
   BUNDLED_PRICES,
+  bundledPrices,
   canonicalModel,
   costOf,
   findPrice,
@@ -57,6 +58,15 @@ describe("price table", () => {
     expect(findPrice("claude", "claude-sonnet-4-5-20250929")?.label).toBe("Sonnet 4.5");
     expect(findPrice("claude", "claude-opus-5-5")?.label).toBe("Opus 5.5");
     expect(findPrice("claude", "claude-opus-5-20260101")?.label).toBe("Opus 5");
+    // A newer model isn't the older one whose id it starts with.
+    expect(findPrice("claude", "claude-opus-5-6")).toMatchObject({
+      label: "Opus 5.6",
+      inputPerMTok: 4,
+      outputPerMTok: 20,
+      cacheReadPerMTok: 0.2,
+      cacheWritePerMTok: 5,
+    });
+    expect(findPrice("claude", "claude-sonnet-5-6")?.label).toBe("Sonnet 5.6");
     expect(findPrice("claude", "claude-opus-5-5[1m]")?.label).toBe("Opus 5.5");
     expect(findPrice("claude", "sonnet")?.label).toBe("Sonnet 5.5");
     expect(findPrice("claude", "opus[1m]")?.label).toBe("Opus 5.5");
@@ -125,6 +135,30 @@ describe("price table", () => {
     expect(findPrice("antigravity", "claude-opus-4-6-thinking")?.label).toBe("Opus 4.6");
     expect(findPrice("gemini", "claude-opus-4-6")).toBeNull();
     expect(findPrice("antigravity", "mystery-model")).toBeNull();
+  });
+
+  it("prices a turn at the rate of its day, when a provider announced another from a date on", () => {
+    const at = (ts: string) =>
+      costOf({
+        ...row(),
+        provider: "antigravity",
+        model: "gemini-3.8-flash",
+        inputTokens: 1_000_000,
+        outputTokens: 1_000_000,
+        cacheReadTokens: 1_000_000,
+        cacheWriteTokens: 0,
+        reportedCostUsd: null,
+        ts,
+      }).costUsd;
+    expect(at("2026-12-31T23:59:59.999Z")).toBeCloseTo(0.75 + 3.75 + 0.075, 6);
+    expect(at("2027-01-01T00:00:00.000Z")).toBeCloseTo(1.5 + 7.5 + 0.15, 6);
+    const listed = (day: string) =>
+      bundledPrices(`${day}T12:00:00.000Z`).find((p) => p.model === "gemini-3.6-flash");
+    expect(listed("2026-12-31")?.inputPerMTok).toBe(0.75);
+    expect(listed("2027-01-01")).toMatchObject({ inputPerMTok: 1.5, cacheReadPerMTok: 0.15 });
+    // A price of the user's own holds whatever the provider announced.
+    const own = { ...(listed("2026-12-31") as ModelPrice), inputPerMTok: 9 };
+    expect(findPrice("gemini", "gemini-3.6-flash", [own], "2027-02-01")?.inputPerMTok).toBe(9);
   });
 
   it("reports a Claude Code alias as the model it stands for", () => {

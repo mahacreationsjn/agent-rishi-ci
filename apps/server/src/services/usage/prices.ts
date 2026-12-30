@@ -2,7 +2,7 @@ import type { CostSource, ModelPrice, TokenCounts } from "@agent-rishi/contracts
 
 const ANTHROPIC = "https://platform.claude.com/docs/en/about-claude/pricing";
 const OPENAI = "https://developers.openai.com/api/docs/pricing";
-const GOOGLE = "https://ai.google.dev/gemini-api/docs/pricing";
+const GOOGLE = "https://aistudio.google.com/docs/pricing";
 const AS_OF = "2026-11-10";
 const CHECKED = "2026-11-30";
 
@@ -33,7 +33,7 @@ function table(provider: string, sourceUrl: string, rows: Row[], asOf = AS_OF): 
  * Gemini models at Google's standard rates for prompts of any length (Gemini 4 has no
  * prompt-length tiers). Context caching is implicit, so there is no cache-write charge. Gemini 4
  * Carbon and Argon are at the rates that apply from 2026-12-01; Gemini 3.8 and 3.6 Flash at the
- * rates that apply until 2026-12-31.
+ * rates that apply until 2026-12-31 (`LATER` has the next ones).
  */
 const GEMINI: Row[] = [
   ["gemini-4-neon", "Gemini 4 Neon", 3, 15, 0.15, 0],
@@ -78,6 +78,7 @@ export const BUNDLED_PRICES: ModelPrice[] = [
     ["claude-fable-5-2", "Fable 5.2", 8, 40, 0.2, 10],
     ["claude-fable-5-1", "Fable 5.1", 10, 50, 0.25, 12.5],
     ["claude-fable-5", "Fable 5", 10, 50, 1, 12.5],
+    ["claude-opus-5-6", "Opus 5.6", 4, 20, 0.2, 5],
     ["claude-opus-5-5", "Opus 5.5", 4, 20, 0.2, 5],
     ["claude-opus-5", "Opus 5", 5, 25, 0.5, 6.25],
     ["claude-opus-4-8", "Opus 4.8", 5, 25, 0.5, 6.25],
@@ -86,6 +87,7 @@ export const BUNDLED_PRICES: ModelPrice[] = [
     ["claude-opus-4-5", "Opus 4.5", 5, 25, 0.5, 6.25],
     ["claude-opus-4-1", "Opus 4.1", 15, 75, 1.5, 18.75],
     ["claude-opus-4", "Opus 4", 15, 75, 1.5, 18.75],
+    ["claude-sonnet-5-6", "Sonnet 5.6", 2, 10, 0.1, 2.5],
     ["claude-sonnet-5-5", "Sonnet 5.5", 2, 10, 0.1, 2.5],
     ["claude-sonnet-5", "Sonnet 5", 2, 10, 0.2, 2.5],
     ["claude-sonnet-4-6", "Sonnet 4.6", 3, 15, 0.3, 3.75],
@@ -130,6 +132,24 @@ export const BUNDLED_PRICES: ModelPrice[] = [
   ...table("antigravity", GOOGLE, GEMINI, CHECKED),
   ...table("opencode", SARVAM, SARVAM_MODELS, "2026-12-15"),
 ];
+
+/** Rates a provider announced from a day on. A turn is priced at the rate of its own day. */
+const LATER = [
+  {
+    from: "2027-01-01",
+    models: ["gemini-3.8-flash", "gemini-3.6-flash"],
+    rates: { inputPerMTok: 1.5, outputPerMTok: 7.5, cacheReadPerMTok: 0.15, cacheWritePerMTok: 0 },
+  },
+];
+
+function rateOf(price: ModelPrice, at: string): ModelPrice {
+  const next = LATER.findLast(({ from, models }) => at >= from && models.includes(price.model));
+  return next ? { ...price, ...next.rates } : price;
+}
+
+/** The bundled prices as they are on a day (an ISO time), today's unless said. */
+export const bundledPrices = (at = new Date().toISOString()): ModelPrice[] =>
+  BUNDLED_PRICES.map((price) => rateOf(price, at));
 
 /**
  * Claude Code's model aliases and the model each stands for now (the newest of its family).
@@ -200,12 +220,13 @@ function freeModel(provider: string, model: string): ModelPrice | null {
  * as `claude-sonnet-4-5-20250929`). A Claude Code alias is priced as the model it stands for. A
  * `<vendor>/<model>` id with no price of its own falls back to the vendor's table (`anthropic/`
  * -> Claude, `openai/` -> Codex), and an Antigravity CLI Claude model to Claude's. OpenCode's
- * free models cost nothing. Null when nothing matches.
+ * free models cost nothing. Null when nothing matches. A bundled price is the one of `at`.
  */
 export function findPrice(
   provider: string,
   model: string,
   overrides: ModelPrice[] = [],
+  at = new Date().toISOString(),
 ): ModelPrice | null {
   const id = normalizeModel(canonicalModel(provider, model));
   // A price of the user's own for the alias itself, saved before aliases were resolved, still wins.
@@ -214,9 +235,10 @@ export function findPrice(
     raw !== id && overrides.find((p) => p.provider === provider && normalizeModel(p.model) === raw);
   if (own) return own;
   for (const list of [overrides, BUNDLED_PRICES]) {
+    const of = (price: ModelPrice) => (list === BUNDLED_PRICES ? rateOf(price, at) : price);
     const candidates = list.filter((p) => p.provider === provider);
     const exact = candidates.find((p) => normalizeModel(p.model) === id);
-    if (exact) return exact;
+    if (exact) return of(exact);
     let best: ModelPrice | null = null;
     for (const p of candidates) {
       const key = normalizeModel(p.model);
@@ -224,10 +246,10 @@ export function findPrice(
         best = p;
       }
     }
-    if (best) return best;
+    if (best) return of(best);
   }
   const other = crossTable(provider, model);
-  if (other) return findPrice(other.provider, other.model, overrides);
+  if (other) return findPrice(other.provider, other.model, overrides, at);
   return freeModel(provider, model);
 }
 
@@ -242,13 +264,18 @@ export function priceTokens(tokens: TokenCounts, price: ModelPrice): number {
   return Math.round(usd * 1e9) / 1e9;
 }
 
-/** The cost a ledger row is reported with: the provider's figure, else an estimate. */
+/** The cost a ledger row is reported with: the provider's figure, else an estimate for its day. */
 export function costOf(
-  row: TokenCounts & { provider: string; model: string; reportedCostUsd: number | null },
+  row: TokenCounts & {
+    provider: string;
+    model: string;
+    reportedCostUsd: number | null;
+    ts?: string;
+  },
   overrides: ModelPrice[] = [],
 ): { costUsd: number; costSource: CostSource } {
   if (row.reportedCostUsd !== null) return { costUsd: row.reportedCostUsd, costSource: "reported" };
-  const price = findPrice(row.provider, row.model, overrides);
+  const price = findPrice(row.provider, row.model, overrides, row.ts);
   if (!price) return { costUsd: 0, costSource: "unpriced" };
   return { costUsd: priceTokens(row, price), costSource: "estimated" };
 }

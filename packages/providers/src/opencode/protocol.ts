@@ -233,6 +233,8 @@ export type OcEvent =
       type: "session.compaction.failed";
       data: SessionScoped<{ error: OcError; inputID?: string; cost?: number; tokens?: OcTokens }>;
     }
+  /** What the session used in all so far, with calls no step reports (OpenCode 2.4). */
+  | { type: "session.usage.updated"; data: SessionScoped<{ cost?: number; tokens?: OcTokens }> }
   | { type: "session.model.selected"; data: SessionScoped<{ model: OcModelRef }> }
   | {
       type: "shell.created";
