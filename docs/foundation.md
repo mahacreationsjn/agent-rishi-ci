@@ -842,6 +842,7 @@ model:
 - Every report says which model answered and how that is known: `answer` (Agent Rishi read the name in the API's own answers: API-key connections on OpenCode), `cli` (the agent CLI says so: Claude Code, Codex) or `asked` (only what was asked for: the others). `proof` is the least that will do, and a team file that asks for more than its source can give is refused.
 - A report from another model isn't used. The run stops with both names. An alias such as `opus` counts as the model it stands for, and `answersAs` lists other names the model answers under.
 - A role of a `parallel_validate` step can't name one model.
+- `context` gives the model's context window in tokens, where nothing else says it.
 
 ### 9.2 Teams
 
@@ -879,7 +880,7 @@ steps:
     title: Approve the design review
 ```
 
-Each named role needs a `role_template` YAML declaration. The reviewer declares the named approval field as a required boolean. Later steps select the reports they read through `inputs`. A review loop uses a different eligible provider and stays queued after its maximum number of dispatched reviews. The Planning tab records all reports and the Inbox carries decisions and grouped model waits.
+Each named role needs a `role_template` YAML declaration. The reviewer declares the named approval field as a required boolean. Later steps select the reports they read through `inputs`: a step ID for the whole report, or `{ step: research, fields: [findings, risks] }` for the parts a role needs. A review loop uses a different eligible provider and stays queued after its maximum number of dispatched reviews. The Planning tab records all reports and the Inbox carries decisions and grouped model waits.
 
 A `parallel_validate` step has several model families judge the same thing at once, each in its own session without the others' answers, and joins their reports into one that names every disagreement:
 
@@ -894,6 +895,8 @@ A `parallel_validate` step has several model families judge the same thing at on
 A family is a part of the model's ID, so `sonnet` and `haiku` work too. All sessions of the step run on one sign-in or connection: the first one that offers a model of every family, among those the model profile allows. When none does, the run waits for a model. The role's report should declare `stance`, `confidence`, `evidence`, `assumptions` and `summary`, which the joined report reads.
 
 A role whose answer isn't the report it declares is asked again up to twice, in a new session that is told what was wrong. A validator is asked again by itself while the others work on, and a review nobody gave spends no round. After that the run is queued with the reason, and **Resume** in the Planning tab starts the step afresh. A role that may write code or use the browser's clicks isn't asked again by itself, because it may already have changed something. Neither is one whose session was stopped.
+
+**Input that fits.** Before a role starts, its prompt is measured against its model's context window, less what the agent CLI needs for itself. One that is too big stops the run before anything is sent, with the size of each input: give the role less with `fields`, or a model that takes more. A text field of a report can have `maxChars`, and a longer answer is asked again. When a CLI compacts the conversation while a role works, the report says so, and a report whose own input was lost that way isn't used. Where the window isn't known, the report says that the size wasn't checked. Gemini CLI, Antigravity CLI and Cursor don't say when they compact.
 
 Usage records the team, run and template role for each new team session. Daily and monthly Usage budgets can target a team ID or a team run ID. A YAML team budget caps the run's accounted spend across its steps. A role budget caps that role's accounted spend within the run. These declaration limits hold later model dispatches, and the owner can raise them from a held run.
 

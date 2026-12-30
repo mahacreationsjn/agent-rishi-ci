@@ -6,6 +6,19 @@ import {
 import { z } from "zod";
 import { reportFields } from "./team-state";
 
+/** The fields of the report that joins the validators' (`driveParallelValidation`). */
+export const JOINED_FIELDS = [
+  "consensus",
+  "confidence",
+  "confidenceSpread",
+  "evidence",
+  "assumptions",
+  "disagreements",
+  "validators",
+  "providers",
+  "summary",
+] as const;
+
 /** The parts of a validator's report. */
 
 export function splitItems(raw: unknown): string[] {

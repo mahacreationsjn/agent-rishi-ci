@@ -18,9 +18,9 @@ import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
 import { unlistedModels, withUnlisted } from "./exact-model";
 import type { OfferedModels } from "./parallel-families";
-import { driveParallelValidation } from "./parallel-validate";
-import type { SessionPlanningModels } from "./planning-models";
+import { driveParallelValidation, type ParallelValidateDeps } from "./parallel-validate";
 import type { TeamCatalog } from "./team-catalog";
+import { inputTooLarge, tokensOf } from "./team-input";
 import { syncTeamModelNotices, teamGateEvents } from "./team-notices";
 import { needsTeamPermissions, permissionGate, roleSession } from "./team-permissions";
 import {
@@ -39,7 +39,7 @@ interface Dependencies {
   projects: ProjectService;
   catalog: TeamCatalog;
   inbox: InboxService;
-  models: Pick<SessionPlanningModels, "chooseRole" | "startRole" | "retire" | "observe">;
+  models: ParallelValidateDeps["models"];
   availableModels?: OfferedModels;
   /** The owner's own list of models for agents. */
   agentModels?: () => readonly RouteChoice[];
@@ -375,22 +375,25 @@ export class TeamService {
     this.modelReady.delete(id);
     const sessionId = randomUUID();
     const inputs = reportInputs(run, step);
+    const prompt = teamPrompt(run, step, role, inputs);
+    const window = this.deps.models.window?.(selection.target, role.model.exact) ?? null;
+    const context = { tokens: tokensOf(prompt), window };
+    const tooLarge = inputTooLarge(context, inputs);
+    if (tooLarge) {
+      this.save({ ...run, status: "queued", reason: tooLarge });
+      return;
+    }
+    const inputReportIds = inputs.map(({ id }) => id);
     const bound = this.save({
       ...run,
       status: "running",
       reason: null,
-      active: { sessionId, counted: false, inputReportIds: inputs.map(({ id }) => id) },
+      active: { sessionId, counted: false, inputReportIds, context },
     });
     try {
       const title = `${run.definition.name} · ${role.name}`.slice(0, 200);
       await this.deps.models.startRole(
-        {
-          sessionId,
-          projectId: run.projectId,
-          title,
-          team,
-          prompt: teamPrompt(run, step, role, inputs),
-        },
+        { sessionId, projectId: run.projectId, title, team, prompt },
         selection.target,
       );
       if (this.interval) await this.observe(this.get(id), step, role);

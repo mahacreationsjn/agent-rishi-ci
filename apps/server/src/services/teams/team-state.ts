@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
+  inputStep,
+  MAX_REPORT_TEXT,
   type ReportModel,
   type RoleTemplateFile,
   type TeamReport,
@@ -11,6 +13,7 @@ import { z } from "zod";
 import { wrongModel } from "./exact-model";
 import type { TeamModelObservation } from "./planning-models";
 import { NO_REPORT, notAccepted, oneMore } from "./step-failures";
+import type { Compaction } from "./team-input";
 import { onlyReads } from "./team-permissions";
 
 export function teamRole(run: TeamRun, step: TeamStep | undefined) {
@@ -49,18 +52,25 @@ export function excludedProviders(run: TeamRun, step: TeamStep, role: RoleTempla
 
 export function reportInputs(run: TeamRun, step: TeamStep): TeamReport[] {
   if (!("inputs" in step)) return [];
-  return [...step.inputs, ...(step.kind === "review_loop" ? [step.id] : [])].flatMap((id) => {
+  const inputs = [...step.inputs, ...(step.kind === "review_loop" ? [step.id] : [])];
+  return inputs.flatMap((input) => {
+    const id = inputStep(input);
+    const needed = (report: TeamReport): TeamReport[] => {
+      if (typeof input === "string") return [report];
+      const kept = Object.entries(report.fields).filter(([name]) => input.fields.includes(name));
+      return kept.length ? [{ ...report, fields: Object.fromEntries(kept) }] : [];
+    };
     const base = run.definition.steps.find((entry) => entry.id === id);
     if (base?.kind === "review_loop") {
       return [base.planner, base.reviewer].flatMap((role) => {
         const report = run.reports.findLast(
           (entry) => entry.stepId === id && entry.roleId === role,
         );
-        return report ? [report] : [];
+        return report ? needed(report) : [];
       });
     }
     const report = run.reports.findLast((entry) => entry.stepId === id);
-    return report ? [report] : [];
+    return report ? needed(report) : [];
   });
 }
 
@@ -68,13 +78,13 @@ export function reportInputs(run: TeamRun, step: TeamStep): TeamReport[] {
 export function reportFields(role: RoleTemplateFile) {
   return z.strictObject(
     Object.fromEntries(
-      role.report.map(({ name, type, required }) => {
+      role.report.map(({ name, type, required, maxChars }) => {
         const schema =
           type === "number"
             ? z.number().finite()
             : type === "boolean"
               ? z.boolean()
-              : z.string().max(64_000);
+              : z.string().max(maxChars ?? MAX_REPORT_TEXT);
         return [name, required ? schema : schema.optional()];
       }),
     ),
@@ -131,6 +141,7 @@ export function acceptTeamReport(
   provider: string,
   value: unknown,
   model?: ReportModel,
+  compacted: Compaction = "unknown",
 ): TeamRun {
   if (!run.active || excludedProviders(run, step, role).includes(provider)) {
     throw new Error("Report does not belong to an eligible session for this step");
@@ -152,6 +163,9 @@ export function acceptTeamReport(
         sessionId: run.active.sessionId,
         provider,
         ...(model ? { model: { ...model, asked: role.model.exact?.model ?? model.asked } } : {}),
+        ...(run.active.context && compacted !== "input"
+          ? { context: { ...run.active.context, compacted } }
+          : {}),
         schemaVersion: 1,
         inputReportIds: run.active.inputReportIds,
         fields,
@@ -191,9 +205,13 @@ export function afterAnswer(
     answer.state === "finished" ? wrongModel(role.model, answer.model, answer.aliases) : null;
   // Asked again, it would come from the same place: the owner decides.
   if (wrong) result = { ...waiting, reason: wrong };
-  else if (answer.state === "finished") {
+  // Nor would the same input fit the next time.
+  else if ("compacted" in answer && answer.compacted === "input") {
+    result = { ...waiting, reason: "input_lost" };
+  } else if (answer.state === "finished") {
     try {
-      result = acceptTeamReport(run, step, role, answer.provider, answer.report, answer.model);
+      const { provider, report, model, compacted } = answer;
+      result = acceptTeamReport(run, step, role, provider, report, model, compacted);
     } catch (error) {
       refused(error);
       if (error instanceof z.ZodError) result = askAgain(run, step, role, z.prettifyError(error));

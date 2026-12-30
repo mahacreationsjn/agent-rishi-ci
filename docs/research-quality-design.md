@@ -1,6 +1,6 @@
 # Research quality for teams
 
-> Status: **approved by the owner on 2026-12-30.** §4 is built; §5 to §7 are not. It extends §9 (Roles and teams) of [the Foundation](foundation.md), so every edition gets it.
+> Status: **approved by the owner on 2026-12-30.** §4 and §5 are built; §6 and §7 are not. It extends §9 (Roles and teams) of [the Foundation](foundation.md), so every edition gets it.
 >
 > It is the third of four steps the owner ordered: reliability and security are done, cost accuracy comes after.
 
@@ -12,7 +12,7 @@ A trial on 2026-12-30 (three researchers, three rounds, a final reviewer, 20 acc
 
 | What happened | Measured |
 |---|---|
-| The final reviewer's input didn't fit its model. It lost the reports, found none, and wrote that it had read all of them | 221,317 characters of input; its context was compacted before it had opened a file |
+| The final reviewer's input didn't fit its model. It lost the reports, found none, and wrote that it had read all of them | 221,317 characters of input; its context was compacted after it had opened one file |
 | Three later steps of the same reviewer said they had checked the code | 0 files opened, in all three |
 | Nothing recorded which model answered. A temporary recorder outside Agent Rishi proved it | 109 of 109 answered calls named the right one |
 | No role could be given one exact model. A temporary model profile and routing list stood in | by hand, and undone by hand |
@@ -86,20 +86,20 @@ model:
 ## 5. Input that fits
 
 - **Only what is needed.** An input can name fields: `inputs: [{ step: r1-design, fields: [proposal, risks] }]`. A plain step ID still means the whole report.
-- **Checked before anything is spent.** The prompt may fill at most half of the model's context window, counting a token as three bytes of text (the trial measured about 3.4 for English reports; Telugu is still to be measured). The rest is for reading and answering. The trial's reviewer would have been stopped (about 74,000 tokens for a window of 128,000), and its researchers let through.
+- **Checked before anything is spent.** An agent CLI fills about 40,000 tokens with its own instructions and tools before it sees the prompt (measured: 38,000 for Claude Code, 35,000 for OpenCode). The prompt may fill half of what is left of the model's context window; the rest is for reading and answering. A token counts as three bytes of text (measured with Claude: 3.7 for English, 3.1 for Telugu). The trial's reviewer would have been stopped (77,000 tokens, with room for 44,000 in a window of 128,000), and the researchers let through.
 - **Too big:** the run waits and lists the size of each input. Nothing is shortened silently.
 - **Length of a report.** A text field can have `maxChars`. A longer answer is asked again, as any answer of the wrong shape is. In the trial 5 of 12 ignored the length they were told.
-- **An unknown window** isn't guessed: the role file can give it (`exact.context`), else the report says that the size wasn't checked.
+- **The window** comes from the role file (`exact.context`), the connection's or CLI's list of models, or what the latest session on that model reported. An unknown one isn't guessed: the report says that the size wasn't checked.
 
 **When the context is compacted all the same.** An earlier proposal was to refuse every compacted step. The trial's data speaks against it:
 
-| Step | Compacted | Its result |
-|---|---|---|
-| Evidence, all reports at once | before it opened anything | worthless |
-| Claim check, small input | after 29 items of its own reading | right |
-| Verdict, small input | after 24 items of its own reading | right, some of it in the wrong fields |
+| Step | It was given | It had read itself by then | Its result |
+|---|---|---|---|
+| Evidence, all reports at once | 231,186 bytes | 10,328 | worthless |
+| Claim check, small input | 4,676 | 205,835 | right |
+| Verdict, small input | 18,029 | 200,480 | right, some of it in the wrong fields |
 
-So: compacted **before its own first tool call**, the input was lost, and the step isn't accepted. Compacted **later**, the report is accepted and marked, for the next roles and on the approval card. Gemini CLI, Antigravity CLI and Cursor don't report compaction, and the mark then says "not known".
+So: when it was given **more than it had read itself** by then, the input is what was lost, and the step isn't accepted or asked again. Otherwise the report is accepted and marked, for the next roles and on the approval card. A compaction after the answer costs nothing. (The first version of this design asked whether the step had used a tool before. The worthless one had, so that rule would have let it pass.) Gemini CLI, Antigravity CLI and Cursor don't report compaction, and the mark then says "not known".
 
 ## 6. Citations that were opened
 

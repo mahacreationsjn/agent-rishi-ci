@@ -85,6 +85,8 @@ export async function teamProject(
     server,
     /** The owner's list of models for agents. */
     agentModels: [] as RouteChoice[],
+    /** The context window of every model; null: nobody knows. */
+    window: null as number | null,
     catalog,
     projectId: project.id,
     saved,
@@ -123,6 +125,7 @@ export async function teamProject(
           },
           observe: (id) => answers.get(id)?.() ?? { state: "missing" },
           retire: async () => {},
+          window: () => this.window,
         },
         availableModels: (provider) => providers[provider] ?? [],
         release: () => {},

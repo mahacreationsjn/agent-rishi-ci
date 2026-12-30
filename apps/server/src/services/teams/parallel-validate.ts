@@ -13,6 +13,7 @@ import { chooseFamilies, type OfferedModels } from "./parallel-families";
 import { jsonList, numConfidence, splitItems, validReport } from "./parallel-report";
 import type { SessionPlanningModels } from "./planning-models";
 import { NO_REPORT, oneMore } from "./step-failures";
+import { inputTooLarge, tokensOf } from "./team-input";
 import { onlyReads, roleSession } from "./team-permissions";
 import {
   advanceTeamStep,
@@ -23,7 +24,8 @@ import {
 } from "./team-state";
 
 export interface ParallelValidateDeps {
-  models: Pick<SessionPlanningModels, "chooseRole" | "startRole" | "retire" | "observe">;
+  models: Pick<SessionPlanningModels, "chooseRole" | "startRole" | "retire" | "observe"> &
+    Partial<Pick<SessionPlanningModels, "window">>;
   availableModels?: OfferedModels;
   limits: (team: ReturnType<typeof roleSession>) => Array<{ reason: string }>;
   save: (run: TeamRun) => TeamRun;
@@ -81,6 +83,7 @@ export function aggregateValidationReports(
       summary,
       evidence,
       assumptions,
+      ...(slot.context ? { context: slot.context } : {}),
     };
   });
 
@@ -217,6 +220,14 @@ export async function driveParallelValidation(
       slots[i] = { ...slot, status: "pending", sessionId: null };
       continue;
     }
+    const compacted = ("compacted" in observed && observed.compacted) || "unknown";
+    if (compacted === "input") {
+      // The same input wouldn't fit the next time either.
+      const { failures: _, ...rest } = slot;
+      slots[i] = { ...rest, status: "failed", error: "input_lost", counted: true };
+      await deps.models.retire(slot.sessionId);
+      continue;
+    }
     if (observed.state === "finished") {
       const answer = validReport(role, observed.report);
       const { failures: _, ...rest } = slot;
@@ -230,6 +241,7 @@ export async function driveParallelValidation(
           status: "completed",
           provider: observed.provider,
           report: answer.report,
+          ...(slot.context ? { context: { ...slot.context, compacted } } : {}),
           error: null,
           counted: true,
         };
@@ -336,6 +348,7 @@ export async function driveParallelValidation(
     slot: ParallelSlotState;
     target: RouteTarget;
     sessionId: string;
+    prompt: string;
   }> = [];
 
   for (let i = 0; i < slots.length; i++) {
@@ -345,21 +358,31 @@ export async function driveParallelValidation(
     if (!pickedModel) continue;
     const sessionId = randomUUID();
     const target: RouteTarget = { ...selection.target, model: pickedModel };
+    const prompt = parallelPrompt(run, step, role, inputs, slot);
+    const context = { tokens: tokensOf(prompt), window: deps.models.window?.(target) ?? null };
+    const tooLarge = inputTooLarge(context, inputs);
+    if (tooLarge) {
+      // With others at work it is one that failed; else the run stops before any starts.
+      if (!hasRunning) return save({ ...run, status: "queued", reason: tooLarge });
+      slots[i] = { ...slot, status: "failed", error: tooLarge };
+      continue;
+    }
     slots[i] = {
       ...slot,
+      context,
       model: pickedModel,
       provider: target.provider,
       sessionId,
       status: "running",
       error: null,
     };
-    toLaunch.push({ index: i, slot, target, sessionId });
+    toLaunch.push({ index: i, slot, target, sessionId, prompt });
   }
 
   save({ ...run, parallel: slots, status: "running", reason: null });
 
   await Promise.allSettled(
-    toLaunch.map(async ({ index, slot, target, sessionId }) => {
+    toLaunch.map(async ({ index, slot, target, sessionId, prompt }) => {
       const { family } = slot;
       try {
         await deps.models.startRole(
@@ -368,7 +391,7 @@ export async function driveParallelValidation(
             projectId: run.projectId,
             title: `${run.definition.name} · ${role.name} (${family})`.slice(0, 200),
             team,
-            prompt: parallelPrompt(run, step, role, inputs, slot),
+            prompt,
           },
           target,
         );

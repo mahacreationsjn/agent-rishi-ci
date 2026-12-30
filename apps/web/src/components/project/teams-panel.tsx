@@ -7,7 +7,7 @@ import { SectionLabel } from "@/components/common/bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useClient } from "@/lib/api";
-import { reportModelText, teamRunReason } from "./team-run-words";
+import { reportContextText, reportModelText, teamRunReason } from "./team-run-words";
 
 export function TeamsPanel({ projectId }: { projectId: string }) {
   const id = useId();
@@ -256,6 +256,9 @@ function TeamRunRow({ run }: { run: TeamRun }) {
             <summary className="cursor-pointer text-muted-foreground">
               {report.stepId} · {report.roleId} · {report.provider}
               {report.model && ` · ${reportModelText(report.model)}`}
+              {report.context &&
+                reportContextText(report.context) &&
+                ` · ${reportContextText(report.context)}`}
             </summary>
             <Link
               to="/sessions/$sessionId"

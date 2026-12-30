@@ -25,21 +25,18 @@ import type { RunnerPort } from "../runner-port";
 import type { SessionRepo } from "../sessions/repo";
 import type { SessionService } from "../sessions/session-service";
 import { findPrice } from "../usage/prices";
-import { type AnsweringModel, answeringModel, chooseExactModel } from "./exact-model";
+import { answeringModel, chooseExactModel } from "./exact-model";
 import { planningPrompt } from "./planning-prompt";
 import { modelStage, planningReports } from "./planning-state";
 import { reportJson } from "./planning-step";
+import { compactionOf, contextWindow } from "./team-input";
+import type {
+  PlanningModelSelection,
+  TeamModelObservation,
+  TeamModelSelection,
+} from "./team-models";
 
-type PlanningModelSelection =
-  | { target: RouteTarget }
-  | { status: "waiting_budget" | "waiting_model"; reason: string };
-export type TeamModelSelection =
-  | PlanningModelSelection
-  | { status: "waiting_permission"; reason: string };
-export type TeamModelObservation =
-  | { state: "missing" | "pending" | "held" | "started" }
-  | { state: "failed"; counted: boolean; reason: string; tryOtherModel?: boolean }
-  | ({ state: "finished"; provider: string; report: unknown } & Partial<AnsweringModel>);
+export type { TeamModelObservation, TeamModelSelection };
 
 export interface PlanningModels {
   choose(run: PlanningRun, project: Project): PlanningModelSelection;
@@ -353,13 +350,14 @@ export class SessionPlanningModels implements PlanningModels {
         .orderBy(desc(items.position))
         .limit(1)
         .get()?.data;
+      const compacted = compactionOf(this.deps.db, session, turn);
       try {
         const report = reportJson(final?.kind === "assistant_message" ? final.text : "");
         const { runner, connections } = this.deps;
         const from = answeringModel(session, turn.usage, runner.providers(), connections?.() ?? []);
-        return { state: "finished", provider: session.provider, report, ...from };
+        return { state: "finished", provider: session.provider, report, compacted, ...from };
       } catch {
-        return { state: "failed", counted: true, reason: "invalid_planning_report" };
+        return { state: "failed", counted: true, reason: "invalid_planning_report", compacted };
       }
     }
     // At its usage limit, signed out, too old or refusing the model: `choose` passes it over.
@@ -379,6 +377,13 @@ export class SessionPlanningModels implements PlanningModels {
       return { state: "failed", counted: Boolean(turn), reason: "planning_session_interrupted" };
     }
     return { state: turn ? "started" : "pending" };
+  }
+
+  /** How many tokens a target's model takes, or null when nothing says so. */
+  window(target: RouteTarget, exact?: RoleTemplateModel["exact"]): number | null {
+    const { db, runner, connections } = this.deps;
+    const lists = { connections: connections?.() ?? [], providers: runner.providers() };
+    return contextWindow(target, exact, { db, ...lists });
   }
 
   retire(sessionId: string): Promise<unknown> {
