@@ -52,4 +52,8 @@ describe("a team run in the Planning tab", () => {
     );
     expect(reportModelText({ ...model, asked: null })).toBe("default model (as asked for)");
   });
+
+  it("says why a run whose background was lost can't go on", () => {
+    expect(teamRunReason({ reason: "background_changed" })).toMatch(/Start the team again/);
+  });
 });

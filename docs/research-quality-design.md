@@ -1,6 +1,6 @@
 # Research quality for teams
 
-> Status: **approved by the owner on 2026-12-30.** §4 to §6 are built; §7 is not. It extends §9 (Roles and teams) of [the Foundation](foundation.md), so every edition gets it.
+> Status: **approved by the owner on 2026-12-30.** §4 to §7 are built; the acceptance run of §9 is not done. It extends §9 (Roles and teams) of [the Foundation](foundation.md), so every edition gets it.
 >
 > It is the third of four steps the owner ordered: reliability and security are done, cost accuracy comes after.
 
@@ -141,6 +141,9 @@ context: [docs/foundation.md, docs/security.md]
 - **Background.** The files in `context` are read once, when the run starts, and given to every step, with their SHA-256 on the run. At most 20 files and 200 KB, counted into the size check of §5.
 - **Refused:** a path outside the project, a file of secrets by the existing rules, and a text that holds a value from the Vault.
 - **A project without Git** works in its folder, as today. `code: commit` is refused there when the team file is read.
+- **A role that writes code** is refused with `code: commit` (decided while building): its work would go with the checkout. Teams with such a role read the project folder and write on their own branch, as today.
+- **Agents in a clone** (a container, WSL, another computer) can have only a pushed commit, so the start asks for that.
+- **Where the texts are kept:** beside the run, not in it, because a run is saved with every event. They are compared with their SHA-256 before each step.
 
 ## 8. Safety and compatibility
 

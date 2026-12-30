@@ -3,6 +3,7 @@ import {
   type NewEvent,
   type TeamRun,
   teamApprovalInboxId,
+  teamSharedLine,
 } from "@agent-rishi/contracts";
 import type { InboxService } from "../inbox-service";
 import { modelLine } from "./exact-model";
@@ -78,7 +79,7 @@ export function teamGateEvents(inbox: InboxService, run: TeamRun): NewEvent[] {
           teamApprovalInboxId(run.id),
           "team_approval",
           step.title,
-          [run.definition.name, run.goal, details].filter(Boolean).join("\n"),
+          [run.definition.name, run.goal, teamSharedLine(run), details].filter(Boolean).join("\n"),
           run.projectId,
         ),
         requestId: run.gateId,

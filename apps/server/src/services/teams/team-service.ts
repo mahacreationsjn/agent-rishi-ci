@@ -22,15 +22,18 @@ import { driveParallelValidation, type ParallelValidateDeps } from "./parallel-v
 import type { TeamCatalog } from "./team-catalog";
 import { inputTooLarge, tokensOf } from "./team-input";
 import { syncTeamModelNotices, teamGateEvents } from "./team-notices";
-import { needsTeamPermissions, permissionGate, roleSession } from "./team-permissions";
+import { permissionGate, roleSession } from "./team-permissions";
+import type { TeamStart, TeamStarts } from "./team-start";
 import {
   advanceTeamStep,
   afterAnswer,
   excludedProviders,
+  newTeamRun,
   reportInputs,
   teamPrompt,
   teamRole,
   withoutFailures,
+  worksFor,
 } from "./team-state";
 
 interface Dependencies {
@@ -38,6 +41,7 @@ interface Dependencies {
   store: EventStore;
   projects: ProjectService;
   catalog: TeamCatalog;
+  starts?: TeamStarts;
   inbox: InboxService;
   models: ParallelValidateDeps["models"];
   availableModels?: OfferedModels;
@@ -138,54 +142,30 @@ export class TeamService {
       .from(teamRuns)
       .where(eq(teamRuns.id, session.team.runId))
       .get();
-    const run = row?.run;
-    const step = run?.definition.steps[run.step];
-    const working =
-      run?.active?.sessionId === session.id ||
-      run?.parallel?.some((s) => s.status === "running" && s.sessionId === session.id);
-    if (
-      !run?.permissionApproval ||
-      !step ||
-      !working ||
-      run.projectId !== session.projectId ||
-      run.definition.id !== session.team.teamId
-    )
-      return false;
-    const role = teamRole(run, step);
-    return Boolean(
-      role &&
-        role.id === session.team.roleId &&
-        role.rights.join(",") === session.team.permissions.rights.join(",") &&
-        role.vaultGrants.join(",") === session.team.permissions.vaultItemIds.join(","),
-    );
+    return worksFor(row?.run, session);
   }
 
-  create(projectId: string, teamId: string, goal: string): TeamRun {
+  /** Start a team: the code and background all its roles share are read first, and only once. */
+  async startRun(projectId: string, teamId: string, goal: string): Promise<TeamRun> {
+    const team = this.deps.catalog.get(projectId, teamId);
+    const { projects, starts } = this.deps;
+    const shared = await starts?.read(projects.get(projectId), team.definition);
+    return this.create(projectId, teamId, goal, team, shared);
+  }
+
+  create(
+    projectId: string,
+    teamId: string,
+    goal: string,
+    team = this.deps.catalog.get(projectId, teamId),
+    shared?: TeamStart,
+  ): TeamRun {
     if (this.deps.projects.get(projectId).archivedAt)
       throw conflict("The project is archived", "project_archived");
-    const { definition, roles } = this.deps.catalog.get(projectId, teamId);
-    const unlisted = this.unlisted(roles);
-    const gate = needsTeamPermissions(roles) || unlisted.length ? randomUUID() : null;
-    const now = new Date().toISOString();
-    return this.save({
-      id: randomUUID(),
-      projectId,
-      definition,
-      roles,
-      goal,
-      context: [],
-      status: gate ? "awaiting_approval" : "ready",
-      reason: null,
-      step: 0,
-      reports: [],
-      approvals: [],
-      loop: { phase: "plan", reviews: 0 },
-      active: null,
-      gateId: gate,
-      ...(unlisted.length ? { unlistedModels: unlisted } : {}),
-      createdAt: now,
-      updatedAt: now,
-    });
+    if (!shared && (team.definition.code || team.definition.context))
+      throw new Error("Use startRun: this team's code and background have to be read first");
+    const run = newTeamRun(projectId, goal, team, this.unlisted(team.roles));
+    return this.save({ ...run, ...(shared && this.deps.starts?.keep(run.id, shared)) });
   }
 
   decide(id: string, decision: TeamGateDecision): TeamRun {
@@ -326,6 +306,11 @@ export class TeamService {
     }
     const role = teamRole(run, step);
     if (!role) throw new Error("Missing snapshotted team role");
+    const background = this.deps.starts?.background(run) ?? (run.background ? null : []);
+    if (!background) {
+      this.save({ ...run, status: "queued", reason: "background_changed" });
+      return;
+    }
     if (step.kind === "parallel_validate") {
       await driveParallelValidation(
         {
@@ -335,6 +320,7 @@ export class TeamService {
           save: (nextRun) => this.save(nextRun),
           get: (runId) => this.get(runId),
           log: this.deps.log,
+          background,
         },
         run,
         step,
@@ -375,10 +361,10 @@ export class TeamService {
     this.modelReady.delete(id);
     const sessionId = randomUUID();
     const inputs = reportInputs(run, step);
-    const prompt = teamPrompt(run, step, role, inputs);
+    const prompt = teamPrompt(run, step, role, inputs, background);
     const window = this.deps.models.window?.(selection.target, role.model.exact) ?? null;
     const context = { tokens: tokensOf(prompt), window };
-    const tooLarge = inputTooLarge(context, inputs);
+    const tooLarge = inputTooLarge(context, inputs, background);
     if (tooLarge) {
       this.save({ ...run, status: "queued", reason: tooLarge });
       return;
@@ -393,7 +379,7 @@ export class TeamService {
     try {
       const title = `${run.definition.name} · ${role.name}`.slice(0, 200);
       await this.deps.models.startRole(
-        { sessionId, projectId: run.projectId, title, team, prompt },
+        { sessionId, projectId: run.projectId, title, team, prompt, commit: run.code?.commit },
         selection.target,
       );
       if (this.interval) await this.observe(this.get(id), step, role);

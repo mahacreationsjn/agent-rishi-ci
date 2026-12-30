@@ -12,6 +12,7 @@ import { exactModelProblem } from "./exact-model";
 import { JOINED_FIELDS } from "./parallel-report";
 import type { RoleTemplateCatalog } from "./role-catalog";
 import { readTeamFiles } from "./role-files";
+import { startProblem } from "./team-start";
 
 export function stepRoles(step: TeamStep): string[] {
   if (step.kind === "role" || step.kind === "parallel_validate") return [step.role];
@@ -52,7 +53,7 @@ export class TeamCatalog {
       teams.push({
         definition: template,
         origin,
-        unavailable: unavailable(template, roles, project, this.connections()),
+        unavailable: this.unavailable(template, roles, project),
       });
     }
     return { teams, errors };
@@ -73,6 +74,18 @@ export class TeamCatalog {
         return role ? [role] : [];
       }),
     };
+  }
+
+  private unavailable(
+    team: TeamDefinitionFile,
+    roles: Map<string, RoleTemplateFile>,
+    project: Project,
+  ): string | null {
+    const used = team.steps.flatMap(stepRoles).flatMap((id) => roles.get(id) ?? []);
+    return (
+      unavailable(team, roles, project, this.connections()) ??
+      startProblem(team, used, project, this.home)
+    );
   }
 
   private roleMap(projectId: string, read = true): Map<string, RoleTemplateFile> {

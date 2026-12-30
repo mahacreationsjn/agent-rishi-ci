@@ -247,3 +247,20 @@ The real Claude Code, Codex, Antigravity CLI and OpenCode on Windows, in a throw
 - **What the check doesn't see:** in one run a role gave the right tax rate and cited the line below it. The line had been opened, so the mark was right and the citation wasn't. That is a critic's work.
 
 **Not covered:** a project in WSL, and Gemini CLI and Cursor.
+
+## The same code and background for every role, 2026-12-31
+
+The real Claude Code, Codex, Antigravity CLI and OpenCode (a free model) on Windows, in a throwaway project. The commit held one tax rate and one code word, and the project folder held others that weren't committed. A role that read the wrong place would have answered with those.
+
+| Step | Result |
+|---|---|
+| All four CLIs report the committed rate from their own checkout, and the committed code word from the background | passed, 19 to 29 s |
+| Two validators of a parallel step start at once, each in a checkout of its own | passed, 20 s |
+| The run says which commit it reads and that 2 changes weren't in it | passed |
+| Citations are compared with the files of the checkout, and marked opened | passed |
+| Every checkout is removed after its step. No branch and no worktree stay, and the project's own changes are as they were | passed |
+
+- **Found and fixed before release:** the hourly cleanup would have removed a role's checkout an hour after the owner had gone on working in it. Once somebody has written to a role, its checkout is kept like any other worktree.
+- **The tests were tested:** each part was taken out on purpose, and a test failed every time.
+
+**Not covered:** a project whose agents work in a clone (a container, WSL or another computer; tests only), Gemini CLI and Cursor.

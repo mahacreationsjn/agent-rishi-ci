@@ -12,7 +12,7 @@ import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
 import { type RunnerDeps, runnerErrorCode, runnerForSession } from "../runner-port";
 import { archivedRoleRefusal, isArchivedRoleSession } from "./archived-role";
-import { cleanupDue, cleanupInboxId, IN_USE } from "./cleanup-due";
+import { cleanupDue, cleanupInboxId, holdsNoWork, IN_USE, roleLeftover } from "./cleanup-due";
 import { cloneHolder, keptCloneItem } from "./kept-clone";
 import type { SessionRepo } from "./repo";
 
@@ -183,6 +183,15 @@ export class WorktreeCleanup {
     }
   }
 
+  /** Remove the checkout of a team's role once its step is over: what it left there isn't kept. */
+  async removeTeamCheckout(id: string): Promise<void> {
+    const session = this.deps.repo.find(id)?.session;
+    if (!session || !holdsNoWork(session, this.deps.repo)) return;
+    await this.removeWorktree(id, { force: true }).catch((error: unknown) =>
+      this.deps.log?.(`team checkout ${id}: ${errorMessage(error)}`),
+    );
+  }
+
   /** One attempt at `removeWorktree`; a runner error comes back as `failure`, unreported. */
   private async tryRemove(
     id: string,
@@ -265,9 +274,10 @@ export class WorktreeCleanup {
       const now = this.now();
       const settings = this.deps.settings().worktrees;
       for (const session of this.deps.repo.withWorktrees()) {
-        if (!cleanupDue(session, now, settings)) continue;
+        const leftover = roleLeftover(session, now, this.deps.repo);
+        if (!leftover && !cleanupDue(session, now, settings)) continue;
         if (this.kept.get(session.id) === session.updatedAt) continue;
-        const force = Boolean(session.archivedAt) && this.forced.has(session.id);
+        const force = leftover || (Boolean(session.archivedAt) && this.forced.has(session.id));
         const result = await this.removeWorktree(session.id, { force });
         if (result.status === "removed") removed.push(session.id);
         else if (result.status === "kept_changes") {

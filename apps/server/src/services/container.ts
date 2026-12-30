@@ -101,6 +101,7 @@ import { RoleTemplateCatalog } from "./teams/role-catalog";
 import { teamHoldsReader } from "./teams/team-budgets";
 import { TeamCatalog } from "./teams/team-catalog";
 import { TeamService } from "./teams/team-service";
+import { TeamStarts } from "./teams/team-start";
 import type { SelfUpdateHost, Updates } from "./updates/service";
 import { billingFromSetup } from "./usage/billing";
 import { BudgetRelease } from "./usage/release";
@@ -637,12 +638,10 @@ export function createServices(opts: ServicesOptions): AppServices {
   connections.setBudgetGate(budgetGate);
   connections.setOnChanged(() => waitingModels.wake());
   launcher.setBudgetGate(budgetGate, onHeldChanged, usage);
-  sessions.setBudgetGate(budgetGate, onHeldChanged, onReleaseDue, () => usage.enforced());
+  const enforced = () => usage.enforced();
+  sessions.setBudgetGate(budgetGate, onHeldChanged, onReleaseDue, enforced);
   // Dismissing a budget's stop keeps it stopped (§8, F10b).
-  inbox.setBudgetStops({
-    keep: (item) => usage.keepBudgetStop(item),
-    enforced: () => usage.enforced(),
-  });
+  inbox.setBudgetStops({ keep: (item) => usage.keepBudgetStop(item), enforced });
   const roleTemplates = new RoleTemplateCatalog(opts.paths.home, owner, projects);
   const teamModels = new SessionPlanningModels({
     db: opts.db,
@@ -655,8 +654,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     prices: () => usage.settings().prices,
     connections: () => connections.list(),
     integrationAccess: (team, project) => teamGithubIssuesAccess(vault, project, team),
-    canUseConnection: (team, projectId, connectionId) =>
-      connections.teamConnectionAllowed(team, projectId, connectionId),
+    canUseConnection: connections.teamConnectionAllowed.bind(connections),
+    removeCheckout: (id) => worktreeCleanup.removeTeamCheckout(id),
   });
   const planning = new PlanningService({
     home: opts.paths.home,
@@ -675,6 +674,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     inbox,
     log: opts.log,
     models: teamModels,
+    starts: new TeamStarts({ db: opts.db, home: opts.paths.home, exec, vault }),
     availableModels: offeredModels(opts.runner, connections, models),
     limits: teamLimits,
     agentModels: () => routing.list("agent"),

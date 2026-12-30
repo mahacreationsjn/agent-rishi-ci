@@ -14,6 +14,9 @@ export function teamRunReason({ reason }: Pick<TeamRun, "reason">): string | nul
   if (reason === "evidence_not_opened") {
     return "The role cited places it hadn't opened, or that don't exist, also when asked again. Its report wasn't used. Add context or resume to ask it again.";
   }
+  if (reason === "background_changed") {
+    return "The background files kept for this run aren't the ones it began with. Start the team again.";
+  }
   if (reason === "input_lost") {
     return "The role's input didn't fit its model: it was lost when the context was compacted, so its report wasn't used. Give it less, by naming the fields it needs.";
   }

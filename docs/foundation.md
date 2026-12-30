@@ -913,6 +913,19 @@ report:
 - For web pages, give the role `use-web`: Codex and Antigravity CLI need Agent Rishi's browser for it.
 - `opened` says that the role looked, not that the source proves the claim. That is for a critic or reviewer role.
 
+**The same code and background.** A team file can say what every role shares:
+
+```yaml
+code: commit
+context: [docs/foundation.md, docs/security.md]
+```
+
+- `code: commit`: every role works in a checkout of the commit the run starts on, also when the project moves on meanwhile. The checkout is removed after the role's step. When you write to that role later, it comes back at the same commit, and from then on it is kept and cleaned up like any session's worktree. Uncommitted changes aren't in it, and the run says how many there were. Without the field a team reads the project folder as it is.
+- It needs a project with Git, and roles that only read: a role with `write-code` would lose its work with the checkout, so such a team is refused. Where the project's agents work in a clone (a container, WSL or another computer), the commit has to be pushed.
+- `context`: up to 20 text files of the project, 200 KB together, given to every step. They are read once, when the run starts (from the commit with `code: commit`, else from the folder), and the run keeps their SHA-256. They count into the input's size.
+- Refused: a path outside the project, a link out of it, a file of secrets, and a text that holds a value from your Vault.
+- The run in the Planning tab and the approval card name the commit and the files.
+
 Usage records the team, run and template role for each new team session. Daily and monthly Usage budgets can target a team ID or a team run ID. A YAML team budget caps the run's accounted spend across its steps. A role budget caps that role's accounted spend within the run. These declaration limits hold later model dispatches, and the owner can raise them from a held run.
 
 ### 9.3 The built-in planning team
