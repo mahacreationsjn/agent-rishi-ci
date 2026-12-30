@@ -10,6 +10,7 @@ import { type ProviderSession, ProviderSessionError, type SessionConfigChange } 
 import { ApprovalBroker } from "../approvals";
 import { AsyncQueue } from "../async-queue";
 import { sessionRisk } from "../policy/session-risk";
+import { AnsweredModels } from "../util/answered-models";
 import { interruptWithDeadline } from "../util/interrupt";
 import { explicitModel } from "../util/model";
 import { tailOf } from "../util/text";
@@ -80,6 +81,8 @@ export class CodexSession implements ProviderSession {
   private preparing: { stopped: boolean } | undefined;
   /** App-servers Agent Rishi itself is done with: their exit is no news. */
   private readonly retired = new WeakSet<CodexRpc>();
+  /** Codex names a thread's model when it opens it and when it switches (`model/rerouted`). */
+  private readonly answers = new AnsweredModels("cli");
   /** The level went down while agents exist that keep the one they were spawned at. */
   private agentsOutrank = false;
 
@@ -94,7 +97,8 @@ export class CodexSession implements ProviderSession {
           event.type === "turn.interrupted") &&
         event.threadId === this.mapper.rootThreadId;
       if (rootTurnEnded) this.turnPending = false;
-      this.events.push(event);
+      if (event.type === "session.updated" && event.model) this.answers.note(event.model);
+      this.events.push(this.answers.stamp(event));
       if (rootTurnEnded && !this.dropAgents()) this.park();
     };
     this.mapper = new CodexEventMapper(opts.sessionId, emit, {
@@ -479,6 +483,7 @@ export class CodexSession implements ProviderSession {
     if (mismatch) this.notices.add(mismatch, "sandbox_mismatch");
     this.mapper.codexThreadId = res.thread.id;
     this.threadModel = res.model || undefined;
+    this.answers.note(res.model);
     if (report || res.thread.id !== resumeId) {
       this.events.push({ type: "session.updated", resumeToken: res.thread.id, model: res.model });
     }

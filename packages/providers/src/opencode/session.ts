@@ -10,6 +10,7 @@ import type {
 import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
 import { ApprovalBroker } from "../approvals";
 import { AsyncQueue } from "../async-queue";
+import { AnsweredModels } from "../util/answered-models";
 import { errorMessage, tailOf } from "../util/text";
 import { type ApprovalDeps, handleForm, handlePermission } from "./approvals";
 import { seg } from "./client";
@@ -45,6 +46,8 @@ export class OpenCodeSession implements ProviderSession {
   private toolKinds: readonly ToolKindRule[];
   /** Adds a connection's key to OpenCode's API requests (`startConnectionProxy`). */
   private proxy: ConnectionProxy | undefined;
+  /** Only the proxy knows: OpenCode repeats the name it was given, whatever answered. */
+  private readonly answers = new AnsweredModels("answer");
   private starting: Promise<OpenCodeServer> | undefined;
   private stream: AbortController | undefined;
   private closed = false;
@@ -75,7 +78,7 @@ export class OpenCodeSession implements ProviderSession {
         event.type === "turn.failed" ||
         event.type === "turn.interrupted";
       if (ended && event.threadId === this.mapper.rootThreadId) this.turnPending = false;
-      this.events.push(event);
+      this.events.push(this.answers.stamp(event));
       // The turn opens (on OpenCode's execution event or once the prompt is queued, whichever
       // comes first): its user message comes before anything the agent does.
       const pending = this.pendingInput;
@@ -320,7 +323,8 @@ export class OpenCodeSession implements ProviderSession {
     // proxy that adds it, so nothing OpenCode starts can inherit it.
     const conn = this.opts.apiConnection;
     if (conn?.key && !this.proxy) {
-      this.proxy = await startConnectionProxy(conn.baseUrl, conn.key);
+      const note = (model: string | null) => this.answers.note(model);
+      this.proxy = await startConnectionProxy(conn.baseUrl, conn.key, fetch, "authorization", note);
     }
     if (this.closed) {
       await this.proxy?.close();

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ErrorInfo, Id } from "./common";
 import { Item, ItemDelta } from "./items";
 import { McpServerState } from "./mcp-status";
+import { AnsweringModels } from "./model-proof";
 import { ProviderCommand } from "./slash-commands";
 
 /**
@@ -21,6 +22,8 @@ export const Usage = z.object({
   contextWindow: z.int().positive().optional(),
   /** Cost in USD where the provider reports it. */
   costUsd: z.number().nonnegative().optional(),
+  /** Which models answered in this session so far; absent when nothing says so. */
+  answered: AnsweringModels.optional(),
   rateLimits: z
     .array(
       z.object({

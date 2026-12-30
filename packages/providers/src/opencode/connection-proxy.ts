@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Readable } from "node:stream";
+import { answerModelReader } from "./answer-model";
 
 /**
  * A loopback proxy that adds a connection's key to a CLI's requests: OpenCode's, and Claude Code's
@@ -14,7 +15,7 @@ import { Readable } from "node:stream";
  * Each request goes to the connection's base URL (the path after the secret appended to it),
  * with `Authorization: Bearer <key>` in place of whatever OpenCode sent. Redirects aren't
  * followed (the key stays with the address the connection was verified at), bodies stream both
- * ways, and a failure answers 502 with a fixed message that never quotes the key.
+ * ways unchanged (only the model's name is read from an answer, `onModel`), and a failure answers 502 with a fixed message that never quotes the key.
  */
 export interface ConnectionProxy {
   /** The base URL OpenCode's provider uses: `http://127.0.0.1:<port>/<secret>`. */
@@ -50,6 +51,8 @@ export async function startConnectionProxy(
   fetchImpl: typeof fetch = fetch,
   /** The header the service takes the key in. */
   header: "authorization" | "x-api-key" = "authorization",
+  /** The model each answer names, as it arrives; null for an answer that names none. */
+  onModel?: (model: string | null) => void,
 ): Promise<ConnectionProxy> {
   const secret = randomBytes(24).toString("base64url");
   const prefix = `/${secret}`;
@@ -106,6 +109,11 @@ export async function startConnectionProxy(
     }
     const body = Readable.fromWeb(upstream.body as import("node:stream/web").ReadableStream);
     body.on("error", () => res.destroy());
+    if (onModel && upstream.ok && req.method === "POST") {
+      const reader = answerModelReader(upstream.headers.get("content-type") ?? "", onModel);
+      body.on("data", reader.push);
+      body.on("end", reader.end);
+    }
     body.pipe(res);
   }
 

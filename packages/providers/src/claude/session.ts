@@ -20,7 +20,7 @@ import { type ProviderSession, ProviderSessionError, type SessionConfigChange } 
 import { ApprovalBroker, ownersOnly } from "../approvals";
 import { AsyncQueue } from "../async-queue";
 import { sessionPlaces } from "../policy/session-risk";
-import type { ResolvedCommand } from "../util/exec";
+import { AnsweredModels } from "../util/answered-models";
 import { interruptWithDeadline } from "../util/interrupt";
 import { explicitModel } from "../util/model";
 import { str, tailOf, toJson, undeliveredNotice } from "../util/text";
@@ -36,7 +36,7 @@ import { ClaudePolicy, permissionModeFor } from "./permissions";
 import { carriesToolResult, planApprovalItem, planDecision, planText } from "./plan-review";
 import { PlanUsageReader } from "./plan-usage";
 import { askQuestion } from "./questions";
-import type { ClaudeSdkModule } from "./sdk";
+import type { ClaudeSessionConfig } from "./session-config";
 import {
   approvalTitle,
   COMMAND_TOOLS,
@@ -50,20 +50,6 @@ import {
 /** Claude Code's built-in command that compacts the conversation. */
 const COMPACT_COMMAND = "/compact";
 
-export interface ClaudeSessionConfig {
-  executable: ResolvedCommand;
-  /** Called with the CLI's model list once a session is initialized. */
-  onModels?: (models: Awaited<ReturnType<Query["supportedModels"]>>) => void;
-  /** The SDK's `query()`, loaded by the adapter (installed on demand in the published build). */
-  query: ClaudeSdkModule["query"];
-  /** The SDK's transcript reader for subagents, for their final token counts (§7.3). */
-  getSubagentMessages?: ClaudeSdkModule["getSubagentMessages"];
-  /** How long to wait for the CLI to confirm an interrupt before forcing the turn closed. */
-  interruptTimeoutMs?: number;
-  /** Claude's notes folders (plans, auto-memory); found from the user's settings by default. */
-  notesRoots?: readonly string[];
-}
-
 /**
  * A Claude Code session over the Agent SDK with streaming input (§7.2). One `query()` per
  * session; turns are user messages pushed into its prompt queue. If the CLI exits, the next
@@ -74,6 +60,7 @@ export class ClaudeSession implements ProviderSession {
   private readonly mapper: ClaudeEventMapper;
   private readonly broker: ApprovalBroker;
   private readonly policy: ClaudePolicy;
+  private readonly answers = new AnsweredModels("cli");
   private q: Query | undefined;
   private prompts: AsyncQueue<SDKUserMessage> | undefined;
   private abort: AbortController | undefined;
@@ -102,7 +89,7 @@ export class ClaudeSession implements ProviderSession {
     private readonly opts: SessionOptions,
     private readonly config: ClaudeSessionConfig,
   ) {
-    const emit = (event: AgentEvent) => this.events.push(event);
+    const emit = (event: AgentEvent) => this.events.push(this.answers.stamp(event));
     this.mapper = new ClaudeEventMapper({
       sessionId: opts.sessionId,
       cwd: opts.cwd,
@@ -415,6 +402,9 @@ export class ClaudeSession implements ProviderSession {
     let failure: unknown;
     try {
       for await (const message of q) {
+        // The session's own answers, not its subagents'.
+        if (message.type === "assistant" && !message.parent_tool_use_id)
+          this.answers.note(message.message.model);
         this.mapper.handle(message);
         this.afterMessage(message);
         const type = str(message, "type");

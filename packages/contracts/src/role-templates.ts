@@ -2,6 +2,7 @@ import { z } from "zod";
 import { Id, Role } from "./common";
 import { ApiProvider } from "./connections";
 import { Capability } from "./model-profiles";
+import { ExactModel } from "./model-proof";
 import { Ownership } from "./ownership";
 import { VaultItemId, VaultRole } from "./vault";
 
@@ -10,17 +11,23 @@ export const RoleTemplateId = VaultRole;
 export type RoleTemplateId = z.infer<typeof RoleTemplateId>;
 
 /** A model capability and an optional preference among the models the profile allows. */
-export const RoleTemplateModel = z.strictObject({
-  capability: Capability,
-  preference: z
-    .discriminatedUnion("kind", [
-      z.strictObject({ kind: z.literal("cheaper") }),
-      z.strictObject({ kind: z.literal("stronger") }),
-      z.strictObject({ kind: z.literal("different-provider"), from: RoleTemplateId }),
-      z.strictObject({ kind: z.literal("connection"), provider: ApiProvider }),
-    ])
-    .optional(),
-});
+export const RoleTemplateModel = z
+  .strictObject({
+    capability: Capability,
+    preference: z
+      .discriminatedUnion("kind", [
+        z.strictObject({ kind: z.literal("cheaper") }),
+        z.strictObject({ kind: z.literal("stronger") }),
+        z.strictObject({ kind: z.literal("different-provider"), from: RoleTemplateId }),
+        z.strictObject({ kind: z.literal("connection"), provider: ApiProvider }),
+      ])
+      .optional(),
+    exact: ExactModel.optional(),
+  })
+  .refine(
+    ({ exact, preference }) => !exact || !preference || preference.kind === "different-provider",
+    { path: ["preference"], message: "One exact model leaves nothing to prefer" },
+  );
 export type RoleTemplateModel = z.infer<typeof RoleTemplateModel>;
 
 /** Requested role rights. Policy decisions and Vault values stay outside the template. */
