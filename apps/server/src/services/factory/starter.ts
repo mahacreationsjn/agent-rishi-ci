@@ -9,14 +9,14 @@ export function isFactorySession(s: Pick<Session, "startedBy">): boolean {
 }
 
 /**
- * Whether a session works with nobody watching it: every agent the factory started, and a dark
- * factory's project manager. It gets its own tools and Agent Rishi's only, never the connectors
+ * Whether a session works with nobody watching it: every agent the factory started, every role of
+ * a team (the Planning Team's too), and a dark factory's project manager. It gets its own tools and Agent Rishi's only, never the connectors
  * and servers its CLI brings of the user's (`SessionOptions.ownToolsOnly`).
  */
 export function hasOwnToolsOnly(
   project: Pick<Project, "autonomyMode"> | null,
-  session: Pick<Session, "startedBy" | "role">,
+  session: Pick<Session, "startedBy" | "role" | "team">,
 ): boolean {
-  if (isFactorySession(session)) return true;
+  if (isFactorySession(session) || session.team) return true;
   return session.role === "pm" && project?.autonomyMode === "dark_factory";
 }
