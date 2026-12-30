@@ -6,6 +6,33 @@ All notable changes to Agent Rishi are documented here. The format follows [Keep
 
 The notes for the next release are in [`changes/`](changes/README.md), one file per change. The release moves them into a version section here.
 
+## [0.12.10] - 2026-12-30
+
+### Added
+
+- **Browser tab and history tools for agents.** Agents can now list, open, close and switch tabs with `browser_tabs`, and go back, forward or reload with `browser_history`, in the same session browser you watch.
+- **A team role can be tied to one exact model.** `model.exact` in a role's file names a sign-in or connection and a model. The role runs there or waits, never on another one, and asks you first when the model isn't in your own list.
+- **Team reports say which model answered,** and how Agent Rishi knows: from the API's own answers, from the agent CLI, or only from what was asked for. A report from another model than the role's exact one isn't used.
+- **A team role's evidence is checked.** A report field of the type `evidence` lists claims with a file and line or a web page. Agent Rishi compares each with what the role's session really opened, marks it for the next role and for you, and asks again when a role cites places it didn't open or that don't exist. `minOpened` and `web` set how much a role must open, also from hosts such as github.com or arxiv.org.
+- **A team role gets only what fits its model.** A prompt too big for the model's context stops the run before anything is sent, and the Planning tab says how big each input is. `inputs` can name the fields a role needs, and `maxChars` limits a report's text.
+- **A report says when the context was compacted** while its role worked. A report whose own input was lost that way isn't used: before, a role could say that it had read reports it no longer had.
+- **Every role of a team can read the same code and background.** With `code: commit` in a team file, each role works in a checkout of the commit the run started on, removed after its step, and the run says how many uncommitted changes weren't in it. `context` names up to 20 files of the project that are read once and given to every role.
+
+### Fixed
+
+- **A team role's honest report is accepted the first time.** Whole steps were done again because a citation named several places or files (`src/a.ts:58-82,113-128; src/b.ts:7`), because an agent CLI (Claude Code, Antigravity CLI) had kept a long web page in a file and looked through it there, because a text in the report's JSON had line breaks, or because a role had copied another report's marks. What is cited still has to be opened.
+- **A team role that is asked again corrects its answer** instead of starting its work over: it gets its earlier answer back, is told how long a text was that may not be, and knows such limits from the start.
+- **What OpenCode sessions cost is counted in full.** The calls OpenCode makes beside its answers, to name a conversation and to summarize it, were missing from Usage and from budgets. They are counted now, for sign-ins and API keys. The naming one isn't made any more: it sent the whole first message a second time.
+- **Prices:** Claude Opus 5.6 and Sonnet 5.6 have their own, and a rate that a provider announced from a day on applies to turns from that day (Gemini 3.8 and 3.6 Flash, from 1 January 2027).
+- **A review loop that stops says why.** When another model answered a team's last review, or the review couldn't be used, the run said "Review limit reached" and started the plan over when resumed. It now gives the real reason, and the review is what goes on.
+- **A team's parallel validation step runs.** A team file with a `parallel_validate` step stayed "Ready" for good. It now starts one session per model family, with the rights you approved, on the first sign-in or connection that offers them all, and goes on to the next step.
+- **A team role that answers in the wrong shape is asked again.** One misplaced quote stopped a team until you noticed. The role is now asked again up to twice and told what was wrong, as in the Planning Team. Roles that write code or click in a browser still wait for you.
+
+### Security
+
+- **The factory's agents don't get your connectors.** Claude Code and Codex bring along what your account has, such as mail, files and chat, and at Full an agent could use them without asking. The factory's agents and a dark factory's project manager now have only their own tools and Agent Rishi's, with every agent CLI. Sessions you start keep your connectors.
+- **Team roles don't get your connectors.** A role of a team, the Planning Team's too, started with the mail, files and chat connectors your Claude or ChatGPT account has. Roles now have their agent CLI's own tools and the rights their file declares, nothing else. Sessions you start keep your connectors.
+
 ## [0.12.9] - 2026-12-30
 
 ### Changed
