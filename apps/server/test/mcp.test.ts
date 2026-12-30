@@ -91,6 +91,8 @@ describe("Agent Rishi MCP endpoint", () => {
       "browser_wait",
       "browser_evaluate",
       "browser_open_dev_server",
+      "browser_tabs",
+      "browser_history",
     ]);
     expect(tools[0]?._meta).toEqual({ "anthropic/alwaysLoad": true });
     // A flat object schema, so every provider accepts it (no top-level anyOf/oneOf).
@@ -98,6 +100,22 @@ describe("Agent Rishi MCP endpoint", () => {
     expect(mouse).toMatchObject({ type: "object", required: ["action", "x", "y"] });
     expect(mouse).not.toHaveProperty("anyOf");
     expect(mouse).not.toHaveProperty("oneOf");
+    const tabs = tools.find((t) => t.name === "browser_tabs")?.inputSchema;
+    expect(tabs).toMatchObject({
+      type: "object",
+      required: ["action"],
+      properties: { action: { enum: ["list", "open", "close", "activate"] } },
+    });
+    expect(tabs).not.toHaveProperty("anyOf");
+    expect(tabs).not.toHaveProperty("oneOf");
+    const history = tools.find((t) => t.name === "browser_history")?.inputSchema;
+    expect(history).toMatchObject({
+      type: "object",
+      required: ["action"],
+      properties: { action: { enum: ["back", "forward", "reload"] } },
+    });
+    expect(history).not.toHaveProperty("anyOf");
+    expect(history).not.toHaveProperty("oneOf");
     await client.close();
 
     const pmToken = h.server.services.mcpTokens.mint({
@@ -260,6 +278,35 @@ describe("Agent Rishi MCP endpoint", () => {
       arguments: { ref: "e3", values: ["Netherlands"] },
     });
     expect(text(select)).toMatch(/No browser for session/);
+    await client.close();
+  });
+
+  it("checks browser_tabs fields per action; lists an unopened browser as no browser open", async () => {
+    const client = await connect(token);
+    const call = (args: Record<string, unknown>) =>
+      client.callTool({ name: "browser_tabs", arguments: args });
+    const refused = [
+      { action: "list", url: "http://example.com" },
+      { action: "list", tabId: "t1" },
+      { action: "open", tabId: "t1" },
+      { action: "activate", url: "http://example.com" },
+      { action: "close", url: "http://example.com" },
+    ];
+    for (const args of refused) {
+      const result = await call(args);
+      expect(result.isError, JSON.stringify(args)).toBe(true);
+      expect(text(result)).toMatch(/Invalid input for browser_tabs/);
+    }
+    const list = await call({ action: "list" });
+    expect(list.isError).toBeFalsy();
+    expect(text(list)).toMatch(/No browser is open/i);
+    // History on a browser that was never opened is a clear error.
+    const history = await client.callTool({
+      name: "browser_history",
+      arguments: { action: "reload" },
+    });
+    expect(history.isError).toBe(true);
+    expect(text(history)).toMatch(/No browser for session/);
     await client.close();
   });
 
