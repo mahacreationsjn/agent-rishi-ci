@@ -294,9 +294,15 @@ describe("YAML team runs", () => {
     ).toBe(false);
     const names = tools.list("agent", caller).map(({ name }) => name);
     expect(names).toEqual(
-      expect.arrayContaining(["browser_navigate", "browser_snapshot", "team_write_file"]),
+      expect.arrayContaining([
+        "browser_navigate",
+        "browser_snapshot",
+        "browser_history",
+        "team_write_file",
+      ]),
     );
     expect(names).not.toContain("browser_click");
+    expect(names).not.toContain("browser_tabs");
     expect(names).not.toContain("browser_evaluate");
     expect(tools.list("agent", { ...caller, templateId: "planner" })).toHaveLength(0);
     const create = { path: "src/plan.txt", text: "first", expectedSha256: null };
@@ -327,6 +333,62 @@ describe("YAML team runs", () => {
     expect(
       (await tools.call("team_write_file", { ...create, path: "second.txt" }, caller)).isError,
     ).toBe(true);
+  }, 15_000);
+
+  it("gives team roles with use-browser the tab and history tools, not web-only extras", async () => {
+    const { store, projects, tools, inbox } = server.services;
+    store.append([
+      {
+        type: "project.updated",
+        sessionId: null,
+        payload: { project: { ...projects.get(projectId), isGitRepo: true } },
+      },
+    ]);
+    write("researcher", { ...role("researcher"), rights: ["use-browser"] });
+    const model = scripted();
+    model.models.observe = () => ({ state: "pending" });
+    const service = attach(model.models);
+    const run = service.create(projectId, "design", "Browse the design");
+    const gate = inbox.get(teamApprovalInboxId(run.id));
+    expect(run.status).toBe("awaiting_approval");
+    service.decide(run.id, { gateId: gate.requestId ?? "", action: "approve" });
+    await expect.poll(() => model.starts.length, wait).toBe(1);
+    const start = model.starts[0];
+    if (!start) throw new Error("No role session dispatched");
+    const cwd = join(root, "worktree-browser");
+    mkdirSync(cwd);
+    const session = {
+      ...sampleSession,
+      id: start.sessionId,
+      projectId,
+      cwd,
+      worktreePath: cwd,
+      scope: { projectId },
+      team: start.team,
+      autonomy: "read_only" as const,
+    };
+    store.append([{ type: "session.created", sessionId: session.id, payload: { session } }]);
+    const caller = {
+      role: "agent" as const,
+      caller: "mcp" as const,
+      projectId,
+      sessionId: session.id,
+      templateId: "researcher",
+      signal: new AbortController().signal,
+    };
+    const names = tools.list("agent", caller).map(({ name }) => name);
+    expect(names).toEqual(
+      expect.arrayContaining([
+        "browser_tabs",
+        "browser_history",
+        "browser_navigate",
+        "browser_snapshot",
+        "browser_click",
+      ]),
+    );
+    expect(names).not.toContain("browser_evaluate");
+    expect(names).not.toContain("browser_logs");
+    expect(names).not.toContain("team_write_file");
   }, 15_000);
 
   it("holds a Vault step with one notice and resumes it when a scoped connection becomes available", async () => {
