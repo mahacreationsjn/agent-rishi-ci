@@ -4,7 +4,10 @@ import {
   TeamReportValue,
 } from "@agent-rishi/contracts";
 import { z } from "zod";
+import { CitationError, type CitationLook, checkCitations, citationText } from "./team-evidence";
 import { reportFields } from "./team-state";
+
+type ReportValue = z.infer<typeof TeamReportValue>;
 
 /** The fields of the report that joins the validators' (`driveParallelValidation`). */
 export const JOINED_FIELDS = [
@@ -21,7 +24,8 @@ export const JOINED_FIELDS = [
 
 /** The parts of a validator's report. */
 
-export function splitItems(raw: unknown): string[] {
+export function splitItems(raw: ReportValue | undefined): string[] {
+  if (Array.isArray(raw)) return raw.map(citationText);
   if (typeof raw !== "string") return [];
   return raw
     .split(/\n|;/)
@@ -45,9 +49,17 @@ export function numConfidence(raw: unknown): number {
 export function validReport(
   role: RoleTemplateFile,
   value: unknown,
+  look?: CitationLook,
 ): { report: ParallelSlotState["report"] } | { problem: string } {
-  const fields = reportFields(role).pipe(z.record(z.string(), TeamReportValue)).safeParse(value);
-  return fields.success ? { report: fields.data } : { problem: z.prettifyError(fields.error) };
+  const given = reportFields(role).safeParse(value);
+  if (!given.success) return { problem: z.prettifyError(given.error) };
+  try {
+    const fields = checkCitations(role, given.data, look);
+    return { report: z.record(z.string(), TeamReportValue).parse(fields) };
+  } catch (error) {
+    if (error instanceof CitationError) return { problem: error.message };
+    throw error;
+  }
 }
 
 /** As many of the entries as a report field holds, and how many were left out. */

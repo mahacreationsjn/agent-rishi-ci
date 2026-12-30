@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  citationsText,
   reportContextText,
   reportModelText,
   teamRunReason,
@@ -32,6 +33,15 @@ describe("a team run in the Planning tab", () => {
     expect(reportContextText({ ...context, window: null, compacted: "reading" })).toBe(
       "input size not checked, compacted while reading",
     );
+  });
+
+  it("says how much of what a report cites was opened", () => {
+    const cited = (mark: "opened" | "not_opened") => ({ claim: "C", ref: "a.ts:1", mark });
+    expect(citationsText({ notes: "N" })).toBeNull();
+    expect(citationsText({ findings: [cited("opened"), cited("not_opened")], notes: "N" })).toBe(
+      "1 of 2 citations opened",
+    );
+    expect(teamRunReason({ reason: "evidence_not_opened" })).toContain("hadn't opened");
   });
 
   it("never shows a model that was only asked for as one that answered", () => {

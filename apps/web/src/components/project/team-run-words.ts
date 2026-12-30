@@ -1,4 +1,4 @@
-import type { ReportContext, ReportModel, TeamRun } from "@agent-rishi/contracts";
+import type { ReportContext, ReportModel, TeamReport, TeamRun } from "@agent-rishi/contracts";
 
 /** What a run waits for, in words, where its status alone doesn't say it. */
 export function teamRunReason({ reason }: Pick<TeamRun, "reason">): string | null {
@@ -11,6 +11,9 @@ export function teamRunReason({ reason }: Pick<TeamRun, "reason">): string | nul
     return "Not every validator gave its report. Resume to ask only those again.";
   }
   if (reason.startsWith("Declared ")) return reason;
+  if (reason === "evidence_not_opened") {
+    return "The role cited places it hadn't opened, or that don't exist, also when asked again. Its report wasn't used. Add context or resume to ask it again.";
+  }
   if (reason === "input_lost") {
     return "The role's input didn't fit its model: it was lost when the context was compacted, so its report wasn't used. Give it less, by naming the fields it needs.";
   }
@@ -49,6 +52,13 @@ export function reportContextText({ window, compacted }: ReportContext): string 
     compacted === "reading" ? "compacted while reading" : null,
   ].filter(Boolean);
   return said.length ? said.join(", ") : null;
+}
+
+/** How much of what a report cites its session opened; null when it cites nothing. */
+export function citationsText(fields: TeamReport["fields"]): string | null {
+  const all = Object.values(fields).flatMap((value) => (Array.isArray(value) ? value : []));
+  if (!all.length) return null;
+  return `${all.filter(({ mark }) => mark === "opened").length} of ${all.length} citations opened`;
 }
 
 /** A report's model, and how it is known. */

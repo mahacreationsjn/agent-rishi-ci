@@ -1,6 +1,6 @@
 # Research quality for teams
 
-> Status: **approved by the owner on 2026-12-30.** §4 and §5 are built; §6 and §7 are not. It extends §9 (Roles and teams) of [the Foundation](foundation.md), so every edition gets it.
+> Status: **approved by the owner on 2026-12-30.** §4 to §6 are built; §7 is not. It extends §9 (Roles and teams) of [the Foundation](foundation.md), so every edition gets it.
 >
 > It is the third of four steps the owner ordered: reliability and security are done, cost accuracy comes after.
 
@@ -117,12 +117,15 @@ The server compares each entry with what the session's transcript shows, subagen
 
 | Mark | Meaning |
 |---|---|
-| **opened** | The session read that file, or fetched that address |
-| **not opened** | The place exists, but this session never looked. Also an address that only turned up in a search |
+| **opened** | A read, a search or a command showed the session those lines, or a tool showed it that page's text |
+| **not opened** | Nothing shows that this session looked: a file name in a list, other lines of the file, an address from a search, an error page |
 | **not found** | No such file or line in the project |
 
 - Unmet minimums, and anything **not found**, are asked again with the entries named. After two more tries the run waits for the owner.
 - The marks go with the report to the next roles and to the approval card. The three steps that opened nothing would have been caught here.
+- **Checked against the trial's reports before it was built.** Counting reads alone would have called everything Codex cited unopened, and most of what Claude did: they look at files with commands and searches. With the lines those printed counted too, the working steps opened what they cited, and the reviewer's four steps opened none of 11.
+- **A CLI's "completed" is no proof for a web page.** Claude Code says it of a page that answered 404, and Codex of an address that doesn't exist, without showing what came back. So the page's text must be there, and Codex needs Agent Rishi's browser (`use-web`). That browser counts by its own answer, once it has shown the page, not when it only went there.
+- **Limits.** The check catches a role that didn't look, not one that sets out to deceive: such a role could print made-up lines with a command. Agent Rishi keeps the first part of a tool's long output, so a line further on counts as not opened. Where it can't reach the files (a project in WSL or on another computer), nothing is called not found.
 - **The server fetches no address itself.** An address made up by a model could carry data out or reach something inside the network, and "opened in this session" says more than "the page exists".
 - **What it doesn't prove:** that the source supports the claim. That stays the work of a critic or reviewer role, in small portions: the trial's reviewer judged 13 claims right in small steps, a deliberately false one included.
 
@@ -163,8 +166,7 @@ Four pull requests, each useful alone, each with a test that fails first and a r
 - Claude Code names the model in every answer. Codex names it when it opens the thread, and its protocol has a message for a switch, which the trial couldn't provoke.
 - OpenCode repeats the name it was given. A stand-in API that answered under another name went unnoticed, so OpenCode's word is no proof and its sign-in counts as `asked`.
 - OpenCode's side calls (the title of a conversation) go to the same model, and Agent Rishi doesn't count what they cost.
-- Antigravity CLI can't open a web page in a read-only session: it tries a command, which is refused. For §6 its roles need Agent Rishi's own browser tools (`use-web`).
-- Codex read a file with a command that was recorded as a read. How often it isn't, as in 13 of the first trial's 16 commands, is still open for §6.
+- Antigravity CLI can't open a web page in a read-only session by itself. With Agent Rishi's own browser tools (`use-web`) it can.
 
 **Accepted when,** with the trial's question and real models:
 
