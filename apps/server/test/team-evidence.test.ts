@@ -53,6 +53,38 @@ describe("whether a session opened what its report cites", () => {
     ]);
   });
 
+  it("knows several places of one file in one ref: all of them have to be opened", () => {
+    const part = call({ toolKind: "file_read", path: "src/a.ts", startLine: 10, endLine: 30 });
+    const forms = [
+      "src/a.ts:12-14,20-25",
+      "src/a.ts:12, 20",
+      "src/a.ts#L12-L14,L20",
+      "src/a.ts:12–14",
+    ];
+    expect(marks([part], [...forms, "src/a.ts:L12-L14", "src/a.ts:12:5"])).toEqual(
+      Array(6).fill("opened"),
+    );
+    expect(marks([part], ["src/a.ts:12-14,40-50", "src/a.ts:12,101"])).toEqual([
+      "not_opened",
+      "not_found",
+    ]);
+  });
+
+  it("knows places of several files in one ref: the worst of them counts", () => {
+    const a = call({ toolKind: "file_read", path: "src/a.ts" });
+    const b = call({ toolKind: "file_read", path: "src/b.ts" });
+    const both = [
+      "src/a.ts:12; src/b.ts:3-5",
+      "src/a.ts:12-14,20, src/b.ts",
+      "src/a.ts:1, 2;src/b.ts",
+    ];
+    expect(marks([a, b], both)).toEqual(Array(3).fill("opened"));
+    expect(marks([a], both)).toEqual(Array(3).fill("not_opened"));
+    expect(marks([a, b], ["src/a.ts:12; src/none.ts:3"])).toEqual(["not_found"]);
+    const page = call({ toolKind: "web", url: "https://x.example/a;b,c", ...output("# A") });
+    expect(marks([page], ["https://x.example/a;b,c"])).toEqual(["opened"]);
+  });
+
   it("knows lines a search showed, and that a list of names shows nothing", () => {
     const search = (text: string, path?: string) =>
       call({ toolKind: "search", query: "x", ...(path ? { path } : {}), ...output(text) });
@@ -173,6 +205,42 @@ describe("whether a session opened what its report cites", () => {
     const foreign = { ...read(url), server: "other" } as ToolCallItem;
     expect(one([foreign], url)).toBe("not_opened");
   });
+
+  it("knows a long page that the CLI put into a file, once the file was read", () => {
+    const url = "https://github.com/a/b";
+    const agent = { toolKind: "mcp", server: "agent-rishi" };
+    const go = call({
+      ...agent,
+      tool: "browser_navigate",
+      ...output(`Navigated to ${url} (HTTP 200).\nTabs:\n* t1 T - ${url}`),
+    });
+    // Antigravity CLI answers a long page so, and Claude Code in words of its own.
+    const file = "C:\\Users\\Some One\\.gemini\\steps\\97\\output.txt";
+    const kept = "file:///C:/Users/Some%20One/.gemini/steps/97/output.txt";
+    const snapshot = (text: string) =>
+      call({ ...agent, tool: "browser_snapshot", ...output(text) });
+    const reads = (path: string, text = "Showing lines 400-992 of 992\n  - status") =>
+      call({ toolKind: "file_read", path, ...output(text) });
+    const click = call({ ...agent, tool: "browser_click", ...output("Clicked e5.") });
+    const one = (...calls: ToolCallItem[]) => marks(calls, [url])[0];
+    expect(one(go, snapshot(kept), reads(file))).toBe("opened");
+    const said = `Error: result exceeds the limit. Output has been saved to ${file}.`;
+    expect(one(go, snapshot(said), reads(file))).toBe("opened");
+    // Claude Code looks through such a file rather than reading it whole.
+    const greps = (text: string) => call({ toolKind: "search", path: file, ...output(text) });
+    expect(one(go, snapshot(said), greps('423:  - link "x"'))).toBe("opened");
+    expect(one(go, click, snapshot(said), greps(`1:Tab t1: T - ${url}\n9:  - x`))).toBe("opened");
+    expect(one(go, snapshot(said), greps("No matches found"))).toBe("not_opened");
+    // It was given the file, and never looked.
+    expect(one(go, snapshot(kept))).toBe("not_opened");
+    expect(one(go, snapshot(kept), reads("C:\\Users\\Some One\\other.txt"))).toBe("not_opened");
+    expect(one(go, reads(file))).toBe("not_opened");
+    expect(one(go, snapshot(kept), reads("output.txt"))).toBe("not_opened");
+    // After a click it may be another page: the head of the file says which.
+    expect(one(go, click, snapshot(kept), reads(file))).toBe("not_opened");
+    const head = `Showing lines 1-300 of 992\nTab t1: T - ${url}\n\n- generic`;
+    expect(one(go, click, snapshot(kept), reads(file, head))).toBe("opened");
+  });
 });
 
 const findings = (over: object = {}) => ({ name: "findings", type: "evidence", ...over });
@@ -278,16 +346,20 @@ describe("a team role that cites its evidence", () => {
     expect(card).not.toContain("[object Object]");
   });
 
-  it("can't mark its own", async () => {
+  it("can't mark its own: a mark copied from another report is replaced by the right one", async () => {
+    project.write("scout", role("scout", [findings()]));
+    const given = [{ claim: "C", ref: "c.ts:1", mark: "opened" }];
     const { service, starts } = project.run(({ provider }) => ({
       state: "finished",
       provider,
-      report: { findings: [{ claim: "C", ref: "c.ts:1", mark: "opened" }] },
-      look: () => "opened",
+      report: { findings: given },
+      look: () => "not_opened",
     }));
     const { id } = service.create(project.projectId, "t", "Look");
-    await expect.poll(() => service.get(id).status, wait).toBe("queued");
-    expect(starts).toHaveLength(3);
+    await expect
+      .poll(() => service.get(id).reports[0]?.fields.findings, wait)
+      .toEqual([{ claim: "C", ref: "c.ts:1", mark: "not_opened" }]);
+    expect(starts[0]?.prompt).toContain("Leave marks out");
   });
 
   it("is asked again when it opened too little, and told which weren't", async () => {

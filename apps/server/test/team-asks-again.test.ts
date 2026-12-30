@@ -25,6 +25,8 @@ const noJson: TeamModelObservation = {
 };
 const good = ({ provider, team: { roleId } }: RoleStart) =>
   finished(provider, roleId === "reviewer" ? { accepted: true } : { notes: "N" });
+const long = { name: "notes", type: "string", maxChars: 10 };
+const seen = { name: "seen", type: "evidence" };
 const NOT_ACCEPTED = "An earlier answer to this step was not accepted:";
 
 /** One answer in the wrong shape used to stop a team until the owner noticed. */
@@ -50,6 +52,41 @@ describe("a team role whose answer isn't the report it declares", () => {
     expect(starts[1]?.prompt).toContain("at notes");
     expect(service.get(id).reports).toHaveLength(1);
     expect(service.get(id).stepFailures).toBeUndefined();
+  });
+
+  it("gets its earlier answer back to correct, so that it needn't start over", async () => {
+    project.write("researcher", role("researcher", { report: [long, seen] }));
+    const answer = { notes: "x".repeat(12), seen: [{ claim: "C", ref: "a.ts:1" }] };
+    const { service, starts } = project.run(({ provider }, number) =>
+      finished(provider, number === 1 ? answer : { notes: "x", seen: [] }),
+    );
+    const { id } = service.create(project.projectId, "t", "Look into it");
+    await expect.poll(() => service.get(id).status, wait).toBe("completed");
+    const [first, second] = starts.map(({ prompt }) => prompt);
+    expect(first).toContain('"notes" may have at most 10 characters');
+    expect(first).not.toContain("earlierAnswer");
+    expect(second).toContain("notes has 12 characters, and may have 10");
+    expect(second).toContain("Correct that answer");
+    expect(second).toContain("open again");
+    expect(second).toContain(`"earlierAnswer":${JSON.stringify(answer)}`);
+    // Kept only until the step is done.
+    expect(JSON.stringify(service.get(id))).not.toContain("x".repeat(12));
+  });
+
+  it("isn't given back an answer too long to be worth it, nor one that isn't there", async () => {
+    project.write("researcher", role("researcher", { report: [long] }));
+    const { service, starts } = project.run(({ provider }, number) =>
+      number === 1
+        ? finished(provider, { notes: "y".repeat(50_000) })
+        : number === 2
+          ? noJson
+          : finished(provider, { notes: "x" }),
+    );
+    const { id } = service.create(project.projectId, "t", "Look into it");
+    await expect.poll(() => service.get(id).status, wait).toBe("completed");
+    expect(starts).toHaveLength(3);
+    for (const { prompt } of starts) expect(prompt).not.toMatch(/earlierAnswer|Correct that/);
+    expect(starts[1]?.prompt).toContain("notes has 50000 characters, and may have 10");
   });
 
   it("is asked again when its answer held no JSON", async () => {

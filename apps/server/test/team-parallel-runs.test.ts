@@ -121,6 +121,20 @@ describe("a team that validates with several model families at once", () => {
     expect(service.get(id).reports[0]?.fields.consensus).toBe("aligned");
   });
 
+  it("gives a validator its own earlier answer back to correct, and no one else's", async () => {
+    const wrong = { ...verdict, confidence: "high" };
+    const { service, starts } = project.run(
+      ({ provider }, number) => finished(provider, number === 2 ? wrong : verdict),
+      { opencode: everyFamily },
+    );
+    const { id } = service.create(project.projectId, "council", "Judge the idea");
+    await expect.poll(() => service.get(id).status, wait).toBe("awaiting_approval");
+    expect(starts).toHaveLength(4);
+    const back = `"earlierAnswer":${JSON.stringify(wrong)}`;
+    expect(starts.map(({ prompt }) => prompt.includes(back))).toEqual([false, false, false, true]);
+    expect(starts[3]?.model).toBe(starts[1]?.model);
+  });
+
   it("says that the step's role is missing instead of starting a run that can't go on", () => {
     project.write("council", team([{ ...validate, role: "nobody" }, signOff]));
     const { service } = project.run(agrees);

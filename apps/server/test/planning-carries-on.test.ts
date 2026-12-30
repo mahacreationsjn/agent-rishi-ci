@@ -137,6 +137,10 @@ describe("a planning step that failed", () => {
     ]) {
       expect(reportJson(text), text).toEqual({ a: { b: 1 } });
     }
+    // A line written as it is inside a text, which JSON doesn't allow.
+    const lines = 'Here it is: {"a": "one\n\n\ttwo \\"three\\"\\n",\n  "b": 1}';
+    expect(reportJson(lines)).toEqual({ a: 'one\n\n\ttwo "three"\n', b: 1 });
+    expect(reportJson(`\`\`\`json\n${lines.slice(12)}\n\`\`\``)).toMatchObject({ b: 1 });
     for (const text of ["", "No report", "[1]", '{"a":']) {
       expect(() => reportJson(text), text).toThrow();
     }

@@ -59,6 +59,13 @@ export function retriedStep(
     : { ...failed, stepFailures };
 }
 
+/** JSON whose texts hold line breaks and tabs as they are, which it doesn't allow, with those escaped. */
+const escapedLines = (json: string): string =>
+  json.replace(/"(?:[^"\\]|\\[\s\S])*"/g, (text) =>
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: they are what is escaped
+    text.replace(/[\u0000-\u001f]/g, (c) => JSON.stringify(c).slice(1, -1)),
+  );
+
 /**
  * The JSON object in a step's final answer: the whole of it, a fenced block, or the object with
  * the words a model put around it. Throws when there is none.
@@ -69,11 +76,13 @@ export function reportJson(answer: string): unknown {
   const bare = text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1);
   for (const candidate of [text, ...fenced.reverse(), bare]) {
     if (!candidate?.trim()) continue;
-    try {
-      const value: unknown = JSON.parse(candidate);
-      if (value && typeof value === "object" && !Array.isArray(value)) return value;
-    } catch {
-      // The next reading.
+    for (const written of [candidate, escapedLines(candidate)]) {
+      try {
+        const value: unknown = JSON.parse(written);
+        if (value && typeof value === "object" && !Array.isArray(value)) return value;
+      } catch {
+        // The next reading.
+      }
     }
   }
   throw new Error("The final answer holds no JSON object");

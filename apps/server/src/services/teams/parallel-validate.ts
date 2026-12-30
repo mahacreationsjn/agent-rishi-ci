@@ -167,7 +167,7 @@ function parallelPrompt(
   background: ParallelValidateDeps["background"],
 ): string {
   return [
-    teamPrompt(run, step, role, inputs, background, failures?.problem),
+    teamPrompt(run, step, role, inputs, background, failures),
     `Independent validator family slot: ${family}. Evaluate independently with Evidence, Assumptions, Confidence (0..1), Stance (support|caution|reject), and Summary. Do not assume other validators agree.`,
   ].join("\n\n");
 }
@@ -176,9 +176,9 @@ function parallelPrompt(
 function wrongAnswer(
   { failures: before, ...slot }: ParallelSlotState,
   role: RoleTemplateFile,
-  problem: string,
+  { problem, answer }: { problem: string; answer?: unknown },
 ): ParallelSlotState {
-  const failures = onlyReads(role) ? oneMore(before, problem) : undefined;
+  const failures = onlyReads(role) ? oneMore(before, problem, answer) : undefined;
   const failed = { ...slot, error: "invalid_report", counted: true };
   return failures ? { ...failed, status: "pending", failures } : { ...failed, status: "failed" };
 }
@@ -236,7 +236,7 @@ export async function driveParallelValidation(
       if (excluded.includes(observed.provider)) {
         const error = "different_provider_required";
         slots[i] = { ...rest, status: "failed", error, counted: true };
-      } else if ("problem" in answer) slots[i] = wrongAnswer(slot, role, answer.problem);
+      } else if ("problem" in answer) slots[i] = wrongAnswer(slot, role, answer);
       else {
         slots[i] = {
           ...rest,
@@ -255,7 +255,7 @@ export async function driveParallelValidation(
       // Its model was refused, not its work: it starts again where one may run.
       slots[i] =
         observed.reason === "invalid_planning_report"
-          ? wrongAnswer(slot, role, NO_REPORT)
+          ? wrongAnswer(slot, role, { problem: NO_REPORT })
           : {
               ...slot,
               status: observed.tryOtherModel ? "pending" : "failed",

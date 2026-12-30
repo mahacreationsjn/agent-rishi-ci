@@ -894,7 +894,7 @@ A `parallel_validate` step has several model families judge the same thing at on
 
 A family is a part of the model's ID, so `sonnet` and `haiku` work too. All sessions of the step run on one sign-in or connection: the first one that offers a model of every family, among those the model profile allows. When none does, the run waits for a model. The role's report should declare `stance`, `confidence`, `evidence`, `assumptions` and `summary`, which the joined report reads.
 
-A role whose answer isn't the report it declares is asked again up to twice, in a new session that is told what was wrong. A validator is asked again by itself while the others work on, and a review nobody gave spends no round. After that the run is queued with the reason, and **Resume** in the Planning tab starts the step afresh. A role that may write code or use the browser's clicks isn't asked again by itself, because it may already have changed something. Neither is one whose session was stopped.
+A role whose answer isn't the report it declares is asked again up to twice, in a new session that is told what was wrong and is given its earlier answer to correct. A validator is asked again by itself while the others work on, and a review nobody gave spends no round. After that the run is queued with the reason, and **Resume** in the Planning tab starts the step afresh. A role that may write code or use the browser's clicks isn't asked again by itself, because it may already have changed something. Neither is one whose session was stopped.
 
 **Input that fits.** Before a role starts, its prompt is measured against its model's context window, less what the agent CLI needs for itself. One that is too big stops the run before anything is sent, with the size of each input: give the role less with `fields`, or a model that takes more. A text field of a report can have `maxChars`, and a longer answer is asked again. When a CLI compacts the conversation while a role works, the report says so, and a report whose own input was lost that way isn't used. Where the window isn't known, the report says that the size wasn't checked. Gemini CLI, Antigravity CLI and Cursor don't say when they compact.
 
@@ -909,6 +909,7 @@ report:
 ```
 
 - Agent Rishi compares every citation with what the role's session really opened and marks it `opened`, `not opened` or `not found`. The next roles and your approval card show the marks.
+- A citation may name several places (`src/a.ts:10-20,31; src/b.ts:7`): all of them have to be opened.
 - A role that opened too little, or cites a place that doesn't exist, is asked again and told which. After two more tries the run waits for you.
 - For web pages, give the role `use-web`: Codex and Antigravity CLI need Agent Rishi's browser for it.
 - `opened` says that the role looked, not that the source proves the claim. That is for a critic or reviewer role.

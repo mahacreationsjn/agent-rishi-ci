@@ -30,6 +30,10 @@ interface Place {
   end: number;
 }
 
+/** A ref's file and its lines: `a.ts:10`, `a.ts:10-20,31`, `a.ts#L10-L20`, `a.ts:10:5` (a column). */
+const RANGE = "L?\\d+(?:[-–]L?\\d+)?";
+const PLACE = new RegExp(`^(.*?)(?:(?::|#(?=L))(${RANGE}(?:\\s*,\\s*${RANGE})*)(?::\\d+)?)?$`);
+
 const slashes = (path: string) => path.replaceAll("\\\\", "/").replaceAll("\\", "/");
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -37,6 +41,15 @@ const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function inFolder(cwd: string): (text: string) => string {
   const folder = `${slashes(cwd).toLowerCase().replace(/\/+$/, "")}/`;
   return (text) => slashes(text).toLowerCase().replaceAll(folder, "");
+}
+
+/** A file's address as its path is written: `%20` is a space. */
+function unescaped(text: string): string {
+  try {
+    return decodeURI(text);
+  } catch {
+    return text;
+  }
 }
 
 /** An address without what names no other page: its scheme, its fragment, a last slash. */
@@ -53,6 +66,8 @@ function address(url: string): string | null {
 /** What Agent Rishi's browser answers (`mcp/tools/browser.ts`): where it went, what it showed. */
 const WENT = /^Navigated to (\S+?)(?: \(HTTP (\d+)\))?\.\n/;
 const SHOWED = /^Tab .* - (\S+)(?:\n|$)/;
+/** A line as a search prints it: `12:text`. */
+const LINES = /^\s*\d+[:-]/m;
 /** Claude Code calls a fetch completed that got an error page, and says so in its answer. */
 const NO_PAGE = /^The server returned HTTP [45]\d\d/;
 
@@ -60,14 +75,29 @@ const NO_PAGE = /^The server returned HTTP [45]\d\d/;
  * The pages a session read, in the order of its calls: fetched, or shown by Agent Rishi's browser.
  * A search reads none, nor does going to a page without looking at it. That a call was completed
  * says little: Codex says it of any address, and never what came back. So a page counts when the
- * call shows what it got, and for the browser, when the browser's own answer names the page.
+ * call shows what it got, and for the browser, when the browser's own answer names the page. An agent
+ * CLI may put a long answer into a file and hand on its name: then the page counts once a read or a
+ * search showed the session lines of that file.
  */
 function pagesRead(calls: readonly ToolCallItem[]): Set<string> {
   const read = new Set<string>();
   const failed = new Set<string>();
   const movedTo = new Map<string, string>();
+  /** The page in front, while only the browser's own answers say so: a click may leave it. */
+  let front: string | null = null;
+  const files: { named: string; page: string | null }[] = [];
   for (const call of calls) {
     const text = call.output?.text ?? "";
+    const looked =
+      call.toolKind === "file_read" || (call.toolKind === "search" && LINES.test(text));
+    if (looked && call.path) {
+      const path = slashes(call.path).toLowerCase();
+      const whole = /^(?:[a-z]:)?\//.test(path);
+      const file = files.findLast(({ named }) => whole && named.includes(path));
+      const head = text.split("\n", 2).map((line) => SHOWED.exec(line.replace(LINES, ""))?.[1]);
+      const page = file && (address(head.find(Boolean) ?? "") ?? file.page);
+      if (page && !failed.has(page)) read.add(page);
+    }
     if (call.toolKind === "web" && text.trim() && !NO_PAGE.test(text)) {
       read.add(address(call.url ?? "") ?? "");
     }
@@ -75,6 +105,7 @@ function pagesRead(calls: readonly ToolCallItem[]): Set<string> {
     if (call.tool === "browser_navigate") {
       const [, url = "", status] = WENT.exec(text) ?? [];
       const page = address(url);
+      front = page;
       if (!page) continue;
       if (Number(status) >= 400) failed.add(page);
       else failed.delete(page);
@@ -84,7 +115,8 @@ function pagesRead(calls: readonly ToolCallItem[]): Set<string> {
     } else if (call.tool === "browser_snapshot") {
       const page = address(SHOWED.exec(text)?.[1] ?? "");
       if (page && !failed.has(page)) read.add(page);
-    }
+      if (!page) files.push({ named: slashes(unescaped(text)).toLowerCase(), page: front });
+    } else front = null;
   }
   for (const [asked, page] of movedTo) if (read.has(page)) read.add(asked);
   read.delete("");
@@ -170,24 +202,35 @@ export function citationLook(cwd: string, calls: readonly ToolCallItem[]): Citat
     counted.set(path, lines);
     return lines;
   };
-  return (ref) => {
-    const given = ref.trim().replace(/^[`"']+|[`"']+$/g, "");
-    const page = address(given);
-    if (page) return pages.has(page) ? "opened" : "not_opened";
-    const [, named = "", colon, colonEnd, hash, hashEnd] =
-      /^(.*?)(?::(\d+)(?:-(\d+))?|#L(\d+)(?:-L?(\d+))?)?$/.exec(given) ?? [];
+  const markOf = (given: string): EvidenceMark => {
+    const [, named = "", places = ""] = PLACE.exec(given) ?? [];
     const folder = `${slashes(cwd).replace(/\/+$/, "")}/`;
     const whole = slashes(named);
     const path = (
       whole.toLowerCase().startsWith(folder.toLowerCase()) ? whole.slice(folder.length) : whole
     ).replace(/^\.\//, "");
-    const start = Number(colon ?? hash) || null;
     const lines = here ? linesOf(path) : Number.POSITIVE_INFINITY;
-    if (!path || lines === null || (start !== null && start > lines)) return "not_found";
-    const place = { path, start, end: Number(colonEnd ?? hashEnd) || (start ?? 0) };
-    return shown.some((one) => showed(one, place)) ? "opened" : "not_opened";
+    if (!path || lines === null) return "not_found";
+    const cited = [...places.matchAll(/(\d+)(?:[-–]L?(\d+))?/g)].map((m) => {
+      const start = Number(m[1]) || null;
+      return { path, start, end: Number(m[2]) || (start ?? 0) };
+    });
+    if (!cited.length) cited.push({ path, start: null, end: 0 });
+    if (cited.some(({ start }) => start !== null && start > lines)) return "not_found";
+    const seen = cited.every((place) => shown.some((one) => showed(one, place)));
+    return seen ? "opened" : "not_opened";
+  };
+  return (ref) => {
+    const given = ref.trim().replace(/^[`"']+|[`"']+$/g, "");
+    const page = address(given);
+    if (page) return pages.has(page) ? "opened" : "not_opened";
+    const all = given.split(SEVERAL).map(markOf);
+    return all.find((mark) => mark === "not_found") ?? all.find((m) => m !== "opened") ?? "opened";
   };
 }
+
+/** The files of a ref that names several: `a.ts:1-5; b.ts:7`. Their lines have commas too. */
+const SEVERAL = /\s*;\s*|\s*,\s+(?!L?\d)/;
 
 /** `citationLook` for a stored session, whose tool calls are read once something is looked up. */
 export function sessionLook(db: Db, session: { id: string; cwd: string }): CitationLook {
@@ -220,8 +263,8 @@ export function citationRules(role: RoleTemplateFile): string[] {
       ...(web?.hosts.length ? [`one each from ${web.hosts.join(", ")}`] : []),
     ];
     return [
-      `Cite in "${name}": each entry is a claim and its ref, a place in the project (\`src/a.ts:10-20\`, the path from its root) or a web address.`,
-      "Open each place itself in this session before you cite it. Agent Rishi compares every ref with what you opened and marks it for the next reader.",
+      `Cite in "${name}": each entry is a claim and its ref: one file of the project with its lines (\`src/a.ts:10-20\`, the path from its root) or a web address.`,
+      "Open each place itself in this session before you cite it. Agent Rishi compares every ref with what you opened and marks it for the next reader. Leave marks out of your own report.",
       ...(web ? ["A web page counts when a tool showed you its text."] : []),
       ...(web && browses
         ? [
@@ -237,6 +280,22 @@ const isFrom = (ref: string, host: string) => {
   const from = address(ref)?.split("/")[0]?.split(":")[0] ?? "";
   return from === host || from.endsWith(`.${host}`);
 };
+
+/** A report without marks of the role's own, which it may have copied from another report. */
+export function unmarked(role: RoleTemplateFile, report: unknown): unknown {
+  if (!report || typeof report !== "object" || Array.isArray(report)) return report;
+  const fields: Record<string, unknown> = { ...report };
+  for (const { name } of cites(role)) {
+    const entries = fields[name];
+    if (!Array.isArray(entries)) continue;
+    fields[name] = entries.map((entry) => {
+      if (!entry || typeof entry !== "object") return entry;
+      const { mark: _, ...rest } = entry as Record<string, unknown>;
+      return rest;
+    });
+  }
+  return fields;
+}
 
 /** What is wrong with a field's citations, in words for the role, or null. */
 function problemOf({ name, minOpened = 0, web }: Field, all: CheckedCitation[]): string | null {

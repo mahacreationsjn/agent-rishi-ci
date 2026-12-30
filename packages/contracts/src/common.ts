@@ -16,7 +16,12 @@ export const Timestamp = z.iso.datetime();
 export type Timestamp = z.infer<typeof Timestamp>;
 
 /** The current step's sessions that failed in a row, and what the next one is told of it. */
-export const StepFailures = z.strictObject({ count: z.int().positive(), problem: z.string() });
+export const StepFailures = z.strictObject({
+  count: z.int().positive(),
+  problem: z.string(),
+  /** The report that wasn't accepted, as JSON, for the next session to correct. */
+  answer: z.string().optional(),
+});
 export type StepFailures = z.infer<typeof StepFailures>;
 
 /** Arbitrary JSON value (tool inputs, structured results). */
