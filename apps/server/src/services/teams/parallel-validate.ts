@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type {
+  Capability,
   ModelInfo,
   ParallelSlotState,
   Project,
@@ -12,11 +14,24 @@ import type { RouteTarget } from "../models/routing";
 import { jsonList, numConfidence, splitItems, validReport } from "./parallel-report";
 import type { SessionPlanningModels } from "./planning-models";
 import { roleSession } from "./team-permissions";
-import { advanceTeamStep, excludedProviders, reportInputs, teamPrompt } from "./team-state";
+import {
+  advanceTeamStep,
+  excludedProviders,
+  reportInputs,
+  SEVERAL_PROVIDERS,
+  teamPrompt,
+} from "./team-state";
+
+/** The models a target's source offers that may do the work of a capability. */
+export type OfferedModels = (
+  provider: string,
+  connectionId: string | null,
+  capability: Capability,
+) => readonly ModelInfo[];
 
 export interface ParallelValidateDeps {
   models: Pick<SessionPlanningModels, "chooseRole" | "startRole" | "retire" | "observe">;
-  availableModels?: (provider: string, connectionId: string | null) => readonly ModelInfo[];
+  availableModels?: OfferedModels;
   limits: (team: ReturnType<typeof roleSession>) => Array<{ reason: string }>;
   save: (run: TeamRun) => TeamRun;
   get: (id: string) => TeamRun;
@@ -198,6 +213,42 @@ function parallelPrompt(
 }
 
 /**
+ * The first provider that has a model of every family, with those models. One that lacks a family
+ * is passed over: a session must never stand for a family its model isn't of.
+ */
+function chooseFamilies(
+  deps: ParallelValidateDeps,
+  project: Project,
+  role: RoleTemplateFile,
+  request: { team: ReturnType<typeof roleSession>; excluded: string[]; families: string[] },
+): { target: RouteTarget; models: Map<string, ModelInfo> } | Pick<TeamRun, "status" | "reason"> {
+  const { team, excluded, families } = request;
+  const lacking: string[] = [];
+  for (;;) {
+    const selection = deps.models.chooseRole(project, {
+      team,
+      excluded: [...excluded, ...lacking],
+      model: role.model,
+    });
+    if ("target" in selection) {
+      const { target } = selection;
+      const offered =
+        deps.availableModels?.(target.provider, target.connectionId, role.model.capability) ?? [];
+      const models = selectDistinctFamilyModels(offered, families);
+      if (models) return { target, models };
+      if (!lacking.includes(target.provider)) {
+        lacking.push(target.provider);
+        continue;
+      }
+    } else if (!lacking.length || selection.status !== "waiting_model") return selection;
+    return {
+      status: "waiting_model",
+      reason: `missing_distinct_families:${families.join(",")}`,
+    };
+  }
+}
+
+/**
  * Drive a `parallel_validate` step: launch distinct model families concurrently, observe them,
  * preserve completed slots across partial failures for idempotent retry, and aggregate once all complete.
  */
@@ -209,13 +260,10 @@ export async function driveParallelValidation(
   project: Project,
 ): Promise<void> {
   const team = roleSession(run, role);
-  const limit = deps.limits(team)[0];
-  if (limit) {
-    if (run.status !== "waiting_budget" || run.reason !== limit.reason) {
-      deps.save({ ...run, status: "waiting_budget", reason: limit.reason });
-    }
-    return;
-  }
+  // Every save wakes the service for another look, so one that changes nothing would never end.
+  const save = (next: TeamRun) => {
+    if (!isDeepStrictEqual(next, run)) deps.save(next);
+  };
 
   const slots = run.parallel ? [...run.parallel] : initialSlots(step.families);
   const excluded = excludedProviders(run, step, role);
@@ -258,9 +306,10 @@ export async function driveParallelValidation(
       continue;
     }
     if (observed.state === "failed") {
+      // Its model was refused, not its work: it starts again where one may run.
       slots[i] = {
         ...slot,
-        status: "failed",
+        status: observed.tryOtherModel ? "pending" : "failed",
         error: observed.reason,
         counted: slot.counted || observed.counted,
       };
@@ -269,7 +318,8 @@ export async function driveParallelValidation(
   }
 
   if (heldCount > 0 && slots.every((s) => s.status !== "pending")) {
-    deps.save({ ...run, parallel: slots, status: "waiting_budget", reason: "usage_budget" });
+    const reason = deps.limits(team)[0]?.reason ?? "usage_budget";
+    save({ ...run, parallel: slots, status: "waiting_budget", reason });
     return;
   }
 
@@ -284,7 +334,7 @@ export async function driveParallelValidation(
       stepId: step.id,
       sessionId: slots[0]?.sessionId ?? randomUUID(),
       roleId: role.id,
-      provider: "multi-family",
+      provider: SEVERAL_PROVIDERS,
       schemaVersion: 1,
       inputReportIds: inputs.map((r) => r.id),
       recordedAt: new Date().toISOString(),
@@ -296,6 +346,7 @@ export async function driveParallelValidation(
         assumptions: jsonList(agg.assumptions),
         disagreements: jsonList(agg.disagreements),
         validators: jsonList(agg.validators),
+        providers: [...new Set(slots.flatMap((s) => s.provider ?? []))].join(","),
         summary: `Validated across ${slots.length} families (${agg.consensus}; disagreements: ${agg.disagreements.length})`,
       },
     };
@@ -306,7 +357,7 @@ export async function driveParallelValidation(
       parallel: null,
       reports: [...run.reports, aggregatedReport],
     });
-    deps.save(nextRun);
+    save(nextRun);
     return;
   }
 
@@ -319,7 +370,7 @@ export async function driveParallelValidation(
     s.status === "pending" || (s.status === "failed" && mayRetry);
   const pendingOrRetry = slots.filter(starts);
   if (!hasRunning && slots.some((s) => s.status === "failed") && run.status === "running") {
-    deps.save({
+    save({
       ...run,
       parallel: slots,
       status: "queued",
@@ -329,31 +380,23 @@ export async function driveParallelValidation(
   }
 
   if (pendingOrRetry.length === 0) {
-    deps.save({ ...run, parallel: slots, status: "running", reason: null });
+    save({ ...run, parallel: slots, status: "running", reason: null });
     return;
   }
 
-  // 4. Resolve base route target and distinct runtime models for pending/failed slots.
-  const selection = deps.models.chooseRole(project, {
+  // 4. Hold at a limit, else find the provider and models for the slots that start.
+  const limit = deps.limits(team)[0];
+  if (limit) {
+    save({ ...run, parallel: slots, status: "waiting_budget", reason: limit.reason });
+    return;
+  }
+  const selection = chooseFamilies(deps, project, role, {
     team,
     excluded,
-    model: role.model,
+    families: pendingOrRetry.map(({ family }) => family),
   });
   if (!("target" in selection)) {
-    deps.save({ ...run, parallel: slots, ...selection });
-    return;
-  }
-
-  const catalog =
-    deps.availableModels?.(selection.target.provider, selection.target.connectionId) ?? [];
-  const familyMap = catalog.length > 0 ? selectDistinctFamilyModels(catalog, step.families) : null;
-  if (catalog.length > 0 && !familyMap) {
-    deps.save({
-      ...run,
-      parallel: slots,
-      status: "waiting_model",
-      reason: `missing_distinct_families:${step.families.join(",")}`,
-    });
+    save({ ...run, parallel: slots, ...selection });
     return;
   }
 
@@ -364,7 +407,8 @@ export async function driveParallelValidation(
   for (let i = 0; i < slots.length; i++) {
     const slot = slots[i];
     if (!slot || !starts(slot)) continue;
-    const pickedModel = familyMap?.get(slot.family)?.id ?? slot.model ?? selection.target.model;
+    const pickedModel = selection.models.get(slot.family)?.id;
+    if (!pickedModel) continue;
     const sessionId = randomUUID();
     const target: RouteTarget = { ...selection.target, model: pickedModel };
     slots[i] = {
@@ -378,7 +422,7 @@ export async function driveParallelValidation(
     toLaunch.push({ index: i, family: slot.family, target, sessionId });
   }
 
-  deps.save({ ...run, parallel: slots, status: "running", reason: null });
+  save({ ...run, parallel: slots, status: "running", reason: null });
 
   await Promise.allSettled(
     toLaunch.map(async ({ index, family, target, sessionId }) => {
@@ -395,6 +439,8 @@ export async function driveParallelValidation(
         );
       } catch (error) {
         deps.log?.(`team parallel dispatch ${run.id}/${family}: ${String(error)}`);
+        // It started all the same: the next look sees how it goes.
+        if (deps.models.observe(sessionId).state !== "missing") return;
         const latest = deps.get(run.id);
         const updated = [...(latest.parallel ?? slots)];
         const cur = updated[index];

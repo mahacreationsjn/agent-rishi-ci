@@ -93,6 +93,7 @@ import { ClaudeSdkService } from "./setup/claude-sdk";
 import { type DetectProviders, runnerProviderDetection } from "./setup/provider-detection";
 import { SetupService } from "./setup/setup-service";
 import { execLocate, type Locate } from "./setup/tool-lookup";
+import { offeredModels } from "./teams/offered-models";
 import { SessionPlanningModels } from "./teams/planning-models";
 import { passOnPlanningNews } from "./teams/planning-news";
 import { PlanningService } from "./teams/planning-service";
@@ -674,8 +675,11 @@ export function createServices(opts: ServicesOptions): AppServices {
     inbox,
     log: opts.log,
     models: teamModels,
-    availableModels: (provider) =>
-      opts.runner.providers().find((p) => p.id === provider)?.models ?? [],
+    availableModels: offeredModels({
+      providers: () => opts.runner.providers(),
+      connections: () => connections.list(),
+      models,
+    }),
     limits: teamLimits,
     catalog: new TeamCatalog(opts.paths.home, projects, roleTemplates),
     release: onReleaseDue,

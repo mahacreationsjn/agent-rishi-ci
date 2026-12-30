@@ -20,14 +20,24 @@ export function teamRole(run: TeamRun, step: TeamStep) {
   return run.roles.find((role) => role.id === id);
 }
 
+/** Who gave a report made of several sessions' answers; its `providers` field names them. */
+export const SEVERAL_PROVIDERS = "multi-family";
+
+const providersOf = (report: TeamReport): string[] =>
+  report.provider === SEVERAL_PROVIDERS
+    ? String(report.fields.providers ?? "")
+        .split(",")
+        .filter(Boolean)
+    : [report.provider];
+
 export function excludedProviders(run: TeamRun, step: TeamStep, role: RoleTemplateFile): string[] {
   const ids = [
     role.model.preference?.kind === "different-provider" ? role.model.preference.from : null,
   ];
   if (step.kind === "review_loop" && run.loop.phase === "review") ids.push(step.planner);
   return ids.flatMap((id) => {
-    const provider = id && run.reports.findLast((report) => report.roleId === id)?.provider;
-    return provider ? [provider] : [];
+    const report = id && run.reports.findLast((entry) => entry.roleId === id);
+    return report ? providersOf(report) : [];
   });
 }
 

@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type {
   BudgetHold,
-  ModelInfo,
   Session,
   TeamBudgetRaise,
   TeamGateDecision,
@@ -16,7 +15,7 @@ import type { EventStore } from "../../events/store";
 import { conflict, errorMessage, notFound, safely } from "../errors";
 import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
-import { driveParallelValidation } from "./parallel-validate";
+import { driveParallelValidation, type OfferedModels } from "./parallel-validate";
 import type { SessionPlanningModels } from "./planning-models";
 import type { TeamCatalog } from "./team-catalog";
 import { syncTeamModelNotices, teamGateEvents } from "./team-notices";
@@ -37,7 +36,7 @@ interface Dependencies {
   catalog: TeamCatalog;
   inbox: InboxService;
   models: Pick<SessionPlanningModels, "chooseRole" | "startRole" | "retire" | "observe">;
-  availableModels?: (provider: string, connectionId: string | null) => readonly ModelInfo[];
+  availableModels?: OfferedModels;
   release: () => void;
   limits: (team: TeamSession) => BudgetHold[];
   log?: (line: string) => void;
@@ -135,10 +134,13 @@ export class TeamService {
       .get();
     const run = row?.run;
     const step = run?.definition.steps[run.step];
+    const working =
+      run?.active?.sessionId === session.id ||
+      run?.parallel?.some((s) => s.status === "running" && s.sessionId === session.id);
     if (
       !run?.permissionApproval ||
       !step ||
-      run.active?.sessionId !== session.id ||
+      !working ||
       run.projectId !== session.projectId ||
       run.definition.id !== session.team.teamId
     )
