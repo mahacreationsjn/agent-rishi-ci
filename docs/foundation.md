@@ -898,6 +898,21 @@ A role whose answer isn't the report it declares is asked again up to twice, in 
 
 **Input that fits.** Before a role starts, its prompt is measured against its model's context window, less what the agent CLI needs for itself. One that is too big stops the run before anything is sent, with the size of each input: give the role less with `fields`, or a model that takes more. A text field of a report can have `maxChars`, and a longer answer is asked again. When a CLI compacts the conversation while a role works, the report says so, and a report whose own input was lost that way isn't used. Where the window isn't known, the report says that the size wasn't checked. Gemini CLI, Antigravity CLI and Cursor don't say when they compact.
 
+**Evidence that was opened.** A report field of the type `evidence` is a list of claims, each with where it comes from: a place in the project (`src/a.ts:10-20`) or a web address.
+
+```yaml
+report:
+  - name: findings
+    type: evidence
+    minOpened: 5
+    web: { min: 2, hosts: [github.com, arxiv.org] }   # at least one of each host
+```
+
+- Agent Rishi compares every citation with what the role's session really opened and marks it `opened`, `not opened` or `not found`. The next roles and your approval card show the marks.
+- A role that opened too little, or cites a place that doesn't exist, is asked again and told which. After two more tries the run waits for you.
+- For web pages, give the role `use-web`: Codex and Antigravity CLI need Agent Rishi's browser for it.
+- `opened` says that the role looked, not that the source proves the claim. That is for a critic or reviewer role.
+
 Usage records the team, run and template role for each new team session. Daily and monthly Usage budgets can target a team ID or a team run ID. A YAML team budget caps the run's accounted spend across its steps. A role budget caps that role's accounted spend within the run. These declaration limits hold later model dispatches, and the owner can raise them from a held run.
 
 ### 9.3 The built-in planning team

@@ -6,6 +6,7 @@ import {
 } from "@agent-rishi/contracts";
 import type { InboxService } from "../inbox-service";
 import { modelLine } from "./exact-model";
+import { fieldText } from "./team-evidence";
 import { contextLine } from "./team-input";
 import { needsTeamPermissions, permissionDetails, permissionGate } from "./team-permissions";
 import { teamRole } from "./team-state";
@@ -32,7 +33,7 @@ function gateReports(run: TeamRun): string {
       const role = run.roles.find(({ id }) => id === report.roleId)?.name ?? report.roleId;
       const text = Object.entries(report.fields)
         .sort(([a], [b]) => order(a) - order(b))
-        .map(([key, value]) => `${key}: ${value}`)
+        .map(([key, value]) => fieldText(key, value))
         .join("\n");
       const cut =
         text.length > MAX_REPORT

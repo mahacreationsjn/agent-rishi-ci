@@ -1,5 +1,6 @@
 import type { RouteTarget } from "../models/routing";
 import type { AnsweringModel } from "./exact-model";
+import type { CitationLook } from "./team-evidence";
 import type { Compaction } from "./team-input";
 
 /** Where a role's session may run now, or what it waits for; and how that session goes. */
@@ -24,4 +25,6 @@ export type TeamModelObservation =
       provider: string;
       report: unknown;
       compacted?: Compaction;
+      /** Looks up whether the session opened what its report cites. */
+      look?: CitationLook;
     } & Partial<AnsweringModel>);

@@ -229,7 +229,7 @@ export async function driveParallelValidation(
       continue;
     }
     if (observed.state === "finished") {
-      const answer = validReport(role, observed.report);
+      const answer = validReport(role, observed.report, observed.look);
       const { failures: _, ...rest } = slot;
       if (excluded.includes(observed.provider)) {
         const error = "different_provider_required";

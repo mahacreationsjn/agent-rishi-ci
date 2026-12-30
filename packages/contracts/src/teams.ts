@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Id, StepFailures, Timestamp } from "./common";
+import { CheckedCitation, MAX_CITATIONS } from "./evidence";
 import { AnsweringModels, ReportModel } from "./model-proof";
 import {
   MAX_REPORT_TEXT,
@@ -102,6 +103,7 @@ export const TeamReportValue = z.union([
   z.string().max(MAX_REPORT_TEXT),
   z.number().finite(),
   z.boolean(),
+  z.array(CheckedCitation).max(MAX_CITATIONS),
 ]);
 
 /** How big a role's prompt was, in tokens as Agent Rishi counts them, and what its model takes. */

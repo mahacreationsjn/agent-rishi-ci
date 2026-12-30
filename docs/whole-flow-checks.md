@@ -232,3 +232,18 @@ The real Claude Code and OpenCode on Windows, in a throwaway project. OpenCode r
 - **Found and fixed before release:** the rule the design had for a lost input would have missed the very step it was made for. Checked against that step's own record, it was replaced (`docs/research-quality-design.md` §5). A compaction that comes after the answer no longer counts against it.
 
 **Not covered:** compaction in Claude Code and Codex with this change (tests only), and a model whose list of tools is much longer than these.
+
+## Citations that were opened, 2026-12-30
+
+The real Claude Code, Codex, Antigravity CLI and OpenCode on Windows, in a throwaway project. Each role had to cite two files and a web page, and to have opened them.
+
+| Step | Result |
+|---|---|
+| All four open the files and the page, and every citation is marked opened | passed, 21 to 40 s |
+| A role told to make its evidence up is caught, names what it cited, opens the files when asked again and is accepted | passed |
+| A role that cites a GitHub page that doesn't exist is asked again twice, and the run waits for the owner | passed |
+
+- **Found and fixed before release:** Antigravity CLI's visits to a page weren't recognized, because it writes a call down in its own way. A page that was only gone to, or answered 404, counted as opened. Codex's own web tool reports success for an address that doesn't exist, so its word no longer counts.
+- **What the check doesn't see:** in one run a role gave the right tax rate and cited the line below it. The line had been opened, so the mark was right and the citation wasn't. That is a critic's work.
+
+**Not covered:** a project in WSL, and Gemini CLI and Cursor.

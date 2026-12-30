@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { Id, Role } from "./common";
 import { ApiProvider } from "./connections";
+import { WebEvidence } from "./evidence";
 import { Capability } from "./model-profiles";
 import { ExactModel } from "./model-proof";
 import { Ownership } from "./ownership";
@@ -48,10 +49,18 @@ export const MAX_REPORT_TEXT = 64_000;
 const ReportField = z
   .strictObject({
     name: ROLE_FIELDS,
-    type: z.enum(["string", "number", "boolean"]),
+    /** `evidence`: a list of citations, each checked against what the role's session opened. */
+    type: z.enum(["string", "number", "boolean", "evidence"]),
     required: z.boolean().default(true),
     /** The longest text that will do; a longer answer is asked again. */
     maxChars: z.int().min(1).max(MAX_REPORT_TEXT).optional(),
+    /** How many of the places it cites the role must have opened. */
+    minOpened: z.int().min(1).max(100).optional(),
+    web: WebEvidence.optional(),
+  })
+  .refine(({ type, minOpened, web }) => type === "evidence" || (!minOpened && !web), {
+    path: ["type"],
+    message: "Only evidence has something to open",
   })
   .refine(({ type, maxChars }) => type === "string" || maxChars === undefined, {
     path: ["maxChars"],

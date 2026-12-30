@@ -29,6 +29,7 @@ import { answeringModel, chooseExactModel } from "./exact-model";
 import { planningPrompt } from "./planning-prompt";
 import { modelStage, planningReports } from "./planning-state";
 import { reportJson } from "./planning-step";
+import { sessionLook } from "./team-evidence";
 import { compactionOf, contextWindow } from "./team-input";
 import type {
   PlanningModelSelection,
@@ -355,7 +356,8 @@ export class SessionPlanningModels implements PlanningModels {
         const report = reportJson(final?.kind === "assistant_message" ? final.text : "");
         const { runner, connections } = this.deps;
         const from = answeringModel(session, turn.usage, runner.providers(), connections?.() ?? []);
-        return { state: "finished", provider: session.provider, report, compacted, ...from };
+        const look = sessionLook(this.deps.db, session);
+        return { state: "finished", provider: session.provider, report, compacted, look, ...from };
       } catch {
         return { state: "failed", counted: true, reason: "invalid_planning_report", compacted };
       }
