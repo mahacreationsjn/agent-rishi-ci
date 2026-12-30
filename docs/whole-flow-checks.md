@@ -180,7 +180,7 @@ Solo 0.12.9, installed over 0.12.8, on Agent Rishi's own repository in a WSL fol
 | A person merges; the factory notices, closes the item and removes the worktree | passed, one minute |
 
 - **The code was written with OpenCode and reviewed with Claude Code:** a review by another provider, which the runs before didn't have.
-- **Found and fixed:** the reviewer had the connectors of the owner's claude.ai account, and nothing would have asked before it used one. It didn't. With the fix, the real Claude Code loads one server instead of 101, and the real Codex none of the 124 tools of the ChatGPT account's apps.
+- **Found and fixed:** the reviewer had the connectors of the owner's claude.ai account, and nothing would have asked before it used one. It didn't. With the fix, the real Claude Code loads one server instead of 101, and the real Codex none of the 124 tools of the ChatGPT account's apps. The roles of a team had the same 101 servers, and have the one too.
 
 **Not covered:** the refusals in OpenCode, Gemini CLI, Antigravity CLI and Cursor with the real CLIs (tests only).
 

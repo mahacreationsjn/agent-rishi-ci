@@ -822,6 +822,7 @@ When a YAML run declares write, browser, web or Vault rights, the Inbox shows on
 - `write-code` prepares a local Git worktree. The role can read, create and replace UTF-8 code files through two session-scoped MCP tools. Replacement requires the current file hash. The native provider stays read-only. The owner can inspect the worktree changes in the role's session.
 - `use-web` enables browser navigation, snapshots and waits. `use-browser` also enables clicks, typing, keyboard and other ordinary browser controls. The tools act on the role's own session browser.
 - `vaultGrants` can name API credentials used by the role's model connection. In Settings › Vault, grant the item to the YAML role ID, project and model connection. The server checks for that exact grant when routing and opening the model session. If the grant is missing or expired, the step waits and appears in the Inbox. Keys are applied by the existing connection adapter.
+- Your own connectors, plugins and MCP servers are never a role's: it has its CLI's own tools and those its rights give it (`docs/security.md`, Your connectors in unwatched sessions).
 - GitHub issue creation uses the built-in Planning Team's approved Task Manager flow. Vault environment secrets use their own destination integrations.
 
 ### 9.2 Teams

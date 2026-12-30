@@ -15,7 +15,7 @@ import type { SessionRepo } from "../src/services/sessions/repo";
 import { sampleSession } from "./helpers";
 import { removeTree } from "./support/remove-tree";
 
-/** Nobody watches the factory's agents, so the user's own connectors aren't theirs to use. */
+/** Nobody watches the factory's agents or a team's, so the user's own connectors aren't theirs. */
 describe("which sessions get only their own tools", () => {
   let dir: string;
   let database: Database;
@@ -73,17 +73,27 @@ describe("which sessions get only their own tools", () => {
     expect(ownToolsOnly(pm)).toBe(true);
   });
 
-  it("lists no server of the user's as loaded in the factory's sessions", () => {
+  it("is every role of a team, the Planning Team's too, whoever started the run", () => {
+    const team = { runId: "r", roleId: "researcher" };
+    for (const teamId of ["research-council", "planning"]) {
+      for (const startedBy of [{ kind: "pm" }, { kind: "user" }] as const) {
+        expect(ownToolsOnly({ team: { ...team, teamId }, startedBy }), teamId).toBe(true);
+      }
+    }
+  });
+
+  it("lists no server of the user's as loaded in their sessions", () => {
     const home = join(dir, "user");
     mkdirSync(home, { recursive: true });
     const server = { type: "http", url: "https://mail.example/mcp" };
     writeFileSync(join(home, ".claude.json"), JSON.stringify({ mcpServers: { mail: server } }));
     let startedBy: Session["startedBy"] = { kind: "user" };
+    let team: Session["team"];
     const service = new AgentConfigService({
       home,
       projects,
       repo: {
-        get: () => ({ ...sampleSession, provider: "claude", projectId, startedBy }),
+        get: () => ({ ...sampleSession, provider: "claude", projectId, startedBy, team }),
       } as unknown as SessionRepo,
       backupDir: join(dir, "backups"),
       disabledHooksFile: join(dir, "disabled-hooks.json"),
@@ -94,6 +104,10 @@ describe("which sessions get only their own tools", () => {
     const names = () => service.loaded("s1").mcpServers.map((s) => s.name);
     expect(names()).toEqual(["mail"]);
     startedBy = FACTORY_STARTER;
+    expect(names()).toEqual([]);
+    startedBy = { kind: "pm" };
+    expect(names()).toEqual(["mail"]);
+    team = { teamId: "research-council", runId: "r", roleId: "researcher" };
     expect(names()).toEqual([]);
   });
 
