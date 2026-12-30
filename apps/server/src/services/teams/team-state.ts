@@ -7,6 +7,8 @@ import {
   type TeamStep,
 } from "@agent-rishi/contracts";
 import { z } from "zod";
+import { notAccepted, oneMore } from "./step-failures";
+import { onlyReads } from "./team-permissions";
 
 export function teamRole(run: TeamRun, step: TeamStep) {
   const id =
@@ -80,10 +82,12 @@ export function teamPrompt(
   step: TeamStep,
   role: RoleTemplateFile,
   inputs: TeamReport[],
+  problem = run.stepFailures?.problem,
 ) {
   return [
     `You are the ${role.name} role on the "${run.definition.name}" team.`,
     role.instructions,
+    ...notAccepted(problem),
     role.rights.includes("write-code")
       ? "Use team_read_file and team_write_file to edit your assigned worktree. Native file tools and shell writes are disabled."
       : "Read repository files from this read-only session.",
@@ -91,6 +95,34 @@ export function teamPrompt(
     JSON.stringify(z.toJSONSchema(reportFields(role))),
     JSON.stringify({ goal: run.goal, context: run.context, step: step.id, inputs }),
   ].join("\n\n");
+}
+
+export function withoutFailures(run: TeamRun): TeamRun {
+  const { stepFailures: _, ...rest } = run;
+  return rest;
+}
+
+/**
+ * The run after an answer that isn't the report its role declares: the role is asked again, told
+ * what was wrong, and only when that didn't help either does the run wait for the owner. A review
+ * nobody gave spends none of the loop's rounds.
+ */
+export function askAgain(
+  run: TeamRun,
+  step: TeamStep,
+  role: RoleTemplateFile,
+  problem: string,
+): TeamRun {
+  const review = step.kind === "review_loop" && run.loop.phase === "review";
+  const failed: TeamRun = {
+    ...withoutFailures(run),
+    active: null,
+    status: "queued",
+    reason: "invalid_report",
+    loop: review ? { ...run.loop, reviews: Math.max(0, run.loop.reviews - 1) } : run.loop,
+  };
+  const stepFailures = onlyReads(role) ? oneMore(run.stepFailures, problem) : undefined;
+  return stepFailures ? { ...failed, status: "ready", reason: null, stepFailures } : failed;
 }
 
 export function acceptTeamReport(
@@ -105,7 +137,7 @@ export function acceptTeamReport(
   }
   const fields = z.record(z.string(), TeamReportValue).parse(reportFields(role).parse(value));
   const next: TeamRun = {
-    ...run,
+    ...withoutFailures(run),
     status: "ready",
     reason: null,
     active: null,

@@ -4,17 +4,14 @@ import {
   type StartPlanningRun,
 } from "@agent-rishi/contracts";
 import type { z } from "zod";
+import { NO_REPORT, oneMore } from "./step-failures";
 
 /** What a run is started with: the owner's request, and the project manager that passed it on. */
 export type NewPlanningRun = z.infer<typeof StartPlanningRun> & Pick<PlanningRun, "askedBy">;
 
-/** A step whose session gave no usable report is tried this often again before the run waits. */
-const RETRIES = 2;
-const MAX_PROBLEM_CHARS = 1_500;
-
 /** What a step's next session is told about the one before it, by why that one failed. */
 const PROBLEMS: Record<string, string> = {
-  invalid_planning_report: "Its final answer was not one JSON object of the schema.",
+  invalid_planning_report: NO_REPORT,
   planning_session_needs_input:
     "It asked for input. Nobody answers in this step: decide yourself, note it in the report and finish.",
   planning_session_interrupted: "It was interrupted before it gave its report.",
@@ -54,13 +51,12 @@ export function retriedStep(
   const unspent = { ...run, reviewsDispatched: Math.max(0, run.reviewsDispatched - given) };
   const failed = failedStep(unspent, reason);
   if (otherModel && failed.reason === reason) return { ...failed, status: "ready", reason: null };
-  const count = (run.stepFailures?.count ?? 0) + 1;
   const known = problem ?? PROBLEMS[reason];
-  if (failed.reason !== reason || !known || count > RETRIES) {
-    return { ...failed, stepFailures: undefined };
-  }
-  const text = known.length > MAX_PROBLEM_CHARS ? `${known.slice(0, MAX_PROBLEM_CHARS)}…` : known;
-  return { ...failed, status: "ready", reason: null, stepFailures: { count, problem: text } };
+  const stepFailures =
+    failed.reason === reason && known ? oneMore(run.stepFailures, known) : undefined;
+  return stepFailures
+    ? { ...failed, status: "ready", reason: null, stepFailures }
+    : { ...failed, stepFailures };
 }
 
 /**

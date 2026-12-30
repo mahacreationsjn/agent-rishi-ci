@@ -13,7 +13,8 @@ import type {
 import type { RouteTarget } from "../models/routing";
 import { jsonList, numConfidence, splitItems, validReport } from "./parallel-report";
 import type { SessionPlanningModels } from "./planning-models";
-import { roleSession } from "./team-permissions";
+import { NO_REPORT, oneMore } from "./step-failures";
+import { onlyReads, roleSession } from "./team-permissions";
 import {
   advanceTeamStep,
   excludedProviders,
@@ -204,10 +205,10 @@ function parallelPrompt(
   step: Extract<TeamStep, { kind: "parallel_validate" }>,
   role: RoleTemplateFile,
   inputs: TeamReport[],
-  family: string,
+  { family, failures }: ParallelSlotState,
 ): string {
   return [
-    teamPrompt(run, step, role, inputs),
+    teamPrompt(run, step, role, inputs, failures?.problem),
     `Independent validator family slot: ${family}. Evaluate independently with Evidence, Assumptions, Confidence (0..1), Stance (support|caution|reject), and Summary. Do not assume other validators agree.`,
   ].join("\n\n");
 }
@@ -248,6 +249,17 @@ function chooseFamilies(
   }
 }
 
+/** A slot whose answer isn't the declared report: asked again, else failed (as `askAgain`). */
+function wrongAnswer(
+  { failures: before, ...slot }: ParallelSlotState,
+  role: RoleTemplateFile,
+  problem: string,
+): ParallelSlotState {
+  const failures = onlyReads(role) ? oneMore(before, problem) : undefined;
+  const failed = { ...slot, error: "invalid_report", counted: true };
+  return failures ? { ...failed, status: "pending", failures } : { ...failed, status: "failed" };
+}
+
 /**
  * Drive a `parallel_validate` step: launch distinct model families concurrently, observe them,
  * preserve completed slots across partial failures for idempotent retry, and aggregate once all complete.
@@ -284,35 +296,36 @@ export async function driveParallelValidation(
       continue;
     }
     if (observed.state === "finished") {
-      const report = validReport(role, observed.report);
-      const eligible = !excluded.includes(observed.provider);
-      slots[i] =
-        report && eligible
-          ? {
-              ...slot,
-              status: "completed",
-              provider: observed.provider,
-              report,
-              error: null,
-              counted: true,
-            }
-          : {
-              ...slot,
-              status: "failed",
-              error: eligible ? "invalid_report" : "different_provider_required",
-              counted: true,
-            };
+      const answer = validReport(role, observed.report);
+      const { failures: _, ...rest } = slot;
+      if (excluded.includes(observed.provider)) {
+        const error = "different_provider_required";
+        slots[i] = { ...rest, status: "failed", error, counted: true };
+      } else if ("problem" in answer) slots[i] = wrongAnswer(slot, role, answer.problem);
+      else {
+        slots[i] = {
+          ...rest,
+          status: "completed",
+          provider: observed.provider,
+          report: answer.report,
+          error: null,
+          counted: true,
+        };
+      }
       await deps.models.retire(slot.sessionId);
       continue;
     }
     if (observed.state === "failed") {
       // Its model was refused, not its work: it starts again where one may run.
-      slots[i] = {
-        ...slot,
-        status: observed.tryOtherModel ? "pending" : "failed",
-        error: observed.reason,
-        counted: slot.counted || observed.counted,
-      };
+      slots[i] =
+        observed.reason === "invalid_planning_report"
+          ? wrongAnswer(slot, role, NO_REPORT)
+          : {
+              ...slot,
+              status: observed.tryOtherModel ? "pending" : "failed",
+              error: observed.reason,
+              counted: slot.counted || observed.counted,
+            };
       await deps.models.retire(slot.sessionId);
     }
   }
@@ -401,8 +414,12 @@ export async function driveParallelValidation(
   }
 
   const inputs = reportInputs(run, step);
-  const toLaunch: Array<{ index: number; family: string; target: RouteTarget; sessionId: string }> =
-    [];
+  const toLaunch: Array<{
+    index: number;
+    slot: ParallelSlotState;
+    target: RouteTarget;
+    sessionId: string;
+  }> = [];
 
   for (let i = 0; i < slots.length; i++) {
     const slot = slots[i];
@@ -419,13 +436,14 @@ export async function driveParallelValidation(
       status: "running",
       error: null,
     };
-    toLaunch.push({ index: i, family: slot.family, target, sessionId });
+    toLaunch.push({ index: i, slot, target, sessionId });
   }
 
   save({ ...run, parallel: slots, status: "running", reason: null });
 
   await Promise.allSettled(
-    toLaunch.map(async ({ index, family, target, sessionId }) => {
+    toLaunch.map(async ({ index, slot, target, sessionId }) => {
+      const { family } = slot;
       try {
         await deps.models.startRole(
           {
@@ -433,7 +451,7 @@ export async function driveParallelValidation(
             projectId: run.projectId,
             title: `${run.definition.name} · ${role.name} (${family})`.slice(0, 200),
             team,
-            prompt: parallelPrompt(run, step, role, inputs, family),
+            prompt: parallelPrompt(run, step, role, inputs, slot),
           },
           target,
         );

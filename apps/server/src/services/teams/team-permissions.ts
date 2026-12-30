@@ -6,6 +6,14 @@ export function needsTeamPermissions(roles: RoleTemplateFile[]): boolean {
   );
 }
 
+/**
+ * Whether a role's work can be done over with nothing done twice: one that only reads. A role that
+ * writes code or clicks in a browser may have changed something before its answer went wrong.
+ */
+export function onlyReads(role: RoleTemplateFile): boolean {
+  return role.rights.every((right) => right === "read-repository" || right === "use-web");
+}
+
 export function permissionGate(run: TeamRun): boolean {
   return needsTeamPermissions(run.roles) && !run.permissionApproval;
 }

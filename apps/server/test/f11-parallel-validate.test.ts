@@ -340,18 +340,18 @@ describe("F11.1 Parallel Multi-Model Validation & Aggregator", () => {
       );
     await drive();
     expect(started).toHaveLength(3);
-    // Not what the role declares.
-    seen.set(started[0] as string, {
-      state: "finished",
-      provider: "opencode",
-      report: { stance: 4 },
-    });
-    await drive();
+    // Not what the role declares: it is asked again twice, then it has failed.
+    for (const starts of [4, 5, 5]) {
+      const last = run.parallel?.[0]?.sessionId as string;
+      seen.set(last, { state: "finished", provider: "opencode", report: { stance: 4 } });
+      await drive();
+      expect(started).toHaveLength(starts);
+    }
     expect(run.parallel?.[0]).toMatchObject({ status: "failed", error: "invalid_report" });
     // It isn't started again at every look while the others run.
     await drive();
     await drive();
-    expect(started).toHaveLength(3);
+    expect(started).toHaveLength(5);
     expect(excluded.length).toBeGreaterThan(0);
   });
 });

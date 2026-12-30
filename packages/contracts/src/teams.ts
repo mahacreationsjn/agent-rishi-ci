@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { Id, Timestamp } from "./common";
+import { Id, StepFailures, Timestamp } from "./common";
 import {
   ROLE_FIELDS,
   RoleTemplateFile,
@@ -130,6 +130,7 @@ export const ParallelSlotState = z.strictObject({
   report: z.record(ROLE_FIELDS, TeamReportValue).nullable().default(null),
   error: z.string().nullable().default(null),
   counted: z.boolean().default(false),
+  failures: StepFailures.optional(),
 });
 export type ParallelSlotState = z.infer<typeof ParallelSlotState>;
 
@@ -159,6 +160,8 @@ export const TeamRun = z.strictObject({
   active: z
     .strictObject({ sessionId: Id, inputReportIds: z.array(Id), counted: z.boolean() })
     .nullable(),
+  /** A `parallel_validate` step's slots, which count their own. */
+  stepFailures: StepFailures.optional(),
   parallel: z.array(ParallelSlotState).nullable().optional(),
   gateId: Id.nullable(),
   /** Permission confirmation covers this run’s immutable role definitions. */

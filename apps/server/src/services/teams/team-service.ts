@@ -9,6 +9,7 @@ import type {
 } from "@agent-rishi/contracts";
 import { teamRoleLimit } from "@agent-rishi/contracts";
 import { desc, eq, inArray } from "drizzle-orm";
+import { z } from "zod";
 import type { Db } from "../../db/client";
 import { teamRuns } from "../../db/schema";
 import type { EventStore } from "../../events/store";
@@ -17,16 +18,19 @@ import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
 import { driveParallelValidation, type OfferedModels } from "./parallel-validate";
 import type { SessionPlanningModels } from "./planning-models";
+import { NO_REPORT } from "./step-failures";
 import type { TeamCatalog } from "./team-catalog";
 import { syncTeamModelNotices, teamGateEvents } from "./team-notices";
 import { needsTeamPermissions, permissionGate, roleSession } from "./team-permissions";
 import {
   acceptTeamReport,
   advanceTeamStep,
+  askAgain,
   excludedProviders,
   reportInputs,
   teamPrompt,
   teamRole,
+  withoutFailures,
 } from "./team-state";
 
 interface Dependencies {
@@ -226,7 +230,7 @@ export class TeamService {
       throw conflict("This team run is not queued for manual resume", "team_run_not_queued");
     }
     return this.save({
-      ...run,
+      ...withoutFailures(run),
       status: "ready",
       reason: null,
       context: context ? [...run.context, context] : run.context,
@@ -434,19 +438,26 @@ export class TeamService {
       if (next !== run) this.save(next);
       return;
     }
-    let result: TeamRun = { ...next, status: "queued", reason: "invalid_report", active: null };
+    let result: TeamRun = {
+      ...withoutFailures(next),
+      status: "queued",
+      reason: "invalid_report",
+      active: null,
+    };
     if (observed.state === "finished") {
       try {
         result = acceptTeamReport(next, step, role, observed.provider, observed.report);
       } catch (error) {
         this.deps.log?.(`team report ${run.id}: ${errorMessage(error)}`);
+        if (error instanceof z.ZodError)
+          result = askAgain(next, step, role, z.prettifyError(error));
       }
     } else if (observed.state === "failed") {
-      result = {
-        ...result,
-        reason: observed.reason,
-        status: observed.tryOtherModel ? "ready" : "queued",
-      };
+      if (observed.reason === "invalid_planning_report")
+        result = askAgain(next, step, role, NO_REPORT);
+      else if (observed.tryOtherModel)
+        result = { ...next, active: null, status: "ready", reason: observed.reason };
+      else result = { ...result, reason: observed.reason };
     }
     if (
       result.step === run.step &&
