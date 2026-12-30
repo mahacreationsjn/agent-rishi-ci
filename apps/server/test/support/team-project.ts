@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,10 +12,12 @@ import {
 } from "@agent-rishi/contracts";
 import { stringify } from "yaml";
 import { startServer } from "../../src";
+import { runTool } from "../../src/services/exec";
 import type { TeamModelObservation } from "../../src/services/teams/planning-models";
 import { declaredTeamHolds } from "../../src/services/teams/team-budgets";
 import { TeamCatalog } from "../../src/services/teams/team-catalog";
 import { TeamService } from "../../src/services/teams/team-service";
+import { TeamStarts } from "../../src/services/teams/team-start";
 import { removeTree } from "./remove-tree";
 
 export interface RoleStart {
@@ -23,6 +26,7 @@ export interface RoleStart {
   prompt: string;
   provider: string;
   model: string | null;
+  commit?: string;
 }
 
 /** A role's session as its test plays it: what it answers, by which start of the run it is. */
@@ -73,6 +77,14 @@ export async function teamProject(
   store.append([{ type: "project.created", sessionId: null, payload: { project } }]);
 
   const catalog = new TeamCatalog(home, projects, roleTemplates, connections);
+  /** Values the Vault holds. */
+  const vaultValues: string[] = [];
+  const starts = new TeamStarts({
+    db,
+    home,
+    exec: runTool,
+    vault: { knownValues: () => vaultValues },
+  });
   let service: TeamService | undefined;
   /** Every state the run was saved in, in order. */
   const saved: TeamRun[] = [];
@@ -89,6 +101,19 @@ export async function teamProject(
     window: null as number | null,
     catalog,
     projectId: project.id,
+    project,
+    repo,
+    vaultValues,
+    starts,
+    git: (...args: string[]) =>
+      execFileSync(
+        "git",
+        ["-C", repo, "-c", "user.name=T", "-c", "user.email=t@example.com", ...args],
+        {
+          encoding: "utf8",
+          stdio: "pipe",
+        },
+      ).trim(),
     saved,
     write: (name: string, value: unknown) =>
       writeFileSync(join(files, `${name}.yaml`), stringify(value)),
@@ -101,7 +126,7 @@ export async function teamProject(
       providers: Record<string, ModelInfo[]> = { codex: [] },
       refused: (number: number) => "before" | "after" | undefined = () => undefined,
     ) {
-      const starts: RoleStart[] = [];
+      const started: RoleStart[] = [];
       const answers = new Map<string, () => TeamModelObservation>();
       service = new TeamService({
         db,
@@ -109,6 +134,7 @@ export async function teamProject(
         projects,
         inbox,
         catalog,
+        starts,
         models: {
           chooseRole: (_project, { excluded }) => {
             const provider = Object.keys(providers).find((id) => !excluded.includes(id));
@@ -118,7 +144,7 @@ export async function teamProject(
           },
           startRole: async (request, { provider, model }) => {
             const start = { ...request, provider, model };
-            const number = starts.push(start);
+            const number = started.push(start);
             const when = refused(number);
             if (when !== "before") answers.set(request.sessionId, () => answer(start, number));
             if (when) throw new Error("The start failed");
@@ -133,7 +159,7 @@ export async function teamProject(
         limits: (team) => declaredTeamHolds(db, team, { prices: [], today: usage.today() }),
       });
       service.start();
-      return { service, starts };
+      return { service, starts: started };
     },
     async close() {
       await service?.stop();

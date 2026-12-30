@@ -4,8 +4,11 @@ import {
   type SessionStatus,
   type Settings,
 } from "@agent-rishi/contracts";
+import { isTeamCheckout } from "./launcher-helpers";
+import type { SessionRepo } from "./repo";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
 
 /** Sessions that may be using their worktree right now; never cleaned up. */
 export const IN_USE: ReadonlySet<SessionStatus> = new Set(ACTIVE_SESSION_STATUSES);
@@ -23,6 +26,21 @@ export function cleanupDue(session: Session, now: Date, settings: Settings["work
   if (!settings.cleanup) return false;
   if (session.pr && (session.pr.state === "open" || session.pr.state === "draft")) return false;
   return now.getTime() - Date.parse(session.updatedAt) >= settings.afterDays * DAY_MS;
+}
+
+type Turns = Pick<SessionRepo, "rootTurnIds">;
+
+/**
+ * Whether a session is a team role's checkout of its run's commit that nobody has written to
+ * since. Once the owner has, what is in it may be their work, and it goes as any worktree does.
+ */
+export const holdsNoWork = (session: Session, turns: Turns): boolean =>
+  isTeamCheckout(session) && turns.rootTurnIds(session).length <= 1;
+
+/** Whether the sweep should remove a role's checkout whose removal failed or was cut off. */
+export function roleLeftover(session: Session, now: Date, turns: Turns): boolean {
+  if (session.worktreeRemovedAt || IN_USE.has(session.status)) return false;
+  return now.getTime() - Date.parse(session.updatedAt) >= HOUR_MS && holdsNoWork(session, turns);
 }
 
 /** The inbox item reporting that a session's worktree could not be removed. */

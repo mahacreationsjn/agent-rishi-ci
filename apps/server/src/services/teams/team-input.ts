@@ -36,7 +36,11 @@ const LOOK_BACK = 200;
 export const tokensOf = (text: string) => Math.ceil(Buffer.byteLength(text) / BYTES_PER_TOKEN);
 
 /** Why a prompt is too big for its model, as the run's reason, or null. */
-export function inputTooLarge({ tokens, window }: InputSize, inputs: TeamReport[]): string | null {
+export function inputTooLarge(
+  { tokens, window }: InputSize,
+  inputs: TeamReport[],
+  background: readonly { text: string }[] = [],
+): string | null {
   if (window === null) return null;
   const most = Math.floor(Math.max(window - CLI_TOKENS, window * LEAST_LEFT) * PROMPT_SHARE);
   if (tokens <= most) return null;
@@ -44,6 +48,7 @@ export function inputTooLarge({ tokens, window }: InputSize, inputs: TeamReport[
   for (const { stepId, fields } of inputs) {
     sizes.set(stepId, (sizes.get(stepId) ?? 0) + tokensOf(JSON.stringify(fields)));
   }
+  if (background.length) sizes.set("background files", tokensOf(JSON.stringify(background)));
   const each = [...sizes].map(([step, size]) => `${step}=${size}`).join(",");
   return `input_too_large:${tokens}:${most}:${each}`;
 }

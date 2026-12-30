@@ -1,4 +1,9 @@
-import { type TeamBudgetRaise, type TeamRun, teamRoleLimit } from "@agent-rishi/contracts";
+import {
+  type TeamBudgetRaise,
+  type TeamRun,
+  teamRoleLimit,
+  teamSharedLine,
+} from "@agent-rishi/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useId, useState } from "react";
@@ -30,8 +35,10 @@ export function TeamsPanel({ projectId }: { projectId: string }) {
   const [goal, setGoal] = useState("");
   const start = useMutation({
     mutationFn: () => client.teams.start(projectId, selected, { goal: goal.trim() }),
-    onSuccess: () => {
+    onSuccess: (run) => {
       setGoal("");
+      // What isn't committed is easily forgotten, and no role will see it.
+      if (run.code?.uncommitted) toast.info("Team started", { description: teamSharedLine(run) });
       void cache.invalidateQueries({ queryKey: key });
     },
     onError: (error) => toast.error("Couldn't start the team", { description: error.message }),
@@ -165,6 +172,7 @@ function TeamRunRow({ run }: { run: TeamRun }) {
     ),
   ];
   const reason = teamRunReason(run);
+  const shared = teamSharedLine(run);
 
   return (
     <details className="rounded-xl border border-border px-4 py-3">
@@ -176,6 +184,7 @@ function TeamRunRow({ run }: { run: TeamRun }) {
       </summary>
       <div className="mt-3 space-y-3 text-xs">
         <p className="text-muted-foreground">Run ID {run.id}</p>
+        {shared && <p className="text-muted-foreground">{shared}</p>}
         {reason && <p className="text-muted-foreground">{reason}</p>}
         {run.status === "awaiting_approval" && <p>Open Inbox to answer the approval.</p>}
         {run.status === "queued" && (

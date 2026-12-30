@@ -26,7 +26,8 @@ export function projectTeamRoutes({ teams }: AppServices) {
   return new Hono()
     .get("/:id/teams", (c) => c.json(teams.catalog(c.req.param("id"))))
     .get("/:id/team-runs", (c) => c.json(teams.list(c.req.param("id"))))
-    .post("/:id/teams/:teamId/runs", jsonBody(StartTeamRun), (c) =>
-      c.json(teams.create(c.req.param("id"), c.req.param("teamId"), c.req.valid("json").goal), 201),
-    );
+    .post("/:id/teams/:teamId/runs", jsonBody(StartTeamRun), async (c) => {
+      const { goal } = c.req.valid("json");
+      return c.json(await teams.startRun(c.req.param("id"), c.req.param("teamId"), goal), 201);
+    });
 }

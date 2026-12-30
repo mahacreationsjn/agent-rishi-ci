@@ -1,4 +1,4 @@
-import { StartTeamRun } from "@agent-rishi/contracts";
+import { StartTeamRun, teamSharedLine } from "@agent-rishi/contracts";
 import { z } from "zod";
 import { defineTool, ToolError } from "../../define";
 import { projectFor } from "../shared/helpers";
@@ -27,8 +27,9 @@ export const startTeamRun = defineTool({
   handler: async (input, { services, projectId, sessionId, caller }) => {
     const project = projectFor(services, projectId);
     assertUserStarts(services, { caller, sessionId }, project, "start_team_run");
-    const { id, status } = services.teams.create(projectId, input.teamId, input.goal);
-    return { runId: id, status };
+    const run = await services.teams.startRun(projectId, input.teamId, input.goal);
+    const shared = teamSharedLine(run);
+    return { runId: run.id, status: run.status, ...(shared ? { shared } : {}) };
   },
 });
 

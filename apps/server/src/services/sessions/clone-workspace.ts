@@ -3,7 +3,7 @@ import { ServiceError } from "../errors";
 import type { GitBroker } from "../git-broker";
 import type { RunnerPort } from "../runner-port";
 import { slugWords } from "./conflicts";
-import { pinnedReviewWorkspace } from "./launcher-helpers";
+import { pinnedWorkspace } from "./launcher-helpers";
 import type { SessionRepo } from "./repo";
 import { type SetupGateDeps, seenSetups, settleSetup } from "./setup-gate";
 
@@ -109,7 +109,7 @@ export async function restoreClone(
     mode: "worktree",
     ...(session.branch ? { branch: session.branch } : {}),
     ...(session.baseBranch ? { baseRef: session.baseBranch } : {}),
-    ...pinnedReviewWorkspace(session),
+    ...pinnedWorkspace(session),
   };
   const made = await prepareCloneWorkspace(deps.git, runner, session, project, req, {
     fork: false,

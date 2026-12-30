@@ -22,6 +22,7 @@ import type { RouteTarget, RoutingService } from "../models/routing";
 import { movesRole } from "../orchestration/role-fallback";
 import { projectDefaultProvider } from "../projects/project-config";
 import type { RunnerPort } from "../runner-port";
+import { roleWorkspace } from "../sessions/launcher-helpers";
 import type { SessionRepo } from "../sessions/repo";
 import type { SessionService } from "../sessions/session-service";
 import { findPrice } from "../usage/prices";
@@ -57,6 +58,8 @@ interface Dependencies {
   prices?: () => ModelPrice[];
   connections?: () => readonly Connection[];
   integrationAccess?: (team: TeamSession, project: Project) => boolean | undefined;
+  /** Removes the checkout of its run's commit that a role worked in, if it had one. */
+  removeCheckout?: (sessionId: string) => Promise<unknown>;
   canUseConnection?: (team: TeamSession, projectId: string, connectionId: string | null) => boolean;
 }
 
@@ -272,6 +275,8 @@ export class SessionPlanningModels implements PlanningModels {
       prompt: string;
       team: TeamSession;
       workKey?: string;
+      /** The commit its role reads, in a checkout of its own. */
+      commit?: string;
     },
     target: RouteTarget,
   ): Promise<void> {
@@ -283,9 +288,7 @@ export class SessionPlanningModels implements PlanningModels {
         ...(target.model ? { model: target.model } : {}),
         ...(target.connectionId ? { connectionId: target.connectionId } : {}),
         autonomy: "read_only",
-        workspace: {
-          mode: request.team.permissions?.rights.includes("write-code") ? "worktree" : "repo_root",
-        },
+        workspace: roleWorkspace(request.team, request.commit),
         title: request.title,
         workKey: request.workKey ?? teamStepWorkKey(request.sessionId),
         startedBy: { kind: "pm" },
@@ -388,7 +391,9 @@ export class SessionPlanningModels implements PlanningModels {
     return contextWindow(target, exact, { db, ...lists });
   }
 
-  retire(sessionId: string): Promise<unknown> {
-    return this.deps.sessions.stop(sessionId);
+  async retire(sessionId: string): Promise<void> {
+    await this.deps.sessions.stop(sessionId);
+    // Nobody waits for it: what can't be removed now is removed later.
+    void this.deps.removeCheckout?.(sessionId);
   }
 }

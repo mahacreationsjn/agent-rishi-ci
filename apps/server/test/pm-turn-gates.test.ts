@@ -58,7 +58,7 @@ const services = {
     get: (id: string) => sessions.get(id),
   },
   sessions: { send: calls.send, handoff: calls.handoff },
-  teams: { create: calls.team },
+  teams: { startRun: calls.team },
   planning: { create: calls.plan },
   github: { commentOnIssue: calls.comment },
   factory: {

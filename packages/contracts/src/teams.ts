@@ -48,6 +48,21 @@ const TeamStep = z.discriminatedUnion("kind", [
 ]);
 export type TeamStep = z.infer<typeof TeamStep>;
 
+/** The most background files a team names, and the most they hold together. */
+export const MAX_CONTEXT_FILES = 20;
+export const MAX_CONTEXT_BYTES = 200 * 1024;
+/** A file of the project as Git names it: from its root, with forward slashes. */
+const ContextPath = z
+  .string()
+  .max(500)
+  .refine(
+    (path) =>
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: they are what is refused
+      !/[\\:\u0000-\u001f]/.test(path) &&
+      path.split("/").every((part) => part.trim() && !/^(?:\.|\.\.|\.git)$/i.test(part)),
+    "Name a file inside the project: docs/plan.md",
+  );
+
 /** A versioned flow with named roles, explicit report inputs, bounded reviews and owner gates. */
 export const TeamDefinitionFile = z
   .strictObject({
@@ -56,6 +71,15 @@ export const TeamDefinitionFile = z
     id: RoleTemplateId,
     name: Title,
     steps: z.array(TeamStep).min(1).max(30),
+    /** Every role works in a checkout of the commit the run starts on. */
+    code: z.literal("commit").optional(),
+    /** Files of the project that every role is given, as they were when the run started. */
+    context: z
+      .array(ContextPath)
+      .min(1)
+      .max(MAX_CONTEXT_FILES)
+      .refine((files) => new Set(files).size === files.length, "Name each file once")
+      .optional(),
     budget: z.strictObject({ limitUsd: z.number().positive() }).optional(),
   })
   .superRefine(({ steps }, ctx) => {
@@ -171,6 +195,21 @@ export const ParallelSlotState = z.strictObject({
 });
 export type ParallelSlotState = z.infer<typeof ParallelSlotState>;
 
+/** The commit every role of a run reads, and how many changes of the project weren't in it. */
+export const TeamCode = z.strictObject({
+  commit: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+  uncommitted: z.int().nonnegative(),
+});
+export type TeamCode = z.infer<typeof TeamCode>;
+
+/** A background file as every role of a run was given it; its text is kept beside the run. */
+export const TeamBackgroundFile = z.strictObject({
+  path: z.string(),
+  bytes: z.int().nonnegative(),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+});
+export type TeamBackgroundFile = z.infer<typeof TeamBackgroundFile>;
+
 export const TeamRun = z.strictObject({
   id: Id,
   projectId: Id,
@@ -178,6 +217,8 @@ export const TeamRun = z.strictObject({
   roles: z.array(RoleTemplateFile),
   goal: StartTeamRun.shape.goal,
   context: z.array(z.string()),
+  code: TeamCode.optional(),
+  background: z.array(TeamBackgroundFile).optional(),
   step: z.int().nonnegative(),
   status: z.enum([
     "ready",
@@ -222,4 +263,19 @@ export function teamRoleLimit(run: TeamRun, roleId: string): number | undefined 
   if (run.roleLimitsUsd && Object.hasOwn(run.roleLimitsUsd, roleId))
     return run.roleLimitsUsd[roleId];
   return run.roles.find((role) => role.id === roleId)?.budget?.limitUsd;
+}
+
+/** What every role of a run shares, in words: its commit and background; null for neither. */
+export function teamSharedLine({
+  code,
+  background,
+}: Pick<TeamRun, "code" | "background">): string | null {
+  const said: string[] = [];
+  if (code) said.push(`Every role reads commit ${code.commit.slice(0, 8)}.`);
+  if (code?.uncommitted === 1) said.push("1 uncommitted change isn't in it.");
+  else if (code?.uncommitted) said.push(`${code.uncommitted} uncommitted changes aren't in it.`);
+  if (background?.length) {
+    said.push(`Every role was given ${background.map(({ path }) => path).join(", ")}.`);
+  }
+  return said.length ? said.join(" ") : null;
 }

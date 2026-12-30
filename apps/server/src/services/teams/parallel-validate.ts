@@ -30,6 +30,7 @@ export interface ParallelValidateDeps {
   limits: (team: ReturnType<typeof roleSession>) => Array<{ reason: string }>;
   save: (run: TeamRun) => TeamRun;
   get: (id: string) => TeamRun;
+  background?: Parameters<typeof teamPrompt>[4];
   log?: (line: string) => void;
 }
 
@@ -163,9 +164,10 @@ function parallelPrompt(
   role: RoleTemplateFile,
   inputs: TeamReport[],
   { family, failures }: ParallelSlotState,
+  background: ParallelValidateDeps["background"],
 ): string {
   return [
-    teamPrompt(run, step, role, inputs, failures?.problem),
+    teamPrompt(run, step, role, inputs, background, failures?.problem),
     `Independent validator family slot: ${family}. Evaluate independently with Evidence, Assumptions, Confidence (0..1), Stance (support|caution|reject), and Summary. Do not assume other validators agree.`,
   ].join("\n\n");
 }
@@ -358,9 +360,9 @@ export async function driveParallelValidation(
     if (!pickedModel) continue;
     const sessionId = randomUUID();
     const target: RouteTarget = { ...selection.target, model: pickedModel };
-    const prompt = parallelPrompt(run, step, role, inputs, slot);
+    const prompt = parallelPrompt(run, step, role, inputs, slot, deps.background);
     const context = { tokens: tokensOf(prompt), window: deps.models.window?.(target) ?? null };
-    const tooLarge = inputTooLarge(context, inputs);
+    const tooLarge = inputTooLarge(context, inputs, deps.background);
     if (tooLarge) {
       // With others at work it is one that failed; else the run stops before any starts.
       if (!hasRunning) return save({ ...run, status: "queued", reason: tooLarge });
@@ -392,6 +394,7 @@ export async function driveParallelValidation(
             title: `${run.definition.name} · ${role.name} (${family})`.slice(0, 200),
             team,
             prompt,
+            commit: run.code?.commit,
           },
           target,
         );

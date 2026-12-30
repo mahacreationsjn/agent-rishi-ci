@@ -37,7 +37,7 @@ import { withHandoffBrief } from "./handoff";
 import type { LauncherDeps, LaunchFork, LaunchOptions, ResumedDelivery } from "./launch-options";
 import {
   defaultWorkspaceMeta as defaultMeta,
-  pinnedReviewWorkspace,
+  pinnedWorkspace,
   plainWorkspace as plain,
   type SpendReservationPort,
 } from "./launcher-helpers";
@@ -314,7 +314,7 @@ export class SessionLauncher {
     const project = session.projectId ? this.deps.projects.get(session.projectId) : null;
     if (project && this.deps.sandboxes?.wants(session, project)) {
       await this.start(session.id, {
-        workspace: { mode: "worktree", ...pinnedReviewWorkspace(session) },
+        workspace: { mode: "worktree", ...pinnedWorkspace(session) },
         ...(input ? { input } : {}),
         operationId: opId,
         beforeDispatch,
@@ -363,7 +363,7 @@ export class SessionLauncher {
         path: session.worktreePath ?? undefined,
         branch: session.branch ?? undefined,
         baseRef: session.baseBranch ?? project.defaultBranch ?? undefined,
-        ...pinnedReviewWorkspace(session),
+        ...pinnedWorkspace(session),
         ...restoredSetup(this.deps.inbox, session, project),
         ...agentSandbox(this.deps.projects, project, runner),
       },
@@ -859,6 +859,7 @@ export class SessionLauncher {
       // A fork needs its own worktree (the source's code); it never falls back to the root.
       if (
         fork ||
+        req.detachedCommit ||
         session.team?.permissions?.rights.includes("write-code") ||
         runnerErrorCode(error) !== "not_implemented"
       )
