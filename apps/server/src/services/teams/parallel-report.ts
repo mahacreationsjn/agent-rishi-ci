@@ -4,7 +4,14 @@ import {
   TeamReportValue,
 } from "@agent-rishi/contracts";
 import { z } from "zod";
-import { CitationError, type CitationLook, checkCitations, citationText } from "./team-evidence";
+import { shapeProblem } from "./step-failures";
+import {
+  CitationError,
+  type CitationLook,
+  checkCitations,
+  citationText,
+  unmarked,
+} from "./team-evidence";
 import { reportFields } from "./team-state";
 
 type ReportValue = z.infer<typeof TeamReportValue>;
@@ -50,14 +57,14 @@ export function validReport(
   role: RoleTemplateFile,
   value: unknown,
   look?: CitationLook,
-): { report: ParallelSlotState["report"] } | { problem: string } {
-  const given = reportFields(role).safeParse(value);
-  if (!given.success) return { problem: z.prettifyError(given.error) };
+): { report: ParallelSlotState["report"] } | { problem: string; answer: unknown } {
+  const given = reportFields(role).safeParse(unmarked(role, value));
+  if (!given.success) return { problem: shapeProblem(given.error, value), answer: value };
   try {
     const fields = checkCitations(role, given.data, look);
     return { report: z.record(z.string(), TeamReportValue).parse(fields) };
   } catch (error) {
-    if (error instanceof CitationError) return { problem: error.message };
+    if (error instanceof CitationError) return { problem: error.message, answer: value };
     throw error;
   }
 }

@@ -235,7 +235,7 @@ describe("AutoRetry", () => {
 
   it("waits for a usage limit to reset", async () => {
     const id = newSession();
-    const resets = new Date(Date.now() + 300).toISOString();
+    const resets = new Date(Date.now() + 2_000).toISOString();
     const turnId = failTurn(id, usage(resets));
     await wait(100);
     expect(sent).toHaveLength(0);

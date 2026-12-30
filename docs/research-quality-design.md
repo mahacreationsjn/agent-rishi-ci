@@ -117,7 +117,7 @@ The server compares each entry with what the session's transcript shows, subagen
 
 | Mark | Meaning |
 |---|---|
-| **opened** | A read, a search or a command showed the session those lines, or a tool showed it that page's text |
+| **opened** | A read, a search or a command showed the session those lines (all of them, when a ref names several: `src/a.ts:10-20,31`), or a tool showed it that page's text |
 | **not opened** | Nothing shows that this session looked: a file name in a list, other lines of the file, an address from a search, an error page |
 | **not found** | No such file or line in the project |
 
