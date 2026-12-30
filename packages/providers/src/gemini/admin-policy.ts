@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { stringify } from "@decimalturn/toml-patch";
+import { replaceFile } from "../util/replace-file";
 import {
   type GeminiMode,
   type GeminiPolicyRule,
@@ -190,7 +191,7 @@ function writeIfChanged(file: string, text: string): string {
   mkdirSync(path.dirname(file), { recursive: true });
   const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(temp, text, "utf8");
-  renameSync(temp, file);
+  replaceFile(temp, file);
   return file;
 }
 

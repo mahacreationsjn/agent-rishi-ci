@@ -1,7 +1,8 @@
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { parseJsonc } from "../util/jsonc";
+import { replaceFile } from "../util/replace-file";
 
 /**
  * The folder, under Antigravity CLI's own (`~/.gemini/antigravity-cli`), that Agent Rishi's
@@ -77,7 +78,7 @@ export function writeAgySettings(home: string = homedir()): string {
   const file = path.join(dir, "settings.json");
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
-  renameSync(tmp, file);
+  replaceFile(tmp, file);
   try {
     chmodSync(file, 0o600);
   } catch {
