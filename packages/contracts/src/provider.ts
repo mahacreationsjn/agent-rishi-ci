@@ -323,6 +323,11 @@ export const SessionOptions = z.object({
   forkFrom: z.string().min(1).optional(),
   mcpServers: z.array(McpServerConfig).default([]),
   /**
+   * Nobody watches this session: its agent gets its own tools and those of `mcpServers`, never the
+   * user's account connectors, plugin servers or configured ones its CLI would bring (§11.2).
+   */
+  ownToolsOnly: z.boolean().optional(),
+  /**
    * Extra env vars for the agent process: from the server, only the Vault's environment secrets
    * the session was granted (`docs/foundation.md` §3.1), which the runner hides in what the
    * session emits. Agent Rishi's own secrets are never included.

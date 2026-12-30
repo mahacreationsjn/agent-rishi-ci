@@ -193,6 +193,18 @@ Changing the level while a session runs is saved on the session and sent to the 
 
 **Approve for session** on another MCP server's tool covers that tool with the same arguments, not the server's other tools or other arguments.
 
+### Your connectors in unwatched sessions
+
+An agent CLI brings what its user has. Claude Code loads the connectors of the claude.ai account it is signed in to (mail, files, chat, ...), your plugins' MCP servers and those in your config; Codex the apps of the ChatGPT account. At **Full**, a call to one of them doesn't ask. That is fine while you watch, and not for an agent that works on an issue by itself.
+
+So the factory's agents, in both factory modes, and a dark factory's PM get **their own tools and Agent Rishi's only**, at every level:
+
+- **Claude Code** starts with Agent Rishi's server alone (`--strict-mcp-config`).
+- **Codex** starts with the account's apps, plugins and your configured servers switched off. A server whose name has other characters than letters, digits, `-` and `_` can't be, so the session doesn't start and says which one to rename.
+- **OpenCode, Gemini CLI, Antigravity CLI and Cursor** still start your servers, but every call to one is refused. In OpenCode, that covers tools the repository defines too, and in Cursor every tool it doesn't name as a command, an edit, a read or a search: neither can be told apart from a server's.
+
+The agent is told why, and goes on without. Sessions you start, automations and the project managers of other modes are as before.
+
 ### Plan mode
 
 **Plan** in the composer (in a new session too, before its first message) has the agent plan before it builds. While it plans, Agent Rishi refuses file edits and writing commands at **every** level, Full included, with the same command rules as Read-only, and `create_pull_request`: the agent can read, search and run the project's checks, and write only its own plan notes (Claude's plans folder), at Read-only too (under Supervised that write still asks). Claude Code's own plan mode would otherwise send edits to Agent Rishi's approval policy, which Auto and Full approve, so Agent Rishi enforces it itself. The plan ends in a **Plan ready** card: approving lets the agent implement at the session's permission level, and **Keep planning** sends your note back so it revises the plan. Turning Plan off without approving returns the session to its permission level straight away.

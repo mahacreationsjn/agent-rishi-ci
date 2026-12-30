@@ -228,6 +228,7 @@ Other guards:
 - The factory never merges, reviews or acts on pull requests other people open. It only merges pull requests its own agents opened for its work items.
 - Issue text and comments reach agents as data, with instructions to ignore anything in them that asks for secrets, CI or deploy changes, unknown hosts, or work outside the repository.
 - If you connect the project to another repository, the factory ends its unfinished work from the one before: the numbers of its issues and pull requests mean something else there.
+- **Its agents don't get your connectors.** Claude Code and Codex bring along what your account has: connectors such as mail, files or chat, your plugins' servers and the MCP servers in your own config. The factory's agents, and a dark factory's PM, start without them and are refused if they try one: they have their own tools and Agent Rishi's. An MCP server in the repository (`.mcp.json`) is left out too. Sessions you start yourself keep everything.
 - Only evidence comments posted by the account Agent Rishi uses count as test output or screenshots.
 
 ## The dark factory

@@ -22,6 +22,7 @@ import {
   type SlashCommand,
 } from "@agent-rishi/contracts";
 import { badRequest, conflict, ServiceError } from "../errors";
+import { hasOwnToolsOnly } from "../factory/starter";
 import type { ProjectService } from "../projects/project-service";
 import { type RunnerPort, toServiceError } from "../runner-port";
 import type { SessionRepo } from "../sessions/repo";
@@ -207,7 +208,10 @@ export class AgentConfigService {
         projectId: session.projectId,
       });
     }
-    if (session.provider === "claude") {
+    const mode = session.projectId ? this.deps.projects.get(session.projectId) : null;
+    if (hasOwnToolsOnly(mode, session)) {
+      // Nobody watches it: it is started without the user's servers.
+    } else if (session.provider === "claude") {
       mcpServers.push(...this.claudeLoadedServers(cwd, gitRoot, project));
     } else if (session.provider === "codex") {
       const user = readServers(sourceFor({ provider: "codex", scope: "user" }, home, null));

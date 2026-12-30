@@ -165,3 +165,21 @@ No installed app had ever offered an update: the check was switched off unless a
 - **Before every release:** open the version before with no environment variable set, and see that it offers the new one once that is published.
 
 **Not covered:** the `.deb`'s update (it asks for a password), Enterprise's own feed, **Install automatically** on quit, and macOS.
+
+## A dark factory finishes its own pull request, 2026-12-30
+
+Solo 0.12.9, installed over 0.12.8, on Agent Rishi's own repository in a WSL folder. The item had stopped at its token cap on 0.12.8 with its pull request forgotten (the first section of these factory runs).
+
+| Step | Result |
+|---|---|
+| The update keeps the projects, sessions and settings, frees the project managers that stayed queued, and removes five worktrees 0.12.8 couldn't | passed |
+| **Retry** finds the pull request and sends it to a review, without a new build | passed |
+| A reviewer whose provider can't run (Codex, a model outside the plan) is replaced by one on another provider (Claude Code), in half a minute | passed |
+| A command that writes outside the worktree is refused, and the reviewer goes on another way | passed |
+| The review runs the tests, checks every acceptance criterion and approves | passed, 24 minutes |
+| A person merges; the factory notices, closes the item and removes the worktree | passed, one minute |
+
+- **The code was written with OpenCode and reviewed with Claude Code:** a review by another provider, which the runs before didn't have.
+- **Found and fixed:** the reviewer had the connectors of the owner's claude.ai account, and nothing would have asked before it used one. It didn't. With the fix, the real Claude Code loads one server instead of 101, and the real Codex none of the 124 tools of the ChatGPT account's apps.
+
+**Not covered:** the refusals in OpenCode, Gemini CLI, Antigravity CLI and Cursor with the real CLIs (tests only).

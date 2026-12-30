@@ -19,7 +19,7 @@ import { type ConnectionProxy, startConnectionProxy } from "./connection-proxy";
 import { dispatchInput, routeInput } from "./dispatch";
 import { SessionNotices, userMessageEvent } from "./items";
 import { OpenCodeEventMapper } from "./mapper";
-import { OpenCodePolicy, riskContext } from "./policy";
+import { type OpenCodePolicy, openCodePolicy } from "./policy";
 import { type Preparing, stopped } from "./preparing";
 import type { OcEvent } from "./protocol";
 import type { OpenCodeServer } from "./server";
@@ -94,12 +94,7 @@ export class OpenCodeSession implements ProviderSession {
     });
     this.mapper.rootSession = opts.resumeToken;
     this.broker = new ApprovalBroker(emit);
-    this.policy = new OpenCodePolicy(
-      opts.autonomy,
-      riskContext(opts),
-      opts.readOnly,
-      opts.toolKinds,
-    );
+    this.policy = openCodePolicy(opts);
     this.toolKinds = opts.toolKinds ?? [];
     this.models = new OpenCodeModelChoice(opts.model, opts.effort, config.modelEfforts);
     this.commands = new OpenCodeCommands(opts.cwd, (commands) =>
@@ -147,7 +142,7 @@ export class OpenCodeSession implements ProviderSession {
   }
 
   private rules() {
-    return sessionPermissions(this.toolKinds, this.policy.isReadOnly && this.opts.mcpServers);
+    return sessionPermissions(this.toolKinds, this.policy.asksEveryTool && this.opts.mcpServers);
   }
 
   async send(input: UserInput): Promise<void> {

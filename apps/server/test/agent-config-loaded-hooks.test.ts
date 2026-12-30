@@ -9,6 +9,7 @@ import { claudeSessionHookFiles } from "../src/services/agent-config/hooks";
 import { AgentConfigHooks } from "../src/services/agent-config/hooks-service";
 import type { ProjectService } from "../src/services/projects/project-service";
 import type { SessionRepo } from "../src/services/sessions/repo";
+import { sampleSession } from "./helpers";
 import { removeTree } from "./support/remove-tree";
 
 function put(path: string, content: string): void {
@@ -148,7 +149,9 @@ describe("hooks that apply to a session's working folder", () => {
     const service = new AgentConfigService({
       home,
       projects: {} as ProjectService,
-      repo: { get: () => ({ provider, cwd, projectId: null }) } as unknown as SessionRepo,
+      repo: {
+        get: () => ({ ...sampleSession, provider, cwd, projectId: null }),
+      } as unknown as SessionRepo,
       backupDir: join(dir, "backups"),
       disabledHooksFile: join(dir, "data", "disabled-hooks.json"),
       mcpProxyUrl: () => null,

@@ -138,6 +138,8 @@ export function buildQueryOptions(input: QueryOptionsInput): Options {
     // Read-only sessions (orchestrator, PMs) never get the edit tools (§11.2).
     ...(session.readOnly ? { disallowedTools: [...EDIT_TOOLS] } : {}),
     ...mcpConfigArgs(input),
+    // Leaves out the account's connectors, the plugins' servers and the configured ones.
+    ...(session.ownToolsOnly ? { strictMcpConfig: true } : {}),
     ...trustedMcpTools(session.mcpServers),
     systemPrompt: {
       type: "preset",

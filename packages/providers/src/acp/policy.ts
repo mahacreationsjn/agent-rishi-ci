@@ -14,6 +14,8 @@ import {
   refusedReadOnly,
   touchesAgentRishi,
 } from "../policy/assessment";
+import { knownShell } from "../policy/known-shell";
+import { OWN_TOOLS_ONLY } from "../policy/own-tools";
 import { resolveAgainst } from "../policy/paths";
 import { readOnlyCommandDenial } from "../policy/read-only";
 import {
@@ -30,6 +32,7 @@ import { classifySearch } from "../policy/searches";
 import { workdirRisk } from "../policy/workdir";
 import { stableJson } from "../util/stable-json";
 import { str } from "../util/text";
+import type { AcpAgentSpec } from "./extensions";
 import {
   type AcpToolState,
   commandOf,
@@ -42,6 +45,7 @@ import {
   searchFilters,
   workdirOf,
 } from "./items";
+import { isOthersTool } from "./others-tool";
 
 /** What Agent Rishi does with one `session/request_permission`. */
 export type AcpPolicyDecision =
@@ -60,7 +64,13 @@ export type AcpPolicyDecision =
 const ALLOW: AcpPolicyDecision = { kind: "allow" };
 
 /** The policy for a session's options: its level, worktree, role and MCP servers. */
-export function policyFor(opts: SessionOptions, shell?: RiskContext["shell"]): AcpPolicy {
+export function policyFor(
+  opts: SessionOptions,
+  spec?: Pick<AcpAgentSpec, "shell" | "extensions">,
+): AcpPolicy {
+  const shell = spec ? (spec.shell?.() ?? knownShell({ ...process.env, ...opts.env })) : undefined;
+  // It says which server an MCP call goes to (Gemini CLI, Antigravity CLI).
+  const saysWhose = Boolean(spec?.extensions?.toolCall);
   return new AcpPolicy(
     opts.autonomy,
     {
@@ -75,6 +85,7 @@ export function policyFor(opts: SessionOptions, shell?: RiskContext["shell"]): A
     trustedServers(opts),
     opts.mcpServers.map((s) => s.name),
     opts.toolKinds ?? [],
+    opts.ownToolsOnly ? { saysWhose } : undefined,
   );
 }
 
@@ -115,6 +126,8 @@ export class AcpPolicy {
     private readonly mcpServers: readonly string[] = [],
     /** The owner's declarations of what MCP tools do (§7). */
     private toolKinds: readonly ToolKindRule[] = [],
+    /** Other servers' tools are refused (`SessionOptions.ownToolsOnly`, `isOthersTool`). */
+    private readonly ownToolsOnly?: { saysWhose: boolean },
   ) {}
 
   /** Replace the declared tool kinds; the next ask uses them. */
@@ -153,6 +166,9 @@ export class AcpPolicy {
     // Trusted, and named on the card, only by what the agent itself reports (its vendor fields, its
     // tool name): the model writes the arguments and the title.
     if (isServersTool(call, this.trustedServers)) return ALLOW;
+    if (this.ownToolsOnly && isOthersTool(call, this.ownToolsOnly.saysWhose)) {
+      return { kind: "deny", message: OWN_TOOLS_ONLY };
+    }
     const reported = reportedMcp(call, this.mcpServers);
     // A tool the owner declared (§7) asks the owner at every level, whatever was allowed
     // before; a read-only session refuses it, as any MCP tool.
