@@ -6,6 +6,27 @@ All notable changes to Agent Rishi are documented here. The format follows [Keep
 
 The notes for the next release are in [`changes/`](changes/README.md), one file per change. The release moves them into a version section here.
 
+## [0.12.9] - 2026-12-30
+
+### Changed
+
+- **Token caps say how much was cached input.** A factory item that reaches its cap shows the cached part, and the settings say that cached input counts and what a change usually takes.
+- **Factory decisions in the Inbox are formatted**, instead of showing asterisks, and small jobs try a model that keeps failing last.
+
+### Fixed
+
+- **A factory keeps a pull request that was just opened.** When **Stop now** or the per-item cap ended a builder's turn right after it opened its pull request, the work went back to the queue, was built again and got a second one. Now it goes on to its review, and **Retry** finds a pull request that was missed.
+- **The factory lets an agent at its usage limit wait.** Its reminders cancelled the automatic retry, met the same limit and used up the attempts, and a fix cut off by the limit was judged as if it were done. The work now says what it waits for and carries on after the reset, and new work goes to your other providers meanwhile.
+- **On Windows, a file another program has open for a moment is still saved.** When a virus scanner or the search indexer had one open, saving the project manager's notes, a setting or a file you edited failed at once. Now it is tried again for about a second.
+- **Project managers don't stay queued after a restart.** One whose start was cut off waited for good while the Inbox said it would carry on by itself. It now opens with its next message. A session whose request may or may not have reached its agent says that it waits for you, and your message carries it on; one that was still preparing its worktree fails with the reason.
+- **A WSL project is added as what it is.** When git took more than ten seconds to answer, which a call into a WSL folder sometimes does, the folder was added as one without git or GitHub, or its GitHub remote was reported missing. Git now gets a minute, and if it still doesn't answer you are told to try again.
+- **Titles and other small jobs find a model that answers.** When the model in your Codex settings isn't in your plan, the job runs on one that is. With an OpenCode account, the cheapest paid model is used instead of a free one, which OpenCode answers only in agent sessions.
+- **A project in a WSL folder works on Windows without stray changes.** Files that may be run on Linux no longer show as changed in agents' worktrees, get committed without that permission or hold up a pull request, and finished worktrees of such a project are removed again instead of staying on the disk.
+
+### Security
+
+- **Agents ask before changing how git protects your project.** Taking away the git setting Agent Rishi starts agents with, or writing a `core`, `safe` or `extensions` setting of the repository that worktrees share with your own folder, now asks at Auto and at Full, and is denied in a dark factory.
+
 ## [0.12.8] - 2026-12-29
 
 ### Fixed
