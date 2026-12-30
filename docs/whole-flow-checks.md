@@ -199,3 +199,20 @@ The real Claude Code on Windows, in a throwaway project with a team file: Sonnet
 - **The tests were tested:** each part of the fix was taken out on purpose, and a test failed every time.
 
 **Not covered:** validators on several providers at once (the step uses one), a parallel step on an API connection with a real key, and a budget hold in the middle of one (tests only).
+
+## A role on one exact model, 2026-12-30
+
+The real Claude Code, Codex and OpenCode on Windows, in a throwaway project. OpenCode reached a stand-in API with a key from the Vault, which could answer under another name on purpose.
+
+| Step | Result |
+|---|---|
+| Models outside the owner's list are named on a card before anything starts | passed |
+| Three roles run on Claude Haiku, a Codex model and the API connection, one after the other, to the owner's decision | passed, 32 s |
+| Each report names the model that answered and how that is known: the CLI for two, the API's own answer for the third | passed |
+| The API answers under another name: the report isn't used, and the run stops with both names | passed |
+| A file that asks a CLI for the API's own answer is refused before it runs | passed |
+| The key reaches the API and is in no stored event | passed |
+
+- **Found and fixed:** the first run refused Claude's right answer. A session asked for `haiku` goes by the full name once it runs, and the check looked the short one up under the full one. The tests had missed it, because their stand-in kept the short name.
+
+**Not covered:** a paid API's own model with this change (the earlier trial read the names with a recorder), and Codex switching models by itself.

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  type ReportModel,
   type RoleTemplateFile,
   type TeamReport,
   TeamReportValue,
@@ -7,11 +8,13 @@ import {
   type TeamStep,
 } from "@agent-rishi/contracts";
 import { z } from "zod";
+import { wrongModel } from "./exact-model";
 import type { TeamModelObservation } from "./planning-models";
 import { NO_REPORT, notAccepted, oneMore } from "./step-failures";
 import { onlyReads } from "./team-permissions";
 
-export function teamRole(run: TeamRun, step: TeamStep) {
+export function teamRole(run: TeamRun, step: TeamStep | undefined) {
+  if (!step) return undefined;
   const id =
     step.kind === "role" || step.kind === "parallel_validate"
       ? step.role
@@ -127,6 +130,7 @@ export function acceptTeamReport(
   role: RoleTemplateFile,
   provider: string,
   value: unknown,
+  model?: ReportModel,
 ): TeamRun {
   if (!run.active || excludedProviders(run, step, role).includes(provider)) {
     throw new Error("Report does not belong to an eligible session for this step");
@@ -147,6 +151,7 @@ export function acceptTeamReport(
         roleId: role.id,
         sessionId: run.active.sessionId,
         provider,
+        ...(model ? { model: { ...model, asked: role.model.exact?.model ?? model.asked } } : {}),
         schemaVersion: 1,
         inputReportIds: run.active.inputReportIds,
         fields,
@@ -182,9 +187,13 @@ export function afterAnswer(
 ): TeamRun {
   const waiting: TeamRun = { ...withoutFailures(run), status: "queued", active: null };
   let result: TeamRun = { ...waiting, reason: "invalid_report" };
-  if (answer.state === "finished") {
+  const wrong =
+    answer.state === "finished" ? wrongModel(role.model, answer.model, answer.aliases) : null;
+  // Asked again, it would come from the same place: the owner decides.
+  if (wrong) result = { ...waiting, reason: wrong };
+  else if (answer.state === "finished") {
     try {
-      result = acceptTeamReport(run, step, role, answer.provider, answer.report);
+      result = acceptTeamReport(run, step, role, answer.provider, answer.report, answer.model);
     } catch (error) {
       refused(error);
       if (error instanceof z.ZodError) result = askAgain(run, step, role, z.prettifyError(error));

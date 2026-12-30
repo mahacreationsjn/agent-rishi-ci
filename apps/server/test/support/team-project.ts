@@ -1,7 +1,14 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ModelInfo, Project, type TeamRun, type TeamSession } from "@agent-rishi/contracts";
+import {
+  type Connection,
+  type ModelInfo,
+  Project,
+  type RouteChoice,
+  type TeamRun,
+  type TeamSession,
+} from "@agent-rishi/contracts";
 import { stringify } from "yaml";
 import { startServer } from "../../src";
 import type { TeamModelObservation } from "../../src/services/teams/planning-models";
@@ -28,7 +35,10 @@ export const finished = (provider: string, report: unknown): TeamModelObservatio
 });
 
 /** A project with team files, and the real team service on it with scripted model sessions. */
-export async function teamProject(over: Partial<Project> = {}) {
+export async function teamProject(
+  over: Partial<Project> = {},
+  connections: () => readonly Connection[] = () => [],
+) {
   const root = mkdtempSync(join(tmpdir(), "agent-rishi-team-project-"));
   const home = join(root, "home");
   const repo = join(root, "repo");
@@ -62,7 +72,7 @@ export async function teamProject(over: Partial<Project> = {}) {
   });
   store.append([{ type: "project.created", sessionId: null, payload: { project } }]);
 
-  const catalog = new TeamCatalog(home, projects, roleTemplates);
+  const catalog = new TeamCatalog(home, projects, roleTemplates, connections);
   let service: TeamService | undefined;
   /** Every state the run was saved in, in order. */
   const saved: TeamRun[] = [];
@@ -73,6 +83,8 @@ export async function teamProject(over: Partial<Project> = {}) {
 
   return {
     server,
+    /** The owner's list of models for agents. */
+    agentModels: [] as RouteChoice[],
     catalog,
     projectId: project.id,
     saved,
@@ -114,6 +126,7 @@ export async function teamProject(over: Partial<Project> = {}) {
         },
         availableModels: (provider) => providers[provider] ?? [],
         release: () => {},
+        agentModels: () => this.agentModels,
         limits: (team) => declaredTeamHolds(db, team, { prices: [], today: usage.today() }),
       });
       service.start();

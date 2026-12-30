@@ -823,7 +823,25 @@ When a YAML run declares write, browser, web or Vault rights, the Inbox shows on
 - `use-web` enables browser navigation, snapshots and waits. `use-browser` also enables clicks, typing, keyboard and other ordinary browser controls. The tools act on the role's own session browser.
 - `vaultGrants` can name API credentials used by the role's model connection. In Settings › Vault, grant the item to the YAML role ID, project and model connection. The server checks for that exact grant when routing and opening the model session. If the grant is missing or expired, the step waits and appears in the Inbox. Keys are applied by the existing connection adapter.
 - Your own connectors, plugins and MCP servers are never a role's: it has its CLI's own tools and those its rights give it (`docs/security.md`, Your connectors in unwatched sessions).
+- `model.exact` ties a role to one source and model, with no fallback (below).
 - GitHub issue creation uses the built-in Planning Team's approved Task Manager flow. Vault environment secrets use their own destination integrations.
+
+**One exact model.** A role that must be a certain model names it:
+
+```yaml
+model:
+  capability: reasoning
+  exact:
+    source: connection:Sarvam AI   # or sign-in:claude
+    model: sarvam-105b
+    proof: answer                  # optional
+```
+
+- The role runs there or waits, and says why. A connection goes by its name, which no other connection may have. The model profile still has the last word.
+- When your list of models for agents isn't empty and doesn't hold the model, the run asks for your approval before the role starts.
+- Every report says which model answered and how that is known: `answer` (Agent Rishi read the name in the API's own answers: API-key connections on OpenCode), `cli` (the agent CLI says so: Claude Code, Codex) or `asked` (only what was asked for: the others). `proof` is the least that will do, and a team file that asks for more than its source can give is refused.
+- A report from another model isn't used. The run stops with both names. An alias such as `opus` counts as the model it stands for, and `answersAs` lists other names the model answers under.
+- A role of a `parallel_validate` step can't name one model.
 
 ### 9.2 Teams
 

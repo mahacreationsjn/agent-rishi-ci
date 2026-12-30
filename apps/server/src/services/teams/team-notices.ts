@@ -5,7 +5,8 @@ import {
   teamApprovalInboxId,
 } from "@agent-rishi/contracts";
 import type { InboxService } from "../inbox-service";
-import { permissionDetails, permissionGate } from "./team-permissions";
+import { modelLine } from "./exact-model";
+import { needsTeamPermissions, permissionDetails, permissionGate } from "./team-permissions";
 import { teamRole } from "./team-state";
 
 const MODEL_PREFIX = "team-model-wait:";
@@ -36,7 +37,8 @@ function gateReports(run: TeamRun): string {
         text.length > MAX_REPORT
           ? `${text.slice(0, MAX_REPORT)}…\n(Cut: ${text.length - MAX_REPORT} more characters. Read the whole report in the project's Planning tab before you decide.)`
           : text;
-      return `\nReport of ${role} (${report.stepId}):\n${cut}`;
+      const model = report.model ? `${modelLine(report.model)}\n` : "";
+      return `\nReport of ${role} (${report.stepId}):\n${model}${cut}`;
     })
     .join("\n");
 }
@@ -53,7 +55,9 @@ export function teamGateEvents(inbox: InboxService, run: TeamRun): NewEvent[] {
         ...notice(
           teamApprovalInboxId(run.id),
           "team_approval",
-          "Approve team permissions",
+          needsTeamPermissions(run.roles)
+            ? "Approve team permissions"
+            : "Approve the team's models",
           [run.definition.name, run.goal, permissionDetails(run)].join("\n\n"),
           run.projectId,
         ),
@@ -135,7 +139,7 @@ export function syncTeamModelNotices(inbox: InboxService, runs: TeamRun[]): void
     const role = step && teamRole(run, step);
     if (!role) continue;
     const reason = run.reason ?? "no_eligible_model";
-    const id = `${MODEL_PREFIX}${reason}`;
+    const id = `${MODEL_PREFIX}${reason.slice(0, 150)}`;
     const group = groups.get(id);
     const names = new Set(group?.role.split(", ").filter(Boolean) ?? []);
     names.add(role.name);
@@ -156,7 +160,9 @@ export function syncTeamModelNotices(inbox: InboxService, runs: TeamRun[]): void
         ? "The runner is disconnected."
         : reason === "different_provider_required"
           ? "An eligible different provider is required."
-          : "No eligible read-only model is available.";
+          : reason.startsWith("exact_model_unavailable:")
+            ? `It runs on one exact model only, which can't run now: ${reason.slice(reason.indexOf(":") + 1)}.`
+            : "No eligible read-only model is available.";
     const body = `${count} queued. Roles: ${role}. ${detail} Work resumes when an eligible model is ready.`;
     if (before?.status !== "open" || before.body !== body) {
       inbox.put(notice(id, "planning_model_wait", "Teams waiting for a model", body, null));

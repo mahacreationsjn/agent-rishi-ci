@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type {
   BudgetHold,
+  RouteChoice,
   Session,
   TeamBudgetRaise,
   TeamGateDecision,
@@ -15,6 +16,7 @@ import type { EventStore } from "../../events/store";
 import { conflict, errorMessage, notFound, safely } from "../errors";
 import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
+import { unlistedModels, withUnlisted } from "./exact-model";
 import type { OfferedModels } from "./parallel-families";
 import { driveParallelValidation } from "./parallel-validate";
 import type { SessionPlanningModels } from "./planning-models";
@@ -39,6 +41,8 @@ interface Dependencies {
   inbox: InboxService;
   models: Pick<SessionPlanningModels, "chooseRole" | "startRole" | "retire" | "observe">;
   availableModels?: OfferedModels;
+  /** The owner's own list of models for agents. */
+  agentModels?: () => readonly RouteChoice[];
   release: () => void;
   limits: (team: TeamSession) => BudgetHold[];
   log?: (line: string) => void;
@@ -160,7 +164,8 @@ export class TeamService {
     if (this.deps.projects.get(projectId).archivedAt)
       throw conflict("The project is archived", "project_archived");
     const { definition, roles } = this.deps.catalog.get(projectId, teamId);
-    const gate = needsTeamPermissions(roles) ? randomUUID() : null;
+    const unlisted = this.unlisted(roles);
+    const gate = needsTeamPermissions(roles) || unlisted.length ? randomUUID() : null;
     const now = new Date().toISOString();
     return this.save({
       id: randomUUID(),
@@ -177,6 +182,7 @@ export class TeamService {
       loop: { phase: "plan", reviews: 0 },
       active: null,
       gateId: gate,
+      ...(unlisted.length ? { unlistedModels: unlisted } : {}),
       createdAt: now,
       updatedAt: now,
     });
@@ -262,6 +268,11 @@ export class TeamService {
     return next;
   }
 
+  private unlisted(roles: TeamRun["roles"]): string[] {
+    const { agentModels, catalog } = this.deps;
+    return unlistedModels(roles, agentModels?.() ?? [], catalog.connections());
+  }
+
   private save(run: TeamRun): TeamRun {
     const next = { ...run, updatedAt: new Date().toISOString() };
     this.deps.store.append([
@@ -297,7 +308,10 @@ export class TeamService {
 
   private async advance(id: string): Promise<void> {
     if (!this.interval) return;
-    const run = this.get(id);
+    let run = this.get(id);
+    const next = teamRole(run, run.definition.steps[run.step]);
+    // The owner's list may have changed since: a model taken off it is asked about before it runs.
+    if (next && !run.active) run = withUnlisted(run, this.unlisted([next]));
     const project = this.deps.projects.get(run.projectId);
     if (project.archivedAt || !ACTIVE.includes(run.status)) return;
     if (!run.active && permissionGate(run)) {

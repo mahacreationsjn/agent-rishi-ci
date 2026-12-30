@@ -25,6 +25,7 @@ import type { RunnerPort } from "../runner-port";
 import type { SessionRepo } from "../sessions/repo";
 import type { SessionService } from "../sessions/session-service";
 import { findPrice } from "../usage/prices";
+import { type AnsweringModel, answeringModel, chooseExactModel } from "./exact-model";
 import { planningPrompt } from "./planning-prompt";
 import { modelStage, planningReports } from "./planning-state";
 import { reportJson } from "./planning-step";
@@ -38,7 +39,7 @@ export type TeamModelSelection =
 export type TeamModelObservation =
   | { state: "missing" | "pending" | "held" | "started" }
   | { state: "failed"; counted: boolean; reason: string; tryOtherModel?: boolean }
-  | { state: "finished"; provider: string; report: unknown };
+  | ({ state: "finished"; provider: string; report: unknown } & Partial<AnsweringModel>);
 
 export interface PlanningModels {
   choose(run: PlanningRun, project: Project): PlanningModelSelection;
@@ -144,6 +145,13 @@ export class SessionPlanningModels implements PlanningModels {
       }
       return null;
     };
+    if (request.model?.exact) {
+      const deps = { routing, connections: this.deps.connections?.() ?? [] };
+      const chosen = chooseExactModel(request.model.exact, deps, eligible, budget);
+      return vaultRefused
+        ? { status: "waiting_permission", reason: "team_vault_grant_needed" }
+        : chosen;
+    }
     const choices = routing.candidates("agent", eligible, budget);
     const order = this.preference(request.model?.preference?.kind);
     const preferred = choices
@@ -347,7 +355,9 @@ export class SessionPlanningModels implements PlanningModels {
         .get()?.data;
       try {
         const report = reportJson(final?.kind === "assistant_message" ? final.text : "");
-        return { state: "finished", provider: session.provider, report };
+        const { runner, connections } = this.deps;
+        const from = answeringModel(session, turn.usage, runner.providers(), connections?.() ?? []);
+        return { state: "finished", provider: session.provider, report, ...from };
       } catch {
         return { state: "failed", counted: true, reason: "invalid_planning_report" };
       }

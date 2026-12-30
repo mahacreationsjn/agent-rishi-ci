@@ -677,7 +677,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     models: teamModels,
     availableModels: offeredModels(opts.runner, connections, models),
     limits: teamLimits,
-    catalog: new TeamCatalog(opts.paths.home, projects, roleTemplates),
+    agentModels: () => routing.list("agent"),
+    catalog: new TeamCatalog(opts.paths.home, projects, roleTemplates, () => connections.list()),
     release: onReleaseDue,
   });
   const orchestration = new OrchestrationService({

@@ -1,4 +1,5 @@
 import type {
+  Connection,
   Project,
   RoleTemplateFile,
   TeamCatalogResponse,
@@ -7,6 +8,7 @@ import type {
 } from "@agent-rishi/contracts";
 import { conflict, notFound } from "../errors";
 import type { ProjectService } from "../projects/project-service";
+import { exactModelProblem } from "./exact-model";
 import type { RoleTemplateCatalog } from "./role-catalog";
 import { readTeamFiles } from "./role-files";
 
@@ -21,6 +23,7 @@ export class TeamCatalog {
     private readonly home: string,
     private readonly projects: Pick<ProjectService, "get">,
     private readonly roles: RoleTemplateCatalog,
+    readonly connections: () => readonly Connection[] = () => [],
   ) {}
 
   list(projectId: string): TeamCatalogResponse {
@@ -48,7 +51,7 @@ export class TeamCatalog {
       teams.push({
         definition: template,
         origin,
-        unavailable: unavailable(template, roles, project),
+        unavailable: unavailable(template, roles, project, this.connections()),
       });
     }
     return { teams, errors };
@@ -61,8 +64,7 @@ export class TeamCatalog {
     const entry = this.list(projectId).teams.find(({ definition }) => definition.id === teamId);
     if (!entry) throw notFound("Team definition not found", "team_definition_not_found");
     const roles = this.roleMap(projectId);
-    const problem = unavailable(entry.definition, roles, this.projects.get(projectId));
-    if (problem) throw conflict(problem, "team_definition_unavailable");
+    if (entry.unavailable) throw conflict(entry.unavailable, "team_definition_unavailable");
     return {
       definition: entry.definition,
       roles: [...new Set(entry.definition.steps.flatMap(stepRoles))].flatMap((id) => {
@@ -88,6 +90,7 @@ function unavailable(
   definition: TeamDefinitionFile,
   roles: Map<string, RoleTemplateFile>,
   project: Project,
+  connections: readonly Connection[],
 ): string | null {
   const previous = new Set<string>();
   for (const step of definition.steps) {
@@ -102,6 +105,11 @@ function unavailable(
         (!project.isGitRepo || project.execution.backend !== "local")
       ) {
         return `Role "${id}" needs a local Git worktree`;
+      }
+      const problem = exactModelProblem(role, connections);
+      if (problem) return problem;
+      if (role.model.exact && step.kind === "parallel_validate") {
+        return `Role "${id}" names one exact model, and step "${step.id}" needs several families`;
       }
       const preference = role.model.preference;
       if (preference?.kind === "different-provider" && !previous.has(preference.from)) {
