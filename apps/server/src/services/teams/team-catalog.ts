@@ -9,6 +9,7 @@ import type {
 import { conflict, notFound } from "../errors";
 import type { ProjectService } from "../projects/project-service";
 import { exactModelProblem } from "./exact-model";
+import { JOINED_FIELDS } from "./parallel-report";
 import type { RoleTemplateCatalog } from "./role-catalog";
 import { readTeamFiles } from "./role-files";
 
@@ -86,6 +87,28 @@ export class TeamCatalog {
   }
 }
 
+/** The first field a step asks an earlier one for that its report doesn't have, in words. */
+function missingField(
+  step: TeamStep,
+  steps: TeamStep[],
+  roles: Map<string, RoleTemplateFile>,
+): string | null {
+  for (const input of "inputs" in step ? step.inputs : []) {
+    if (typeof input === "string") continue;
+    const base = steps.find(({ id }) => id === input.step);
+    if (!base) continue;
+    const has: readonly string[] =
+      base.kind === "parallel_validate"
+        ? JOINED_FIELDS
+        : stepRoles(base).flatMap((id) => roles.get(id)?.report.map(({ name }) => name) ?? []);
+    const field = input.fields.find((name) => !has.includes(name));
+    if (field) {
+      return `Step "${step.id}" asks step "${base.id}" for "${field}", which its report doesn't have`;
+    }
+  }
+  return null;
+}
+
 function unavailable(
   definition: TeamDefinitionFile,
   roles: Map<string, RoleTemplateFile>,
@@ -117,6 +140,8 @@ function unavailable(
       }
       previous.add(id);
     }
+    const missing = missingField(step, definition.steps, roles);
+    if (missing) return missing;
     if (
       step.kind === "review_loop" &&
       !roles

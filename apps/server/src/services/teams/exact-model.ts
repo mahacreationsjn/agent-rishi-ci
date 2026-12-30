@@ -108,7 +108,7 @@ export function answeringModel(
 }
 
 /** A name without what a CLI adds to it: `claude-opus-5-5[1m]`. */
-const plain = (name: string) => name.replace(/\[[^\]]*\]$/, "");
+export const plainName = (name: string) => name.replace(/\[[^\]]*\]$/, "");
 
 /** Why a report isn't from the model its role names, as the run's reason, or null. */
 export function wrongModel(
@@ -119,8 +119,8 @@ export function wrongModel(
   if (!exact) return null;
   const full = Object.hasOwn(aliases, exact.model) ? aliases[exact.model] : undefined;
   const names = [exact.model, ...(full ? [full] : []), ...(exact.answersAs ?? [])];
-  const good = new Set(names.map(plain));
-  const others = (answer?.answered ?? []).filter((name) => !good.has(plain(name)));
+  const good = new Set(names.map(plainName));
+  const others = (answer?.answered ?? []).filter((name) => !good.has(plainName(name)));
   if (others.length) return `other_model_answered:${exact.model}:${others.join(",")}`;
   const proof: ModelProof = answer?.proof ?? "asked";
   if (exact.proof && !provesEnough(proof, exact.proof)) return `model_not_proven:${exact.model}`;

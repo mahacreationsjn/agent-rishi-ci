@@ -6,6 +6,7 @@ import {
 } from "@agent-rishi/contracts";
 import type { InboxService } from "../inbox-service";
 import { modelLine } from "./exact-model";
+import { contextLine } from "./team-input";
 import { needsTeamPermissions, permissionDetails, permissionGate } from "./team-permissions";
 import { teamRole } from "./team-state";
 
@@ -37,8 +38,11 @@ function gateReports(run: TeamRun): string {
         text.length > MAX_REPORT
           ? `${text.slice(0, MAX_REPORT)}…\n(Cut: ${text.length - MAX_REPORT} more characters. Read the whole report in the project's Planning tab before you decide.)`
           : text;
-      const model = report.model ? `${modelLine(report.model)}\n` : "";
-      return `\nReport of ${role} (${report.stepId}):\n${model}${cut}`;
+      const about = [
+        report.model ? modelLine(report.model) : null,
+        report.context ? contextLine(report.context) : null,
+      ].flatMap((line) => (line ? [`${line}\n`] : []));
+      return `\nReport of ${role} (${report.stepId}):\n${about.join("")}${cut}`;
     })
     .join("\n");
 }

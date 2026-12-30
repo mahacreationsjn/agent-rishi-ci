@@ -42,11 +42,21 @@ export type RoleTemplateRight = z.infer<typeof RoleTemplateRight>;
 
 export const ROLE_FIELDS = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/);
 
-const ReportField = z.strictObject({
-  name: ROLE_FIELDS,
-  type: z.enum(["string", "number", "boolean"]),
-  required: z.boolean().default(true),
-});
+/** The longest text a report field holds. */
+export const MAX_REPORT_TEXT = 64_000;
+
+const ReportField = z
+  .strictObject({
+    name: ROLE_FIELDS,
+    type: z.enum(["string", "number", "boolean"]),
+    required: z.boolean().default(true),
+    /** The longest text that will do; a longer answer is asked again. */
+    maxChars: z.int().min(1).max(MAX_REPORT_TEXT).optional(),
+  })
+  .refine(({ type, maxChars }) => type === "string" || maxChars === undefined, {
+    path: ["maxChars"],
+    message: "Only text has a longest length",
+  });
 
 /** A role declaration in a home or repository teams folder. Grants refer to item IDs. */
 export const RoleTemplateFile = z

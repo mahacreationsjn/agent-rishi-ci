@@ -53,6 +53,8 @@ export const ExactModel = z.strictObject({
   model: OneModel,
   /** The least that will do; absent: whatever the source can give, shown with the report. */
   proof: ModelProof.optional(),
+  /** How many tokens it takes, where nothing else says so. */
+  context: z.int().min(1_000).max(10_000_000).optional(),
   /** Other names this model answers under, such as a dated one. */
   answersAs: z.array(OneModel).min(1).max(20).optional(),
 });

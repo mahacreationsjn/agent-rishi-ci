@@ -216,3 +216,19 @@ The real Claude Code, Codex and OpenCode on Windows, in a throwaway project. Ope
 - **Found and fixed:** the first run refused Claude's right answer. A session asked for `haiku` goes by the full name once it runs, and the check looked the short one up under the full one. The tests had missed it, because their stand-in kept the short name.
 
 **Not covered:** a paid API's own model with this change (the earlier trial read the names with a recorder), and Codex switching models by itself.
+
+## An input that fits its model, 2026-12-30
+
+The real Claude Code and OpenCode on Windows, in a throwaway project. OpenCode reached a stand-in API on the same computer with a context small enough to fill.
+
+| Step | Result |
+|---|---|
+| An input too big for its model stops the run: no session starts, the API gets no request | passed |
+| OpenCode compacts before the role has done anything: the report isn't used, and the role isn't asked again | passed |
+| OpenCode compacts after the role has read three files: the report is used and marked | passed |
+| Claude's window isn't known for the first report, and is for the next | passed |
+
+- **Measured:** an agent CLI fills 35,000 to 38,000 tokens of the context by itself, before a word of the prompt. The size check counts that. A Telugu text it counts as 9,358 tokens took 9,019 with Claude, so the count is on the safe side.
+- **Found and fixed before release:** the rule the design had for a lost input would have missed the very step it was made for. Checked against that step's own record, it was replaced (`docs/research-quality-design.md` §5). A compaction that comes after the answer no longer counts against it.
+
+**Not covered:** compaction in Claude Code and Codex with this change (tests only), and a model whose list of tools is much longer than these.

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { Id, StepFailures, Timestamp } from "./common";
 import { AnsweringModels, ReportModel } from "./model-proof";
 import {
+  MAX_REPORT_TEXT,
   ROLE_FIELDS,
   RoleTemplateFile,
   RoleTemplateFileOrigin,
@@ -10,19 +11,28 @@ import {
 
 const StepId = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/);
 const Title = z.string().trim().min(1).max(100);
+/** An earlier step's report: the whole of it, or the fields a role needs. */
+const StepInput = z.union([
+  StepId,
+  z.strictObject({ step: StepId, fields: z.array(ROLE_FIELDS).min(1).max(50) }),
+]);
+export type StepInput = z.infer<typeof StepInput>;
+export const inputStep = (input: StepInput): string =>
+  typeof input === "string" ? input : input.step;
+const StepInputs = z.array(StepInput).max(30).default([]);
 const TeamStep = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("role"),
     id: StepId,
     role: RoleTemplateId,
-    inputs: z.array(StepId).max(30).default([]),
+    inputs: StepInputs,
   }),
   z.strictObject({
     kind: z.literal("parallel_validate"),
     id: StepId,
     role: RoleTemplateId,
     families: z.array(z.string().min(1)).min(2).max(5).default(["gpt", "claude", "glm"]),
-    inputs: z.array(StepId).max(30).default([]),
+    inputs: StepInputs,
   }),
   z.strictObject({
     kind: z.literal("review_loop"),
@@ -31,7 +41,7 @@ const TeamStep = z.discriminatedUnion("kind", [
     reviewer: RoleTemplateId,
     maxRounds: z.int().min(1).max(10),
     approveField: ROLE_FIELDS,
-    inputs: z.array(StepId).max(30).default([]),
+    inputs: StepInputs,
   }),
   z.strictObject({ kind: z.literal("owner_approval"), id: StepId, title: Title }),
 ]);
@@ -57,11 +67,8 @@ export const TeamDefinitionFile = z
           path: ["steps", index, "id"],
           message: "Step IDs must be unique",
         });
-      if (
-        "inputs" in step &&
-        (new Set(step.inputs).size !== step.inputs.length ||
-          step.inputs.some((id) => !reports.has(id)))
-      )
+      const inputs = "inputs" in step ? step.inputs.map(inputStep) : [];
+      if (new Set(inputs).size !== inputs.length || inputs.some((id) => !reports.has(id)))
         ctx.addIssue({
           code: "custom",
           path: ["steps", index, "inputs"],
@@ -91,7 +98,29 @@ export const TeamCatalogResponse = z.strictObject({
 });
 export type TeamCatalogResponse = z.infer<typeof TeamCatalogResponse>;
 
-export const TeamReportValue = z.union([z.string().max(64_000), z.number().finite(), z.boolean()]);
+export const TeamReportValue = z.union([
+  z.string().max(MAX_REPORT_TEXT),
+  z.number().finite(),
+  z.boolean(),
+]);
+
+/** How big a role's prompt was, in tokens as Agent Rishi counts them, and what its model takes. */
+export const InputSize = z.strictObject({
+  tokens: z.int().nonnegative(),
+  /** Null: nothing says so, and the size wasn't checked. */
+  window: z.int().positive().nullable(),
+});
+export type InputSize = z.infer<typeof InputSize>;
+
+/**
+ * What a report's session had in front of it. `compacted`: its context was summarized while it
+ * worked, which cost it part of its own `reading`, never its input: such a report isn't used.
+ */
+export const ReportContext = InputSize.extend({
+  compacted: z.enum(["no", "reading", "unknown"]),
+});
+export type ReportContext = z.infer<typeof ReportContext>;
+
 export const TeamReport = z.strictObject({
   id: Id,
   projectId: Id,
@@ -102,6 +131,7 @@ export const TeamReport = z.strictObject({
   provider: z.string(),
   /** Absent: a report from before this was kept, or one of several sessions. */
   model: ReportModel.optional(),
+  context: ReportContext.optional(),
   schemaVersion: z.literal(1),
   inputReportIds: z.array(Id),
   recordedAt: Timestamp,
@@ -135,6 +165,7 @@ export const ParallelSlotState = z.strictObject({
   counted: z.boolean().default(false),
   failures: StepFailures.optional(),
   answered: AnsweringModels.optional(),
+  context: InputSize.extend({ compacted: ReportContext.shape.compacted.optional() }).optional(),
 });
 export type ParallelSlotState = z.infer<typeof ParallelSlotState>;
 
@@ -162,7 +193,12 @@ export const TeamRun = z.strictObject({
   loop: z.strictObject({ phase: z.enum(["plan", "review"]), reviews: z.int().nonnegative() }),
   /** Claimed session and the exact report IDs supplied to it, written before dispatch. */
   active: z
-    .strictObject({ sessionId: Id, inputReportIds: z.array(Id), counted: z.boolean() })
+    .strictObject({
+      sessionId: Id,
+      inputReportIds: z.array(Id),
+      counted: z.boolean(),
+      context: InputSize.optional(),
+    })
     .nullable(),
   /** A `parallel_validate` step's slots, which count their own. */
   stepFailures: StepFailures.optional(),
