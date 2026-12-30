@@ -9,10 +9,10 @@ import {
   type TeamRun,
 } from "@agent-rishi/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { selectDistinctFamilyModels } from "../src/services/teams/parallel-families";
 import {
   aggregateValidationReports,
   driveParallelValidation,
-  selectDistinctFamilyModels,
 } from "../src/services/teams/parallel-validate";
 import type { TeamModelObservation } from "../src/services/teams/planning-models";
 

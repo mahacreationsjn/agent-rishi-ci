@@ -9,23 +9,21 @@ import type {
 } from "@agent-rishi/contracts";
 import { teamRoleLimit } from "@agent-rishi/contracts";
 import { desc, eq, inArray } from "drizzle-orm";
-import { z } from "zod";
 import type { Db } from "../../db/client";
 import { teamRuns } from "../../db/schema";
 import type { EventStore } from "../../events/store";
 import { conflict, errorMessage, notFound, safely } from "../errors";
 import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
-import { driveParallelValidation, type OfferedModels } from "./parallel-validate";
+import type { OfferedModels } from "./parallel-families";
+import { driveParallelValidation } from "./parallel-validate";
 import type { SessionPlanningModels } from "./planning-models";
-import { NO_REPORT } from "./step-failures";
 import type { TeamCatalog } from "./team-catalog";
 import { syncTeamModelNotices, teamGateEvents } from "./team-notices";
 import { needsTeamPermissions, permissionGate, roleSession } from "./team-permissions";
 import {
-  acceptTeamReport,
   advanceTeamStep,
-  askAgain,
+  afterAnswer,
   excludedProviders,
   reportInputs,
   teamPrompt,
@@ -438,39 +436,9 @@ export class TeamService {
       if (next !== run) this.save(next);
       return;
     }
-    let result: TeamRun = {
-      ...withoutFailures(next),
-      status: "queued",
-      reason: "invalid_report",
-      active: null,
-    };
-    if (observed.state === "finished") {
-      try {
-        result = acceptTeamReport(next, step, role, observed.provider, observed.report);
-      } catch (error) {
-        this.deps.log?.(`team report ${run.id}: ${errorMessage(error)}`);
-        if (error instanceof z.ZodError)
-          result = askAgain(next, step, role, z.prettifyError(error));
-      }
-    } else if (observed.state === "failed") {
-      if (observed.reason === "invalid_planning_report")
-        result = askAgain(next, step, role, NO_REPORT);
-      else if (observed.tryOtherModel)
-        result = { ...next, active: null, status: "ready", reason: observed.reason };
-      else result = { ...result, reason: observed.reason };
-    }
-    if (
-      result.step === run.step &&
-      step.kind === "review_loop" &&
-      result.loop.reviews >= step.maxRounds
-    ) {
-      result = {
-        ...result,
-        status: "queued",
-        reason: "review_limit",
-        loop: { ...result.loop, phase: "plan" },
-      };
-    }
+    const result = afterAnswer(next, step, role, observed, (error) =>
+      this.deps.log?.(`team report ${run.id}: ${errorMessage(error)}`),
+    );
     this.save(result);
     await this.deps.models.retire(active.sessionId);
   }

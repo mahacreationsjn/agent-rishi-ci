@@ -7,7 +7,8 @@ import {
   type TeamStep,
 } from "@agent-rishi/contracts";
 import { z } from "zod";
-import { notAccepted, oneMore } from "./step-failures";
+import type { TeamModelObservation } from "./planning-models";
+import { NO_REPORT, notAccepted, oneMore } from "./step-failures";
 import { onlyReads } from "./team-permissions";
 
 export function teamRole(run: TeamRun, step: TeamStep) {
@@ -107,12 +108,7 @@ export function withoutFailures(run: TeamRun): TeamRun {
  * what was wrong, and only when that didn't help either does the run wait for the owner. A review
  * nobody gave spends none of the loop's rounds.
  */
-export function askAgain(
-  run: TeamRun,
-  step: TeamStep,
-  role: RoleTemplateFile,
-  problem: string,
-): TeamRun {
+function askAgain(run: TeamRun, step: TeamStep, role: RoleTemplateFile, problem: string): TeamRun {
   const review = step.kind === "review_loop" && run.loop.phase === "review";
   const failed: TeamRun = {
     ...withoutFailures(run),
@@ -174,6 +170,39 @@ export function acceptTeamReport(
     };
   }
   return { ...next, loop: { ...run.loop, phase: "plan" } };
+}
+
+/** The run after its step's session ended: with its report, asked again, or waiting. */
+export function afterAnswer(
+  run: TeamRun,
+  step: TeamStep,
+  role: RoleTemplateFile,
+  answer: TeamModelObservation,
+  refused: (error: unknown) => void,
+): TeamRun {
+  const waiting: TeamRun = { ...withoutFailures(run), status: "queued", active: null };
+  let result: TeamRun = { ...waiting, reason: "invalid_report" };
+  if (answer.state === "finished") {
+    try {
+      result = acceptTeamReport(run, step, role, answer.provider, answer.report);
+    } catch (error) {
+      refused(error);
+      if (error instanceof z.ZodError) result = askAgain(run, step, role, z.prettifyError(error));
+    }
+  } else if (answer.state === "failed") {
+    if (answer.reason === "invalid_planning_report") result = askAgain(run, step, role, NO_REPORT);
+    else if (answer.tryOtherModel)
+      result = { ...run, active: null, status: "ready", reason: answer.reason };
+    else result = { ...waiting, reason: answer.reason };
+  }
+  const usedUp = step.kind === "review_loop" && result.loop.reviews >= step.maxRounds;
+  if (result.step !== run.step || !usedUp) return result;
+  return {
+    ...result,
+    status: "queued",
+    reason: "review_limit",
+    loop: { ...result.loop, phase: "plan" },
+  };
 }
 
 export function advanceTeamStep(run: TeamRun): TeamRun {

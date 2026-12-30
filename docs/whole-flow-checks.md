@@ -183,3 +183,19 @@ Solo 0.12.9, installed over 0.12.8, on Agent Rishi's own repository in a WSL fol
 - **Found and fixed:** the reviewer had the connectors of the owner's claude.ai account, and nothing would have asked before it used one. It didn't. With the fix, the real Claude Code loads one server instead of 101, and the real Codex none of the 124 tools of the ChatGPT account's apps.
 
 **Not covered:** the refusals in OpenCode, Gemini CLI, Antigravity CLI and Cursor with the real CLIs (tests only).
+
+## Teams from files carry on by themselves, 2026-12-30
+
+The real Claude Code on Windows, in a throwaway project with a team file: Sonnet and Haiku judge a function at once, a third role is told to give its first answer in the wrong shape, then the owner decides. The same files ran on the code before and after the fixes.
+
+| Step | Before | After |
+|---|---|---|
+| The parallel step starts one session per family | never: "Ready" for good | passed, both at once |
+| Both reports are joined and the next role reads them | not reached | passed |
+| A role that answers `"high"` where a number belongs | the run stopped for the owner | asked again with what was wrong, right the second time |
+| The run reaches the owner's decision by itself | no | passed, under a minute |
+
+- **Found on the way:** with only the first defect fixed, the parallel step saved its run 31 times a second while its sessions worked, its sessions lacked the rights the owner approved, and a provider that lists no models had one model stand for every family. All are fixed and tested.
+- **The tests were tested:** each part of the fix was taken out on purpose, and a test failed every time.
+
+**Not covered:** validators on several providers at once (the step uses one), a parallel step on an API connection with a real key, and a budget hold in the middle of one (tests only).

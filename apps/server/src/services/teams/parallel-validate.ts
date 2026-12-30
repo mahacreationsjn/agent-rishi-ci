@@ -1,8 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type {
-  Capability,
-  ModelInfo,
   ParallelSlotState,
   Project,
   RoleTemplateFile,
@@ -11,6 +9,7 @@ import type {
   TeamStep,
 } from "@agent-rishi/contracts";
 import type { RouteTarget } from "../models/routing";
+import { chooseFamilies, type OfferedModels } from "./parallel-families";
 import { jsonList, numConfidence, splitItems, validReport } from "./parallel-report";
 import type { SessionPlanningModels } from "./planning-models";
 import { NO_REPORT, oneMore } from "./step-failures";
@@ -22,13 +21,6 @@ import {
   SEVERAL_PROVIDERS,
   teamPrompt,
 } from "./team-state";
-
-/** The models a target's source offers that may do the work of a capability. */
-export type OfferedModels = (
-  provider: string,
-  connectionId: string | null,
-  capability: Capability,
-) => readonly ModelInfo[];
 
 export interface ParallelValidateDeps {
   models: Pick<SessionPlanningModels, "chooseRole" | "startRole" | "retire" | "observe">;
@@ -62,44 +54,6 @@ export interface AggregatedValidationReport {
     evidence: string[];
     assumptions: string[];
   }>;
-}
-
-const FAMILY_MATCHERS: Record<string, (id: string) => boolean> = {
-  gpt: (id) =>
-    id.includes("gpt") || id.startsWith("o1") || id.startsWith("o3") || id.startsWith("o4"),
-  claude: (id) =>
-    id.includes("claude") || id.includes("sonnet") || id.includes("opus") || id.includes("haiku"),
-  glm: (id) => id.includes("glm") || id.includes("zhipu"),
-  gemini: (id) => id.includes("gemini"),
-  sarvam: (id) => id.includes("sarvam"),
-};
-
-/** Match a runtime model ID to a model family name without hardcoding specific model versions. */
-export function modelMatchesFamily(modelId: string, family: string): boolean {
-  const normalized = modelId.trim().toLowerCase();
-  const fam = family.trim().toLowerCase();
-  const matcher = FAMILY_MATCHERS[fam];
-  if (matcher) return matcher(normalized);
-  return normalized.includes(fam);
-}
-
-/**
- * Select one distinct runtime model per requested family from the live catalog.
- * Returns `null` if any requested family has no distinct available model.
- */
-export function selectDistinctFamilyModels(
-  catalog: readonly ModelInfo[],
-  families: readonly string[],
-): Map<string, ModelInfo> | null {
-  const chosen = new Map<string, ModelInfo>();
-  const usedIds = new Set<string>();
-  for (const family of families) {
-    const match = catalog.find((m) => !usedIds.has(m.id) && modelMatchesFamily(m.id, family));
-    if (!match) return null;
-    chosen.set(family, match);
-    usedIds.add(match.id);
-  }
-  return chosen;
 }
 
 /**
@@ -213,42 +167,6 @@ function parallelPrompt(
   ].join("\n\n");
 }
 
-/**
- * The first provider that has a model of every family, with those models. One that lacks a family
- * is passed over: a session must never stand for a family its model isn't of.
- */
-function chooseFamilies(
-  deps: ParallelValidateDeps,
-  project: Project,
-  role: RoleTemplateFile,
-  request: { team: ReturnType<typeof roleSession>; excluded: string[]; families: string[] },
-): { target: RouteTarget; models: Map<string, ModelInfo> } | Pick<TeamRun, "status" | "reason"> {
-  const { team, excluded, families } = request;
-  const lacking: string[] = [];
-  for (;;) {
-    const selection = deps.models.chooseRole(project, {
-      team,
-      excluded: [...excluded, ...lacking],
-      model: role.model,
-    });
-    if ("target" in selection) {
-      const { target } = selection;
-      const offered =
-        deps.availableModels?.(target.provider, target.connectionId, role.model.capability) ?? [];
-      const models = selectDistinctFamilyModels(offered, families);
-      if (models) return { target, models };
-      if (!lacking.includes(target.provider)) {
-        lacking.push(target.provider);
-        continue;
-      }
-    } else if (!lacking.length || selection.status !== "waiting_model") return selection;
-    return {
-      status: "waiting_model",
-      reason: `missing_distinct_families:${families.join(",")}`,
-    };
-  }
-}
-
 /** A slot whose answer isn't the declared report: asked again, else failed (as `askAgain`). */
 function wrongAnswer(
   { failures: before, ...slot }: ParallelSlotState,
@@ -277,7 +195,11 @@ export async function driveParallelValidation(
     if (!isDeepStrictEqual(next, run)) deps.save(next);
   };
 
-  const slots = run.parallel ? [...run.parallel] : initialSlots(step.families);
+  // Only the owner's resume, which makes the run ready, starts a failed one over.
+  const slots = (run.parallel ?? initialSlots(step.families)).map(
+    (slot): ParallelSlotState =>
+      run.status === "ready" && slot.status === "failed" ? { ...slot, status: "pending" } : slot,
+  );
   const excluded = excludedProviders(run, step, role);
   let heldCount = 0;
 
@@ -374,15 +296,10 @@ export async function driveParallelValidation(
     return;
   }
 
-  // 3. If any slot failed (and none are currently running or pending), pause for retry without touching completed slots.
+  // 3. If any slot failed (and none are currently running), pause for retry without touching completed slots.
   const hasRunning = slots.some((s) => s.status === "running");
-  // A failed one starts again only once the run was paused for it and resumed: with others still
-  // running it would otherwise start over at every look, without end.
-  const mayRetry = run.status !== "running";
-  const starts = (s: ParallelSlotState) =>
-    s.status === "pending" || (s.status === "failed" && mayRetry);
-  const pendingOrRetry = slots.filter(starts);
-  if (!hasRunning && slots.some((s) => s.status === "failed") && run.status === "running") {
+  const pending = slots.filter((s) => s.status === "pending");
+  if (!hasRunning && slots.some((s) => s.status === "failed")) {
     save({
       ...run,
       parallel: slots,
@@ -392,7 +309,7 @@ export async function driveParallelValidation(
     return;
   }
 
-  if (pendingOrRetry.length === 0) {
+  if (pending.length === 0) {
     save({ ...run, parallel: slots, status: "running", reason: null });
     return;
   }
@@ -406,7 +323,7 @@ export async function driveParallelValidation(
   const selection = chooseFamilies(deps, project, role, {
     team,
     excluded,
-    families: pendingOrRetry.map(({ family }) => family),
+    families: pending.map(({ family }) => family),
   });
   if (!("target" in selection)) {
     save({ ...run, parallel: slots, ...selection });
@@ -423,7 +340,7 @@ export async function driveParallelValidation(
 
   for (let i = 0; i < slots.length; i++) {
     const slot = slots[i];
-    if (!slot || !starts(slot)) continue;
+    if (slot?.status !== "pending") continue;
     const pickedModel = selection.models.get(slot.family)?.id;
     if (!pickedModel) continue;
     const sessionId = randomUUID();

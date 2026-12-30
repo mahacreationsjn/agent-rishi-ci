@@ -190,6 +190,63 @@ describe("a team role whose answer isn't the report it declares", () => {
       expect(starts).toHaveLength(4);
     });
 
+    it("isn't started over while another one waits for a model", async () => {
+      let offered = models;
+      const { service, starts } = project.run(
+        (start, number) => {
+          if (start.model === "glm-5.3-flash") return noJson;
+          // Its model is refused, and nothing else offers its family until later.
+          if (number === 1) {
+            offered = models.slice(1);
+            return { state: "failed", counted: false, reason: "limited", tryOtherModel: true };
+          }
+          return good(start);
+        },
+        {
+          get opencode() {
+            return offered;
+          },
+        },
+      );
+      const { id } = service.create(project.projectId, "t", "Judge it");
+      const glm = () => starts.filter((s) => s.model === "glm-5.3-flash").length;
+      await expect.poll(() => service.get(id).status, wait).toBe("waiting_model");
+      offered = models;
+      const look = () =>
+        project.server.services.store.append([
+          { type: "team_run.updated", sessionId: null, payload: { run: service.get(id) } },
+        ]);
+      look();
+      await expect.poll(() => service.get(id).status, wait).toBe("queued");
+      for (let i = 0; i < 5; i++) {
+        look();
+        await new Promise((done) => setTimeout(done, 60));
+      }
+      expect(glm()).toBe(3);
+      expect(service.get(id).reason).toBe("parallel_validation_failed");
+    });
+
+    it("isn't started over when another one's budget hold ends", async () => {
+      let held = true;
+      const { service, starts } = project.run(
+        (start) => {
+          if (start.model === "glm-5.3-flash") return noJson;
+          if (start.model === "gpt-6-luna" && held) return { state: "held" };
+          return good(start);
+        },
+        { opencode: models },
+      );
+      const { id } = service.create(project.projectId, "t", "Judge it");
+      await expect.poll(() => service.get(id).parallel?.[2]?.status, wait).toBe("failed");
+      expect(service.get(id).status).toBe("waiting_budget");
+      held = false;
+      project.server.services.store.append([
+        { type: "team_run.updated", sessionId: null, payload: { run: service.get(id) } },
+      ]);
+      await expect.poll(() => service.get(id).status, wait).toBe("queued");
+      expect(starts).toHaveLength(5);
+    });
+
     it("stops the run after three wrong answers and keeps the others' reports", async () => {
       const { service, starts } = project.run(
         (start) => (start.model === "glm-5.3-flash" ? noJson : good(start)),

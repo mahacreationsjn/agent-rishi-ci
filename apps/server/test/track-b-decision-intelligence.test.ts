@@ -1,9 +1,7 @@
 import type { ModelInfo } from "@agent-rishi/contracts";
 import { describe, expect, it } from "vitest";
-import {
-  aggregateValidationReports,
-  selectDistinctFamilyModels,
-} from "../src/services/teams/parallel-validate";
+import { selectDistinctFamilyModels } from "../src/services/teams/parallel-families";
+import { aggregateValidationReports } from "../src/services/teams/parallel-validate";
 import { unpricedModelHold } from "../src/services/usage/unpriced";
 
 describe("Track B — Decision Intelligence & Fail-Closed Budget Guard", () => {

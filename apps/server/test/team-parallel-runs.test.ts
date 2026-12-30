@@ -1,6 +1,6 @@
 import type { ModelInfo } from "@agent-rishi/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { offeredModels } from "../src/services/teams/offered-models";
+import { offeredModels } from "../src/services/teams/parallel-families";
 import type { TeamModelObservation } from "../src/services/teams/planning-models";
 import { sampleSession } from "./helpers";
 import { type Answer, finished, teamProject } from "./support/team-project";
@@ -61,27 +61,33 @@ const agrees: Answer = ({ provider }) => finished(provider, verdict);
 
 describe("the models a team step may choose from", () => {
   const list = (refused: string[]) =>
-    offeredModels({
-      providers: () => [{ id: "opencode", models: everyFamily }],
-      connections: () => [
-        {
-          id: "own",
-          models: [
-            { id: "sarvam-105b", name: "Sarvam", manual: false, toolCheck: null },
-            {
-              id: "sarvam-old",
-              name: null,
-              manual: false,
-              toolCheck: { result: "failed", at: "2026-12-30T10:00:00.000Z", message: "No tools" },
-            },
-          ],
-        },
-      ],
-      models: {
+    offeredModels(
+      { providers: () => [{ id: "opencode", models: everyFamily }] },
+      {
+        list: () => [
+          {
+            id: "own",
+            models: [
+              { id: "sarvam-105b", name: "Sarvam", manual: false, toolCheck: null },
+              {
+                id: "sarvam-old",
+                name: null,
+                manual: false,
+                toolCheck: {
+                  result: "failed",
+                  at: "2026-12-30T10:00:00.000Z",
+                  message: "No tools",
+                },
+              },
+            ],
+          },
+        ],
+      },
+      {
         refusal: ({ model }, capability) =>
           refused.includes(`${model}:${capability}`) ? "Not allowed" : null,
       },
-    });
+    );
 
   it("are a connection's own, not those of the CLI it runs on", () => {
     expect(list([])("opencode", "own", "reasoning").map((m) => m.id)).toEqual(["sarvam-105b"]);
