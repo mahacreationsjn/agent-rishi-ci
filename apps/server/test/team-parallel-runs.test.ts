@@ -215,6 +215,27 @@ describe("a team that validates with several model families at once", () => {
     ]);
   });
 
+  it("goes on with a session that started although its start failed", async () => {
+    const { service, starts } = project.run(agrees, { opencode: everyFamily }, (number) =>
+      number === 2 ? "after" : undefined,
+    );
+    const { id } = service.create(project.projectId, "council", "Judge the idea");
+    await expect.poll(() => service.get(id).status, wait).toBe("awaiting_approval");
+    expect(starts).toHaveLength(3);
+  });
+
+  it("waits for the owner when a validator can't start, and starts only that one again", async () => {
+    const { service, starts } = project.run(agrees, { opencode: everyFamily }, (number) =>
+      number === 2 ? "before" : undefined,
+    );
+    const { id } = service.create(project.projectId, "council", "Judge the idea");
+    await expect.poll(() => service.get(id).status, wait).toBe("queued");
+    expect(service.get(id).reason).toBe("parallel_validation_failed");
+    service.resume(id);
+    await expect.poll(() => service.get(id).status, wait).toBe("awaiting_approval");
+    expect(starts.map((s) => s.model).slice(3)).toEqual(["claude-haiku-5-5"]);
+  });
+
   it("keeps a later role off the providers that validated", async () => {
     project.write("writer", writer);
     project.write(

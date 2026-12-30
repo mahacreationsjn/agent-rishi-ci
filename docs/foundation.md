@@ -862,6 +862,20 @@ steps:
 
 Each named role needs a `role_template` YAML declaration. The reviewer declares the named approval field as a required boolean. Later steps select the reports they read through `inputs`. A review loop uses a different eligible provider and stays queued after its maximum number of dispatched reviews. The Planning tab records all reports and the Inbox carries decisions and grouped model waits.
 
+A `parallel_validate` step has several model families judge the same thing at once, each in its own session without the others' answers, and joins their reports into one that names every disagreement:
+
+```yaml
+  - kind: parallel_validate
+    id: validate
+    role: idea-validator
+    families: [gpt, claude, glm]
+    inputs: [research]
+```
+
+A family is a part of the model's ID, so `sonnet` and `haiku` work too. All sessions of the step run on one sign-in or connection: the first one that offers a model of every family, among those the model profile allows. When none does, the run waits for a model. The role's report should declare `stance`, `confidence`, `evidence`, `assumptions` and `summary`, which the joined report reads.
+
+A role whose answer isn't the report it declares is asked again up to twice, in a new session that is told what was wrong. A validator is asked again by itself while the others work on, and a review nobody gave spends no round. After that the run is queued with the reason, and **Resume** in the Planning tab starts the step afresh. A role that may write code or use the browser's clicks isn't asked again by itself, because it may already have changed something. Neither is one whose session was stopped.
+
 Usage records the team, run and template role for each new team session. Daily and monthly Usage budgets can target a team ID or a team run ID. A YAML team budget caps the run's accounted spend across its steps. A role budget caps that role's accounted spend within the run. These declaration limits hold later model dispatches, and the owner can raise them from a held run.
 
 ### 9.3 The built-in planning team

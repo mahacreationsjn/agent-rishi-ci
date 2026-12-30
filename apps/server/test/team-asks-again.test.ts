@@ -75,6 +75,20 @@ describe("a team role whose answer isn't the report it declares", () => {
     expect(starts[3]?.prompt).not.toContain(NOT_ACCEPTED);
   });
 
+  it("starts afresh when resumed after its second try couldn't start", async () => {
+    const { service, starts } = project.run(
+      () => noJson,
+      { codex: [] },
+      (number) => (number === 2 ? "before" : undefined),
+    );
+    const { id } = service.create(project.projectId, "t", "Look into it");
+    await expect.poll(() => service.get(id).reason, wait).toBe("start_refused");
+    service.resume(id);
+    await expect.poll(() => service.get(id).reason, wait).toBe("invalid_report");
+    expect(starts).toHaveLength(5);
+    expect(starts[2]?.prompt).not.toContain(NOT_ACCEPTED);
+  });
+
   it("carries its count through a restart", async () => {
     const first = project.run((_start, number) => (number === 1 ? noJson : { state: "started" }));
     const { id } = first.service.create(project.projectId, "t", "Look into it");

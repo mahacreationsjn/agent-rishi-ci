@@ -78,8 +78,15 @@ export async function teamProject(over: Partial<Project> = {}) {
     saved,
     write: (name: string, value: unknown) =>
       writeFileSync(join(files, `${name}.yaml`), stringify(value)),
-    /** `providers`: what each offers, in the order the router would choose them. */
-    run(answer: Answer, providers: Record<string, ModelInfo[]> = { codex: [] }) {
+    /**
+     * `providers`: what each offers, in the order the router would choose them. `refused`: a
+     * start that throws, before its session was made or after.
+     */
+    run(
+      answer: Answer,
+      providers: Record<string, ModelInfo[]> = { codex: [] },
+      refused: (number: number) => "before" | "after" | undefined = () => undefined,
+    ) {
       const starts: RoleStart[] = [];
       const answers = new Map<string, () => TeamModelObservation>();
       service = new TeamService({
@@ -98,7 +105,9 @@ export async function teamProject(over: Partial<Project> = {}) {
           startRole: async (request, { provider, model }) => {
             const start = { ...request, provider, model };
             const number = starts.push(start);
-            answers.set(request.sessionId, () => answer(start, number));
+            const when = refused(number);
+            if (when !== "before") answers.set(request.sessionId, () => answer(start, number));
+            if (when) throw new Error("The start failed");
           },
           observe: (id) => answers.get(id)?.() ?? { state: "missing" },
           retire: async () => {},
