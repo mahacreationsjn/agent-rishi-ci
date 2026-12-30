@@ -5,7 +5,7 @@ import { lastCompaction } from "./compact";
 import type { SessionLauncher } from "./launcher";
 import type { Outbox } from "./outbox";
 import { isTurnRunningError } from "./outbox-holds";
-import { reconcileOperation } from "./reconcile";
+import { awaitNextMessage, reconcileOperation } from "./reconcile";
 import type { SessionRepo } from "./repo";
 import type { SessionService } from "./session-service";
 
@@ -30,6 +30,10 @@ export interface RecoveryDeps extends RunnerDeps {
   ) => Promise<{ hidden: string[]; failed: number }>;
   log?: (message: string) => void;
 }
+
+/** Why a session fails that was still preparing its workspace when Agent Rishi stopped. */
+export const CUT_OFF_START =
+  "Agent Rishi restarted while this session was starting, so its agent never began";
 
 const CUT_OFF = ["running", "waiting", "interrupted"] as const;
 const isCutOff = (status: string) => (CUT_OFF as readonly string[]).includes(status);
@@ -85,6 +89,11 @@ export class SessionRecovery {
         ).catch(() => undefined);
       }
     }
+    this.settleOldStarts(onThisRunner);
+    const preparing = repo
+      .list({ status: ["starting"] })
+      .filter((s) => !s.archivedAt && !sessions.launching.has(s.id) && onThisRunner(s.id))
+      .map((s) => s.id);
     // Only sessions that were cut off before this runner was ready. A session started on it
     // meanwhile can turn `running` while `runner.status` is in flight (its first events can
     // arrive in the same read as the reply) and must not be mistaken for a cut-off one.
@@ -106,6 +115,11 @@ export class SessionRecovery {
     let hosted = await this.hostedSessions(runner);
     if (!hosted) return;
     await this.stopEnded(runner, hosted);
+    for (const id of preparing) {
+      if (hosted.has(id) || sessions.launching.has(id)) continue;
+      if (repo.find(id)?.session.status !== "starting") continue;
+      this.deps.launcher.fail(id, "start", new Error(CUT_OFF_START));
+    }
     for (const id of candidates) {
       if (!stillCutOff(id)) continue;
       // Resuming the candidates before this one took a while, and the session may have come
@@ -135,6 +149,19 @@ export class SessionRecovery {
 
     // Sessions resumed above are mid-turn again (and hosted): the sweep leaves them alone.
     this.sweepAfterRecovery(key, runner);
+  }
+
+  /**
+   * The orchestrator and PMs that an earlier version left waiting for good after a restart: their
+   * lost start only opened them (their messages are kept in the queue), so the next one does.
+   */
+  private settleOldStarts(onThisRunner: (id: string) => boolean): void {
+    const { repo } = this.deps;
+    for (const session of repo.list({ status: ["queued"] })) {
+      if (session.role === "agent" || session.archivedAt || !onThisRunner(session.id)) continue;
+      const pending = repo.find(session.id)?.startMeta?.pending;
+      if (pending?.uncertain && !pending.input) awaitNextMessage(repo, session.id);
+    }
   }
 
   /**

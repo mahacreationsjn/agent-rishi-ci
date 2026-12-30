@@ -65,7 +65,7 @@ const GIT_EXEC: Record<string, RegExp> = {
 };
 
 /** Settings handed to git in its environment: `GIT_CONFIG_KEY_0` and its value, and the like. */
-function settingsInEnv(assigns: readonly string[]): string[] {
+export function settingsInEnv(assigns: readonly string[]): string[] {
   const values = new Map(
     assigns.map((a) => [a.slice(0, a.indexOf("=")), a.slice(a.indexOf("=") + 1)]),
   );

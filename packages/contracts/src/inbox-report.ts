@@ -8,6 +8,9 @@ import {
   inboxWaitsOnYou,
 } from "./entities/inbox";
 
+/** Ids of the Inbox items that record a factory's decisions; their bodies are Markdown. */
+export const FACTORY_DECISION_INBOX_PREFIX = "inbox:factory-decision:";
+
 /** Shareable report fields. Free-form titles, bodies and identifiers stay on the Inbox item. */
 export const InboxReport = z.strictObject({
   kind: InboxItemKind,

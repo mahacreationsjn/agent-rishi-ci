@@ -100,6 +100,58 @@ describe("Stop now while a tick runs", () => {
   });
 });
 
+describe("a pull request opened just before the work is stopped", () => {
+  /** A builder that opened its PR in a turn that is still running. */
+  async function opened(opts?: Parameters<typeof createFactoryEnv>[0]) {
+    env = createFactoryEnv(opts);
+    await enable();
+    const { id } = backlogItem();
+    await tick();
+    const builder = item(id).builderSessionId as string;
+    const pr = env.gh.openPr({
+      sessionId: builder,
+      title: item(id).title,
+      files: ["src/counter.ts", "test/counter.test.ts"],
+      checks: "success",
+    });
+    expect(item(id)).toMatchObject({ stage: "building", pr: null });
+    return { id, builder, number: pr.ref.number };
+  }
+
+  it("is kept by Stop now: it goes on to its review, and nothing is built again", async () => {
+    const { id, builder, number } = await opened();
+    await stopNow();
+    expect(item(id)).toMatchObject({ stage: "verifying", pr: { number } });
+    await env.factory.setKillSwitch(env.project.id, false);
+    await tick();
+    expect(item(id)).toMatchObject({ stage: "verifying", builderSessionId: builder });
+    expect(item(id).reviewerSessionId).not.toBeNull();
+    expect(env.starts).toHaveLength(2);
+  });
+
+  it("is kept when the item reaches its cap: a retry reviews it", async () => {
+    const { id, builder, number } = await opened({ limits: { itemBudget: { tokens: 1_000 } } });
+    env.spendOn(builder, 0, { tokens: 1_500, costSource: "unpriced" });
+    await tick();
+    expect(env.stopped).toContain(builder);
+    await tick();
+    expect(item(id)).toMatchObject({ stage: "failed", failureKind: "stuck", pr: { number } });
+    expect(env.starts).toHaveLength(1);
+    env.factory.retry(env.project.id, id);
+    await tick();
+    expect(item(id)).toMatchObject({ stage: "verifying", pr: { number } });
+    expect(env.starts).toHaveLength(2);
+  });
+
+  it("is found by a retry of work that stopped before it was recorded", async () => {
+    const { id, number } = await opened();
+    failed(id);
+    env.factory.data.updateItem(id, (i) => ({ ...i, pr: null }));
+    env.factory.retry(env.project.id, id);
+    expect(item(id)).toMatchObject({ stage: "verifying", pr: { number } });
+  });
+});
+
 describe("right before a merge", () => {
   it("looks at CI and the branch it merges into again", async () => {
     env = createFactoryEnv();

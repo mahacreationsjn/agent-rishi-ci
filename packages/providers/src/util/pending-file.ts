@@ -8,11 +8,11 @@ import {
   openSync,
   readlinkSync,
   realpathSync,
-  renameSync,
   rmSync,
 } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { changed, samePath } from "./real-file";
+import { replaceFile } from "./replace-file";
 
 /**
  * Writing a file into a folder whose path was checked. An agent works in the same folders, so it
@@ -139,7 +139,7 @@ export function createPending(
         held.check();
         const target = join(held.path, name);
         if (replace) {
-          renameSync(temp, target);
+          replaceFile(temp, target);
           landed = true;
         } else {
           linkSync(temp, target);

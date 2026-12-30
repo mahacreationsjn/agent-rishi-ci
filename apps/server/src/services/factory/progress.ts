@@ -6,6 +6,7 @@ import {
   specHeld,
 } from "@agent-rishi/contracts";
 import { errorMessage } from "../errors";
+import { builderAwaitsRetry } from "./awaiting-retry";
 import { type FactoryContext, factoryNotice, pauseLoop, raiseInbox } from "./context";
 import { stoppedSinceNudge } from "./idle";
 import { awaitingStart, awaitingStartNote } from "./late-start";
@@ -38,7 +39,8 @@ import { awaitTurnRaceResume, BUILDER_FAILED_REASON } from "./turn-race";
  * features) and then an open PR; nudge it once when it ends without, fail the item when it ends
  * again without and stays idle past the grace period (`idleGraceMin`). A builder session that
  * dies or is gone fails it as an infrastructure failure, which the loop recovers by itself; one
- * whose start the runner didn't answer is waited for a while first (`late-start.ts`). A
+ * whose start the runner didn't answer is waited for a while first (`late-start.ts`), and so is one
+ * at a usage limit, until its automatic retry (`awaiting-retry.ts`). A
  * feature's spec that waits for a person's approval holds it at Analyze, with no nudge or failure.
  */
 export async function advanceBuilding(
@@ -90,6 +92,8 @@ export async function advanceBuilding(
   // After a fix request, wait until the builder has taken a turn since.
   if (fixAt && Date.parse(s.updatedAt) <= Date.parse(fixAt) && s.status === "idle") return loop;
   const pr = builderOpenPr(ctx, project.id, s);
+  // It carries on by itself. A pull request that was open before a fix isn't that fix's.
+  if ((!pr || fixAt) && builderAwaitsRetry(ctx, item, s)) return loop;
   // Opened while the spec is being revised: it waits for the approval (`spec-early-pr.ts`).
   if (pr && (specHeld(item) || specOwed(ctx, item))) item = await holdEarlyPr(ctx, item, pr);
   else if (pr) {

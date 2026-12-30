@@ -1,5 +1,11 @@
-import type { FactoryItem, FactoryLimits, StartedBy } from "@agent-rishi/contracts";
+import {
+  type FactoryItem,
+  type FactoryLimits,
+  itemBudgetReached,
+  type StartedBy,
+} from "@agent-rishi/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { capSpendOf } from "../src/services/factory/item-cost";
 import { FACTORY_STARTER } from "../src/services/factory/sessions";
 import { stuckDecisionId, stuckInboxId } from "../src/services/factory/stuck";
 import { createFactoryEnv, type FactoryEnv } from "./support/factory-env";
@@ -186,6 +192,25 @@ describe("the per-item spend cap (#325)", () => {
     });
     expect(env.stopped).toContain(builder);
     expect(env.inbox.find(stuckDecisionId(created.id))?.status).toBe("open");
+  });
+
+  it("says how much of a token cap was cached input", () => {
+    const turn = {
+      sessionId: "s1",
+      provider: "fake",
+      ts: daysAgo(0),
+      inputTokens: 300_000,
+      outputTokens: 50_000,
+      cacheReadTokens: 6_100_000,
+      cacheWriteTokens: 0,
+      costUsd: 0,
+      costSource: "reported",
+    } as const;
+    const spent = capSpendOf([turn], null);
+    expect(spent).toMatchObject({ tokens: 6_450_000, cachedTokens: 6_100_000 });
+    expect(itemBudgetReached(spent, { itemBudget: { tokens: 5_000_000 } })).toBe(
+      "6,450,000 of 5,000,000 tokens (6,100,000 of them cached input)",
+    );
   });
 
   it("never stops an item for its spend without a cap", async () => {

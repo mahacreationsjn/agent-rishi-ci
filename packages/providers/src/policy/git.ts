@@ -1,5 +1,6 @@
 import { gitTopLevel } from "../util/git-head";
 import { type RiskAssessment, risky, SAFE } from "./assessment";
+import { dropsGitSetting } from "./git-guard";
 import { gitCommand } from "./git-options";
 import { type PathContext, resolveAgainst, samePath } from "./paths";
 
@@ -81,6 +82,17 @@ export function classifyGit(
   if (sub === "config" && (rest.includes("--global") || rest.includes("--system"))) {
     if (writesConfig(rest)) return risky("outside_worktree", "Changes global git configuration");
   }
+  if (sub === "config" && ctx.inWorktree && !elsewhere && ctx.topLevel?.() !== false) {
+    if (changesSharedSettings(raw)) {
+      return risky(
+        "outside_worktree",
+        "Changes the settings of the whole repository, which the project's own folder and its other worktrees use too (for one command: git -c name=value)",
+      );
+    }
+  }
+  if (settings.some(dropsGitSetting)) {
+    return risky("outside_worktree", "Has git obey bare repositories it comes across");
+  }
   if (unknown !== undefined) {
     return risky("git_destructive", `Gives git ${unknown}, an option that isn't known`);
   }
@@ -113,6 +125,22 @@ function setsForcedPush(args: string[]): boolean {
   const at = args.findIndex((a) => /^remote\..+\.(push|mirror)$/i.test(a));
   if (at < 0) return false;
   return forcesPush(args[at] as string, args[at + 1] ?? "true");
+}
+
+/**
+ * True when `git config <args>` writes a setting of the repository that says how git treats its
+ * files, or what git trusts (`core.filemode`, `core.hooksPath`): all its worktrees share them, the
+ * project's own folder first. A name or an alias is the agent's to set, and so are this worktree's
+ * settings (`--worktree`) and another file's.
+ */
+function changesSharedSettings(args: string[]): boolean {
+  const rest = args.map((a) => a.toLowerCase());
+  if (!writesConfig(rest)) return false;
+  if (rest.some((a) => /^(?:-f|--file|--worktree|--global|--system|--blob)(?:=|$)/.test(a))) {
+    return false;
+  }
+  const key = rest.find((a, i) => /^[\w-]+\..+/.test(a) && !CONFIG_VALUED.has(rest[i - 1] ?? ""));
+  return /^(?:core|safe|extensions)\./.test(key ?? "");
 }
 
 /** The long options the rules look for, in the order a shortened one is read as. */

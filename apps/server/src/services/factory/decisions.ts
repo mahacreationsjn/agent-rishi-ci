@@ -29,6 +29,7 @@ import {
 } from "./recheck";
 import { resumeReview } from "./rereview";
 import { environmentBlocked, environmentOnly, withoutStrikes } from "./review-environment";
+import { unrecordedPr } from "./unrecorded-pr";
 
 /**
  * Decisions on work items (§10.1): letting an untrusted issue in, correcting a type, retrying
@@ -149,7 +150,10 @@ export function retry(
   mode?: FactoryRetryMode,
   by: DecidedBy = "user",
 ): FactoryItem {
-  const item = projectItem(ctx, projectId, itemId);
+  const found = projectItem(ctx, projectId, itemId);
+  // One that stopped before its builder's PR was recorded has that PR all the same.
+  const lost = found.stage === "failed" ? unrecordedPr(ctx, found) : null;
+  const item = lost ? ctx.store.updateItem(found.id, (i) => ({ ...i, pr: lost })) : found;
   // The shared rule (`stoppedRetry`), with the PR's state as last synced from GitHub.
   const synced = item.pr ? (ctx.github.prRef(item.projectId, item.pr.number) ?? item.pr) : null;
   const can = stoppedRetry({ ...item, pr: synced });

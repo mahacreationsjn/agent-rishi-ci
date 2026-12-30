@@ -5,12 +5,12 @@ import {
   fsyncSync,
   mkdirSync,
   openSync,
-  renameSync,
   rmSync,
   statSync,
   writeSync,
 } from "node:fs";
 import { dirname } from "node:path";
+import { replaceFile } from "./replace-file";
 
 /** Options for `writeFileDurably`. */
 export interface DurableWriteOptions {
@@ -51,7 +51,7 @@ export function writeFileDurably(
     } finally {
       closeSync(fd);
     }
-    renameSync(tmp, file);
+    replaceFile(tmp, file);
   } catch (error) {
     rmSync(tmp, { force: true });
     throw error;

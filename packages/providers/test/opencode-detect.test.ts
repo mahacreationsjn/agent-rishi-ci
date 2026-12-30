@@ -198,14 +198,21 @@ describe("OpenCode model discovery", () => {
       providerID: "openai",
       id: "cheaper-elsewhere",
     });
-    // A free model on the default's own provider is the cheapest (prices 18, 2.5 and 0);
-    // another provider's free model never is.
+    // OpenCode's own free models run only in agent sessions, so its cheapest paid one is taken
+    // (prices 18, 2.5 and 0). With a free default no paid one is: nobody chose to pay.
     const zenPaid = { id: "zen-pro", providerID: "opencode", cost: [cost(3, 15)] };
     const zenMini = { id: "zen-mini", providerID: "opencode", cost: [cost(0.5, 2)] };
     const zenFree = { id: "zen-free", providerID: "opencode", cost: [cost(0, 0)] };
     const zen = [zenPaid, zenMini, zenFree];
-    expect(cheapUtilityModel(zen, zenPaid)).toEqual({ providerID: "opencode", id: "zen-free" });
+    expect(cheapUtilityModel(zen, zenPaid)).toEqual({ providerID: "opencode", id: "zen-mini" });
     expect(cheapUtilityModel(zen, zenFree)).toEqual({ providerID: "opencode", id: "zen-free" });
+    // Another provider's free model (one that runs on this computer) is its cheapest.
+    const local = { id: "local", providerID: "lmstudio", cost: [cost(0, 0)] };
+    const hosted = { id: "hosted", providerID: "lmstudio", cost: [cost(1, 1)] };
+    expect(cheapUtilityModel([hosted, local], hosted)).toEqual({
+      providerID: "lmstudio",
+      id: "local",
+    });
     expect(cheapUtilityModel([opus, haiku, zenFree], opus)).toEqual({
       providerID: "anthropic",
       id: "haiku",

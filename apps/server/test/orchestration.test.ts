@@ -359,14 +359,22 @@ describe("orchestration (§8): role sessions, digest, tools, notices, conflicts"
   });
 
   it("stores project notes for the PM and changes model/effort on the next turn", async () => {
-    await call(
+    const replaced = await call(
       "pm",
       "update_project_notes",
       { content: "# Notes\nPrefer small PRs.", mode: "replace" },
       pmId,
       h.projectId,
     );
-    await call("pm", "update_project_notes", { content: "Audit weekly." }, pmId, h.projectId);
+    expect(replaced.text).toMatch(/^Notes saved/);
+    const added = await call(
+      "pm",
+      "update_project_notes",
+      { content: "Audit weekly." },
+      pmId,
+      h.projectId,
+    );
+    expect(added.text).toMatch(/^Notes saved/);
     const read = await call("pm", "read_project_notes", {}, pmId, h.projectId);
     expect(read.text).toBe("# Notes\nPrefer small PRs.\n\nAudit weekly.\n");
     expect(readFileSync(join(h.repo, ".agent-rishi", "notes.md"), "utf8")).toBe(read.text);

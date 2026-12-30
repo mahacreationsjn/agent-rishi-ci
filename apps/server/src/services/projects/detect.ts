@@ -2,7 +2,7 @@ import { existsSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { PackageManager, ProjectDetection } from "@agent-rishi/contracts";
 import { gitTrustArgs, hasGitFolder } from "@agent-rishi/providers";
-import { badRequest } from "../errors";
+import { badRequest, ServiceError } from "../errors";
 import type { Exec } from "../exec";
 import { readRepoFile } from "./repo-file";
 
@@ -107,12 +107,22 @@ export function sameRealPath(a: string, b: string): boolean {
   return process.platform === "win32" ? x.toLowerCase() === y.toLowerCase() : x === y;
 }
 
+/**
+ * How long git may take to say what a folder is. It takes well under a second, but a call into a
+ * WSL folder from Windows can stall: 11 seconds have been seen.
+ */
+export const GIT_LOOK_TIMEOUT_MS = 60_000;
+
 async function git(exec: Exec, cwd: string, args: string[]): Promise<string | null> {
   // WSL folders are trusted. Elsewhere git's ownership check stays: a `.git` that another user
   // put in a folder above must not become the project, whose setup commands run.
   const result = await exec("git", ["-C", cwd, ...gitTrustArgs(), ...args], {
-    timeoutMs: 10_000,
+    timeoutMs: GIT_LOOK_TIMEOUT_MS,
   });
+  // No answer isn't "no repository" or "no remote": nothing may be recorded from it.
+  if (result.timedOut) {
+    throw new ServiceError(503, "git_timeout", `Git didn't answer in time for ${cwd}. Try again.`);
+  }
   return result.code === 0 ? result.stdout.trim() || null : null;
 }
 
@@ -146,7 +156,10 @@ export function detectPlainFolder(dir: string): ProjectDetection | null {
   }
 }
 
-/** Inspect a folder: git checkout, remote, GitHub coordinates, branches, package manager. */
+/**
+ * Inspect a folder: git checkout, remote, GitHub coordinates, branches, package manager. Throws
+ * `git_timeout` when git doesn't answer.
+ */
 export async function detectProject(exec: Exec, dir: string): Promise<ProjectDetection> {
   const root = await git(exec, dir, ["rev-parse", "--show-toplevel"]);
   const base = baseDetection(dir, root);

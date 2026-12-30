@@ -80,9 +80,9 @@ export function BudgetFields({
         budget={limits.dailyBudget}
         onChange={(dailyBudget) => onChange({ ...limits, dailyBudget })}
         usdHelp="The loop pauses until tomorrow when today's spend reaches it."
-        tokensHelp="Optional, alongside USD."
+        tokensHelp="Optional, alongside USD. Cached input counts too, usually most of it."
         usdPlaceholder="e.g. 10"
-        tokensPlaceholder="e.g. 5000000"
+        tokensPlaceholder="e.g. 100000000"
       />
       <div className="flex items-start gap-2.5 text-xs">
         <Switch
@@ -105,7 +105,7 @@ export function BudgetFields({
         budget={limits.itemBudget}
         onChange={(itemBudget) => onChange({ ...limits, itemBudget })}
         usdHelp="Optional. An item that spends this much stops and waits for you; a retry gives it the same again. Empty: no cap."
-        tokensHelp="Optional, alongside USD."
+        tokensHelp="Optional, alongside USD. Cached input counts too: building one change often takes 5 to 10 million tokens, before its review."
         usdPlaceholder="No cap"
         tokensPlaceholder="No cap"
       />

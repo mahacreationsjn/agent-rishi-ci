@@ -575,7 +575,10 @@ export class SessionLauncher {
               reconciled.outcome === "succeeded" ? (reconciled.resumeToken ?? null) : null,
           };
         }
-        if (reconciled.resolved && reconciled.outcome === "uncertain") {
+        if (
+          reconciled.resolved &&
+          (reconciled.outcome === "uncertain" || reconciled.outcome === "reopens")
+        ) {
           throw new UncertainOperationError();
         }
       } else if (!isTransientRunnerError(error)) {

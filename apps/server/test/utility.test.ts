@@ -141,6 +141,15 @@ describe("ProviderUtilityService", () => {
       expect(tried()).toEqual(["codex"]);
     });
 
+    it("is tried last by a job someone waits for", async () => {
+      const { svc, tried } = setup({ claude: new Error("signed out"), codex: "One.\nTwo." });
+      await svc.suggestFollowups(turn);
+      await svc.suggestFollowups(turn);
+      tried();
+      expect(await svc.complete("identify type", "s", "p")).toBe("One.\nTwo.");
+      expect(tried()).toEqual(["codex"]);
+    });
+
     it("is still tried by a job someone waits for, and is back once that works", async () => {
       const { svc, tried, replies } = setup({ claude: new Error("signed out") });
       await svc.suggestFollowups(turn);

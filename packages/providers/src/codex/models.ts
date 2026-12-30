@@ -4,6 +4,7 @@ import type { ResolvedCommand } from "../util/exec";
 import { scratchFolder } from "../util/scratch-folder";
 import { startAppServer } from "./process";
 import type { Model, ModelListResponse } from "./protocol/v2";
+import type { CodexRpc } from "./rpc";
 
 /** How long model discovery may take, app-server start-up included. */
 export const CODEX_MODEL_LIST_TIMEOUT_MS = 20_000;
@@ -78,6 +79,11 @@ async function fetchModels(exe: ResolvedCommand, signal: AbortSignal): Promise<M
     },
     { cwd: scratchFolder(), signal },
   );
+  return readCodexModels(rpc);
+}
+
+/** Every page of a running app-server's `model/list`: what the account can use. */
+export async function readCodexModels(rpc: CodexRpc): Promise<ModelInfo[]> {
   const models: Model[] = [];
   let cursor: string | null = null;
   for (let page = 0; page < MAX_PAGES; page += 1) {

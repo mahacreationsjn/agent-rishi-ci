@@ -53,6 +53,8 @@ export function hasItemBudget(limits: Pick<FactoryLimits, "itemBudget">): boolea
 export interface CapSpend {
   usd: number;
   tokens: number;
+  /** Part of `tokens` the model read from its cache: usually most of them, and the cheapest. */
+  cachedTokens?: number;
   /** Turns of a cloud model without a price: `usd` doesn't have what they cost. */
   unpriced?: number;
 }
@@ -65,8 +67,8 @@ export function unpricedReason(spend: CapSpend, limit: { tokens?: number | undef
 }
 
 /**
- * Why an item's spend reached the per-item cap ("$5.10 of $5.00"), or null while it is under
- * the cap or none is set.
+ * Why an item's spend reached the per-item cap ("$5.10 of $5.00"; for tokens, also how many were
+ * read from the cache), or null while it is under the cap or none is set.
  */
 export function itemBudgetReached(
   spend: CapSpend,
@@ -77,7 +79,9 @@ export function itemBudgetReached(
     return `$${spend.usd.toFixed(2)} of $${usd.toFixed(2)}`;
   }
   if (tokens !== undefined && spend.tokens >= tokens) {
-    return `${spend.tokens.toLocaleString("en-US")} of ${tokens.toLocaleString("en-US")} tokens`;
+    const count = (n: number) => n.toLocaleString("en-US");
+    const cached = spend.cachedTokens ? ` (${count(spend.cachedTokens)} of them cached input)` : "";
+    return `${count(spend.tokens)} of ${count(tokens)} tokens${cached}`;
   }
   return usd !== undefined ? unpricedReason(spend, { tokens }) : null;
 }

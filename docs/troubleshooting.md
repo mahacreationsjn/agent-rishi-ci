@@ -112,7 +112,7 @@ OpenCode with no connected provider is a warning rather than an error: its own f
 
 ### No session titles or follow-ups with OpenCode's free models
 
-The log says `Free usage limit reached. Free models work in OpenCode`. OpenCode's free models run whole sessions, but OpenCode refuses them for the short one-shot calls titles, follow-ups and read-aloud summaries use (Settings → **Utility model**). Choose a model from another signed-in provider there. Follow-ups the agent suggests itself still appear.
+The log says `Free usage limit reached. Free models work in OpenCode`. OpenCode's free models run whole agent sessions, but OpenCode refuses them for the short one-shot calls titles, follow-ups and read-aloud summaries use (Settings → **Utility model**), in a session without tools too. Choose a model from another signed-in provider there. Follow-ups the agent suggests itself still appear.
 
 ### A long conversation on an API-key connection fails with "Invalid request"
 
@@ -253,6 +253,10 @@ Under **Supervised** every command asks, also ones that only read; that is what 
 - `gh auth status` must show you signed in. **Settings → GitHub** shows what Agent Rishi sees.
 - If you set `AGENT_RISHI_GITHUB_SYNC=0`, polling is off.
 - A page or a tool that fails with **502** means something behind the server didn't answer: GitHub, or the runner. The [server log](#logs-and-state) names the request and the cause (`api: GET /api/prs/… answered 502 (github_error): …`).
+
+### A session says it can't tell whether it ran
+
+Agent Rishi stopped while the session was starting with a request, and nothing shows whether its agent had begun. It isn't sent again by itself, since the work could then be done twice. Look at its branch or worktree, then send the session a message to carry on, or stop it. An orchestrator or project manager that was only being opened needs nothing: its next message opens it.
 
 ### An automation didn't run
 

@@ -1,7 +1,7 @@
 import type { GitCredential, Project } from "@agent-rishi/contracts";
 import { gitTrustArgs } from "@agent-rishi/providers";
 import type { Exec } from "./exec";
-import { parseGitHubRemote } from "./projects/detect";
+import { GIT_LOOK_TIMEOUT_MS, parseGitHubRemote } from "./projects/detect";
 import { isRemoteRunner, type RunnerPort } from "./runner-port";
 
 /**
@@ -77,7 +77,7 @@ export async function projectCloneUrl(exec: Exec, project: Project): Promise<str
   const result = await exec(
     "git",
     ["-C", project.path, ...gitTrustArgs(), "remote", "get-url", "origin"],
-    { timeoutMs: 10_000 },
+    { timeoutMs: GIT_LOOK_TIMEOUT_MS },
   );
   const origin = result.code === 0 ? result.stdout.trim() : "";
   if (!origin) return null;

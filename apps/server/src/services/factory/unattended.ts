@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
-import type {
-  FactoryDecisionRequest,
-  Item,
-  ItemOf,
-  Project,
-  RawEventEnvelope,
-  RespondRequest,
-  Session,
+import {
+  FACTORY_DECISION_INBOX_PREFIX,
+  type FactoryDecisionRequest,
+  type Item,
+  type ItemOf,
+  type Project,
+  type RawEventEnvelope,
+  type RespondRequest,
+  type Session,
 } from "@agent-rishi/contracts";
 import { badRequest, conflict, errorMessage } from "../errors";
 import { type FactoryContext, raiseInbox } from "./context";
@@ -21,7 +22,7 @@ import { isFactorySession } from "./sessions";
  */
 
 /** Prefix of the inbox items `factory_record_decision` raises (the digest lists them). */
-export const DECISION_INBOX_PREFIX = "inbox:factory-decision:";
+export const DECISION_INBOX_PREFIX = FACTORY_DECISION_INBOX_PREFIX;
 
 /** The answer an unattended factory agent gets instead of waiting for the user. */
 export const UNATTENDED_ANSWER = [

@@ -9,6 +9,7 @@ import {
 } from "@agent-rishi/contracts";
 import { conflict, errorMessage } from "../errors";
 import { type ScoutAgent, scoutAgent } from "./agent-choice";
+import { awaitedRetry } from "./awaiting-retry";
 import { budgetSpend, type FactoryContext, visionOf } from "./context";
 import { heldFollowUps } from "./follow-ups-held";
 import { itemHeld } from "./hold";
@@ -70,12 +71,14 @@ export const ROUND_TIMEOUT_MS = 3 * 3_600_000;
 /**
  * Whether the session's turn ended after `since` (it was sent work then). A session with a
  * message still queued or on its way hasn't started that turn yet: the turn that ended was one
- * before it, such as the compaction ahead of the round's brief (`scout-compact.ts`).
+ * before it, such as the compaction ahead of the round's brief (`scout-compact.ts`). One that
+ * waits for its automatic retry hasn't ended either (`awaiting-retry.ts`).
  */
 function turnEnded(ctx: FactoryContext, s: Session, since: string): boolean {
   return (
     !isBusy(s) &&
     !ctx.sessions.hasPendingMessage(s.id) &&
+    !awaitedRetry(ctx.repo, s) &&
     Date.parse(s.updatedAt) > Date.parse(since)
   );
 }

@@ -3,6 +3,14 @@ import type { RunnerPort } from "../runner-port";
 import type { Outbox } from "./outbox";
 import type { DispatchedOperation, SessionRepo, StoredStartMeta } from "./repo";
 
+/** What the "Why is this waiting?" view says of a start whose outcome a restart lost. */
+export const UNCERTAIN_START = {
+  blocker: "Agent Rishi restarted while this was starting, and can't tell whether it ran",
+  clearedBy: "You: send it a message to carry on, or stop it",
+  autoResumes: false,
+  actionRequired: true,
+};
+
 export interface ReconcileDeps {
   repo: SessionRepo;
   outbox: Outbox;
@@ -15,6 +23,8 @@ export type ReconcileOutcome =
   | { resolved: true; outcome: "succeeded"; resumeToken?: string | null }
   | { resolved: true; outcome: "failed"; error?: ErrorInfo }
   | { resolved: true; outcome: "not_run" }
+  /** Only an opening was lost, with nothing to send: the session waits for its next message. */
+  | { resolved: true; outcome: "reopens" }
   | { resolved: true; outcome: "uncertain" };
 
 const DEFAULT_META: StoredStartMeta = {
@@ -107,10 +117,36 @@ export async function reconcileOperation(
     return { resolved: true, outcome: "succeeded" };
   }
 
+  // An opening that carried no message: the old runner took the agent with it, and opening the
+  // session again can't send anything twice.
+  if (d.kind === "start" && !d.hasInput && !d.messageId) {
+    awaitNextMessage(deps.repo, sessionId);
+    clearDispatched(deps.repo, sessionId, d.operationId);
+    return { resolved: true, outcome: "reopens" };
+  }
+
   // Journal couldn't tell: keep pending as uncertain, never send twice on its own.
   markUncertain(deps, sessionId, d);
   clearDispatched(deps.repo, sessionId, d.operationId);
   return { resolved: true, outcome: "uncertain" };
+}
+
+/**
+ * Take a session out of a start nothing goes on with: idle, it is opened again by its next
+ * message, in the workspace it asked for.
+ */
+export function awaitNextMessage(
+  repo: Pick<SessionRepo, "setStartMeta" | "update">,
+  sessionId: string,
+): void {
+  repo.setStartMeta(sessionId, (m) => ({
+    ...(m ?? DEFAULT_META),
+    queuedBehind: [],
+    pending: null,
+  }));
+  repo.update(sessionId, (s) =>
+    s.status === "starting" || s.status === "queued" ? { ...s, status: "idle" } : s,
+  );
 }
 
 function journalShowsRan(deps: ReconcileDeps, sessionId: string, d: DispatchedOperation): boolean {
