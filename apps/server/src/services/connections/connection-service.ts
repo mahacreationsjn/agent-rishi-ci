@@ -25,6 +25,7 @@ import { connections } from "../../db/schema";
 import { badRequest, errorMessage, notFound, ServiceError } from "../errors";
 import type { VaultService } from "../vault/vault-service";
 import { modelChecks, modelLimits, models, passingCheck } from "./connection-models";
+import { KeyUnavailable } from "./key-unavailable";
 import { asItIs } from "./lost-key";
 import { baseUrlFor, listModels, ModelListError, privateAddress } from "./model-list";
 import { checkToolUse, type ToolCheckOutcome } from "./tool-check";
@@ -59,16 +60,6 @@ export interface ToolCheckSession {
   id: string;
   role: string;
   projectId: string | null;
-}
-
-/** Why a key couldn't be read, in words for the connection's check. */
-class KeyUnavailable extends Error {
-  constructor(
-    readonly level: ConnectionLevel,
-    message: string,
-  ) {
-    super(message);
-  }
 }
 
 /** The parts of a session that decide which key it may use. */
@@ -588,8 +579,9 @@ export class ConnectionService {
    * List the connection's models with its key. A passing list makes it `verified`; a refused
    * key, a removed grant or a server without a models endpoint leaves it below that, saying why.
    * A result is kept only if the connection still has the address and key it was checked with.
+   * With `quiet` (`ConnectionLists`), only a list that could be read changes anything.
    */
-  async check(id: string): Promise<Connection> {
+  async check(id: string, quiet = false): Promise<Connection> {
     const row = this.row(id);
     const provider = row.provider as ApiProvider;
     const at = this.now();
@@ -611,7 +603,8 @@ export class ConnectionService {
       lastCheckOk: false,
       lastCheckMessage: message,
     });
-    const fail = (level: ConnectionLevel, message: string) => commit(failed(level, message));
+    const fail = (level: ConnectionLevel, message: string) =>
+      quiet ? this.get(id) : commit(failed(level, message));
     let key: string | null = null;
     let grantId: string | null = null;
     try {
@@ -632,6 +625,7 @@ export class ConnectionService {
         fetch: this.deps.fetch,
         stillAllowed: () => !itemId || this.ownGrant(id, itemId, SETTINGS_USE) === grantId,
       });
+      if (quiet && listed.length === 0) return this.get(id);
       return commit({
         level: "verified",
         verifiedAt: at,
@@ -643,7 +637,7 @@ export class ConnectionService {
     } catch (error) {
       if (!(error instanceof ModelListError)) throw error;
       this.deps.log?.(`connection ${id}: ${error.message}`);
-      if (error.reason === "unsupported") {
+      if (error.reason === "unsupported" && !quiet) {
         // Nothing to list: hand-entered models stay, and one that passes the tool-call check
         // verifies the connection (and keeps it verified), as decided when this commits.
         return commit((current) => {
