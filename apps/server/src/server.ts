@@ -39,6 +39,7 @@ import { RunnerHub } from "./runner/hub";
 import { defaultRunnerLaunch } from "./runner/launcher";
 import { loopbackOrigins, securityMiddleware } from "./security";
 import type { RunningServer, StartServerOptions } from "./server-options";
+import { ConnectionLists } from "./services/connections/connection-lists";
 import { createServices } from "./services/container";
 import { safely } from "./services/errors";
 import { runTool } from "./services/exec";
@@ -228,6 +229,8 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
   services.triageSettler.start();
   const stopUpdateEvents = services.updates.onChange((status) => hub.broadcastUpdate(status));
   services.updates.start();
+  const connectionLists = new ConnectionLists({ connections: services.connections, log });
+  connectionLists.start();
 
   let baseOrigins = new Set<string>();
   const app = new Hono();
@@ -385,6 +388,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
   async function close(closeOpts: { stopRunner?: boolean } = {}): Promise<void> {
     closing ??= (async () => {
       clearInterval(integrationExpiry);
+      connectionLists.stop();
       unwatchBrowsers();
       services.lifecycle.stop();
       services.orchestration.stop();
