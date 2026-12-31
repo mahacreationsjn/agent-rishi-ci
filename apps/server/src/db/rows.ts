@@ -116,13 +116,18 @@ export function inboxToRow(i: InboxItem): InboxRow {
     ...i,
     budget: i.budget ?? null,
     integration: i.integration ?? null,
+    modelUpdate: i.modelUpdate ?? null,
     attempts: inboxAttempts(i),
   };
 }
 
 export function rowToInbox(r: InboxRow): InboxItem {
-  const { integration, ...item } = r;
-  return InboxItem.parse({ ...item, ...(integration ? { integration } : {}) });
+  const { integration, modelUpdate, ...item } = r;
+  return InboxItem.parse({
+    ...item,
+    ...(integration ? { integration } : {}),
+    ...(modelUpdate ? { modelUpdate } : {}),
+  });
 }
 
 export function automationToRow(a: Automation): AutomationRow {

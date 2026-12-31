@@ -188,6 +188,8 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     ...httpSessionConflictApi(http),
     resolveInbox: (id, resolution) =>
       post(`/inbox/${enc(id)}/resolve`, resolution, (v) => InboxItem.parse(v)),
+    respondNewestModel: (id, request) =>
+      post(`/inbox/${enc(id)}/newest-model`, request, (v) => InboxItem.parse(v)),
     retryInbox: (id) =>
       post(`/inbox/${enc(id)}/retry`, undefined, (v) => RetryInboxResponse.parse(v).item),
     dismissInbox: (ids) => post("/inbox/dismiss", { ids }, (v) => DismissInboxResponse.parse(v)),

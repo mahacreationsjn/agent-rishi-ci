@@ -108,11 +108,7 @@ export type ProviderCapabilities = z.infer<typeof ProviderCapabilities>;
 /** A model a provider offers. */
 export const ModelInfo = z.object({
   id: z.string(),
-  /**
-   * The concrete model id this entry runs today, when the provider reports it and it differs
-   * from `id` (an alias such as `opus` → `claude-opus-5-5`). Lets a stored full id match the
-   * alias entry that covers it.
-   */
+  /** Concrete id an alias runs today (e.g. `opus` → `claude-opus-5-5`). */
   resolvedId: z.string().optional(),
   label: z.string(),
   description: z.string().optional(),
@@ -120,6 +116,8 @@ export const ModelInfo = z.object({
   defaultEffort: ReasoningEffort.optional(),
   isDefault: z.boolean().optional(),
   contextWindow: z.int().positive().optional(),
+  /** Provider-reported base price (`"free"` or `"paid"`); omitted when unknown. */
+  cost: z.enum(["free", "paid"]).optional(),
 });
 export type ModelInfo = z.infer<typeof ModelInfo>;
 

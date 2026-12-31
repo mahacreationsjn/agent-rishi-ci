@@ -128,6 +128,7 @@ export function isBudgetHeldOnly(meta: StoredStartMeta | null | undefined): bool
 export type StoredStartMeta = SessionStartMeta & {
   /** The start left its CLI to settings, so its target may need another one (`cliThere`). */
   cliFromSettings?: true;
+  followNewest?: true; // Model resolved from its role's `followNewest` setting (#156).
   pending?: PendingStart | null;
   dispatched?: DispatchedOperation | null;
   prFeedback?: Record<string, { rounds: number; keys: string[] }>;

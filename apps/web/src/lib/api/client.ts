@@ -31,6 +31,7 @@ import type {
   IntegrationApprovalDecision,
   LoginCommandResponse,
   LoginToolId,
+  NewestModelActionRequest,
   Project,
   ProjectCheck,
   ProjectModelsResponse,
@@ -233,6 +234,8 @@ export interface AgentRishiClient extends SessionFollowupsApi {
 
   // Inbox (§11.1).
   resolveInbox(itemId: string, resolution: InboxResolution): Promise<InboxItem>;
+  /** Stay on the earlier model or accept an offered newest-model switch (#156). */
+  respondNewestModel(itemId: string, request: NewestModelActionRequest): Promise<InboxItem>;
   /**
    * Run a failed run's session again on its provider. Rejects with the reason (and fix) when
    * the provider can't run, or with the new error when it fails again (the item then counts

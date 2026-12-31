@@ -16,6 +16,7 @@ import { AgentSandboxSettings } from "./agent-sandbox";
 import { CustomModelSettings } from "./custom-models";
 import { ModelVisibilitySettings } from "./model-visibility";
 import { ProviderHistorySettings } from "./provider-history";
+import { RoleNewestSetting } from "./role-newest-setting";
 import { RoutingSettings } from "./routing-settings";
 import { Segmented, SettingRow, SettingsSection, useSettings } from "./settings-ui";
 import { TokenSaverSettingsSection } from "./token-saver";
@@ -208,38 +209,52 @@ export function ProviderSettings() {
       </SettingsSection>
       <SettingsSection
         title="Defaults per role"
-        description="Each role can run on any provider. Changing the provider of the orchestrator or of project managers starts a fresh conversation for them on their next message."
+        description="Each role can run on any provider. When a provider marks a default or alias target, turn on Newest to follow it for new sessions (running sessions keep their model, and it moves on if the model in use disappears). It follows automatically only on a CLI's own sign-in without a cost increase; API-key connections and free-to-paid or unknown-cost moves only offer the change in the Inbox. Model profiles, project defaults, routing and budgets decide first, and each WSL/SSH target uses its own model list. Changing the provider of the orchestrator or of project managers starts a fresh conversation for them on their next message."
       >
         {roles.map(({ role, label, help }) => {
           const current = settings.providers[role];
           const auto = current.provider === "auto";
           return (
             <SettingRow key={role} label={label} help={help}>
-              <div className="rounded-lg border border-border px-1 py-0.5">
-                <ModelPicker
-                  providers={providers}
-                  align="end"
-                  placeholder="Auto"
-                  value={
-                    auto
-                      ? null
-                      : { provider: current.provider, model: current.model, effort: current.effort }
-                  }
-                  onChange={(next) => update({ providers: { [role]: next } })}
-                  footer={(close) => (
-                    <PickerFooterChoice
-                      active={auto}
-                      onClick={() => {
-                        update({
-                          providers: { [role]: { provider: "auto", model: null, effort: null } },
-                        });
-                        close();
-                      }}
-                    >
-                      Auto: the first ready provider and its default model
-                    </PickerFooterChoice>
-                  )}
-                />
+              <div className="flex flex-col items-end">
+                <div className="rounded-lg border border-border px-1 py-0.5">
+                  <ModelPicker
+                    providers={providers}
+                    align="end"
+                    placeholder="Auto"
+                    value={
+                      auto
+                        ? null
+                        : {
+                            provider: current.provider,
+                            model: current.model,
+                            effort: current.effort,
+                          }
+                    }
+                    onChange={(next) => update({ providers: { [role]: next } })}
+                    footer={(close) => (
+                      <PickerFooterChoice
+                        active={auto}
+                        onClick={() => {
+                          update({
+                            providers: {
+                              [role]: {
+                                provider: "auto",
+                                model: null,
+                                effort: null,
+                                followNewest: false,
+                              },
+                            },
+                          });
+                          close();
+                        }}
+                      >
+                        Auto: the first ready provider and its default model
+                      </PickerFooterChoice>
+                    )}
+                  />
+                </div>
+                <RoleNewestSetting agentRole={role} label={label} providers={providers} />
               </div>
             </SettingRow>
           );

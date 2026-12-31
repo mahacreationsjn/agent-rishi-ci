@@ -2,6 +2,7 @@ import {
   BudgetStopAnswer,
   DismissInboxRequest,
   ListInboxQuery,
+  NewestModelActionRequest,
   ResolveInboxRequest,
   RestoreInboxRequest,
 } from "@agent-rishi/contracts";
@@ -44,6 +45,10 @@ export function inboxRoutes(s: AppServices) {
       // A budget that stopped work: raise its limit, allow the rest of the period, or keep it (§8).
       .post("/:id/budget", jsonBody(BudgetStopAnswer), (c) =>
         c.json(s.usage.answerBudgetStop(s.inbox.get(c.req.param("id")), c.req.valid("json"))),
+      )
+      // Stay on the earlier model or accept an offered newest-model switch (#156).
+      .post("/:id/newest-model", jsonBody(NewestModelActionRequest), (c) =>
+        c.json(s.newestModel.respond(c.req.param("id"), c.req.valid("json"))),
       )
       .post("/:id/retry", async (c) => {
         const item = await retryRunFailed(

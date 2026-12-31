@@ -65,6 +65,7 @@ export * from "./model-policy";
 export * from "./model-profiles";
 export * from "./model-proof";
 export * from "./network";
+export * from "./newest-model";
 export * from "./operational-caps";
 export * from "./orchestration";
 export * from "./orchestration-api";

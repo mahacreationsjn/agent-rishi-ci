@@ -64,6 +64,8 @@ export const RoleDefaults = z.object({
   provider: ProviderChoice.default("auto"),
   model: z.string().nullable().default(null),
   effort: ReasoningEffort.nullable().default(null),
+  /** Follow the provider's newest reported default (or alias target) for new sessions. */
+  followNewest: z.boolean().default(false),
 });
 export type RoleDefaults = z.infer<typeof RoleDefaults>;
 

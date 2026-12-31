@@ -1,4 +1,5 @@
 import {
+  canStayOnModel,
   changeToolKinds,
   type MessageSender,
   Settings,
@@ -343,6 +344,35 @@ export function createMockClient(opts: MockClientOptions = {}): AgentRishiClient
         );
       }
       return client.resolveInbox(itemId, { status: "resolved", note: "retry" });
+    },
+    async respondNewestModel(itemId, request) {
+      const item = world.snapshot.inbox.find((i) => i.id === itemId);
+      if (!item?.modelUpdate) {
+        throw new ApiRequestError(400, "not_model_update", "This inbox item is not a model update");
+      }
+      const update = item.modelUpdate;
+      if (request.action === "stay") {
+        const provider = world.snapshot.runner.providers.find((p) => p.id === update.provider);
+        const stay = canStayOnModel(provider?.models ?? [], update.fromModel, update.toModel);
+        if (!stay.canStay) {
+          throw new ApiRequestError(409, "cannot_stay_on_model", stay.reason);
+        }
+        const current = world.snapshot.settings.providers[update.role];
+        await client.updateSettings({
+          providers: {
+            [update.role]: {
+              ...current,
+              provider: update.provider,
+              model: update.fromModel,
+              followNewest: false,
+            },
+          },
+        });
+      }
+      return client.resolveInbox(itemId, {
+        status: "resolved",
+        note: `${request.action}:${request.action === "stay" ? (update.fromModel ?? "") : update.toModel}`,
+      });
     },
     ...mockInboxBulkApi(world),
     ...mockProjectApi(world),
