@@ -1,0 +1,218 @@
+import type { GithubCheck } from "@agent-rishi/contracts";
+import { errorMessage } from "../errors";
+import type { GithubService } from "../github/github-service";
+import {
+  extractFailureExcerpt,
+  isNonFailureConclusion,
+  isRealFailureConclusion,
+  parseActionsUrl,
+  redactCiText,
+} from "./ci-logs";
+import type { CiFailureInfo, CiRerunCheck } from "./github-port-types";
+
+/**
+ * Reading failing GitHub Actions job logs for a pull request's head commit checks, including
+ * runs in another repository on GitHub that the user's `gh` sign-in can read. Uses only the
+ * existing Octokit client (no new dependency, no wider GitHub permission).
+ */
+
+const MAX_JOBS_READ = 3;
+
+interface JobInfo {
+  id: number;
+  name: string;
+  html_url?: string | null;
+  conclusion?: string | null;
+  steps?: Array<{ name?: string; status?: string; started_at?: string | null }>;
+}
+
+/** True when a timed-out job never started running any step (an infrastructure/runner timeout). */
+function timedOutBeforeStart(job: JobInfo): boolean {
+  if ((job.conclusion ?? "").toLowerCase() !== "timed_out") return false;
+  const steps = job.steps ?? [];
+  if (steps.length === 0) return true;
+  return steps.every((s) => !s.started_at || s.status === "queued");
+}
+
+function logBodyToText(data: unknown): string {
+  if (typeof data === "string") return data;
+  if (data instanceof ArrayBuffer) return Buffer.from(data).toString("utf8");
+  if (ArrayBuffer.isView(data)) {
+    return Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString("utf8");
+  }
+  return String(data ?? "");
+}
+
+function knownSecretsOf(github: GithubService): readonly string[] {
+  const candidate = github as GithubService & { knownSecretValues?: () => readonly string[] };
+  return typeof candidate.knownSecretValues === "function" ? candidate.knownSecretValues() : [];
+}
+
+async function readJobLog(
+  github: GithubService,
+  owner: string,
+  repo: string,
+  jobId: number,
+  known: readonly string[],
+): Promise<{ text: string } | { error: string }> {
+  try {
+    const res = await github.client.run((o) =>
+      o.request("GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs", {
+        owner,
+        repo,
+        job_id: jobId,
+      }),
+    );
+    return { text: logBodyToText(res.data) };
+  } catch (error) {
+    return {
+      error: `log could not be read (${redactCiText(errorMessage(error), known).slice(0, 160)})`,
+    };
+  }
+}
+
+export interface ClassifiedChecks {
+  failedChecks: string[];
+  failedCheckDetails: CiFailureInfo[];
+  rerunChecks: CiRerunCheck[];
+}
+
+/**
+ * Split a PR head commit's checks into real failures (with extracted, redacted log excerpts)
+ * and non-failure runs (cancelled, startup_failure, error, or timed out before starting).
+ */
+export async function readCheckFailures(
+  github: GithubService,
+  checks: readonly GithubCheck[],
+): Promise<ClassifiedChecks> {
+  const known = knownSecretsOf(github);
+  const failedChecks: string[] = [];
+  const failedCheckDetails: CiFailureInfo[] = [];
+  const rerunChecks: CiRerunCheck[] = [];
+
+  for (const check of checks) {
+    const conclusion = check.conclusion?.toLowerCase() ?? null;
+    if (!conclusion) continue;
+    if (isNonFailureConclusion(conclusion)) {
+      rerunChecks.push({ name: check.name, conclusion, url: check.url });
+      continue;
+    }
+    if (!isRealFailureConclusion(conclusion)) continue;
+
+    const target = parseActionsUrl(check.url);
+    if (!target) {
+      failedChecks.push(check.name);
+      failedCheckDetails.push({
+        check: check.name,
+        job: null,
+        url: check.url,
+        conclusion,
+        failingTests: [],
+        error: null,
+        excerpt: null,
+        logError: check.url
+          ? "log could not be read (not a GitHub Actions URL)"
+          : "log could not be read (no run link)",
+      });
+      continue;
+    }
+
+    let jobs: JobInfo[] = [];
+    if (target.jobId !== null) {
+      try {
+        const res = await github.client.run((o) =>
+          o.rest.actions.getJobForWorkflowRun({
+            owner: target.owner,
+            repo: target.repo,
+            job_id: target.jobId as number,
+          }),
+        );
+        jobs = [res.data as JobInfo];
+      } catch {
+        jobs = [{ id: target.jobId, name: check.name, html_url: check.url, conclusion }];
+      }
+    } else {
+      try {
+        const res = await github.client.run((o) =>
+          o.rest.actions.listJobsForWorkflowRun({
+            owner: target.owner,
+            repo: target.repo,
+            run_id: target.runId,
+            per_page: 100,
+          }),
+        );
+        jobs = (res.data.jobs as JobInfo[]).filter((j) =>
+          isRealFailureConclusion(j.conclusion ?? null),
+        );
+      } catch (error) {
+        failedChecks.push(check.name);
+        failedCheckDetails.push({
+          check: check.name,
+          job: null,
+          url: check.url,
+          conclusion,
+          failingTests: [],
+          error: null,
+          excerpt: null,
+          logError: `log could not be read (${redactCiText(errorMessage(error), known).slice(0, 160)})`,
+        });
+        continue;
+      }
+    }
+
+    if (jobs.length === 0) {
+      failedChecks.push(check.name);
+      failedCheckDetails.push({
+        check: check.name,
+        job: null,
+        url: check.url,
+        conclusion,
+        failingTests: [],
+        error: null,
+        excerpt: null,
+        logError: "log could not be read (no failing job found)",
+      });
+      continue;
+    }
+
+    // Jobs that timed out before starting any step are not code failures.
+    if (jobs.every(timedOutBeforeStart)) {
+      rerunChecks.push({ name: check.name, conclusion: "timed_out_before_start", url: check.url });
+      continue;
+    }
+
+    failedChecks.push(check.name);
+    for (const job of jobs.slice(0, MAX_JOBS_READ)) {
+      if (timedOutBeforeStart(job)) continue;
+      const log = await readJobLog(github, target.owner, target.repo, job.id, known);
+      const url = job.html_url ?? check.url;
+      if ("error" in log) {
+        failedCheckDetails.push({
+          check: check.name,
+          job: job.name,
+          url,
+          conclusion: (job.conclusion ?? conclusion).toLowerCase(),
+          failingTests: [],
+          error: null,
+          excerpt: null,
+          logError: log.error,
+        });
+      } else {
+        const extracted = extractFailureExcerpt(log.text, { known });
+        failedCheckDetails.push({
+          check: check.name,
+          job: job.name,
+          url,
+          conclusion: (job.conclusion ?? conclusion).toLowerCase(),
+          failingTests: extracted.failingTests,
+          error: extracted.error,
+          excerpt: extracted.excerpt,
+          truncated: extracted.truncated,
+          logError: null,
+        });
+      }
+    }
+  }
+
+  return { failedChecks, failedCheckDetails, rerunChecks };
+}
