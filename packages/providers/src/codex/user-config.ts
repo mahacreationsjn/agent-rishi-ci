@@ -1,7 +1,14 @@
 import type { SessionConfigChange } from "../adapter";
 import { explicitModel } from "../util/model";
+import { readAllCodexModels } from "./models";
 import type { Model } from "./protocol/v2";
 import type { CodexRpc } from "./rpc";
+
+/** A configured model replaced by the account's default before starting a new thread. */
+export interface ReplacedModel {
+  model: string;
+  note: string;
+}
 
 /** The variables the user's own Codex config keeps from commands, for a connection's override. */
 export async function userExcludes(rpc: CodexRpc, cwd: string): Promise<string[]> {
@@ -29,4 +36,35 @@ export async function turnModel(
   } catch {
     return undefined;
   }
+}
+
+/**
+ * After a new thread starts with no chosen model, compare the model and provider Codex reported
+ * (`thread/start`) with the account's full `model/list` (including hidden models). When the
+ * thread uses the default provider, the list was read, and that model isn't in it, return the
+ * list's own visible default and a warning for the session. Otherwise return undefined so Codex
+ * keeps its choice.
+ */
+export async function resolveAccountModel(
+  rpc: CodexRpc,
+  model: string | null | undefined,
+  modelProvider: string | null | undefined,
+): Promise<ReplacedModel | undefined> {
+  const provider = modelProvider?.trim();
+  if (provider && provider !== "openai") return undefined;
+  const started = model?.trim();
+  if (!started) return undefined;
+  let offered: Model[];
+  try {
+    offered = await readAllCodexModels(rpc, { includeHidden: true });
+  } catch {
+    return undefined;
+  }
+  if (!offered.length || offered.some((m) => m.model === started)) return undefined;
+  const fallback = offered.find((m) => !m.hidden && m.isDefault && m.model)?.model;
+  if (!fallback) return undefined;
+  return {
+    model: fallback,
+    note: `Codex selected '${started}', which is not available for this account; switched to '${fallback}' instead.`,
+  };
 }

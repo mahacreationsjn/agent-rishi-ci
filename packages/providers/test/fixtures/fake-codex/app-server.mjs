@@ -27,6 +27,8 @@
 // FAKE_CODEX_REFUSES=<model>,… fails the turns of a thread on one of these models as a ChatGPT
 // account that doesn't have it does; every other turn then answers "via <model>". A thread started
 // without a model runs on "gpt-configured".
+// FAKE_CODEX_CONFIG_MODEL=<model> and FAKE_CODEX_CONFIG_PROVIDER=<provider> set the effective
+// model and provider reported by `thread/start` and `config/read`.
 // FAKE_CODEX_SANDBOX=<type> reports that sandbox (`readOnly`, `workspaceWrite`) in every
 // thread/start and thread/resume answer, as Codex does for a thread it keeps loaded.
 // FAKE_CODEX_THREADS names a JSON file of the threads in the Codex home (`{ id, preview }`):
@@ -100,7 +102,11 @@ const PAGES = {
 
 function modelList(msg) {
   if (mode === "error") return send({ id: msg.id, error: { code: -32603, message: "no models" } });
-  if (mode === "paged") return send({ id: msg.id, result: PAGES[msg.params?.cursor ?? "first"] });
+  if (mode === "paged") {
+    const page = PAGES[msg.params?.cursor ?? "first"];
+    const data = msg.params?.includeHidden ? page.data : page.data.filter((m) => !m.hidden);
+    return send({ id: msg.id, result: { ...page, data } });
+  }
   return send({
     id: msg.id,
     result: {
@@ -182,11 +188,26 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       if (mode === "hang") return;
       return send({ id: msg.id, result: { userAgent: "fake-codex/0.0.0" } });
     case "thread/start":
-      threadModel = msg.params?.model ?? "gpt-configured";
-      return send({ id: msg.id, result: { thread: { id: "thread-1" }, ...opened } });
+      threadModel = msg.params?.model ?? process.env.FAKE_CODEX_CONFIG_MODEL ?? "gpt-configured";
+      return send({
+        id: msg.id,
+        result: {
+          thread: { id: "thread-1" },
+          ...opened,
+          model: threadModel,
+          modelProvider: process.env.FAKE_CODEX_CONFIG_PROVIDER ?? "openai",
+        },
+      });
     case "thread/resume":
       if (isArchived(msg, msg.params?.threadId)) return;
-      return send({ id: msg.id, result: { thread: { id: "thread-1" }, ...opened } });
+      return send({
+        id: msg.id,
+        result: {
+          thread: { id: "thread-1" },
+          ...opened,
+          modelProvider: process.env.FAKE_CODEX_CONFIG_PROVIDER ?? "openai",
+        },
+      });
     case "thread/archive":
     case "thread/unarchive":
       return archiveRequest(msg);
@@ -238,6 +259,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         id: msg.id,
         result: {
           config: {
+            ...(process.env.FAKE_CODEX_CONFIG_MODEL
+              ? { model: process.env.FAKE_CODEX_CONFIG_MODEL }
+              : {}),
+            ...(process.env.FAKE_CODEX_CONFIG_PROVIDER
+              ? { model_provider: process.env.FAKE_CODEX_CONFIG_PROVIDER }
+              : {}),
             mcp_servers: { docs: { command: "docs" } },
             shell_environment_policy: { exclude: ["MY_SECRET"] },
           },
@@ -249,6 +276,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         return fail(msg, `thread not found: ${msg.params.threadId}`);
       }
       if (turnMode === "fail") return fail(msg, "turn refused");
+      if (msg.params?.model) threadModel = msg.params.model;
       const turn = { id: `turn-${++turns}`, status: "completed", items: [], error: null };
       send({ id: msg.id, result: { turn: { ...turn, status: "inProgress" } } });
       echoUserMessage(turn.id, msg.params);
@@ -260,6 +288,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         const message = `The '${threadModel}' model is not supported when using Codex with a ChatGPT account.`;
         const item = { id: "a1", type: "agentMessage", text: `via ${threadModel}` };
         setTimeout(() => {
+          send({
+            method: "turn/started",
+            params: { threadId: "thread-1", turn: { ...turn, status: "inProgress" } },
+          });
           if (!refused) send({ method: "item/completed", params: { ...params, item } });
           sendUsage(turn.id);
           const ended = refused ? { ...turn, status: "failed", error: { message } } : turn;
