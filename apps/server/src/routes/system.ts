@@ -55,8 +55,13 @@ export function setupRoutes(s: AppServices) {
  */
 export function providerRoutes(s: AppServices) {
   return new Hono()
+    .get("/updates", (c) => c.json(s.cliUpdates.snapshot()))
+    .post("/updates/check", async (c) => c.json(await s.cliUpdates.checkNow()))
+    .post("/:id/update", async (c) => c.json(await s.cliUpdates.updateNow(c.req.param("id"))))
     .post("/:id/refresh-models", async (c) => {
-      const body: RefreshModelsResponse = await refreshProviderModels(s.runner, c.req.param("id"));
+      const id = c.req.param("id");
+      const body: RefreshModelsResponse = await refreshProviderModels(s.runner, id);
+      s.cliUpdates.checkOnModelRefresh(id);
       return c.json(body);
     })
     .get("/:id/models", queryOf(ProjectModelsQuery), async (c) => {

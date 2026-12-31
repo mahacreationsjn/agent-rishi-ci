@@ -6,6 +6,7 @@ import {
   type SetupStatus,
   speechExcerpt,
 } from "@agent-rishi/contracts";
+import { mockCliUpdatesApi } from "../cli-updates-api";
 import type { AgentRishiClient } from "../client";
 import { mockAuthApi, mockNetworkApi } from "../network-api";
 import { mockUpdatesApi } from "../updates-api";
@@ -50,6 +51,7 @@ type WorkbenchApi = Pick<
   | "auth"
   | "loginCommand"
   | "refreshModels"
+  | "cliUpdates"
   | "projectModels"
   | "getProviderHistory"
   | "hideProviderHistory"
@@ -161,6 +163,7 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
       world.snapshot.runner.providers.some((p) => p.id === providerId)
         ? delay({ providers: world.snapshot.runner.providers }, 700)
         : Promise.reject(new Error(`No provider "${providerId}" is loaded`)),
+    cliUpdates: mockCliUpdatesApi(() => world.snapshot.settings.providers.cliUpdates),
     // A project's list is the provider's own: the fixtures hold no project config.
     projectModels: (providerId, projectId) => {
       const provider = world.snapshot.runner.providers.find((p) => p.id === providerId);

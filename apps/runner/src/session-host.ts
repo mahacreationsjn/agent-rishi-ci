@@ -105,14 +105,17 @@ export class SessionHost {
     }));
   }
 
-  /** Working directories of the hosted sessions, by session id. */
+  /** Working directories of hosted sessions, and busy checks. */
   cwds(): Map<string, string> {
     return new Map([...this.sessions.entries()].map(([id, h]) => [id, h.cwd]));
   }
-
-  /** Number of sessions with a running turn. */
   get running(): number {
     return [...this.sessions.values()].filter((h) => h.state === "running").length;
+  }
+  isProviderBusy(id: string): boolean {
+    for (const h of this.sessions.values()) if (h.providerId === id) return true;
+    for (const p of this.utilityJobs.values()) if (p === id) return true;
+    return false;
   }
 
   /**

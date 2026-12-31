@@ -133,7 +133,7 @@ Open **Settings** (**Ctrl/Cmd+,**):
 | Section | What's there |
 |---|---|
 | General | Theme, follow-up chips, the automations master switch, the global factory kill switch, updates, worktree cleanup |
-| Providers | Default provider, model and effort for the orchestrator, PMs and agents; hiding Agent Rishi's older sessions from the Codex app ([details](troubleshooting.md#agent-rishis-sessions-show-up-in-the-codex-app)) |
+| Providers | CLI updates (*Update by itself*, *Tell me*, *Off* — *Off* stops only automatic checks and updates; **Check now** and **Update now** still work), default provider, model and effort for the orchestrator, PMs and agents; hiding Agent Rishi's older sessions from the Codex app ([details](troubleshooting.md#agent-rishis-sessions-show-up-in-the-codex-app)) |
 | Autonomy | The default autonomy level for new sessions |
 | GitHub | Connection status |
 | Voice | Dictation engine, push-to-talk, read-aloud |

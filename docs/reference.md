@@ -102,3 +102,14 @@ Agent Rishi checks npm for a new version when it starts and every 6 hours (only 
 - **Running from source** (a clone of this repository) never switches versions: pull and rebuild (`git pull && pnpm install && pnpm build`).
 - **Never install it from npm.** Agent Rishi isn't published there, so a package with its name is somebody else's. Self-update refuses the public npm registry for the same reason.
 
+### Agent CLI updates
+
+Under **Settings > Providers**, Agent Rishi checks installed agent CLIs once a day (and non-blockingly when you press **Refresh models**):
+
+- **Sources.** Uses the official npm registry `dist-tags.latest` for Claude Code (`@anthropic-ai/claude-code`), Codex (`@openai/codex`), OpenCode (`@opencode/cli`) and Gemini CLI (`@google/gemini-cli`). Antigravity CLI and Cursor have no official npm feed, so their installed versions are shown without querying unofficial URLs. Only the package name is sent; offline or failed checks stay quiet.
+- **Mode (`settings.providers.cliUpdates`).** *Tell me* (default) checks and shows newer versions and commands without updating. *Update by itself* also updates idle user-owned CLIs when no external process of that CLI is running. *Off* stops only the daily check, the Refresh-models background check, and automatic updates; **Check now** and **Update now** still work when you press them.
+- **Ownership and commands.** Homebrew, system-managed paths (`/usr/bin`, `/snap`, `/nix/store`, `Program Files`), and non-writable folders are reported with their manual command instead of updated. Writable npm global installs use `npm install -g <pkg>@<version>` (supporting rollback). Recognized standalone/native installs (including `codex update` for standalone Codex) run the CLI's own updater only after confirming the subcommand exists via `--help`. Unrecognized installer layouts are report-only.
+- **Safety and recovery.** Only one CLI updates at a time, only while no session, opening session, utility job, or model refresh uses it, with a bounded lock timeout so a hanging update cannot block a provider indefinitely. After an update, caches are cleared and detection + model refresh run. Rollback (npm installs only) and the skip-list apply only when the new version is proven broken (won't start, no usable version, or explicitly signed out when it was signed in before). Network, timeout, rate-limit or usage-limit failures keep the new version as *unverified* and check again later. State lives in `~/.agent-rishi/cli-updates.json`; if an update is interrupted (including Agent Rishi stopping), the next startup re-detects what is actually installed.
+- **WSL and SSH targets.** Connected WSL and SSH targets report their installed CLI versions on each provider row; they are never updated automatically.
+- **Agents cannot trigger updates.** CLI update endpoints are UI-only and never exposed as MCP tools.
+

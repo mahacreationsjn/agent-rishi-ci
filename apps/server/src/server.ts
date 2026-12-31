@@ -243,6 +243,10 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
   services.triageSettler.start();
   const stopUpdateEvents = services.updates.onChange((status) => hub.broadcastUpdate(status));
   services.updates.start();
+  const stopCliUpdateEvents = services.cliUpdates.onChange((status) =>
+    hub.broadcastCliUpdates(status),
+  );
+  services.cliUpdates.start();
   const connectionLists = new ConnectionLists({ connections: services.connections, log });
   connectionLists.start();
 
@@ -425,10 +429,12 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
       services.inboxSettler.stop();
       services.triageSettler.stop();
       services.updates.stop();
+      services.cliUpdates.stop();
       await searchBackfill.stop();
       await services.localStt.stop();
       await redetectorStopped;
       stopUpdateEvents();
+      stopCliUpdateEvents();
       stopTerminalEvents();
       remoteTargets.close();
       await diskWatch.stop();

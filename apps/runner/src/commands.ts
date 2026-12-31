@@ -5,13 +5,9 @@ import type {
   RunnerCommandResult,
   RunnerEvent,
 } from "@agent-rishi/contracts";
-import {
-  FORK_POINT_MISSING,
-  OneShotError,
-  type ProviderRegistry,
-  refreshProcessPath,
-} from "@agent-rishi/providers";
+import type { ProviderRegistry } from "@agent-rishi/providers";
 import type { BrowserCommandHandlers } from "./browser";
+import { type CliUpdateGate, gateOf } from "./cli-update-gate";
 import { CommandError } from "./errors";
 import {
   createCheckpoint,
@@ -26,6 +22,7 @@ import type { Journal } from "./journal";
 import type { McpLinkChannel } from "./mcp/link-upstream";
 import { listPorts } from "./ports";
 import type { ProcessSupervisor } from "./process/supervisor";
+import { runProviderCommand } from "./provider-commands";
 import type { TerminalHost } from "./pty/terminal-host";
 import type { OperationReceipts } from "./receipts";
 import { onThisHost, removeClone } from "./remote-host";
@@ -50,6 +47,7 @@ export interface RunnerCore {
   terminals: TerminalHost;
   supervisor: ProcessSupervisor;
   registry: ProviderRegistry;
+  cliUpdateGate?: CliUpdateGate;
   /** `browser.*` handlers over the runner's `BrowserManager` (§12.2). */
   browser: BrowserCommandHandlers;
   /** `fs.*` and `transfer.*`: workspace files for a server that doesn't share this disk. */
@@ -137,97 +135,13 @@ async function runCommand(core: RunnerCore, command: RunnerCommand): Promise<Any
     case "runner.shutdown":
       core.shutdown();
       return {};
-    case "provider.detect": {
-      // A long-lived runner would otherwise keep the PATH it started with; tools installed
-      // since then are found, and agents and terminals started afterwards see them too.
-      const added = await refreshProcessPath();
-      if (added.length > 0) core.log?.(`PATH: picked up ${added.join(", ")}`);
-      const ids = command.providerId ? [command.providerId] : undefined;
-      // The one detection (Foundation §4.3): each status carries its level, `verified` only
-      // once a real check has passed with the login it found.
-      const statuses = await registry.detect(ids);
-      // A periodic availability check (the factory) only wants to know who is signed in.
-      if (command.refreshModels === false) return { statuses };
-      // A re-detect (after an install or a login, or "Refresh models") also refreshes model
-      // lists; changes reach the server as a `providers` message as well. Listing the models is
-      // the real check, so the answer after it can say `verified`.
-      const refreshed = registry.refreshModels(ids);
-      if (!command.waitForModels) return { statuses };
-      await refreshed;
-      return { statuses: registry.withLevels(statuses), providers: registry.info() };
-    }
-    case "provider.models": {
-      const adapter = registry.get(command.providerId);
-      if (!adapter) {
-        throw new CommandError("unknown_provider", `No provider "${command.providerId}"`);
-      }
-      // Only a provider whose models depend on the project reads its folder.
-      if (!adapter.capabilities().projectModels || !adapter.projectModels) {
-        return { models: adapter.models(), warnings: [] };
-      }
-      return adapter.projectModels(command.projectDir, { refresh: command.refresh ?? false });
-    }
-
-    case "provider.oneShot": {
-      const adapter = registry.get(command.providerId);
-      const utility = adapter?.utilityModel?.();
-      if (!utility) {
-        throw new CommandError(
-          "unsupported",
-          `Provider ${command.providerId} has no utility model`,
-        );
-      }
-      // A utility job on a provider that can't enforce the owner's tool kinds could reach the
-      // user's MCP servers: none runs while any are declared (§7).
-      const model = command.model ?? utility.defaultModel;
-      try {
-        const answer = await host.utilityJob(
-          command.providerId,
-          command.toolKindsDigest,
-          (signal) =>
-            utility.runOneShot({
-              prompt: command.prompt,
-              system: command.system,
-              model,
-              timeoutMs: command.timeoutMs,
-              signal,
-            }),
-        );
-        return {
-          text: answer.text,
-          model: answer.model || model,
-          ...(answer.usage ? { usage: answer.usage } : {}),
-        };
-      } catch (error) {
-        // A job that failed after its CLI reported what it used still counts (§7.4).
-        if (!(error instanceof OneShotError) || !error.usage) throw error;
-        return { text: "", model: error.model || model, usage: error.usage, failed: error.message };
-      }
-    }
-    case "provider.fork": {
-      const adapter = registry.get(command.providerId);
-      if (!adapter?.capabilities().fork || !adapter.forkConversation) {
-        throw new CommandError("unsupported", `Provider ${command.providerId} cannot fork`);
-      }
-      host.assertToolKinds(command.toolKindsDigest);
-      host.assertEnforced(command.providerId);
-      core.receipts?.recordRunning(command.operationId);
-      try {
-        const resumeToken = await adapter.forkConversation(command.resumeToken, {
-          cwd: command.cwd,
-          ...(command.upTo ? { upTo: command.upTo } : {}),
-        });
-        core.receipts?.recordSucceeded(command.operationId, resumeToken);
-        return { resumeToken };
-      } catch (error) {
-        // The conversation no longer holds the fork point: say so, apart from other failures.
-        const missing = (error as { code?: unknown }).code === FORK_POINT_MISSING;
-        const code = missing ? FORK_POINT_MISSING : "fork_failed";
-        const message = (error as Error).message;
-        core.receipts?.recordFailed(command.operationId, { code, message });
-        throw new CommandError(code, message);
-      }
-    }
+    case "provider.detect":
+    case "provider.inspect":
+    case "provider.update":
+    case "provider.models":
+    case "provider.oneShot":
+    case "provider.fork":
+      return runProviderCommand(core, command);
     // Only the conversations the server names (from its own record) are looked at or hidden.
     case "provider.history.list": {
       const adapter = registry.get(command.providerId);
@@ -272,7 +186,7 @@ async function runCommand(core: RunnerCore, command: RunnerCommand): Promise<Any
       if (core.isDraining()) throw new CommandError("draining", "Runner is draining");
       if (command.options.sandbox)
         assertSandbox(command.options.sandbox, registry.get(command.providerId));
-      return host.start(command);
+      return gateOf(core).track(command.providerId, () => host.start(command));
     case "session.send":
       await host.send(command);
       return {};

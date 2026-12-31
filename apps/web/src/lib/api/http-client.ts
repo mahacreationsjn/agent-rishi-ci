@@ -54,6 +54,7 @@ import {
 } from "@agent-rishi/contracts";
 import { pageKeyHeaders } from "@/lib/page-key";
 import { httpAutomationsApi } from "./automations-api";
+import { httpCliUpdatesApi } from "./cli-updates-api";
 import type { AgentRishiClient, SendMode } from "./client";
 import { httpFactoryApi } from "./factory-api";
 import { httpFollowups } from "./followups-api";
@@ -258,6 +259,7 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
       post(`/providers/${encodeURIComponent(providerId)}/refresh-models`, {}, (v) =>
         RefreshModelsResponse.parse(v),
       ),
+    cliUpdates: httpCliUpdatesApi(http),
     projectModels: (providerId, projectId, o) =>
       get(
         `/providers/${encodeURIComponent(providerId)}/models?${new URLSearchParams({

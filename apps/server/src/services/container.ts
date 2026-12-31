@@ -31,9 +31,10 @@ import { ArtifactService } from "./artifacts";
 import { AutomationService, type AutomationServiceDeps } from "./automations/automation-service";
 import { TriageSettler } from "./automations/triage-settle";
 import { BrowserService } from "./browser/browser-service";
+import type { CliUpdateService } from "./cli-updates";
 import { ConnectionService } from "./connections/connection-service";
 import { StaleKeys } from "./connections/stale-keys";
-import { createUpdates, defaultImageEngines } from "./container-defaults";
+import { createCliUpdates, createUpdates, defaultImageEngines } from "./container-defaults";
 import { ServiceError } from "./errors";
 import { type Exec, runTool } from "./exec";
 import { ExecutionTargetService } from "./execution/target-service";
@@ -265,6 +266,8 @@ export interface AppServices {
   localStt: LocalSttService;
   /** Update checks and one-click self-update (§16; the desktop app's own updater, §17). */
   updates: Updates;
+  /** Agent CLI version checks, safe updates and WSL/SSH version reporting. */
+  cliUpdates: CliUpdateService;
   setup: SetupService;
   /** Claude Code support: the Claude Agent SDK, installed on demand (§14). */
   claudeSdk: ClaudeSdkService;
@@ -882,6 +885,7 @@ export function createServices(opts: ServicesOptions): AppServices {
       log: opts.log,
     }),
     updates: createUpdates(opts),
+    cliUpdates: createCliUpdates(opts, runners),
     video,
     telegram,
     images: new ImageService({

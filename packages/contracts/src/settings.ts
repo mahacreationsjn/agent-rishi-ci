@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CliUpdateMode } from "./cli-updates";
 import { AutonomyLevel, ProviderId, QuietHours, ReasoningEffort } from "./common";
 import { SessionsSettings } from "./session-settings";
 import { TokenSaverSettings } from "./token-saver";
@@ -130,6 +131,8 @@ export const Settings = z.object({
        * other. Agent sessions aren't moved; they wait for the reset (`sessions.autoRetry`).
        */
       autoSwitchOnLimit: z.boolean().default(true),
+      /** Agent CLI update behavior: `auto`, `notify` (default), or `off`. */
+      cliUpdates: CliUpdateMode.default("notify"),
     })
     .prefault({}),
   /**

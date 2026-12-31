@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CliUpdatesStatus } from "./cli-updates";
 import { ErrorInfo, Id, Timestamp } from "./common";
 import { Automation } from "./entities/automation";
 import { InboxItem } from "./entities/inbox";
@@ -137,6 +138,8 @@ export const ServerToClientMessage = z.discriminatedUnion("type", [
   }),
   /** Update check or self-update progress changed (ephemeral; not in the event log, §16). */
   z.object({ type: z.literal("update"), update: UpdateStatus }),
+  /** Agent CLI update check or update progress changed (ephemeral; not in the event log). */
+  z.object({ type: z.literal("cli_updates"), status: CliUpdatesStatus }),
   z.object({ type: z.literal("pong"), id: z.string() }),
   z.object({ type: z.literal("error"), error: ErrorInfo }),
 ]);
