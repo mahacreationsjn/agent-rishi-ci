@@ -223,13 +223,14 @@ export function evaluateNewestModel(input: NewestModelEvalInput): NewestModelDec
   const aliasKey = setting.model && setting.model !== "default" ? setting.model : null;
 
   // Unreadable list (empty or bare `default` placeholder): preserve baseline, zero messages.
+  // An explicitly picked concrete model is still honoured over any old tracked model.
   if (!isReadableModelList(models)) {
-    return { action: "noop", effectiveModel: fallback };
+    return { action: "noop", effectiveModel: aliasKey ?? fallback };
   }
 
   const resolved = newestModelEntry(models, aliasKey);
   if (!resolved) {
-    return { action: "noop", effectiveModel: fallback };
+    return { action: "noop", effectiveModel: aliasKey ?? fallback };
   }
 
   const newInfo = findModelInfo(models, resolved.targetId) ?? resolved.info;

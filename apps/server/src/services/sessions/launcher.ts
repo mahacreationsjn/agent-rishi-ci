@@ -459,7 +459,9 @@ export class SessionLauncher {
     };
     const meta = this.deps.repo.find(given.id)?.startMeta;
     const targetKey = runnerTargetKey(runner);
-    if (meta?.followNewest && this.deps.newestModel && !session.connectionId) {
+    const turnsBefore = this.deps.repo.turnCount(session.id);
+    const firstStart = !session.resumeToken && turnsBefore === 0;
+    if (firstStart && meta?.followNewest && this.deps.newestModel && !session.connectionId) {
       const targetModels = runner.providers().find((p) => p.id === session.provider)?.models ?? [];
       const guarded = this.deps.newestModel.guardLaunchModel({
         role: session.role,
@@ -511,7 +513,6 @@ export class SessionLauncher {
         })
       : null;
     this.markVendorHistory(runner, session);
-    const turnsBefore = this.deps.repo.turnCount(session.id);
     try {
       const options = this.sessionOptions(session, token);
       const start = (toolKindsDigest: string | undefined) => {
@@ -571,7 +572,13 @@ export class SessionLauncher {
       setUnanswered(this.deps.repo, session.id, null);
       // Opened on the session's model: no older one is still running.
       clearHostedModel(this.deps.repo, session.id);
-      if (meta?.followNewest && this.deps.newestModel && !session.connectionId && session.model) {
+      if (
+        firstStart &&
+        meta?.followNewest &&
+        this.deps.newestModel &&
+        !session.connectionId &&
+        session.model
+      ) {
         this.deps.newestModel.recordWorkingModel(
           session.role,
           session.provider,

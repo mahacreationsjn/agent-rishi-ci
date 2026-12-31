@@ -10,6 +10,7 @@ import {
   type Role,
   routeList,
   type Settings,
+  supportsNewest,
 } from "@agent-rishi/contracts";
 import type { Db } from "../../db/client";
 import { badRequest, conflict } from "../errors";
@@ -155,6 +156,18 @@ export class NewestModelService {
       const newlyEnabled =
         !prev.followNewest || prev.provider !== next.provider || prev.model !== next.model;
       const models = this.deps.runner.providers().find((p) => p.id === next.provider)?.models ?? [];
+      if (
+        next.model &&
+        next.model !== "default" &&
+        isReadableModelList(models) &&
+        !supportsNewest(models, next.model)
+      ) {
+        const updated = this.deps.settings.update({
+          providers: { [role]: { ...next, followNewest: false } },
+        });
+        this.deps.onSettingsChanged?.(updated);
+        continue;
+      }
       this.evaluateRole(role, next.provider, models, {
         targetKey: "local",
         isFirstEnable: newlyEnabled,

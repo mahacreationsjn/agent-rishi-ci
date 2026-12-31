@@ -20,6 +20,7 @@ import {
 import type { RunnerPort } from "../src/services/runner-port";
 import { SessionLauncher } from "../src/services/sessions/launcher";
 import { SessionRepo } from "../src/services/sessions/repo";
+import { SessionService, type SessionServiceDeps } from "../src/services/sessions/session-service";
 import { removeTree } from "./support/remove-tree";
 
 const caps: ProviderInfo["capabilities"] = {
@@ -451,6 +452,275 @@ describe("PR #168 review regressions", () => {
       expect(() => env.service.respond(id, { action: "stay" })).toThrowError(
         /target machine isn't connected|unavailable/i,
       );
+    } finally {
+      await env.cleanup();
+    }
+  });
+
+  it("6. resuming a session through SessionLauncher.resume keeps its model unchanged", async () => {
+    const cases: Array<{
+      name: string;
+      initialModel: string;
+      providers: ProviderInfo[];
+      authMethod?: string;
+    }> = [
+      {
+        name: "after default moved",
+        initialModel: "m-1",
+        providers: [
+          provider("codex", [model({ id: "m-1" }), model({ id: "m-2", isDefault: true })]),
+        ],
+      },
+      {
+        name: "after a person changed the model",
+        initialModel: "m-custom",
+        providers: [
+          provider("codex", [
+            model({ id: "m-1" }),
+            model({ id: "m-custom" }),
+            model({ id: "m-2", isDefault: true }),
+          ]),
+        ],
+      },
+      {
+        name: "with a pending offer on an alias-only provider",
+        initialModel: "m-1",
+        providers: [
+          provider("codex", [model({ id: "big", resolvedId: "big-v2", isDefault: true })]),
+        ],
+        authMethod: "api-key",
+      },
+      {
+        name: "with an unreadable list",
+        initialModel: "m-1",
+        providers: [provider("codex", [model({ id: "default", isDefault: true })])],
+      },
+    ];
+
+    for (const c of cases) {
+      const env = createEnv(
+        {
+          providers: {
+            agent: {
+              provider: "codex",
+              model: c.name.includes("offer") ? "big" : null,
+              followNewest: true,
+            },
+          },
+        },
+        c.name.includes("offer")
+          ? [provider("codex", [model({ id: "big", resolvedId: "big-v1", isDefault: true })])]
+          : [provider("codex", [model({ id: "m-1", isDefault: true })])],
+        { authMethod: () => c.authMethod ?? "oauth-personal" },
+      );
+      try {
+        // Seed baseline on initial list, then switch runner list to the resume-time list.
+        env.service.onProvidersUpdated(
+          c.name.includes("offer")
+            ? [provider("codex", [model({ id: "big", resolvedId: "big-v1", isDefault: true })])]
+            : [provider("codex", [model({ id: "m-1", isDefault: true })])],
+          { ready: true },
+        );
+        env.setProviders(c.providers);
+
+        const repo = new SessionRepo(env.db, env.store);
+        const startCalls: Array<{ model?: string }> = [];
+        const runner: RunnerPort = {
+          isConnected: () => true,
+          runnerId: () => "local",
+          providers: () => c.providers,
+          mcpProxyUrl: () => null,
+          waitForConnection: async () => true,
+          request: async (cmd) => {
+            if (cmd.name === "session.start") {
+              startCalls.push({
+                model: (cmd as { options?: { model?: string } }).options?.model,
+              });
+            }
+            return { resumeToken: "tok-resumed" } as never;
+          },
+        };
+        const session = {
+          id: "s-resume",
+          projectId: "p1",
+          role: "agent" as const,
+          parentSessionId: null,
+          startedBy: { kind: "user" as const, sessionId: null },
+          purpose: c.name,
+          workKey: "req:resume",
+          scope: { kind: "repo" as const, projectId: "p1", paths: [] },
+          progress: null,
+          title: null,
+          provider: "codex",
+          model: c.initialModel,
+          effort: null,
+          autonomy: "auto" as const,
+          planMode: false,
+          checks: null,
+          status: "idle" as const,
+          cwd: env.dir,
+          worktreePath: env.dir,
+          branch: null,
+          baseBranch: null,
+          issue: null,
+          pr: null,
+          resumeToken: "tok-1",
+          runnerId: "local",
+          automationRunId: null,
+          team: null,
+          rootThreadId: null,
+          createdAt: "2026-12-31T10:00:00.000Z",
+          updatedAt: "2026-12-31T10:00:00.000Z",
+          endedAt: null,
+          archivedAt: null,
+          worktreeRemovedAt: null,
+        };
+        repo.create(session, {
+          workspaceMode: "repo_root",
+          workspaceFallback: null,
+          forced: null,
+          queuedBehind: [],
+          followNewest: true,
+        });
+        const launcher = new SessionLauncher({
+          repo,
+          projects: {
+            get: () => ({
+              id: "p1",
+              path: env.dir,
+              execution: { backend: "local", targetId: "local" },
+            }),
+          } as never,
+          inbox: env.inbox,
+          home: env.dir,
+          worktreesDir: env.dir,
+          orchestratorDir: env.dir,
+          tokens: { mint: () => null, revoke: () => {}, revokeSession: () => {} } as never,
+          runner,
+          newestModel: env.service,
+        });
+
+        await launcher.resume(session);
+        expect(startCalls, c.name).toHaveLength(1);
+        expect(startCalls[0]?.model, c.name).toBe(c.initialModel);
+        expect(repo.get(session.id).model, c.name).toBe(c.initialModel);
+      } finally {
+        await env.cleanup();
+      }
+    }
+  });
+
+  it("7. honours a concrete picked model even when it arrives with followNewest still true", async () => {
+    const models = [model({ id: "m-picked" }), model({ id: "m-default", isDefault: true })];
+    const providers = [provider("codex", models)];
+    const env = createEnv(
+      { providers: { agent: { provider: "codex", model: null, followNewest: true } } },
+      providers,
+    );
+    try {
+      // Track m-default as the existing baseline.
+      env.service.onProvidersUpdated(providers, { ready: true });
+      expect(env.service.getState("agent", "codex")?.trackedModel).toBe("m-default");
+
+      // Concrete model arrives with followNewest still true.
+      const patched = Settings.parse({
+        providers: { agent: { provider: "codex", model: "m-picked", followNewest: true } },
+      });
+      const before = env.service.getState("agent", "codex");
+      const resolved = env.service.resolveForNewSession({
+        role: "agent",
+        provider: "codex",
+        models,
+        targetKey: "local",
+        projectId: null,
+      });
+      expect(resolved).toBe("m-default");
+
+      const direct = evaluateNewestModel({
+        role: "agent",
+        provider: "codex",
+        targetKey: "local",
+        setting: patched.providers.agent,
+        models,
+        state: before,
+        hasRouting: false,
+        apiKeyBilling: false,
+        hasConnection: false,
+        profileRefusal: () => null,
+        budgetHolds: () => [],
+      });
+      expect(direct.action).toBe("noop");
+      expect(direct.effectiveModel).toBe("m-picked");
+
+      const repo = new SessionRepo(env.db, env.store);
+      const sessions = new SessionService({
+        repo,
+        projects: {
+          get: () => ({
+            id: "p1",
+            path: env.dir,
+            defaultProvider: null,
+            archivedAt: null,
+            autonomy: null,
+          }),
+        },
+        runner: { providers: () => providers, isConnected: () => true },
+        settings: { get: () => patched },
+        newestModel: env.service,
+        launcher: { launch: vi.fn(async () => {}) },
+      } as unknown as SessionServiceDeps);
+      const started = await sessions.start({
+        projectId: "p1",
+        role: "agent",
+        purpose: "Picked concrete model",
+        startedBy: { kind: "user", sessionId: null },
+        workspace: { mode: "repo_root" },
+      } as never);
+      if (started.status !== "started") throw new Error(started.status);
+      expect(repo.get(started.sessionId).model).toBe("m-picked");
+      expect(repo.find(started.sessionId)?.startMeta?.followNewest).toBeUndefined();
+
+      // onSettingsChanged also flips followNewest off when such a setting arrives.
+      let saved = patched;
+      const onSettingsEnv = createEnv(
+        { providers: { agent: { provider: "codex", model: null, followNewest: true } } },
+        providers,
+      );
+      try {
+        const beforeProviders = Settings.parse({
+          providers: { agent: { provider: "codex", model: null, followNewest: true } },
+        }).providers;
+        const service = new NewestModelService({
+          db: onSettingsEnv.db,
+          inbox: onSettingsEnv.inbox,
+          settings: {
+            get: () => saved,
+            update: (patch) => {
+              saved = Settings.parse({
+                ...saved,
+                providers: { ...saved.providers, ...patch.providers },
+              });
+              return saved;
+            },
+          },
+          runner: {
+            isConnected: () => true,
+            runnerId: () => "local",
+            providers: () => providers,
+            mcpProxyUrl: () => null,
+            waitForConnection: async () => true,
+            request: async () => {
+              throw new Error("unused");
+            },
+          },
+          refusal: () => null,
+        });
+        service.onSettingsChanged(beforeProviders, patched.providers);
+        expect(saved.providers.agent.followNewest).toBe(false);
+        expect(saved.providers.agent.model).toBe("m-picked");
+      } finally {
+        await onSettingsEnv.cleanup();
+      }
     } finally {
       await env.cleanup();
     }

@@ -4,9 +4,11 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { NewestModelActions } from "@/components/inbox/newest-model-actions";
-import { RoleNewestSetting } from "@/components/settings/role-newest-setting";
+import { RoleDefaultRow, RoleNewestSetting } from "@/components/settings/role-newest-setting";
 import { ClientProvider } from "@/lib/api";
+import { createMockClient } from "@/lib/api/mock";
 import { snapshotKey } from "@/lib/queries";
+import { renderWithClient as renderAppWithClient } from "./utils";
 
 const caps: ProviderInfo["capabilities"] = {
   resume: true,
@@ -179,5 +181,50 @@ describe("Newest model UI", () => {
     );
     expect(screen.getByRole("button", { name: "Switch to m-2" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Stay on m-1" })).toBeTruthy();
+  });
+
+  it("turns Newest off when picking a concrete model Newest cannot follow", async () => {
+    const listed: ProviderInfo[] = [
+      {
+        id: "claude",
+        displayName: "Claude",
+        capabilities: caps,
+        models: [
+          { id: "m-1", label: "Model One", efforts: [] },
+          { id: "m-2", label: "Model Two", efforts: [], isDefault: true },
+        ],
+      },
+    ];
+    const mock = createMockClient();
+    const updateSettings = vi.spyOn(mock, "updateSettings");
+    const { queryClient } = renderAppWithClient(
+      <RoleDefaultRow
+        agentRole="agent"
+        label="Agent sessions"
+        help="Default for new coding sessions."
+        providers={listed}
+      />,
+      mock,
+    );
+    queryClient.setQueryData(snapshotKey, (old: Record<string, unknown> | undefined) => ({
+      ...old,
+      runner: { providers: listed },
+      settings: {
+        ...((old?.settings as Record<string, unknown> | undefined) ?? {}),
+        providers: {
+          orchestrator: { provider: "auto", model: null, effort: null, followNewest: false },
+          pm: { provider: "auto", model: null, effort: null, followNewest: false },
+          agent: { provider: "claude", model: null, effort: null, followNewest: true },
+          autoSwitchOnLimit: true,
+        },
+      },
+    }));
+    await userEvent.click(await screen.findByRole("button", { name: /Provider and model/i }));
+    await userEvent.click(await screen.findByRole("option", { name: /Model One/i }));
+    expect(updateSettings).toHaveBeenCalledWith({
+      providers: {
+        agent: { provider: "claude", model: "m-1", effort: null, followNewest: false },
+      },
+    });
   });
 });

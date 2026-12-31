@@ -1,4 +1,11 @@
-import type { ModelInfo, ProviderInfo, Role, RoleDefaults, Session } from "@agent-rishi/contracts";
+import {
+  type ModelInfo,
+  type ProviderInfo,
+  type Role,
+  type RoleDefaults,
+  type Session,
+  supportsNewest,
+} from "@agent-rishi/contracts";
 import type { NewestModelService } from "../models/newest-model";
 import { projectDefaultProvider } from "../projects/project-config";
 import type { StoredStartMeta } from "./repo";
@@ -35,6 +42,10 @@ export function roleModelDefaults(
   const hasEffort = info?.capabilities.reasoningEffort ?? true;
   const effort = hasEffort ? defaults.effort : null;
   if (defaults.followNewest && ctx?.newest) {
+    const models = ctx.models ?? info?.models ?? [];
+    if (defaults.model && defaults.model !== "default" && !supportsNewest(models, defaults.model)) {
+      return { model: defaults.model, effort };
+    }
     const model = ctx.newest.resolveForNewSession({
       role: ctx.role,
       provider,
@@ -59,7 +70,11 @@ export function followsNewestSession(
   provider: string,
   req: { model?: string | null; connectionId?: string | null },
   routed: unknown,
+  models: readonly ModelInfo[] = [],
 ): boolean {
+  if (defaults.model && defaults.model !== "default" && !supportsNewest(models, defaults.model)) {
+    return false;
+  }
   return Boolean(
     defaults.followNewest &&
       !routed &&
@@ -90,15 +105,19 @@ export function roleStartDefaults(
 
 /** Extra `StoredStartMeta` flags computed for a new session start. */
 export function extraStartMeta(
-  d: { settings: { get(): { providers: Record<Role, RoleDefaults> } } },
+  d: {
+    settings: { get(): { providers: Record<Role, RoleDefaults> } };
+    runner?: { providers(): readonly ProviderInfo[] };
+  },
   req: { role: Role; model?: string | null; connectionId?: string | null },
   provider: string,
   routed: unknown,
   rolePredecessorId?: string,
 ): Partial<StoredStartMeta> {
   const defaults = d.settings.get().providers[req.role];
+  const models = d.runner?.providers().find((p) => p.id === provider)?.models ?? [];
   return {
-    ...(followsNewestSession(defaults, provider, req, routed)
+    ...(followsNewestSession(defaults, provider, req, routed, models)
       ? { followNewest: true as const }
       : {}),
     ...(rolePredecessorId ? { rolePredecessorId } : {}),

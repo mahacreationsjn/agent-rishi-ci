@@ -79,7 +79,16 @@ export function RoleDefaultRow({
                 ? null
                 : { provider: current.provider, model: current.model, effort: current.effort }
             }
-            onChange={(next) => update({ providers: { [agentRole]: next } })}
+            onChange={(next) => {
+              const provider = providers.find((p) => p.id === next.provider);
+              const canFollow = Boolean(provider && supportsNewest(provider.models, next.model));
+              update({
+                providers: {
+                  [agentRole]:
+                    current.followNewest && !canFollow ? { ...next, followNewest: false } : next,
+                },
+              });
+            }}
             footer={(close) => (
               <PickerFooterChoice
                 active={auto}
