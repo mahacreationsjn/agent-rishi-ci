@@ -37,10 +37,10 @@ const node = (code: string) => `node -e "${code}"`;
 /** Forward slashes, so the path can sit in a JS string inside the command line. */
 const slashed = (path: string) => path.replace(/\\/g, "/");
 
-/** A process that writes its pid to `pidFile`, then waits `ms` (a server, a watcher). */
+/** A process that writes its pid to `pidFile` atomically, then waits `ms` (a server, a watcher). */
 const background = (pidFile: string, ms: number) =>
   node(
-    `require('fs').writeFileSync('${slashed(pidFile)}', String(process.pid)); setTimeout(function(){}, ${ms})`,
+    `var fs=require('fs'),p='${slashed(pidFile)}',t=p+'.tmp'; fs.writeFileSync(t, String(process.pid)); fs.renameSync(t, p); setTimeout(function(){}, ${ms})`,
   );
 /** Waits until `pidFile` exists, prints "started", then stays `ms` more. */
 const thenWait = (pidFile: string, ms = 0) =>
@@ -77,11 +77,14 @@ function within<T>(ms: number, run: Promise<T>): Promise<T> {
 
 async function pidIn(pidFile: string): Promise<number> {
   const deadline = Date.now() + 10_000;
-  while (!existsSync(pidFile)) {
+  for (;;) {
+    if (existsSync(pidFile)) {
+      const raw = readFileSync(pidFile, "utf8").trim();
+      if (/^\d+$/.test(raw) && Number(raw) > 0) return Number(raw);
+    }
     if (Date.now() > deadline) throw new Error("the background process never started");
     await new Promise((r) => setTimeout(r, 20));
   }
-  return Number(readFileSync(pidFile, "utf8"));
 }
 
 async function gone(pid: number, ms = 20_000): Promise<boolean> {

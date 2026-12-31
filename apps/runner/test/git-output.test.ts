@@ -19,3 +19,17 @@ it("stops a git whose output is more than the runner can hold, and takes one tha
   const { stdout } = await git(repo, ["diff", "--cached"]);
   expect(stdout.length).toBeGreaterThan(2_000_000);
 });
+
+it("includes stdout in git_failed when stderr is empty", async () => {
+  writeFileSync(
+    join(repo, ".git", "hooks", "pre-commit"),
+    "#!/bin/sh\necho 'hook rejected commit'\nexit 1\n",
+    { mode: 0o755 },
+  );
+  await expect(
+    git(repo, ["commit", "--allow-empty", "-m", "x"], { hooks: true }),
+  ).rejects.toMatchObject({
+    code: "git_failed",
+    message: expect.stringContaining("hook rejected commit"),
+  });
+});

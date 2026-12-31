@@ -17,6 +17,8 @@ function exec(file: string, args: string[], timeoutMs = 15_000): Promise<string>
 
 /** True when a process with this pid exists and is not a Linux zombie/dead entry. */
 export function isAlive(pid: number): boolean {
+  // Only positive integer pids name a single process; 0 and negatives signal process groups.
+  if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
   } catch (error) {

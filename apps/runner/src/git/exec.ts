@@ -135,7 +135,7 @@ function run(cwd: string, args: string[], opts: GitOptions): Promise<GitResult> 
       clearTimeout(timer);
       reject(new CommandError("git_unavailable", `Could not run git: ${scrub(error.message)}`));
     });
-    child.once("close", (code) => {
+    child.once("close", (code, signal) => {
       clearTimeout(timer);
       const stderr = scrub(Buffer.concat(err).toString("utf8").trim());
       const exit = code ?? -1;
@@ -147,8 +147,16 @@ function run(cwd: string, args: string[], opts: GitOptions): Promise<GitResult> 
       } else if (exit === 128 && NOT_A_REPO.test(stderr)) {
         reject(notARepo(cwd));
       } else if (!(opts.okCodes ?? [0]).includes(exit)) {
+        const fallback =
+          !stderr && size > 0
+            ? scrub(Buffer.concat(out).toString("utf8")).trim().slice(0, 4_096)
+            : "";
+        const detail = stderr || fallback || (signal ? `terminated by ${signal}` : "no output");
         reject(
-          new CommandError("git_failed", `git ${name} failed (${exit}): ${stderr || "no output"}`),
+          new CommandError(
+            "git_failed",
+            `git ${name} failed (${code ?? signal ?? exit}): ${detail}`,
+          ),
         );
       } else {
         resolve({ stdout: Buffer.concat(out), stderr, code: exit });
