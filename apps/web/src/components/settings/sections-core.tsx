@@ -246,7 +246,7 @@ export function ProviderSettings() {
         })}
         <SettingRow
           label="Switch provider automatically when a limit is hit"
-          help="When the orchestrator's or a project manager's provider reaches its usage limit, Agent Rishi moves them to another ready provider, sends your message again and says so in their chat and the inbox. They move back once the limit has reset. They also move when the provider can't run them (signed out, too old, or it refuses the model), and then stay until you choose another one here. Off: the turn fails and waits for you."
+          help="When the orchestrator's or a project manager's provider reaches its usage limit, Agent Rishi moves them to another ready provider, sends your message again and says so in their chat and the inbox. They move back once the limit has reset. They also move when the provider can't run them (signed out, too old, or it refuses the model), and then stay until you choose another one here. An agent whose project runs on a WSL or SSH target starts on another ready provider when its own can't run there. Off: the turn fails and waits for you."
         >
           <Switch
             aria-label="Switch provider automatically when a limit is hit"

@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { AGENT_RISHI_VERSION, type ExecutionTarget } from "@agent-rishi/contracts";
+import { FakeProvider, type ProviderAdapter } from "@agent-rishi/providers";
 import { type RunningRunner, startRunner } from "@agent-rishi/runner";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type RunningServer, type StartServerOptions, startServer } from "../src";
@@ -51,6 +52,8 @@ class ScriptedTarget implements RemoteTargetAdapter {
   problem: string | null = null;
   /** How long a link takes to reach its runner. */
   linkDelayMs = 0;
+  /** The CLIs it has besides the scripted one. */
+  adapters: ProviderAdapter[] = [];
   readonly runners = new Map<string, Promise<RunningRunner>>();
 
   async detect(target: ExecutionTarget) {
@@ -89,6 +92,7 @@ class ScriptedTarget implements RemoteTargetAdapter {
             startRunner({
               home,
               enableFakeProvider: true,
+              adapters: this.adapters,
               builtinProviders: false,
               backend: "ssh",
               onShutdown: () => void this.runners.delete(home),
@@ -307,6 +311,45 @@ describe.skipIf(process.platform === "win32")("sessions in a WSL or SSH target",
     await waitUntil(() => replies(first).includes("again"));
     expect(session(first)).toMatchObject({ cwd, branch });
     expect(records()).toHaveLength(1);
+  });
+
+  it("move to a CLI that is ready there when the one settings name isn't", async () => {
+    const windows =
+      "This is the Windows OpenCode (/mnt/c/x/opencode), which can't be used from WSL";
+    class Missing extends FakeProvider {
+      override async detect() {
+        const fix = { kind: "install", command: "npm install -g x" } as const;
+        const issues = [{ code: "detect_failed" as const, message: `${windows}.`, fix }];
+        return { ...(await super.detect()), providerId: "opencode", loggedIn: null, issues };
+      }
+      override async openSession(): Promise<never> {
+        throw new Error(windows);
+      }
+    }
+    const named = { id: "opencode", displayName: "OpenCode" };
+    target.adapters = [Object.assign(new Missing(), named) as ProviderAdapter];
+    server.services.settings.update({
+      providers: { agent: { provider: "opencode", model: "opencode/free" } },
+      routing: {
+        agent: [
+          { source: "sign-in:opencode", model: "opencode/free" },
+          { source: "sign-in:fake", model: null },
+        ],
+      },
+    });
+    const left = await start("left to settings", { provider: undefined });
+    expect(session(left)).toMatchObject({ provider: "fake", status: "idle" });
+    expect(replies(left)).toContain("left to settings");
+    const { body } = await api("GET", `/sessions/${left}`);
+    expect(JSON.stringify(body)).toContain(windows);
+
+    // A CLI someone named is theirs to put right.
+    const own = await start("named", { provider: "opencode" });
+    expect(session(own)).toMatchObject({ provider: "opencode", status: "failed" });
+
+    server.services.settings.update({ providers: { autoSwitchOnLimit: false } });
+    const off = await start("switching is off", { provider: undefined });
+    expect(session(off)).toMatchObject({ provider: "opencode", status: "failed" });
   });
 
   it("fail naming the reason when the target can't be used, and start over later", async () => {

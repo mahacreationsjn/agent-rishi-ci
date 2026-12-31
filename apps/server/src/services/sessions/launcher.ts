@@ -49,6 +49,7 @@ import { clearHostedModel } from "./reconfigure";
 import { restoreFrom } from "./recorded-checkpoint";
 import { withSetupNote } from "./setup-failure";
 import { restoredSetup, seenSetups, settleSetup } from "./setup-gate";
+import { cliThere, type TargetCliDeps } from "./target-cli";
 import { tokenSaverNote } from "./token-saver";
 import { setUnanswered, unansweredCode } from "./unanswered-start";
 
@@ -67,6 +68,8 @@ const NOTHING_RUNS = new Set(["open_failed", "unknown_provider"]);
  * instead of throwing, since starts run in the background.
  */
 export class SessionLauncher {
+  /** What an agent may move to when its CLI can't run on its project's target (`cliThere`). */
+  agentChoices: TargetCliDeps["agentChoices"];
   private budgetGateFn: ((target: BudgetTarget) => BudgetHold[]) | undefined;
   private heldChangedFn: (() => void) | undefined;
   private reservations: SpendReservationPort | undefined;
@@ -228,11 +231,17 @@ export class SessionLauncher {
    * provider session. Throws on failure; nothing reaches the provider when the workspace could
    * not be prepared.
    */
-  private async startOn(session: Session, project: Project | null, opts: LaunchOptions) {
+  private async startOn(asked: Session, project: Project | null, opts: LaunchOptions) {
     const { repo } = this.deps;
-    const sessionId = session.id;
+    const sessionId = asked.id;
     const runner = runnerForSession(this.deps, sessionId);
     await this.requireRunner(runner);
+    const session = await cliThere(
+      { ...this.deps, agentChoices: this.agentChoices },
+      runner,
+      asked,
+      project,
+    );
     const ws = await this.prepareWorkspace(runner, session, project, opts.workspace, opts.fork);
     if (
       session.team?.permissions?.rights.includes("write-code") &&
