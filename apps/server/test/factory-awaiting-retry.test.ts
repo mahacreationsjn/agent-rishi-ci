@@ -99,6 +99,51 @@ describe("a factory session that waits for its automatic retry", () => {
     expect(item(id)).toMatchObject({ stage: "building", attempts: 1 });
   });
 
+  /** A revise round whose builder waits for a reset an hour away. */
+  async function revisingAtLimit() {
+    const { id, builder, pr } = await verifying();
+    review(id, {
+      verdict: "request_changes",
+      summary: "Gaps",
+      criteria: [{ criterion: "Counter increments", met: false }],
+      vision: { aligned: true },
+      tests: { adequate: true },
+      security: { concerns: [] },
+    });
+    await tick();
+    later(1_000);
+    turnFails(builder, limit(inAnHour()));
+    later(1_000);
+    await tick();
+    expect(item(id)).toMatchObject({ stage: "building", attempts: 1 });
+    expect(item(id).note).toMatch(/usage limit/);
+    return { id, pr };
+  }
+
+  it("holds nothing up once its pull request was merged by a person", async () => {
+    env = createFactoryEnv({ providers: ["claude", "codex"] });
+    enable("software_factory", { tuning: { maxOpenPrs: 1 } });
+    const { id, pr } = await revisingAtLimit();
+    const next = backlogItem("Add a timer", 4).id;
+    await tick();
+    expect(item(next).stage).toBe("backlog");
+
+    pr.ref = { ...pr.ref, state: "merged" };
+    await tick();
+    expect(item(id)).toMatchObject({ stage: "merged", note: "Merged on GitHub" });
+    await tick();
+    expect(item(next).stage).not.toBe("backlog");
+  });
+
+  it("is waited for as before while its pull request is open", async () => {
+    env = createFactoryEnv({ providers: ["claude"] });
+    enable();
+    const { id } = await revisingAtLimit();
+    later(HOUR / 2);
+    await tick();
+    expect(item(id)).toMatchObject({ stage: "building", attempts: 1 });
+  });
+
   it("is not reminded of its review during a short outage", async () => {
     env = createFactoryEnv({ providers: ["claude", "codex"] });
     enable();

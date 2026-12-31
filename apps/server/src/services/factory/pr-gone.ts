@@ -49,6 +49,16 @@ export function prGone(ctx: FactoryContext, item: FactoryItem): boolean {
 }
 
 /**
+ * True when the PR of an item that is back with its builder (a revise round, a rebase) merged:
+ * the item is recorded as merged. Not for work sent back after a revert, whose PR had merged
+ * before that.
+ */
+export function mergedMeanwhile(ctx: FactoryContext, item: FactoryItem): boolean {
+  if (item.nudges[AFTER_REVERT] || decidedPr(ctx, item)?.state !== "merged") return false;
+  return prGone(ctx, item);
+}
+
+/**
  * Before `create_pull_request` from a factory session: `409 pr_merged` when the session is the
  * agent of an item whose PR already merged. Its branch has no open PR any more, so a push would
  * open a second one for work that is on the default branch already. Work sent back to its builder
