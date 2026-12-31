@@ -13,7 +13,7 @@ import { awaitingStart, awaitingStartNote } from "./late-start";
 import { confirmLearned } from "./lessons";
 import { MERGED_AFTER } from "./merge";
 import { failItem } from "./outcomes";
-import { prGone } from "./pr-gone";
+import { mergedMeanwhile, prGone } from "./pr-gone";
 import { ANALYZE_NUDGE, BUILDER_NUDGE, REPRODUCE_NUDGE } from "./prompts";
 import { providerFailure, providerWide } from "./provider-failure";
 import { baseBranchOf } from "./rebase";
@@ -70,6 +70,8 @@ export async function advanceBuilding(
   if (!s && revert) return revertStartFailed(ctx, project, loop, item, "its session is gone");
   if (!s) return failItem(ctx, loop, item, "The builder session is gone", infra);
   if (isActiveSession(s)) return loop;
+  // Merged by a person before the builder answered: done, whatever the builder waits for.
+  if (mergedMeanwhile(ctx, item)) return loop;
   const forward = ctx.sessions.factoryOutboxHead(s.id);
   const intent = `${item.id}:late-review:${item.attempts}`;
   if (forward?.input.factoryIntent === intent) {
