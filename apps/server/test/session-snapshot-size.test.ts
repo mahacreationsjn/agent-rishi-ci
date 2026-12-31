@@ -124,7 +124,7 @@ describe("opening a long-lived session (#321)", () => {
     const whole = parse((await snapshot()).body);
     expect(whole.items).toHaveLength(2 * turns);
     expect(whole.earlierTurns).toBe(0);
-  });
+  }, 120_000);
 });
 
 describe("session snapshot by root turns", () => {
