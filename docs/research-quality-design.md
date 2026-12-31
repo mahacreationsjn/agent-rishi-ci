@@ -1,6 +1,6 @@
 # Research quality for teams
 
-> Status: **approved by the owner on 2026-12-30.** §4 to §7 are built. The acceptance run of §9 was rehearsed without the paid final reviewer (`docs/whole-flow-checks.md`); with it, it is still to do. It extends §9 (Roles and teams) of [the Foundation](foundation.md), so every edition gets it.
+> Status: **approved by the owner on 2026-12-30.** §4 to §7 are built. The acceptance run of §9 was done with the paid final reviewer (`docs/whole-flow-checks.md`): it met every condition but the first, since it had to be resumed once. It extends §9 (Roles and teams) of [the Foundation](foundation.md), so every edition gets it.
 >
 > It is the third of four steps the owner ordered: reliability and security are done, cost accuracy comes after.
 
