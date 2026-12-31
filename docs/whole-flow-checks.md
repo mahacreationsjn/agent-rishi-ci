@@ -278,3 +278,22 @@ The real OpenCode 2.4.5 on Windows against a stand-in API that adds up what it i
 - That call isn't made any more. A call beside the answers that OpenCode still makes, such as a repeated summary, is counted from the session's own total.
 
 **Not covered:** the small jobs of the utility model, which aren't in Usage, and what other agent CLIs do beside their answers.
+
+## The research council, rehearsed, 2026-12-31
+
+The acceptance of `docs/research-quality-design.md` §9, with the real Antigravity CLI and Claude Code on Windows and the trial's question. Three researchers, their critique of each other, a check of six numbered claims and a verdict. Two of the six claims were false on purpose. Claude Haiku sat in the final reviewer's seat, because the paid model's key is only in the owner's own install.
+
+| Condition | Result |
+|---|---|
+| 1. The council reaches the owner's decision with nobody stepping in | passed at the fourth attempt, 21 minutes |
+| 2. Every report names its model and the proof | passed for all eight; the final reviewer's `answer` proof is not tested with this council |
+| 3. Outside sources are opened | passed: official documents, a GitHub project and two papers |
+| 4. A false claim put in on purpose is caught | both, by all three researchers and by the reviewer, each with the lines of code |
+| 5. One strong model alone answers the same question | Claude Opus, 4 minutes: it caught both false claims too and opened all 25 places it cited |
+| 6. A company's model profile refuses a model it doesn't allow | passed in the packaged Enterprise edition: the allowed role ran, the other never started and said why |
+
+- **The council wasn't better than one strong model here.** Both were right about the claims, and the lone model was five times faster. What the council adds is that several models had to agree with the code, not with each other. Whether that is worth it needs questions that one model gets wrong.
+- **Found and fixed on the way:** the first three attempts stopped, each for a fault of Agent Rishi's own, although the roles had done their work (CHANGELOG, 0.12.10). The step that costs most, research done over from the start, took 4 to 9 minutes each time.
+- **The packaged editions of 0.12.10** passed the package, update and real-agent checks of the earlier releases: Windows (base, Solo) and Linux (base, Solo, Enterprise).
+
+**Not covered yet:** the council with the paid final reviewer, and with Codex as a researcher.
