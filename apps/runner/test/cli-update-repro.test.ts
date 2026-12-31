@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ProviderCapabilities, ProviderStatus } from "@agent-rishi/contracts";
@@ -71,6 +71,9 @@ function makeTempDir(prefix: string): string {
   return dir;
 }
 
+/** Reads a file by its Windows path, on Linux and macOS too, where `\` is no separator. */
+const readWindowsPath = (file: string) => readFileSync(file.replaceAll("\\", path.sep), "utf8");
+
 afterEach(() => {
   vi.useRealTimers();
   while (tempDirs.length > 0) {
@@ -96,6 +99,7 @@ describe("issue #165 reproduction", () => {
 
     const res = classifyCliOwnership(CLI_UPDATE_SPECS.opencode, shimPath, {
       platform: "win32",
+      readFile: readWindowsPath,
       home: "C:\\Users\\me",
       realpath: (p) => p,
       isWritable: () => true,

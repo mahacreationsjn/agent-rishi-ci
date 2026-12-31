@@ -14,6 +14,9 @@ function existsOrUndefined(file: string): string | undefined {
   }
 }
 
+/** Reads a file by its Windows path, on Linux and macOS too, where `\` is no separator. */
+const readWindowsPath = (file: string) => existsOrUndefined(file.replaceAll("\\", path.sep));
+
 function makeTempDir(prefix: string): string {
   const dir = mkdtempSync(path.join(tmpdir(), prefix));
   tempDirs.push(dir);
@@ -59,6 +62,7 @@ describe("classifyCliOwnership npm shim layouts", () => {
       for (const shim of shims) {
         const res = classifyCliOwnership(spec, shim, {
           platform: "win32",
+          readFile: readWindowsPath,
           home: "C:\\Users\\me",
           realpath: (p) => p,
           isWritable: () => true,
@@ -105,6 +109,7 @@ describe("classifyCliOwnership npm shim layouts", () => {
     );
     const res = classifyCliOwnership(CLI_UPDATE_SPECS.opencode, shim, {
       platform: "win32",
+      readFile: readWindowsPath,
       home: "C:\\Users\\me",
       realpath: (p) => p,
       isWritable: () => true,
@@ -120,6 +125,7 @@ describe("classifyCliOwnership npm shim layouts", () => {
     const shim = touch(path.join(dir, "opencode.cmd"), "@echo off\r\necho custom\r\n");
     const res = classifyCliOwnership(CLI_UPDATE_SPECS.opencode, shim, {
       platform: "win32",
+      readFile: readWindowsPath,
       home: "C:\\Users\\me",
       realpath: (p) => p,
       isWritable: () => true,
@@ -135,6 +141,7 @@ describe("classifyCliOwnership npm shim layouts", () => {
     touch(path.join(prefix, "node_modules", "@openai", "codex", "package.json"), "{broken");
     const res = classifyCliOwnership(CLI_UPDATE_SPECS.codex, shim, {
       platform: "win32",
+      readFile: readWindowsPath,
       home: "C:\\Users\\me",
       realpath: (p) => p,
       isWritable: () => true,
@@ -152,6 +159,7 @@ describe("classifyCliOwnership npm shim layouts", () => {
     );
     const res = classifyCliOwnership(CLI_UPDATE_SPECS.opencode, shim, {
       platform: "win32",
+      readFile: readWindowsPath,
       home: "C:\\Users\\me",
       realpath: (p) => p,
       isWritable: () => false,
@@ -200,6 +208,7 @@ describe("classifyCliOwnership standalone installer layouts", () => {
       touch(file);
       const res = classifyCliOwnership(spec, file, {
         platform: "win32",
+        readFile: readWindowsPath,
         home,
         env,
         realpath: (p) => p,
