@@ -19,6 +19,7 @@ const SOURCE_LABELS: Record<UsageSessionRow["source"], string> = {
   pm: "PM",
   automation: "Automation",
   factory: "Factory",
+  utility: "Small jobs",
 };
 
 /** Sessions ranked by cost, each linking to its transcript. */

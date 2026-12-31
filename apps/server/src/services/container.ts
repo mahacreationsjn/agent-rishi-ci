@@ -107,6 +107,7 @@ import { billingFromSetup } from "./usage/billing";
 import { BudgetRelease } from "./usage/release";
 import { UsageService, type UsageServiceOptions } from "./usage/usage-service";
 import { ProviderUtilityService, runnerOneShot, type UtilityService } from "./utility";
+import { utilityHold, utilityLedger, utilityRoutes } from "./utility-wiring";
 import { sessionEnvOf } from "./vault/session-env";
 import { VaultService } from "./vault/vault-service";
 import { videoDelivery } from "./videos/delivery";
@@ -318,23 +319,10 @@ export function createServices(opts: ServicesOptions): AppServices {
       refusal: (provider, model) =>
         models.refusal({ provider, model: model ?? null }, "utility", { unnamedDefault: true }),
       // The utility model's routing list (§6); `routing` is made below.
-      routes: () => {
-        const all = routing.candidates("utility");
-        if (all.length === 0) return null;
-        return {
-          candidates: all.flatMap((c) =>
-            "target" in c
-              ? [
-                  {
-                    provider: c.target.provider,
-                    ...(c.target.model ? { model: c.target.model } : {}),
-                  },
-                ]
-              : [],
-          ),
-          skipped: all.flatMap((c) => ("reason" in c ? [`${c.label}: ${c.detail}`] : [])),
-        };
-      },
+      routes: () => utilityRoutes(routing),
+      // What small jobs use is in Usage and budgets; a spent budget skips them. `usage` is made below.
+      held: utilityHold((target) => usage.budgetGate(target)),
+      record: utilityLedger(opts.store),
     });
   const executionTargets = new ExecutionTargetService({
     db: opts.db,
@@ -743,7 +731,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     runCheck: checksLoop.runCheck,
     worktreeAt: worktreeReader({ runner: opts.runner, runners }),
     github: factoryGithub,
-    complete: (job, system, prompt) => utility.complete(job, system, prompt),
+    complete: (job, system, prompt, projectId) => utility.complete(job, system, prompt, projectId),
     archiveSession: (id) => worktreeCleanup.archive(id),
     options: opts.factory,
     log: opts.log,

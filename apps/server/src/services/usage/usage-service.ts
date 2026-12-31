@@ -69,6 +69,7 @@ import {
   liveAllowances,
 } from "./budgets";
 import { answerResolution, endEpisode, episodeKey, keyOf, round } from "./episode-helpers";
+import { NO_SESSION } from "./ledger";
 import { toLedgerRow } from "./ledger-row";
 import { bundledPrices, findPrice } from "./prices";
 import { buildReport, type ReportNames, toCsv } from "./report";
@@ -153,6 +154,12 @@ export class UsageService {
           usage = true;
           const { jobId } = e.payload as { jobId: string };
           if (e.sessionId) this.spend.update(e.sessionId, `video:${jobId}`);
+          continue;
+        }
+        if (e.type === "usage.utility.recorded") {
+          usage = true;
+          const { jobId } = e.payload as { jobId: string };
+          this.spend.update(NO_SESSION, `utility:${jobId}`);
           continue;
         }
         if (e.type !== "agent.usage.updated") continue;

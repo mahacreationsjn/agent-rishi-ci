@@ -16,7 +16,7 @@ Every turn records a **usage delta**, computed from the provider's own numbers (
 
 The ledger lives in your local database, never anywhere else.
 
-Small background jobs (session titles, summaries, follow-up suggestions) record no usage yet, so they aren't in the reports.
+**Small jobs** on the utility model (session titles, follow-up suggestions, read-aloud summaries, handoff summaries, the factory's issue sorting) are in the ledger too: one row per job, with the tokens and the model its CLI reported, priced like any other usage, on the CLI's own sign-in, with the project the job was for and no session. A job that failed after its CLI reported what it used counts as well. A CLI that reports no counts (OpenCode's text generation does not) records nothing: an unknown is never an estimate or a 0.
 
 ## Honest cost labels
 
@@ -49,7 +49,7 @@ Gemini CLI and Antigravity CLI report each turn's tokens but no cost. Their Gemi
 - **Daily spend chart**, stacked by **provider**, **connection** (each API-key connection by name, or a CLI's own sign-in), **model**, **project**, **role** or **started by**, in cost or tokens. **Click a bar** to drill into the sessions behind it.
 - **Breakdown table** for the chosen dimension: share of spend, cost, tokens, turns and sessions.
 - **Top sessions** by cost.
-- **Automation and factory spend**, per automation.
+- **Automation and factory spend**, per automation, with small jobs as their own part. Under **started by**, small jobs are the **Small jobs** line. They are in the totals, but not in the session counts or among the top sessions.
 - **Export CSV** of the ledger rows in range.
 
 ### In context
@@ -73,6 +73,7 @@ Add budgets on the Usage page:
 - **What it counts:** all projects or one, every role or one (orchestrator, project manager, agent), and every connection or one (an API-key connection, or a CLI's own sign-in). With **each session on its own**, the limit applies to every session separately.
 - A **warning** share (default 80%) and the limit itself. Crossing either raises an inbox item and a notification, once per budget and period. Spend that goes straight past the limit between two checks raises only the limit's item.
 - **Stop:** a budget added now has Stop on. Reaching its limit holds new sessions and messages in its scope and asks you in the inbox to raise the limit, allow the rest of the period, or keep it stopped. Budgets saved before Stop existed have it off; turn it on from the list.
+- **Small jobs count** towards the budgets of their project and of their CLI's sign-in, as an agent's work, and towards no budget of each session on its own. Once a budget with Stop is spent, a small job in its scope is skipped, as when no utility model is available; it never fails a turn.
 
 To hard-stop autonomous work on spend today, use the [factory's daily budget](software-factory.md#settings-and-limits).
 

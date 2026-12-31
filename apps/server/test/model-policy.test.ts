@@ -219,7 +219,7 @@ describe("the utility model under a profile", () => {
         available: () => ["claude", "codex"],
         oneShot: async (id) => {
           calls.push(id);
-          return "A title";
+          return { text: "A title", model: "m" };
         },
       },
       warn: (m) => warnings.push(m),

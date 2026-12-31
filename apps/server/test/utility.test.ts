@@ -19,7 +19,7 @@ function fakeOneShot(replies: Record<string, string | Error>, available = ["clau
       const reply = replies[providerId];
       if (reply instanceof Error) throw reply;
       if (reply === undefined) throw new Error("no reply");
-      return reply;
+      return { text: reply, model: req.model ?? "default" };
     },
   };
   return { port, calls };

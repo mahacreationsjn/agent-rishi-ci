@@ -32,7 +32,7 @@ describe("a small job on Codex when the account lacks the configured model", () 
   it("runs on the model Codex offers the account", async () => {
     process.env.FAKE_CODEX_REFUSES = "gpt-configured";
     process.env.FAKE_CODEX_MODEL_LIST = "paged";
-    const text = await utility.runOneShot({ prompt: "Title", system: "Be brief" });
+    const { text } = await utility.runOneShot({ prompt: "Title", system: "Be brief" });
     const [first, second, ...more] = models();
     expect(first).toBeUndefined();
     expect(text).toBe(`via ${second}`);

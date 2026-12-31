@@ -27,6 +27,7 @@ import { PlanningRun } from "./planning-runs";
 import { PtyId } from "./runner/commands";
 import { RunnerDeletedPayload, RunnerRecordRef, RunnerRegisteredPayload } from "./runners";
 import { Settings } from "./settings";
+import { UtilityUsageReceipt } from "./small-jobs";
 import { TeamRun } from "./teams";
 import { BudgetHold } from "./usage";
 import { VideoUsageReceipt } from "./video";
@@ -107,6 +108,8 @@ export const EventEnvelope = z.discriminatedUnion("type", [
   ),
   globalEvent("artifact.created", z.object({ artifact: Artifact })),
   globalEvent("usage.video.recorded", VideoUsageReceipt),
+  /** What a small job on the utility model used (§7.4): one ledger row with no session. */
+  globalEvent("usage.utility.recorded", UtilityUsageReceipt),
   globalEvent("settings.updated", z.object({ settings: Settings })),
   /**
    * The server added a runner, or re-registered one with new details (projected into

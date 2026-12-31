@@ -1,10 +1,52 @@
+import type { OneShotUsage } from "@agent-rishi/contracts";
 import type { ResolvedCommand } from "../util/exec";
 import { explicitModel } from "../util/model";
 import { scratchFolder } from "../util/scratch-folder";
-import { headOf, str } from "../util/text";
-import { type OneShotRequest, oneShotSignal, type UtilityModel } from "../utility";
+import { count, headOf, num, str } from "../util/text";
+import {
+  type OneShotAnswer,
+  OneShotError,
+  type OneShotRequest,
+  oneShotSignal,
+  oneShotUsage,
+  type UtilityModel,
+} from "../utility";
 import { claudeEnv, executableOptions } from "./options";
 import { loadClaudeSdk } from "./sdk";
+import { usageFromResult } from "./usage";
+
+/**
+ * What a one-shot used, from its `result` message: `modelUsage` (per model, as for sessions),
+ * else the top-level `usage`; undefined when the message carries neither.
+ */
+export function resultUsage(result: unknown): OneShotUsage | undefined {
+  const r = result as { modelUsage?: unknown; usage?: unknown };
+  if (r.modelUsage && typeof r.modelUsage === "object" && Object.keys(r.modelUsage).length > 0) {
+    return oneShotUsage(usageFromResult(result, undefined));
+  }
+  if (!r.usage || typeof r.usage !== "object") return undefined;
+  const u = r.usage as Record<string, unknown>;
+  return oneShotUsage({
+    inputTokens: count(u.input_tokens),
+    outputTokens: count(u.output_tokens),
+    cachedInputTokens: count(u.cache_read_input_tokens),
+    cacheWriteTokens: count(u.cache_creation_input_tokens),
+    costUsd: num(result, "total_cost_usd"),
+  });
+}
+
+/** The model that used the most tokens in a `result` message's `modelUsage`, if any. */
+function answeringModel(result: unknown): string | undefined {
+  const byModel = (result as { modelUsage?: unknown }).modelUsage;
+  if (!byModel || typeof byModel !== "object") return undefined;
+  let best: { model: string; tokens: number } | undefined;
+  for (const [model, entry] of Object.entries(byModel as Record<string, unknown>)) {
+    const e = (entry ?? {}) as { inputTokens?: unknown; outputTokens?: unknown };
+    const tokens = (Number(e.inputTokens) || 0) + (Number(e.outputTokens) || 0);
+    if (model && (!best || tokens > best.tokens)) best = { model, tokens };
+  }
+  return best?.model;
+}
 
 /**
  * Why a one-shot's `result` message failed. An error the CLI reports as a turn (a usage limit, an
@@ -39,7 +81,7 @@ export class ClaudeUtilityModel implements UtilityModel {
 
   constructor(private readonly resolveExecutable: () => ResolvedCommand | undefined) {}
 
-  async runOneShot(request: OneShotRequest): Promise<string> {
+  async runOneShot(request: OneShotRequest): Promise<OneShotAnswer> {
     const exe = this.resolveExecutable();
     if (!exe) throw new Error("Claude Code is not installed");
     const { signal, dispose } = oneShotSignal(request);
@@ -74,15 +116,17 @@ export class ClaudeUtilityModel implements UtilityModel {
           }
         }
         if (message.type === "result") {
+          const usage = resultUsage(message);
+          const model = answeringModel(message);
           if (message.subtype !== "success" || message.is_error) {
-            throw new Error(oneShotFailure(message));
+            throw new OneShotError(oneShotFailure(message), usage, model);
           }
-          return (str(message, "result") ?? text).trim();
+          return { text: (str(message, "result") ?? text).trim(), model, usage };
         }
       }
       if (signal.aborted)
         throw signal.reason instanceof Error ? signal.reason : new Error("Aborted");
-      return text.trim();
+      return { text: text.trim() };
     } finally {
       dispose();
     }

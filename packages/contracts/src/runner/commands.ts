@@ -20,6 +20,7 @@ import {
 } from "../provider";
 import { ProviderHistoryCommandResults, ProviderHistoryCommands } from "../provider-history";
 import { OsSandbox } from "../sandbox";
+import { OneShotResult } from "../small-jobs";
 import { BrowserCommandResults, BrowserCommands } from "./browser";
 import { BrowserFormCommandResults, BrowserFormCommands } from "./browser-forms";
 import { CheckpointIndex, DiffFileStat, RecordedCheckpoint } from "./checkpoint";
@@ -473,7 +474,7 @@ export const RunnerCommandResults = {
     providers: z.array(ProviderInfo).optional(),
   }),
   "provider.models": ProjectModels,
-  "provider.oneShot": z.object({ text: z.string(), model: z.string() }),
+  "provider.oneShot": OneShotResult,
   "provider.fork": z.object({ resumeToken: z.string().min(1) }),
   ...ProviderHistoryCommandResults,
   "workspace.prepare": z.object({

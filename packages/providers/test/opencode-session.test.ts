@@ -675,17 +675,21 @@ describe("OpenCode utility model", () => {
       system: "Be brief",
       model: "openai/gpt-5.5",
     });
-    expect(text).toBe("echo: Be brief\n\n---\n\nSummarise via openai/gpt-5.5");
+    // generate/text reports no token counts: the answer carries none (unknown, not 0).
+    expect(text).toEqual({
+      text: "echo: Be brief\n\n---\n\nSummarise via openai/gpt-5.5",
+      model: "openai/gpt-5.5",
+    });
     expect(util.providerId).toBe("opencode");
   });
 
   it("picks the cheapest model of the default's provider when Settings name none", async () => {
     const util = adapter().utilityModel();
     // The default is Opus on Anthropic: Haiku is cheaper there (GPT-5.5 is on another provider).
-    expect(await util.runOneShot({ prompt: "Title", model: util.defaultModel })).toBe(
+    expect((await util.runOneShot({ prompt: "Title", model: util.defaultModel })).text).toBe(
       "echo: Title via anthropic/claude-haiku-5-5",
     );
-    expect(await util.runOneShot({ prompt: "Title", model: "default" })).toBe(
+    expect((await util.runOneShot({ prompt: "Title", model: "default" })).text).toBe(
       "echo: Title via anthropic/claude-haiku-5-5",
     );
   });
@@ -693,7 +697,7 @@ describe("OpenCode utility model", () => {
   it("waits for a chosen model that OpenCode is still loading", async () => {
     process.env.FAKE_OPENCODE_MODE = "slow-models";
     const util = adapter().utilityModel();
-    expect(await util.runOneShot({ prompt: "Title", model: "openai/gpt-5.5" })).toBe(
+    expect((await util.runOneShot({ prompt: "Title", model: "openai/gpt-5.5" })).text).toBe(
       "echo: Title via openai/gpt-5.5",
     );
     // One that OpenCode never lists fails with OpenCode's own message.
@@ -707,6 +711,6 @@ describe("OpenCode utility model", () => {
   it("leaves the model to OpenCode when the model list can't be read", async () => {
     process.env.FAKE_OPENCODE_MODE = "models-error";
     const util = adapter().utilityModel();
-    expect(await util.runOneShot({ prompt: "Title" })).toBe("echo: Title via default");
+    expect(await util.runOneShot({ prompt: "Title" })).toEqual({ text: "echo: Title via default" });
   });
 });

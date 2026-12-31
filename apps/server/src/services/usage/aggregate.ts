@@ -168,7 +168,8 @@ export function totalsOf(rows: PricedRow[], prices: ModelPrice[] = []): UsageTot
     t.costUsd += r.costUsd;
     if (r.costSource === "estimated") t.estimatedCostUsd += r.costUsd;
     if (r.costSource === "unpriced" && tokensOf(r) > 0) t.unpricedTurns++;
-    sessions.add(r.sessionId);
+    // A small job's row belongs to no session (its id is "").
+    if (r.sessionId) sessions.add(r.sessionId);
   }
   const prompt = t.inputTokens + t.cacheReadTokens + t.cacheWriteTokens;
   const cacheSavingsUsd = totalCacheSavingsUsd(rows, prices);
@@ -240,7 +241,7 @@ export function seriesOf(
     if (r.costSource === "estimated") s.estimatedCostUsd += r.costUsd;
     s.tokens += tokens;
     s.turns++;
-    s.sessionSet.add(r.sessionId);
+    if (r.sessionId) s.sessionSet.add(r.sessionId);
     if (i !== undefined) {
       s.dailyCostUsd[i] = (s.dailyCostUsd[i] ?? 0) + r.costUsd;
       s.dailyTokens[i] = (s.dailyTokens[i] ?? 0) + tokens;
@@ -276,7 +277,7 @@ function sum(values: number[]): number {
   return values.reduce((a, b) => a + b, 0);
 }
 
-/** Per-session totals, most expensive first. */
+/** Per-session totals, most expensive first (small jobs, in no session, are left out). */
 export function sessionTotals(rows: PricedRow[]) {
   const map = new Map<
     string,
@@ -291,6 +292,7 @@ export function sessionTotals(rows: PricedRow[]) {
     }
   >();
   for (const r of rows) {
+    if (!r.sessionId) continue; // Small jobs belong to no session.
     const s = map.get(r.sessionId) ?? {
       sessionId: r.sessionId,
       costUsd: 0,

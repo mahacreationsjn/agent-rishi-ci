@@ -119,7 +119,7 @@ describe.skipIf(!LIVE)("Codex live smoke", () => {
   it("steers a running turn", { timeout: LIVE_TIMEOUT }, () => checkSteer(adapter, base));
 
   it("answers a utility one-shot", { timeout: LIVE_TIMEOUT }, async () => {
-    const text = await adapter
+    const { text } = await adapter
       .utilityModel()
       .runOneShot({ prompt: "Reply with exactly the word pong and nothing else." });
     expect(text.toLowerCase()).toContain("pong");
