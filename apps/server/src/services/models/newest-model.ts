@@ -1,5 +1,4 @@
 import {
-  type BudgetHold,
   canStayOnModel,
   findModelInfo,
   type InboxItem,
@@ -12,10 +11,7 @@ import {
   type Settings,
   supportsNewest,
 } from "@agent-rishi/contracts";
-import type { Db } from "../../db/client";
 import { badRequest, conflict } from "../errors";
-import type { InboxService } from "../inbox-service";
-import type { RunnerPort } from "../runner-port";
 import {
   evaluateNewestModel,
   fallbackModelForTarget,
@@ -25,44 +21,16 @@ import {
 import {
   billingFromAuthLookup,
   listSignature,
+  type NewestModelServiceDeps,
   readPendingModelUpdate,
   runnerTargetKey,
 } from "./newest-model-pending";
 import { RoleModelStateStore } from "./newest-model-store";
 
+export type { NewestModelServiceDeps };
 export { runnerTargetKey };
 
 const ROLES: readonly Role[] = ["orchestrator", "pm", "agent"];
-
-export interface NewestModelServiceDeps {
-  db: Db;
-  inbox: InboxService;
-  settings: {
-    get(): Settings;
-    update(patch: { providers: Partial<Settings["providers"]> }): Settings;
-  };
-  runner: RunnerPort;
-  /** Resolve the runner port for a remote `targetKey` (never returns the home runner). */
-  runnerForTarget?: (targetKey: string) => RunnerPort | undefined;
-  /**
-   * Provider authMethod lookup for CLI sign-in vs API-key billing. Return `undefined` before the
-   * first setup check since start finishes, and `null` when checked but billing is unknown.
-   */
-  authMethod?: (provider: string) => string | null | undefined;
-  /** Whether the model profile refuses a target model for `code-agent`. */
-  refusal: (provider: string, model: string) => string | null;
-  /** Budget holds for a `(role, provider, model, projectId)`. */
-  budgetHolds?: (input: {
-    role: Role;
-    provider: string;
-    model: string | null;
-    projectId: string | null;
-  }) => readonly BudgetHold[];
-  /** Notify UI clients after a settings change (`settings.updated`). */
-  onSettingsChanged?: (settings: Settings) => void;
-  now?: () => string;
-  log?: (message: string) => void;
-}
 
 /**
  * Tracks each role's **Newest** model per `(role, provider, targetKey)` without mutating running
@@ -177,7 +145,7 @@ export class NewestModelService {
     }
   }
 
-  /** Re-evaluate all roles once the first setup check finishes and billing is known. */
+  /** Re-evaluate all roles after a completed setup check updates billing information. */
   onBillingChecked(): void {
     for (const p of this.deps.runner.providers()) {
       for (const role of ROLES) {
@@ -278,6 +246,9 @@ export class NewestModelService {
     const state = this.store.get(role, provider, targetKey);
     const pending = readPendingModelUpdate(this.deps.inbox, role, provider, targetKey, state);
     const decision = this.evalFor(role, provider, models, { ...opts, targetKey, state, pending });
+    if (decision.action === "noop" && decision.waitingForBilling) {
+      this.deps.requestBillingCheck?.();
+    }
     this.store.persistDecision(
       role,
       provider,

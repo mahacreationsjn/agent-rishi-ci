@@ -155,7 +155,7 @@ describe("issue #174: billing not checked yet since start", () => {
       profileRefusal: () => null,
       budgetHolds: () => [],
     });
-    expect(withOld).toEqual({ action: "noop", effectiveModel: "m-1" });
+    expect(withOld).toEqual({ action: "noop", effectiveModel: "m-1", waitingForBilling: true });
 
     // Tracked model gone -> noop with blockedReason
     const withoutOld = evaluateNewestModel({
@@ -403,6 +403,121 @@ describe("issue #174: billing not checked yet since start", () => {
         trackedModel: "free-2",
         pendingOfferModel: "unknown-3",
       });
+    } finally {
+      dbHandle.close();
+      await removeTree(dir);
+    }
+  });
+
+  it("ends the billing hold automatically on a headless server with no UI request", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "agent-rishi-newest-headless-"));
+    const dbHandle = openDatabase(join(dir, "agent-rishi.db"));
+    try {
+      const store = new EventStore(dbHandle.db);
+      const inbox = new InboxService(dbHandle.db, store, () => async () => {});
+      const settings = new SettingsStore(join(dir, "settings.json"));
+      settings.update({
+        providers: { agent: { provider: "claude", model: "big", followNewest: true } },
+      });
+
+      const v1 = [
+        provider("claude", [model({ id: "big", resolvedId: "big-v1", isDefault: true })]),
+      ];
+      const v2 = [
+        provider("claude", [model({ id: "big", resolvedId: "big-v2", isDefault: true })]),
+      ];
+      let providers = v1;
+      const runner: RunnerPort = {
+        isConnected: () => true,
+        runnerId: () => "local",
+        providers: () => providers,
+        mcpProxyUrl: () => null,
+        waitForConnection: async () => true,
+        request: async () => {
+          throw new Error("unused");
+        },
+      };
+      const deferred = Promise.withResolvers<ProviderStatus[]>();
+      const detectProviders = vi.fn(() => deferred.promise);
+      let setupRef: SetupService | undefined;
+      const { newestModel } = createModelServices({
+        paths: { profiles: join(dir, "profiles") },
+        db: dbHandle.db,
+        store,
+        inbox,
+        settings,
+        runner,
+        runners: { forRunnerId: () => runner } as never,
+        connections: { list: () => [] } as never,
+        mediaEngines: [],
+        setup: () => setupRef,
+        usage: () => undefined,
+      });
+      setupRef = new SetupService({
+        exec: async () => ({
+          code: 1,
+          stdout: "",
+          stderr: "",
+          notFound: false,
+          timedOut: false,
+          path: null,
+        }),
+        settings,
+        detectProviders,
+        onChecked: () => newestModel.onBillingChecked(),
+      });
+
+      // Establish baseline big-v1, then simulate the alias moving before any setup check runs.
+      newestModel.onProvidersUpdated(v1, { ready: true });
+      expect(detectProviders).not.toHaveBeenCalled();
+      providers = v2;
+      newestModel.onProvidersUpdated(v2, { ready: true });
+
+      // Moving to big-v2 hit the billing hold and started the check without any UI request.
+      expect(detectProviders).toHaveBeenCalledTimes(1);
+      expect(newestModel.getState("agent", "claude")).toMatchObject({
+        trackedModel: "big-v1",
+        pendingOfferModel: null,
+        lastNotifiedKey: null,
+      });
+
+      // While the check is still in flight, a new session waits with the billing-check reason
+      // and does not start a second duplicate check.
+      expect(() =>
+        newestModel.resolveForNewSession({
+          role: "agent",
+          provider: "claude",
+          models: v2[0]?.models ?? [],
+          targetKey: "local",
+          projectId: null,
+        }),
+      ).toThrowError(/Waiting to check how claude is billed/i);
+      expect(detectProviders).toHaveBeenCalledTimes(1);
+
+      // Once the background check finishes (api_key), the hold ends and the offer is posted.
+      deferred.resolve([
+        {
+          providerId: "claude",
+          installed: true,
+          version: "1.0.0",
+          executablePath: "/usr/bin/claude",
+          loggedIn: true,
+          authMethod: "api_key",
+          account: null,
+          loginExpiresAt: null,
+          supported: true,
+          issues: [],
+          checkedAt: "2026-12-31T10:00:00.000Z",
+          level: "verified",
+        },
+      ]);
+      await vi.waitFor(() => {
+        expect(newestModel.getState("agent", "claude")?.pendingOfferModel).toBe("big-v2");
+      });
+      expect(
+        inbox.list({ status: "open" }).find((i) => i.id.startsWith(NEWEST_MODEL_INBOX_PREFIX))
+          ?.modelUpdate,
+      ).toMatchObject({ mode: "offered", source: "api", fromModel: "big-v1", toModel: "big-v2" });
     } finally {
       dbHandle.close();
       await removeTree(dir);

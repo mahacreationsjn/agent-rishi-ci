@@ -1,12 +1,49 @@
 import {
+  type BudgetHold,
   type InboxItem,
   type ModelInfo,
   NEWEST_MODEL_INBOX_PREFIX,
   type Role,
+  type Settings,
 } from "@agent-rishi/contracts";
+import type { Db } from "../../db/client";
+import type { InboxService } from "../inbox-service";
 import type { RunnerPort } from "../runner-port";
 import { billingFromAuthMethod } from "../usage/billing";
 import type { RoleModelStateRow } from "./newest-model-eval";
+
+/** Dependencies for constructing `NewestModelService`. */
+export interface NewestModelServiceDeps {
+  db: Db;
+  inbox: InboxService;
+  settings: {
+    get(): Settings;
+    update(patch: { providers: Partial<Settings["providers"]> }): Settings;
+  };
+  runner: RunnerPort;
+  /** Resolve the runner port for a remote `targetKey` (never returns the home runner). */
+  runnerForTarget?: (targetKey: string) => RunnerPort | undefined;
+  /**
+   * Provider authMethod lookup for CLI sign-in vs API-key billing. Return `undefined` before the
+   * first setup check since start finishes, and `null` when checked but billing is unknown.
+   */
+  authMethod?: (provider: string) => string | null | undefined;
+  /** Start a background setup check when a role is held because billing hasn't been checked yet. */
+  requestBillingCheck?: () => void;
+  /** Whether the model profile refuses a target model for `code-agent`. */
+  refusal: (provider: string, model: string) => string | null;
+  /** Budget holds for a `(role, provider, model, projectId)`. */
+  budgetHolds?: (input: {
+    role: Role;
+    provider: string;
+    model: string | null;
+    projectId: string | null;
+  }) => readonly BudgetHold[];
+  /** Notify UI clients after a settings change (`settings.updated`). */
+  onSettingsChanged?: (settings: Settings) => void;
+  now?: () => string;
+  log?: (message: string) => void;
+}
 
 /** Snapshot signature of a provider's model list so unchanged broadcasts do no work. */
 export function listSignature(models: readonly ModelInfo[]): string {
@@ -79,6 +116,16 @@ export function readPendingModelUpdate(
   };
 }
 
+function formatRefusal(kind: string, toModel: string, detail: string): string {
+  if (kind === "profile" && detail) return detail;
+  if (kind === "budget") {
+    return detail
+      ? `Stopped by a budget (${detail}) for ${toModel}.`
+      : `Stopped by a budget for ${toModel}.`;
+  }
+  return `Waiting because ${toModel} was refused.`;
+}
+
 function parsePendingRefusal(
   notifyKey: string | null | undefined,
   trackedModel: string | null | undefined,
@@ -94,13 +141,7 @@ function parsePendingRefusal(
     const detailSep = afterArrow.indexOf(":");
     const toModel = detailSep >= 0 ? afterArrow.slice(0, detailSep) : afterArrow;
     const detail = detailSep >= 0 ? afterArrow.slice(detailSep + 1) : "";
-    if (kind === "profile" && detail) return detail;
-    if (kind === "budget") {
-      return detail
-        ? `Stopped by a budget (${detail}) for ${toModel}.`
-        : `Stopped by a budget for ${toModel}.`;
-    }
-    return `Waiting because ${toModel} was refused.`;
+    return formatRefusal(kind, toModel, detail);
   }
   const detailSep = body.indexOf(":");
   const transition = detailSep >= 0 ? body.slice(0, detailSep) : body;
@@ -110,13 +151,7 @@ function parsePendingRefusal(
     const fromModel = transition.slice(0, arrow);
     const toModel = transition.slice(arrow + 2);
     if (trackedModel && fromModel !== trackedModel) return null;
-    if (kind === "profile" && detail) return detail;
-    if (kind === "budget") {
-      return detail
-        ? `Stopped by a budget (${detail}) for ${toModel}.`
-        : `Stopped by a budget for ${toModel}.`;
-    }
-    return `Waiting because ${toModel} was refused.`;
+    return formatRefusal(kind, toModel, detail);
   }
   return detail || "Waiting because the newer model was refused.";
 }

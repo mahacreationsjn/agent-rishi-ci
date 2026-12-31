@@ -73,8 +73,10 @@ export type NewestModelDecision =
       clearOffer?: boolean;
       clearNotified?: boolean;
       updatedCost?: "free" | "paid" | null;
-      /** Set when a pending offer/refusal blocks new sessions while the list is unreadable. */
+      /** Set when a pending offer/refusal or unchecked billing blocks new sessions. */
       blockedReason?: string;
+      /** True when a move was held only because provider billing hasn't been checked yet. */
+      waitingForBilling?: boolean;
     }
   | {
       action: "baseline";
@@ -262,6 +264,7 @@ export function evaluateNewestModel(input: NewestModelEvalInput): NewestModelDec
     return {
       action: "noop",
       effectiveModel: launchOld,
+      waitingForBilling: true,
       ...(launchOld === null
         ? { blockedReason: `${why} ${stay.canStay ? "" : stay.reason}`.trim() }
         : {}),

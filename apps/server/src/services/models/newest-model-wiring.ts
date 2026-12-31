@@ -56,6 +56,13 @@ export function createModelServices(deps: {
       const check = status.checks.find((c) => c.id === provider);
       return check && "authMethod" in check ? (check.authMethod ?? null) : null;
     },
+    requestBillingCheck: () => {
+      const setup = deps.setup();
+      if (!setup || setup.lastStatus) return;
+      void setup.status().catch((err) => {
+        deps.log?.(`billing check failed: ${err instanceof Error ? err.message : String(err)}`);
+      });
+    },
     refusal: (provider, model) => models.refusal({ provider, model }, "code-agent"),
     budgetHolds: ({ role, provider, model, projectId }) =>
       deps.usage()?.budgetGate({
