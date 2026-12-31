@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { WhisperModelId } from "@agent-rishi/contracts";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ServiceError } from "../src/services/errors";
 import type { ModelPin, RuntimePin } from "../src/services/voice/local/catalog";
 import { MODEL_PINS, RUNTIME_PINS } from "../src/services/voice/local/catalog";
@@ -189,9 +189,17 @@ describe("local Whisper service", () => {
 
   it("resumes a cut download with a range request", async () => {
     const body = models["base.en"] as Buffer;
-    fake.files.set("/base.en.bin", { body, cutAfter: 20_000 });
+    let releaseCut!: () => void;
+    const cutWhen = new Promise<void>((resolve) => {
+      releaseCut = resolve;
+    });
+    fake.files.set("/base.en.bin", { body, cutAfter: 20_000, cutWhen });
     const { svc } = service();
     svc.download("base.en");
+    await vi.waitFor(() => {
+      expect(svc.status().models[0]?.receivedBytes).toBe(20_000);
+    });
+    releaseCut();
     await svc.settled();
     const cut = svc.status().models[0];
     expect(cut?.state).toBe("failed");
@@ -205,9 +213,17 @@ describe("local Whisper service", () => {
 
   it("starts over when the server ignores the range", async () => {
     const body = models["base.en"] as Buffer;
-    fake.files.set("/base.en.bin", { body, cutAfter: 10_000, ignoreRange: true });
+    let releaseCut!: () => void;
+    const cutWhen = new Promise<void>((resolve) => {
+      releaseCut = resolve;
+    });
+    fake.files.set("/base.en.bin", { body, cutAfter: 10_000, cutWhen, ignoreRange: true });
     const { svc } = service();
     svc.download("base.en");
+    await vi.waitFor(() => {
+      expect(svc.status().models[0]?.receivedBytes).toBe(10_000);
+    });
+    releaseCut();
     await svc.settled();
     svc.download("base.en");
     await svc.settled();

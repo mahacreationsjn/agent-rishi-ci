@@ -8,6 +8,8 @@ export interface FakeFile {
   body: Buffer;
   /** Cut the connection after this many bytes (once), to test resuming. */
   cutAfter?: number;
+  /** Wait for this to settle before destroying the socket on `cutAfter` (avoids timer races). */
+  cutWhen?: Promise<void>;
   /** Ignore `Range` and always send the whole file. */
   ignoreRange?: boolean;
   /** Wait this long before each chunk (to cancel mid-download). */
@@ -53,9 +55,12 @@ export async function startFakeDownloads(): Promise<FakeDownloads> {
     const body = file.body.subarray(start);
     if (file.cutAfter !== undefined) {
       const cut = file.cutAfter;
+      const wait = file.cutWhen;
       file.cutAfter = undefined;
+      file.cutWhen = undefined;
       res.write(body.subarray(0, cut));
-      setTimeout(() => res.destroy(), 20);
+      if (wait) void wait.finally(() => res.destroy());
+      else setTimeout(() => res.destroy(), 20);
       return;
     }
     const chunk = 4096;

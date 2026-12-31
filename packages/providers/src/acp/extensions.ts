@@ -2,6 +2,7 @@ import type { ReasoningEffort, SessionApiConnection } from "@agent-rishi/contrac
 import type { ApprovalBroker } from "../approvals";
 import type { RiskContext } from "../policy/risk";
 import type { ResolvedCommand } from "../util/exec";
+import type { AcpLastMessage, AcpTurnOutcome } from "./errors";
 import type { AcpToolFacts, AcpToolState } from "./items";
 import type { AcpEventMapper, ThreadCtx } from "./mapper";
 import type {
@@ -186,6 +187,11 @@ export interface AcpAgentSpec {
   mcpConfigFiles?: (cwd: string) => string[];
   /** The shell it runs commands in here, when that is known: commands are read as that shell does. */
   shell?: () => RiskContext["shell"];
+  /**
+   * Inspect the turn's last assistant message when a prompt ends with `end_turn`, for CLIs that
+   * report failures such as a reached quota as ordinary assistant text.
+   */
+  endOutcome?(last: AcpLastMessage): AcpTurnOutcome | undefined;
 }
 
 export interface AcpSessionConfig {
@@ -193,6 +199,8 @@ export interface AcpSessionConfig {
   spec: AcpAgentSpec;
   /** The agent reported its session setup (models, modes): for the adapter's model list. */
   onSetup?: (setup: AcpSessionSetup, info: AcpInitializeResult) => void;
+  /** Called after a turn ends, e.g. to refresh plan quota windows. */
+  onTurnEnd?: (threadId: string) => void;
   startTimeoutMs?: number;
   interruptTimeoutMs?: number;
 }

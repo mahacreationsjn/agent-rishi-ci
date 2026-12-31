@@ -1,6 +1,7 @@
 import type { FactoryItem, FactoryLoop, Project, Session } from "@agent-rishi/contracts";
 import { withAskedHead } from "./approval";
 import { awaitedRetry } from "./awaiting-retry";
+import { isCiStatusNote } from "./ci-logs";
 import { letGoReviewer } from "./cleanup";
 import type { FactoryContext } from "./context";
 import { failReview } from "./failures";
@@ -11,7 +12,7 @@ import { briefLessons } from "./lessons";
 import { skippedBySwitch } from "./limit-switch";
 import { handleReviewerProviderFailure } from "./limit-switch-reviewer";
 import { failItem } from "./outcomes";
-import { REVIEWER_NUDGE, reReviewPrompt, untrustedCommentsLine } from "./prompts";
+import { REVIEW_PROOF, REVIEWER_NUDGE, untrustedCommentsLine } from "./prompts";
 import { recheckPrompt } from "./prompts-integration";
 import {
   MAX_PROVIDER_RESTARTS,
@@ -29,12 +30,12 @@ import {
   recheckWhy,
   withoutRecheckRequest,
 } from "./recheck";
+import { preReviewBlocks, reReviewMessage } from "./review-comments";
 import { environmentStrikes, replaceBlockedReviewer } from "./review-environment";
 import { reviewHead } from "./review-head";
 import { pickReviewer, type ReviewerChoice, type ReviewerWait } from "./reviewer-choice";
 import { isBusy } from "./session-state";
 import { claimSlot, reviewTier } from "./slots";
-import { formatStaticQualitySection } from "./static-quality";
 import { mayAutoMerge } from "./trust";
 
 /**
@@ -128,7 +129,7 @@ async function startReviewer(
     strangers ? `${text}\n${strangers}` : text,
     text ? undefined : lessons,
     (session) => attach({ sessionId: session.id, provider: session.provider, note: choice.note }),
-    text ? "" : formatStaticQualitySection(pr),
+    text ? "" : preReviewBlocks(item, pr, REVIEW_PROOF),
   );
   if (res.status === "queued" && res.heldBy?.length) {
     return { waiting: res.heldBy[0]?.reason ?? "Held by Usage" };
@@ -203,7 +204,7 @@ export async function ensureReviewer(
     }
     const result = await ctx.sessions.message(
       item.reviewerSessionId,
-      reReviewPrompt(item),
+      await reReviewMessage(ctx, item),
       `${item.id}:rereview`,
     );
     if (result.heldBy?.length || result.awaitingFactoryAdmission) {
@@ -227,16 +228,15 @@ export async function ensureReviewer(
       const next = withReviewer(i, res);
       const { rereview_pending: _pending, ...rest } = next.nudges;
       const nudges = withAskedHead(rest, pr.headSha, ctx.now().toISOString());
-      return { ...next, note: null, nudges };
+      return { ...next, note: isCiStatusNote(next.note) ? next.note : null, nudges };
     });
   });
   if ("waiting" in res) return ctx.store.updateItem(item.id, (i) => ({ ...i, note: res.waiting }));
-  if ("status" in res) {
+  if ("status" in res)
     return ctx.store.updateItem(item.id, (i) => ({
       ...i,
       note: `Review not started (${res.status})`,
     }));
-  }
   return ctx.store.item(item.id) ?? item;
 }
 

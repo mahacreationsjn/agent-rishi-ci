@@ -1,7 +1,9 @@
 import type { FactoryItem, FactoryLoop, Project } from "@agent-rishi/contracts";
 import { errorMessage } from "../errors";
 import { failedChecks, notAuthorFixable } from "./checks";
+import { DID_NOT_FAIL } from "./ci-logs";
 import { type FactoryContext, factoryNotice } from "./context";
+import type { CiFailureInfo } from "./github-port-types";
 import { stopBeforeAgentTurn } from "./item-budget";
 import { failItem, markStuck } from "./outcomes";
 import { prGone } from "./pr-gone";
@@ -10,6 +12,7 @@ import { MERGE_QUEUED } from "./queue";
 import { repairSlot } from "./rebase";
 import { reviseRoundsAllowed } from "./rereview";
 import { revertBlocked } from "./revert-blocked";
+import { reviseCommentsBlock } from "./review-comments";
 
 /**
  * Failed merge checks (§10.1, Review and revise): a revise round when one is allowed, the
@@ -36,6 +39,18 @@ export function failReview(
   return handleFailure(ctx, project, loop, current);
 }
 
+/** Most times the factory asks for a new run after a cancelled/startup-failure/error check. */
+export const MAX_CI_RERUNS = 2;
+
+const CI_RERUN = "ci_rerun_";
+
+/** How many times the factory already requested a new CI run for a non-failure check. */
+export function ciReruns(item: Pick<FactoryItem, "nudges">): number {
+  let n = 0;
+  while (item.nudges[`${CI_RERUN}${n + 1}`]) n++;
+  return n;
+}
+
 /**
  * Failed checks: a revise round if allowed, otherwise the item fails (and may pause). A builder
  * session that died is resumed by the revise message; only one a person stopped ends it.
@@ -47,6 +62,8 @@ export async function handleFailure(
   item: FactoryItem,
   /** The base branch, when the PR also has merge conflicts with it. */
   conflictsWith: string | null = null,
+  /** Structured CI failure details (job, failing tests, redacted log excerpts). */
+  ciFailures: readonly CiFailureInfo[] = [],
 ): Promise<FactoryLoop> {
   // A PR that merged or closed since the step read it needs no revise round, and isn't failed.
   if (prGone(ctx, item)) return loop;
@@ -88,7 +105,7 @@ export async function handleFailure(
     }
     const result = await ctx.sessions.message(
       builder.id,
-      fixPrompt(item, failed, conflictsWith),
+      fixPrompt(item, failed, conflictsWith, ciFailures, await reviseCommentsBlock(ctx, item)),
       `${item.id}:fix:${item.attempts + 1}`,
     );
     if (result.heldBy?.length || result.awaitingFactoryAdmission) {
@@ -144,6 +161,24 @@ async function ciNeverStarted(
   item: FactoryItem,
 ): Promise<FactoryLoop> {
   const detail = item.checks.find((c) => c.name === "ci")?.detail ?? "CI never started";
+  if (detail.startsWith(DID_NOT_FAIL)) {
+    const count = ciReruns(item);
+    if (count >= MAX_CI_RERUNS) {
+      return markStuck(
+        ctx,
+        loop,
+        item,
+        `CI did not finish cleanly after ${MAX_CI_RERUNS} new run requests (${detail})`,
+        "Look at the linked run(s) to see why CI was cancelled, errored, or timed out before starting, then re-run CI or retry the item.",
+      );
+    }
+    const at = ctx.now().toISOString();
+    const updated = ctx.store.updateItem(item.id, (i) => ({
+      ...i,
+      nudges: { ...i.nudges, [`${CI_RERUN}${count + 1}`]: at },
+    }));
+    return failItem(ctx, loop, updated, `ci: ${detail}`, { kind: "infrastructure" });
+  }
   const actions = await ctx.github.actionsAvailable(item.projectId).catch(() => null);
   if (actions === false) {
     return markStuck(

@@ -19,6 +19,7 @@ export const ITEM_DEFAULTS = {
   specApproval: null,
   nudges: {},
   pendingSwitch: null,
+  ciFlakyFailures: {},
   seenCommenters: [],
   largeChange: null,
   sessionsArchivedAt: null,

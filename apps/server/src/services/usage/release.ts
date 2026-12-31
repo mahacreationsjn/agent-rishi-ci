@@ -33,6 +33,8 @@ export interface BudgetReleaseDeps extends RunnerDeps {
   heldVideoJobs?: () => Iterable<{ heldBy?: NonNullable<StoredStartMeta["pending"]>["heldBy"] }>;
   /** Updates `InboxItem.budget.held` after starts/messages/compactions are held or released. */
   syncHeldSummaries?: () => void;
+  /** Called whenever a release sweep runs so budget-deferred newest-model checks re-run. */
+  onWake?: () => void;
   log?: (message: string) => void;
 }
 
@@ -89,6 +91,11 @@ export class BudgetRelease {
   /** Trigger a coalesced release sweep. Safe to call synchronously from any state change. */
   wake(): void {
     if (this.stopped) return;
+    try {
+      this.deps.onWake?.();
+    } catch (error) {
+      this.failed("newest model", error);
+    }
     if (this.activePromise) {
       this.wakeAgain = true;
       return;

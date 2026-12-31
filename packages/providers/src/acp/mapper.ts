@@ -10,7 +10,8 @@ import type {
   UserInput,
 } from "@agent-rishi/contracts";
 import { count as int } from "../util/text";
-import type { AcpTurnOutcome } from "./errors";
+import type { AcpLastMessage, AcpTurnOutcome } from "./errors";
+import { turnEndEvent } from "./errors";
 import {
   type AcpToolContext,
   type AcpToolFacts,
@@ -84,7 +85,9 @@ export class AcpEventMapper {
   /** While `session/load` replays the history: every update is dropped. */
   replaying = false;
   private turnId: string | undefined;
-  private text: { id: string; kind: "assistant_message" | "reasoning"; text: string } | undefined;
+  private text:
+    | { id: string; kind: "assistant_message" | "reasoning"; text: string; lastChunk?: string }
+    | undefined;
   private seq = 0;
   private readonly tools = new Map<string, AcpToolState>();
   private todos: { ctx: ThreadCtx; item: ItemOf<"todo_list"> } | undefined;
@@ -104,6 +107,11 @@ export class AcpEventMapper {
   /** The current turn's context, while one runs. */
   ctx(): ThreadCtx | undefined {
     return this.turnId ? { threadId: this.threadId, turnId: this.turnId } : undefined;
+  }
+  lastMessage(): AcpLastMessage | undefined {
+    return this.text?.kind === "assistant_message"
+      ? { text: this.text.text, lastChunk: this.text.lastChunk ?? "" }
+      : undefined;
   }
 
   /** A tool call of this turn that has started and not finished yet. */
@@ -312,26 +320,7 @@ export class AcpEventMapper {
       this.todos = undefined;
     }
     this.turnId = undefined;
-    if (outcome.type === "completed") {
-      this.opts.emit({
-        type: "turn.completed",
-        ...ctx,
-        stopReason: outcome.stopReason ?? "end_turn",
-      });
-    } else if (outcome.type === "interrupted") {
-      this.opts.emit({ type: "turn.interrupted", ...ctx, reason: outcome.reason ?? "user" });
-    } else {
-      this.opts.emit({
-        type: "turn.failed",
-        ...ctx,
-        error: {
-          code: outcome.code ?? "turn_failed",
-          message: outcome.message,
-          ...(outcome.detail ? { detail: outcome.detail } : {}),
-          ...(outcome.kind ? { kind: outcome.kind } : {}),
-        },
-      });
-    }
+    this.opts.emit(turnEndEvent(ctx, outcome));
   }
 
   // ---------------------------------------------------------------- internals
@@ -354,6 +343,7 @@ export class AcpEventMapper {
       });
     }
     this.text.text += text;
+    this.text.lastChunk = text;
     this.opts.emit({
       type: "item.delta",
       ...ctx,

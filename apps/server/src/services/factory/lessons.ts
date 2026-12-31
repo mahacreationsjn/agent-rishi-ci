@@ -13,6 +13,7 @@ import { commentersText, untrustedCommenters } from "./comment-trust";
 import type { FactoryContext } from "./context";
 import { localDay } from "./policy";
 import type { BriefLessons } from "./prompts";
+import { reviewerCommentsBlock } from "./review-comments";
 
 /**
  * The factory's lessons (§10.1): general rules its reviewers record with their verdicts, kept per
@@ -78,6 +79,7 @@ export async function briefLessons(
     lessons: learn ? lessonsInBriefs(ctx, projectId) : [],
     learn,
     untrusted: commenters ?? [],
+    ...(role === "reviewer" ? { comments: await reviewerCommentsBlock(ctx, item) } : {}),
     ...(work?.on() && trusted
       ? {
           memory: work.forBrief({

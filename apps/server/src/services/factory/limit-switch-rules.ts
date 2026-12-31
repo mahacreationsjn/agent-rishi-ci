@@ -1,9 +1,4 @@
-import type {
-  BillingMode,
-  FactoryItem,
-  FactoryTuning,
-  Project,
-} from "@agent-rishi/contracts";
+import type { BillingMode, FactoryItem, FactoryTuning, Project } from "@agent-rishi/contracts";
 import { PROVIDER_FAILURE_BACKOFF_MS } from "./availability";
 import { type FactoryContext, raiseInbox } from "./context";
 

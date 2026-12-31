@@ -58,7 +58,9 @@ export async function kickCi(
     item = ctx.store.updateItem(item.id, (i) => ({ ...i, nudges: { ...i.nudges, [KICK]: at } }));
   }
   if (!item.nudges[KICK]) return Boolean(kicked && agent && isBusy(agent));
-  if (pr.checks !== "none" || pr.mergeable === "conflicting" || !pr.headSha) {
+  const canRerun =
+    (pr.rerunChecks?.length ?? 0) > 0 && (pr.pendingChecks ?? 0) === 0 && pr.checks !== "failure";
+  if ((pr.checks !== "none" && !canRerun) || pr.mergeable === "conflicting" || !pr.headSha) {
     // CI started meanwhile, or a rebase (which makes a new head) comes first.
     ctx.store.updateItem(item.id, (i) => {
       const { [KICK]: _kick, ...nudges } = i.nudges;
@@ -67,19 +69,15 @@ export async function kickCi(
     return false;
   }
   const sha = pr.headSha;
+  const why = canRerun ? "CI did not fail" : "CI never started";
   try {
     if ((await ctx.github.behindBy(project.id, pr.ref.number, sha)) > 0) {
       await ctx.github.updateBranch(project.id, pr.ref.number, sha);
-      note(
-        ctx,
-        item,
-        "CI never started: updating the branch with the default branch to start it",
-        true,
-      );
+      note(ctx, item, `${why}: updating the branch with the default branch to start it`, true);
       return true;
     }
   } catch (error) {
-    note(ctx, item, `CI never started: could not update the branch (${errorMessage(error)})`);
+    note(ctx, item, `${why}: could not update the branch (${errorMessage(error)})`);
     return true;
   }
   const at = ctx.now().toISOString();
@@ -88,7 +86,7 @@ export async function kickCi(
     // Its turn holds an agent slot like any other the factory starts: wait for a free one,
     // after the reviews waiting for one (`slots.ts`).
     if (!repairSlot(ctx, project, item, agent)) {
-      note(ctx, item, "CI never started: waiting for a free agent to push a commit that starts it");
+      note(ctx, item, `${why}: waiting for a free agent to push a commit that starts it`);
       return true;
     }
     // Nothing for a PR that merged or closed since the step read it (`pr-gone.ts`).
@@ -103,7 +101,7 @@ export async function kickCi(
       const { [KICK]: _kick, ...nudges } = i.nudges;
       return {
         ...i,
-        note: "CI never started: the author pushes an empty commit to start it",
+        note: `${why}: the author pushes an empty commit to start it`,
         nudges: { ...nudges, [`${KICKED}${sha}`]: at },
       };
     });

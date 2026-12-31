@@ -142,6 +142,20 @@ Each cell: current rules / with the guidance.
 - **Runs that don't count:** nine more were done and thrown away, for $0.41: seven at the start, while errors in the measuring were being fixed, and two (both with the guidance, one passed and one failed) in which the system ended processes for want of memory. Seven others were broken off when the measurement stopped; the report doesn't hold their cost, about $0.25 by their token records. Everything together cost about $3.84.
 - **Changed on the way:** from run 40 on the measurement stops each agent once its task is done; before that, finished agents stayed and used up the machine's memory. The prompts, the tasks and the grading were the same throughout. Times vary with what else the machine was doing, and play no part in the rule.
 
+## The reviewer's proof of each rule
+
+The factory's reviewer can be asked to prove each rule instead of judging the whole (`REVIEW_PROOF` in `apps/server/src/services/factory/prompts-work.ts`, [software-factory.md](software-factory.md#reviews-that-prove-each-rule)): how each criterion and spec rule was checked, a second look at risky changes, and the pull request's comments in its brief. It is off until a measurement shows it finds more defects without more false alarms.
+
+**The cases** are `evals/review-brief/cases.json`: real pull requests of this repository, each with the commit under review, the commit its work started from and the defects found in it. They are #159 (first and second version), #164, #168 (first version) and two pull requests with no known defect (#175, #176). A defect a review reports in the last two counts as a false alarm until a person has looked at it. A test keeps the file well formed.
+
+**What to compare** is the old brief (`reviewerPrompt` with `proof` off) and the new one (on), each run once per case by the same model in a worktree at the case's head, with the pull request's comments left out of both, because the defects of these cases are named in those comments. Record for each brief: the defects found (a review's summary or verdict names the defect in its own words), the false alarms (a reported defect that isn't one), tokens and time. Run it only when a person starts it, within a budget they set, and repeat each case a few times: one run says little.
+
+**The rule for the default.** The new brief becomes the default only if it finds more defects without more false alarms. The numbers go in here.
+
+### Results
+
+Not measured yet. The cases and the switch are in place; nobody has run the comparison, and no runner for it exists beyond the cases file. `REVIEW_PROOF` stays off until it is run.
+
 ## The machine
 
 Each snapshot with its dependencies goes into the temp folder. Where that folder is kept in memory, as `/tmp` is in many Linux set-ups (WSL's too), an agent's type check can then run the machine out of it: set `TMPDIR` to a folder on the disk first, on the disk of pnpm's store, so installs link files instead of copying them. Agents also check the whole repository, with as many processes as there are processors: with less than about 1.5 GB for each, start the command under `taskset -c 0,1` (Linux), which its agents inherit. Run nothing else heavy beside it. On 8 GB with the swap already full that wasn't enough either: a type check still got stuck and its run timed out, so use a machine with more memory for a whole measurement.

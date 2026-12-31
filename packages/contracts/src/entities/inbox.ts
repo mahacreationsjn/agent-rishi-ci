@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { GitHubIssueRef, GitHubPrRef, Id, JsonValue, Timestamp } from "../common";
 import { IntegrationApproval } from "../integrations";
+import { InboxModelUpdate, NEWEST_MODEL_INBOX_PREFIX } from "../newest-model";
 import { BudgetHeldCounts } from "../usage";
 
 /** What an inbox item asks of the user (§11.1). */
@@ -109,6 +110,8 @@ export const InboxItem = z.object({
   budget: InboxBudgetRef.nullable().optional(),
   /** The state of an owner-only managed integration approval. */
   integration: IntegrationApproval.nullish(),
+  /** Structured payload for a role's newest-model notice (`inbox:newest-model:*`). */
+  modelUpdate: InboxModelUpdate.nullable().optional(),
   /**
    * How many times it happened; absent means once (`inboxAttempts`). A session has one
    * `run_failed` item: a later failure of the same session (a failed Retry, another crash)
@@ -214,6 +217,9 @@ export function pmResolveRefusal(
   if (item.kind === "triage") return null;
   if (item.id.startsWith(AUTOMATION_CHANGED_INBOX)) {
     return "The user reviews what changed in an automation; leave it to them.";
+  }
+  if (item.id.startsWith(NEWEST_MODEL_INBOX_PREFIX)) {
+    return "The user decides model changes for roles; leave it to them.";
   }
   if (item.kind === "message") {
     const waits = inboxWaitsOnYou(item) || INBOX_ACT_NOTIFY.includes(item.notify);

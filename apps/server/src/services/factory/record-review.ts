@@ -3,12 +3,25 @@ import { errorMessage } from "../errors";
 import type { FactoryContext } from "./context";
 import * as decisions from "./decisions";
 import { keepLessons } from "./lessons";
+import { REVIEW_PROOF } from "./prompts-work";
+import { proveVerdict } from "./review-proof";
 
 /**
  * Settle a verdict (or throw) before this returns; its lessons are kept once GitHub shows who
  * commented on the work.
  */
 export function recordReview(
+  ctx: FactoryContext,
+  session: Session,
+  verdict: ReviewVerdict,
+  /** Whether an approval has to prove each rule (`REVIEW_PROOF`). */
+  proof = REVIEW_PROOF,
+): Promise<Omit<decisions.ReviewOutcome, "forward">> {
+  if (!proof) return settle(ctx, session, verdict);
+  return proveVerdict(ctx, session, verdict).then((proved) => settle(ctx, session, proved));
+}
+
+function settle(
   ctx: FactoryContext,
   session: Session,
   verdict: ReviewVerdict,

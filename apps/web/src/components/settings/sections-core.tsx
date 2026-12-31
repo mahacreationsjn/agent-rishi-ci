@@ -18,6 +18,7 @@ import { CliUpdateModeSetting, ProviderCliUpdateInfo } from "./cli-updates";
 import { CustomModelSettings } from "./custom-models";
 import { ModelVisibilitySettings } from "./model-visibility";
 import { ProviderHistorySettings } from "./provider-history";
+import { RoleDefaultRow } from "./role-newest-setting";
 import { RoutingSettings } from "./routing-settings";
 import { Segmented, SettingRow, SettingsSection, useSettings } from "./settings-ui";
 import { TokenSaverSettingsSection } from "./token-saver";
@@ -224,42 +225,17 @@ export function ProviderSettings() {
       </SettingsSection>
       <SettingsSection
         title="Defaults per role"
-        description="Each role can run on any provider. Changing the provider of the orchestrator or of project managers starts a fresh conversation for them on their next message."
+        description="Each role can run on any provider. When a provider marks a default or alias target, turn on Newest to follow it for new sessions (running sessions keep their model, and it moves on if the model in use disappears). It follows automatically only on a CLI's own sign-in without a cost increase; API-key connections and free-to-paid or unknown-cost moves only offer the change in the Inbox. Model profiles, project defaults, routing and budgets decide first, and each WSL/SSH target uses its own model list. Changing the provider of the orchestrator or of project managers starts a fresh conversation for them on their next message."
       >
-        {roles.map(({ role, label, help }) => {
-          const current = settings.providers[role];
-          const auto = current.provider === "auto";
-          return (
-            <SettingRow key={role} label={label} help={help}>
-              <div className="rounded-lg border border-border px-1 py-0.5">
-                <ModelPicker
-                  providers={providers}
-                  align="end"
-                  placeholder="Auto"
-                  value={
-                    auto
-                      ? null
-                      : { provider: current.provider, model: current.model, effort: current.effort }
-                  }
-                  onChange={(next) => update({ providers: { [role]: next } })}
-                  footer={(close) => (
-                    <PickerFooterChoice
-                      active={auto}
-                      onClick={() => {
-                        update({
-                          providers: { [role]: { provider: "auto", model: null, effort: null } },
-                        });
-                        close();
-                      }}
-                    >
-                      Auto: the first ready provider and its default model
-                    </PickerFooterChoice>
-                  )}
-                />
-              </div>
-            </SettingRow>
-          );
-        })}
+        {roles.map(({ role, label, help }) => (
+          <RoleDefaultRow
+            key={role}
+            agentRole={role}
+            label={label}
+            help={help}
+            providers={providers}
+          />
+        ))}
         <SettingRow
           label="Switch provider automatically when a limit is hit"
           help="When the orchestrator's or a project manager's provider reaches its usage limit, Agent Rishi moves them to another ready provider, sends your message again and says so in their chat and the inbox. They move back once the limit has reset. They also move when the provider can't run them (signed out, too old, or it refuses the model), and then stay until you choose another one here. An agent whose project runs on a WSL or SSH target starts on another ready provider when its own can't run there. Off: the turn fails and waits for you."

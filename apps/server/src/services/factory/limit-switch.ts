@@ -199,9 +199,7 @@ export async function maybeSwitchBuilderOnLimit(
   try {
     taken = await ctx.sessions.sessionService.stopKeepingQueue(s.id);
   } catch (error) {
-    ctx.log?.(
-      `factory: ${item.id}: stopping ${s.id} before switch failed: ${errorMessage(error)}`,
-    );
+    ctx.log?.(`factory: ${item.id}: stopping ${s.id} before switch failed: ${errorMessage(error)}`);
     ctx.store.updateItem(item.id, (i) => ({ ...i, pendingSwitch: null }));
     return { switched: false, reason: "could not stop the old builder session" };
   }

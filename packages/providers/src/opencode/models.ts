@@ -50,6 +50,7 @@ export function modelInfoFromOpenCode(
   isDefault = false,
 ): ModelInfo {
   const context = m.limit?.context;
+  const price = basePrice(m);
   return {
     id: modelId(m),
     label: m.name || m.id,
@@ -57,6 +58,7 @@ export function modelInfoFromOpenCode(
     efforts: effortsOf(m),
     ...(isDefault ? { isDefault: true } : {}),
     ...(context && Number.isInteger(context) && context > 0 ? { contextWindow: context } : {}),
+    ...(price !== undefined ? { cost: price === 0 ? "free" : "paid" } : {}),
   };
 }
 

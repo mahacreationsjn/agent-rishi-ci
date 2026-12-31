@@ -24,6 +24,7 @@ import {
   WorkType,
 } from "./factory-pipeline";
 import { FactoryFailureKind, FactoryPrEntry } from "./factory-prs";
+import { boundProof, ReviewProofFields } from "./factory-review-proof";
 import {
   DigestSpotChecks,
   FactorySpotChecks,
@@ -139,6 +140,7 @@ export function boundVerdict<T extends ReviewVerdict>(verdict: T): T {
     vision: noted(verdict.vision),
     tests: noted(verdict.tests),
     security: { concerns: verdict.security.concerns.slice(0, VERDICT_ENTRIES).map(cut) },
+    ...boundProof(verdict),
   };
 }
 
@@ -175,6 +177,7 @@ export const ReviewVerdict = z.object({
    * verdicts stored before they existed.
    */
   followUps: ReviewFollowUps.optional(),
+  ...ReviewProofFields,
   /**
    * What stops an approval, with `request_changes`. `pr` (the default, when absent): something
    * wrong with the pull request (a defect, a missing criterion, red CI). `environment`: only the
@@ -315,6 +318,8 @@ export const FactoryItem = z.object({
   nudges: z.record(z.string(), Timestamp).default({}),
   /** In-progress builder provider switch at a usage limit (`factory-switch.ts`). */
   pendingSwitch: FactoryPendingSwitch.nullable().default(null),
+  /** Failing CI test or check names per head commit, kept so a passing re-run can note flakes. */
+  ciFlakyFailures: z.record(z.string(), z.string()).optional(),
   /**
    * Why the PM let this item go over the size limit (an initial scaffold, a stack migration:
    * work that can't be split). The size check then passes; every other check still applies.

@@ -52,7 +52,7 @@ import { imageLedger } from "./images/spend";
 import { InboxService } from "./inbox-service";
 import { RunFailedSettler } from "./inbox-settle";
 import { teamGithubIssuesAccess } from "./integrations/github-issues";
-import { ModelService } from "./models/model-service";
+import { createModelServices, type NewestModelService } from "./models/newest-model-wiring";
 import { RoutingService, type Runnable } from "./models/routing";
 import { UsageLimits } from "./models/usage-limits";
 import { GithubServicePort } from "./orchestration/github-port";
@@ -228,7 +228,8 @@ export interface AppServices {
   /** API-key and OpenAI-compatible connections (`docs/foundation.md` §4). */
   connections: ConnectionService;
   /** Capabilities and model profiles (`docs/foundation.md` §5). */
-  models: ModelService;
+  models: ReturnType<typeof createModelServices>["models"];
+  newestModel: NewestModelService;
   roleTemplates: RoleTemplateCatalog;
   teams: TeamService;
   planning: PlanningService;
@@ -383,15 +384,16 @@ export function createServices(opts: ServicesOptions): AppServices {
     new MediaEngineRegistry<VideoEngine>("video", [
       new GeminiVideoEngine(() => opts.secrets.get("gemini.apiKey")),
     ]);
-  const models = new ModelService({
-    profilesDir: opts.paths.profiles,
-    managedProfile: opts.managedModelProfile,
-    settings: opts.settings,
-    providers: () => opts.runner.providers(),
-    connections: () => connections.list(),
+  let setupRef: SetupService | undefined;
+  let usageRef: UsageService | undefined;
+  const { models, newestModel } = createModelServices({
+    ...opts,
+    inbox,
+    runners,
+    connections,
     mediaEngines: [...imageEngines.list(), ...videoEngines.list(), ELEVENLABS_SPEECH_ENGINE],
-    onSettingsChanged: (settings) =>
-      opts.store.append([{ type: "settings.updated", sessionId: null, payload: { settings } }]),
+    setup: () => setupRef,
+    usage: () => usageRef,
   });
   // Routing (§6): whether a CLI can take new work is the factory's provider availability, made
   // below; until then (and before providers are detected) every loaded CLI counts as ready.
@@ -418,6 +420,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     connections,
     secretEnv,
     models,
+    newestModel,
     repo: sessionRepo,
     projects,
     runner: opts.runner,
@@ -445,6 +448,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     log: opts.log,
   });
   sessions = new SessionService({
+    newestModel,
     toolKinds,
     models,
     routing,
@@ -547,6 +551,7 @@ export function createServices(opts: ServicesOptions): AppServices {
         opts.exec ? { fallback: async () => [], waitMs: 0 } : {},
       ),
   });
+  setupRef = setup;
   const claudeSdk = new ClaudeSdkService({ depsDir: opts.paths.deps, log: opts.log });
   const localStt = new LocalSttService({
     runtimeDir: join(opts.paths.deps, "whisper"),
@@ -582,6 +587,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     ...opts.usage,
     log: opts.log,
   });
+  usageRef = usage;
   const budgetRelease = new BudgetRelease({
     repo: sessionRepo,
     outbox,
@@ -590,6 +596,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     runners,
     sessions,
     syncHeldSummaries: () => usage.syncHeldSummaries(),
+    onWake: () => newestModel.onBudgetChanged(),
     releaseRoleStart: (session) => orchestration.roles.releaseHeldStart(session),
     releaseRoleReplacements: () => orchestration.roles.releaseHeldReplacements(),
     releaseAutomations: () => automations.releaseHeld(),
@@ -837,6 +844,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     vault,
     connections,
     models,
+    newestModel,
     utility,
     projects,
     redetector,

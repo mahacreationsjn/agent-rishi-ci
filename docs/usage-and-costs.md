@@ -63,7 +63,7 @@ Gemini CLI and Antigravity CLI report each turn's tokens but no cost. Their Gemi
 
 ## Rate limits
 
-Agent Rishi records each provider's limit status as the provider reports it: Claude's 5-hour and weekly windows, and Codex's rate-limit snapshots. The Usage page shows how much of each window is used and when it resets. When a window reaches **85%** (configurable) you get an inbox item, before you hit the wall.
+Agent Rishi records each provider's limit status as the provider reports it: Claude's 5-hour and weekly windows, Codex's rate-limit snapshots, and Antigravity CLI's quota windows from `agy usage --json` (read without spending quota). When Antigravity CLI ends a turn with its quota-reached notice instead of an RPC error, Agent Rishi treats the turn as a `usage_limit` failure with the reset countdown parsed from the notice (or without a reset time when omitted), so automatic retries, provider availability and factory builders wait as they do for other providers. The Usage page shows how much of each window is used and when it resets. When a window reaches **85%** (configurable) you get an inbox item, before you hit the wall.
 
 ## Budgets and alerts
 

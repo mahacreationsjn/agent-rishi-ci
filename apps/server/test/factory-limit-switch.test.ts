@@ -393,4 +393,32 @@ describe("factory provider switching at a usage limit (#163)", () => {
     expect(item(started.id).note).toContain("could not stop");
     env.sessions.stopKeepingQueue = origStop;
   });
+
+  it("switches a builder whose Antigravity CLI quota notice reports a far usage_limit with retryAt (#176)", async () => {
+    env = createFactoryEnv({ providers: ["antigravity", "codex"] });
+    enable("software_factory", { tuning: { builderProvider: "antigravity" } });
+    const started = await building("Handle quota notice", 176);
+    const oldId = started.builderSessionId as string;
+
+    turnFails(oldId, {
+      code: "usage_limit",
+      kind: "usage_limit",
+      retryable: true,
+      message:
+        "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h36m58s.",
+      retryAt: inMs((3600 + 36 * 60 + 58) * 1000),
+    });
+    await tick();
+
+    const after = item(started.id);
+    expect(FactoryItem.parse(after).pendingSwitch).toBeNull();
+    expect(after.builderSessionId).not.toBe(oldId);
+    expect(after.builderProvider).toBe("codex");
+    expect(env.stopped).toContain(oldId);
+    expect(env.repo.get(oldId).status).toBe("stopped");
+    expect(after.nudges.limit_switch_1).toBeTruthy();
+    expect(after.nudges.limit_switch_skip_antigravity).toBeTruthy();
+    expect(after.note).toMatch(/Switched builder from antigravity to codex/);
+    expect(switchInbox(started.id)).toHaveLength(1);
+  });
 });
