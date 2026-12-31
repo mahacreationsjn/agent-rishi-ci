@@ -9,7 +9,6 @@ import {
   StartSessionRequest,
   type StartSessionRequestInit,
   type StartSessionResponse,
-  type UserInput,
 } from "@agent-rishi/contracts";
 import { errorMessage, ServiceError } from "../errors";
 import type { RunnerPort } from "../runner-port";
@@ -22,8 +21,16 @@ import type {
   ProviderRunnable,
   Unavailable,
 } from "./availability";
-import { type BriefLessons, builderPrompt, NO_LESSONS, reviewerPrompt } from "./prompts";
+import {
+  type BriefLessons,
+  builderPrompt,
+  type DocsAccess,
+  docsAccessOf,
+  NO_LESSONS,
+  reviewerPrompt,
+} from "./prompts";
 import { revertPrompt } from "./prompts-revert";
+import { brief, on, reviewWorkspace } from "./session-state";
 import { SessionStopper } from "./session-stopper";
 import { FACTORY_STARTER, isFactorySession } from "./starter";
 
@@ -36,19 +43,6 @@ export interface ProviderChoice extends ProviderRunnable {
   name: string;
   /** False while providers haven't been detected yet, so `runnable` isn't known to be true. */
   checked: boolean;
-}
-
-/**
- * A brief or follow-up from the factory loop, recorded as the factory's so the transcript shows
- * it as a Markdown card headed "Factory" instead of the user's plain text.
- */
-function brief(text: string): UserInput {
-  return { text, attachments: [], from: "factory" };
-}
-
-/** A start request's provider and model: a model only when one is chosen. */
-function on(agent: AgentChoice): Pick<StartSessionRequestInit, "provider" | "model"> {
-  return { provider: agent.provider, ...(agent.model ? { model: agent.model } : {}) };
 }
 
 /** Work key of the dark factory's scout (one long-lived session per project). */
@@ -195,6 +189,11 @@ export class FactorySessions {
     return this.deps.runner.providers().find((p) => p.id === id)?.displayName ?? id;
   }
 
+  /** Official-docs web capabilities of `provider` from the runner, or null when unknown. */
+  docsAccess(id: string): DocsAccess | null {
+    return docsAccessOf(this.deps.runner.providers().find((p) => p.id === id)?.capabilities);
+  }
+
   /** Detect providers again in the background when the last detection is old (never waits). */
   refreshAvailability(): void {
     this.deps.availability.refresh();
@@ -304,7 +303,7 @@ export class FactorySessions {
       workKey: item.workKey,
       title: item.title.slice(0, 200),
       issue: item.issue ?? undefined,
-      input: brief(builderPrompt(item, vision, lessons)),
+      input: brief(builderPrompt(item, vision, lessons, undefined, this.docsAccess(provider))),
     });
   }
 
@@ -328,25 +327,7 @@ export class FactorySessions {
     attach?: (session: Session) => void,
     staticQuality = "",
   ): Promise<StartSessionResponse> {
-    const builder = item.builderSessionId
-      ? this.deps.repo.find(item.builderSessionId)?.session
-      : undefined;
-    // A worktree cleanup removed is no place to review: the PR's head is fetched instead.
-    const worktree = builder && !builder.worktreeRemovedAt ? builder.worktreePath : null;
-    let workspace: StartSessionRequest["workspace"] = { mode: "worktree" };
-    let localBase: string | null = null;
-    if (pr) {
-      workspace = {
-        mode: "worktree",
-        detachedCommit: pr.headSha,
-        baseRef: pr.headSha,
-        fetch: true,
-      };
-      localBase = `origin/${pr.baseBranch}`;
-    } else if (worktree) {
-      workspace = { mode: "existing", path: worktree };
-      localBase = builder?.baseBranch ?? "main";
-    }
+    const { workspace, localBase } = reviewWorkspace(this.deps.repo, item, pr);
     return this.start(
       {
         projectId: item.projectId,
@@ -358,7 +339,18 @@ export class FactorySessions {
         issue: item.issue ?? undefined,
         workspace,
         input: brief(
-          text ?? reviewerPrompt(item, vision, note, localBase, autoMerge, lessons, staticQuality),
+          text ??
+            reviewerPrompt(
+              item,
+              vision,
+              note,
+              localBase,
+              autoMerge,
+              lessons,
+              staticQuality,
+              undefined,
+              this.docsAccess(reviewer.provider),
+            ),
         ),
       },
       attach,

@@ -27,7 +27,9 @@
   "mcpStatus": true,
   "osSandbox": true,
   "hookRuns": true,
-  "systemPrompt": true
+  "systemPrompt": true,
+  "webSearch": true,
+  "webFetch": false
  },
  "preamble": [],
  "turns": [

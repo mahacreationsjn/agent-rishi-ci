@@ -305,7 +305,9 @@ export async function advanceSpec(
   try {
     const result = await ctx.sessions.startTurn(
       builder.id,
-      approved ? implementStep(item) : specRevisionStep(item),
+      approved
+        ? implementStep(item, ctx.sessions.docsAccess?.(builder.provider))
+        : specRevisionStep(item),
     );
     if (result.status === "held") {
       ctx.slots.releaseWake(item.projectId, builder.id);
