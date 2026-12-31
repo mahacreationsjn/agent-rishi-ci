@@ -126,6 +126,8 @@ export function isBudgetHeldOnly(meta: StoredStartMeta | null | undefined): bool
  * whether their latest turn carries the user's request (`LoopGuard`).
  */
 export type StoredStartMeta = SessionStartMeta & {
+  /** The start left its CLI to settings, so its target may need another one (`cliThere`). */
+  cliFromSettings?: true;
   pending?: PendingStart | null;
   dispatched?: DispatchedOperation | null;
   prFeedback?: Record<string, { rounds: number; keys: string[] }>;

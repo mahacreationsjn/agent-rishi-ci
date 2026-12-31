@@ -101,6 +101,7 @@ import { planReview } from "./review";
 import type { RollbackBusy } from "./rollback";
 import { fallbackMeta, roleModelDefaults } from "./start-defaults";
 import { startWorkspace } from "./start-workspace";
+import { cliFromSettings } from "./target-cli";
 import type { ToolKindsSync } from "./tool-kinds-sync";
 
 export interface SessionServiceDeps extends RunnerDeps {
@@ -207,6 +208,10 @@ export class SessionService {
     this.budgetGateFn = deps.budgetGate;
     this.heldChangedFn = deps.onHeldChanged;
     this.releaseDueFn = deps.onReleaseDue;
+    deps.launcher.agentChoices = (s) =>
+      s.projectId && deps.settings.get().providers.autoSwitchOnLimit
+        ? this.projectModelChoices(s.projectId, s).choices
+        : [];
     this.holds = new OutboxHolds({
       retryMs: deps.outboxRetryMs,
       onRetry: (id) => void this.flushOutbox(id).catch(() => undefined),
@@ -631,6 +636,7 @@ export class SessionService {
           }
         : null,
       ...(routed ? { routing: routed.route } : {}),
+      ...(cliFromSettings(req, options) ? { cliFromSettings: true as const } : {}),
       ...(options?.rolePredecessorId ? { rolePredecessorId: options.rolePredecessorId } : {}),
       // What a role session is compared with when its role's provider setting changes.
       ...(req.role !== "agent" && {
@@ -2650,11 +2656,11 @@ export class SessionService {
   }
 
   /** List all connection and sign-in model choices evaluated against project policy. */
-  projectModelChoices(projectId: string): PmModelChoicesResponse {
+  projectModelChoices(projectId: string, start?: Session): PmModelChoicesResponse {
     const project = this.deps.projects.get(projectId);
     return {
       projectId: project.id,
-      choices: listProjectModelChoices(this.pmChoiceDeps(project), project),
+      choices: listProjectModelChoices(this.pmChoiceDeps(project, start), project),
     };
   }
 

@@ -288,7 +288,7 @@ A target is added in **Settings → Execution targets**, and a project picks it 
 
 - **The Agent Rishi CLI, in the version this computer runs.** Update it there when you update here: a target with another version is refused until then.
 - **Node.js 24 and `agent-rishi` where a plain command finds them.** `wsl.exe` and `ssh` run commands without your login profile, so a PATH set in `~/.profile` or by a version manager isn't used. Give the CLI's full path as the runner binary; when `node` isn't found either, point it at a small script that starts both by full path.
-- **git, and the agents' CLIs, installed and signed in there.** A session fails with "… isn't available in …" when its agent's CLI isn't. Commits use that machine's git name and email.
+- **git, and the agents' CLIs, installed and signed in there.** An agent whose CLI isn't ready there starts on another one that is, and its session says so; that one's sign-in pays for it. To keep the CLI you chose, install it on the target too. With none ready, or a CLI you named for that session, it fails and says why. Commits use that machine's git name and email.
 - **An `origin` it can clone.** A GitHub project is cloned with your GitHub connection; any other `origin` with that machine's own access.
 
 Good to know:

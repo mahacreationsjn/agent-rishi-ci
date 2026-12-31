@@ -227,6 +227,7 @@ describe("steering during a compaction", () => {
   const service = () =>
     new SessionService({
       repo: env.repo,
+      launcher: {},
       runner: {
         providers: (): ProviderInfo[] => [
           { id: "codex", displayName: "Codex", models: [], capabilities: caps },
