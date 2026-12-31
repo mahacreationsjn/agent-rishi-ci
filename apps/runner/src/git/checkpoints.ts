@@ -76,8 +76,8 @@ export async function snapshotTree(cwd: string): Promise<string> {
   try {
     await copyIndex(realIndex, tmp);
     const env = { GIT_INDEX_FILE: tmp };
-    await addAll(top, { env, timeoutMs: 10 * 60_000 });
-    return await gitText(top, ["write-tree"], { env });
+    await addAll(top, { env, timeoutMs: 10 * 60_000, fsync: true });
+    return await gitText(top, ["write-tree"], { env, fsync: true });
   } finally {
     await rm(tmp, { force: true });
     await rm(`${tmp}.lock`, { force: true });
@@ -118,10 +118,25 @@ export async function nextCheckpointIndex(cwd: string, sessionId: string): Promi
   return (existing.at(-1)?.index ?? -1) + 1;
 }
 
+/** Resolve the nearest surviving checkpoint commit strictly before `index`. */
+async function previousCheckpointCommit(
+  cwd: string,
+  sessionId: string,
+  index: number,
+): Promise<string | undefined> {
+  for (let i = index - 1; i >= 0; i--) {
+    const commit = await resolveCommit(cwd, checkpointRef(sessionId, i));
+    if (commit) return commit;
+  }
+  return undefined;
+}
+
 /**
  * Snapshot the working tree into `refs/agent-rishi/checkpoints/<session>/<index>` (§9):
- * temporary index -> `write-tree` -> `commit-tree` -> `update-ref`. The parent is the
- * previous checkpoint (or HEAD for the first), so `git log <ref>` walks the turns.
+ * temporary index -> `write-tree` -> `commit-tree` -> `update-ref`. All writes pass
+ * command-line `core.fsync` so objects and refs reach disk before the turn counts as saved,
+ * without touching the user's git config. The parent is the latest surviving earlier checkpoint
+ * (or HEAD for the first), so `git log <ref>` walks the turns.
  */
 export async function createCheckpoint(
   cwd: string,
@@ -131,7 +146,7 @@ export async function createCheckpoint(
 ): Promise<CheckpointInfo> {
   const tree = await snapshotTree(cwd);
   const parent =
-    (index > 0 ? await resolveCommit(cwd, checkpointRef(sessionId, index - 1)) : undefined) ??
+    (index > 0 ? await previousCheckpointCommit(cwd, sessionId, index) : undefined) ??
     (await resolveCommit(cwd, "HEAD"));
   const message = [
     `Agent Rishi checkpoint ${index}`,
@@ -142,10 +157,10 @@ export async function createCheckpoint(
   const commit = await gitText(
     cwd,
     ["commit-tree", tree, ...(parent ? ["-p", parent] : []), "-F", "-"],
-    { env: IDENTITY, input: `${message}\n` },
+    { env: IDENTITY, input: `${message}\n`, fsync: true },
   );
   const ref = checkpointRef(sessionId, index);
-  await git(cwd, ["update-ref", "-m", "agent-rishi checkpoint", ref, commit]);
+  await git(cwd, ["update-ref", "-m", "agent-rishi checkpoint", ref, commit], { fsync: true });
   return { index, ref, commit, createdAt: new Date().toISOString() };
 }
 

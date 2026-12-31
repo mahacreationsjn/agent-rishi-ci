@@ -24,7 +24,17 @@ export interface GitOptions {
   hooks?: boolean;
   /** The repository is one inside an agent's worktree: obey none of its settings (`./untrusted`). */
   untrusted?: boolean;
+  /** Flush written objects and refs to disk via command-line `core.fsync` (never edits user config). */
+  fsync?: boolean;
 }
+
+/** Command-line fsync options for Agent Rishi's checkpoint writes (Git 2.36+). */
+export const CHECKPOINT_FSYNC_ARGS = [
+  "-c",
+  "core.fsync=loose-object,reference",
+  "-c",
+  "core.fsyncMethod=fsync",
+] as const;
 
 /** All sessions share the runner's memory: far more than any diff or list that is shown. */
 const MAX_OUTPUT = 256 * 1024 * 1024;
@@ -68,7 +78,12 @@ export async function git(cwd: string, args: string[], opts: GitOptions = {}): P
     (await run(cwd, list, {})).stdout.toString("utf8"),
   );
   const hooks = opts.hooks === true && !marked && !opts.credential;
-  const off = ["-c", "core.fsmonitor=false", ...(hooks ? [] : ["-c", "core.hooksPath=/dev/null"])];
+  const off = [
+    "-c",
+    "core.fsmonitor=false",
+    ...(hooks ? [] : ["-c", "core.hooksPath=/dev/null"]),
+    ...(opts.fsync ? CHECKPOINT_FSYNC_ARGS : []),
+  ];
   return run(cwd, [...off, ...args], { ...opts, env: { ...env, ...opts.env } });
 }
 

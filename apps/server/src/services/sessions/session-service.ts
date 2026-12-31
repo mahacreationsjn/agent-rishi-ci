@@ -238,6 +238,11 @@ export class SessionService {
     this.releaseDueFn = onReleaseDue;
   }
 
+  /** Refuse new worktrees in projects whose repository failed startup health checks. */
+  setRepoDamagedCheck(check: (projectId: string) => string | null): void {
+    this.deps.launcher.setRepoDamagedCheck(check);
+  }
+
   /** Try to claim `sessionId` (and optionally `operationId`) for dispatch (§8, F10b). */
   tryClaim(sessionId: string, operationId?: string): (() => void) | null {
     return this.claims.tryClaim(sessionId, operationId);

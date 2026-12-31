@@ -107,11 +107,15 @@ export class WorkbenchService {
   private turnList(session: Session, all: Checkpoint[]): DiffResult["turns"] {
     const ids = this.deps.repo.rootTurnIds(session);
     const gone = rolledBackTurns(session);
-    return all.flatMap(({ turnId, index, createdAt }) => {
+    return all.flatMap(({ turnId, index, createdAt, lostAt }) => {
       if (turnId === null) return [];
       const n = ids.indexOf(turnId) + 1 || index;
-      const label = gone.has(turnId) ? `Turn ${n} (rolled back)` : `Turn ${n}`;
-      return [{ id: turnId, index, label, at: createdAt }];
+      const label = gone.has(turnId)
+        ? `Turn ${n} (rolled back)`
+        : lostAt
+          ? `Turn ${n} (lost)`
+          : `Turn ${n}`;
+      return [{ id: turnId, index, label, at: createdAt, ...(lostAt ? { lost: true } : {}) }];
     });
   }
 
@@ -138,11 +142,19 @@ export class WorkbenchService {
     let from: number;
     let to: number | undefined;
     if (scope.kind === "session") {
-      from = all[0]?.index ?? 0;
+      from = all.find((c) => !c.lostAt)?.index ?? all[0]?.index ?? 0;
     } else {
       const target = all.find((c) => c.turnId === scope.turnId);
       if (!target) throw notFound("No checkpoint for that turn", "checkpoint_not_found");
-      const previous = all.filter((c) => c.index < target.index).at(-1);
+      if (target.lostAt) {
+        return {
+          scope,
+          turns,
+          files: [],
+          lostReason: target.lostReason ?? "damaged after an unclean stop",
+        };
+      }
+      const previous = all.filter((c) => c.index < target.index && !c.lostAt).at(-1);
       from = previous?.index ?? target.index;
       to = target.index;
     }
@@ -204,18 +216,25 @@ export class WorkbenchService {
     };
   }
 
-  /** Restore files to a checkpoint; `turnId` means the state before that turn. */
+  /** Restore files to a checkpoint; `turnId` means the state before that turn (skips lost ones). */
   async restore(sessionId: string, req: RestoreFilesRequest): Promise<RestoreFilesResponse> {
     const session = this.deps.repo.get(sessionId);
+    const all = this.checkpoints(sessionId);
     let index = req.index;
     if (req.turnId !== undefined) {
-      const all = this.checkpoints(sessionId);
       const target = all.find((c) => c.turnId === req.turnId);
       if (!target) throw notFound("No checkpoint for that turn", "checkpoint_not_found");
-      index = all.filter((c) => c.index < target.index).at(-1)?.index;
+      index = all.filter((c) => c.index < target.index && !c.lostAt).at(-1)?.index;
       if (index === undefined) throw badRequest("No checkpoint before that turn", "no_baseline");
     }
     if (index === undefined) throw badRequest("Pass turnId or index");
+    const chosen = all.find((c) => c.index === index);
+    if (chosen?.lostAt) {
+      throw conflict(
+        "This checkpoint was damaged after an unclean stop and moved aside; pick an earlier checkpoint",
+        "checkpoint_lost",
+      );
+    }
     const result = await this.runner(sessionId)
       .request(
         {

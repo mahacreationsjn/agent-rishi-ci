@@ -47,6 +47,7 @@ import { FILE_RESET_NOTICES, reportFileReset } from "./services/file-reset-notic
 import { gitIdentity } from "./services/git-identity";
 import { expireGithubComments } from "./services/integrations/github-comment";
 import { ensureLocalOwner } from "./services/owner";
+import { StartupHealthService } from "./services/projects/startup-health";
 import { SearchBackfill } from "./services/search/backfill";
 import { createSecretStore, MemorySecretStore } from "./services/secrets";
 import { sessionWorkdir } from "./services/sessions/workdir";
@@ -63,12 +64,13 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
   const log = (message: string) => opts.log?.(hide(message));
   const paths = ensureHome(opts.dataDir);
   // The lock is removed on a clean stop, so finding one means the last run ended unexpectedly.
+  const uncleanShutdown = existsSync(paths.serverLock);
   const backups = dbBackupDir(paths.home);
   await prepareDatabase({
     file: paths.db,
     backupDir: backups,
     version: AGENT_RISHI_VERSION,
-    uncleanShutdown: existsSync(paths.serverLock),
+    uncleanShutdown,
     log,
   });
   const database = openDatabase(paths.db, opts.migrationsDir);
@@ -113,7 +115,11 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
         targetKey: port.remote ? runnerId : "local",
         ready: port.isConnected(),
       });
-      void services.recovery.onRunnerReady(runnerId);
+      void (async () => {
+        await startupHealth.checkRunner(runnerId, port);
+        await services.recovery.onRunnerReady(runnerId);
+        startupHealth.publishSummary(runnerId, services.recovery.lastSummary(runnerId));
+      })();
     },
     requestTimeoutFloorMs: opts.runnerRequestTimeoutFloorMs,
     log,
@@ -207,6 +213,15 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
     log,
   });
   servicesRef = services;
+  const startupHealth = new StartupHealthService({
+    db: database.db,
+    store,
+    projects: services.projects,
+    home: paths.home,
+    uncleanShutdown,
+    log,
+  });
+  services.sessions.setRepoDamagedCheck((projectId) => startupHealth.damagedMessage(projectId));
   // Find out early whether `generate_image` can be offered to agents.
   void services.images.refresh();
   services.lifecycle.start();

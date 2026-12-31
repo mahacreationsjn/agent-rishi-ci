@@ -10,6 +10,7 @@ export const SETUP_OUTPUT_LIMIT = 16_000;
 type WorkbenchEvent = EventOf<
   | "session.setup"
   | "checkpoint.created"
+  | "checkpoint.lost"
   | "message.queued"
   | "message.dequeued"
   | "message.edited"
@@ -49,6 +50,20 @@ export function applyWorkbenchProjection(tx: Tx, e: WorkbenchEvent): void {
       tx.insert(checkpoints)
         .values(row)
         .onConflictDoUpdate({ target: [checkpoints.sessionId, checkpoints.index], set: row })
+        .run();
+      return;
+    }
+    case "checkpoint.lost": {
+      const { sessionId, ref, index, reason, at } = e.payload;
+      if (index !== undefined) {
+        tx.update(checkpoints)
+          .set({ lostAt: at, lostReason: reason })
+          .where(and(eq(checkpoints.sessionId, sessionId), eq(checkpoints.index, index)))
+          .run();
+      }
+      tx.update(checkpoints)
+        .set({ lostAt: at, lostReason: reason })
+        .where(eq(checkpoints.ref, ref))
         .run();
       return;
     }

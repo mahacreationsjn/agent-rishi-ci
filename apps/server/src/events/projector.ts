@@ -135,6 +135,7 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
       return [];
     case "session.setup":
     case "checkpoint.created":
+    case "checkpoint.lost":
     case "message.queued":
     case "message.dequeued":
     case "message.edited":

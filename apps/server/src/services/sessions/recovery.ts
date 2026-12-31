@@ -45,12 +45,24 @@ const isCutOff = (status: string) => (CUT_OFF as readonly string[]).includes(sta
  * are resumed lazily on their next message.
  * Only sessions that runner hosts (`sessions.runnerId`, else the home runner) are touched.
  */
+export interface RecoverySummary {
+  resumed: string[];
+  interrupted: string[];
+}
+
 export class SessionRecovery {
   private readonly running = new Map<string, Promise<void>>();
   /** The vendor-history sweep in progress (or queued) for each runner. */
   private readonly sweeping = new Map<string, Promise<void>>();
+  /** Summary of the most recent recovery run per runner key. */
+  private readonly summaries = new Map<string, RecoverySummary>();
 
   constructor(private readonly deps: RecoveryDeps) {}
+
+  /** Summary of sessions resumed or interrupted during the latest recovery on `runnerId`. */
+  lastSummary(runnerId?: string): RecoverySummary | undefined {
+    return this.summaries.get(runnerId ?? "");
+  }
 
   /**
    * Called when a current runner is connected and configured; `runnerId` is its journal id
@@ -112,6 +124,8 @@ export class SessionRecovery {
         !sessions.isDelivering(id)
       );
     };
+    const summary: RecoverySummary = { resumed: [], interrupted: [] };
+    this.summaries.set(key, summary);
     let hosted = await this.hostedSessions(runner);
     if (!hosted) return;
     await this.stopEnded(runner, hosted);
@@ -119,6 +133,7 @@ export class SessionRecovery {
       if (hosted.has(id) || sessions.launching.has(id)) continue;
       if (repo.find(id)?.session.status !== "starting") continue;
       this.deps.launcher.fail(id, "start", new Error(CUT_OFF_START));
+      summary.interrupted.push(id);
     }
     for (const id of candidates) {
       if (!stillCutOff(id)) continue;
@@ -136,7 +151,9 @@ export class SessionRecovery {
         this.settleCompaction(session);
         continue;
       }
-      await this.resume(session, runner.providers());
+      const outcome = await this.resume(session, runner.providers());
+      if (outcome === "resumed") summary.resumed.push(id);
+      else if (outcome === "interrupted") summary.interrupted.push(id);
       hosted = undefined;
     }
 
@@ -233,7 +250,10 @@ export class SessionRecovery {
     this.deps.repo.update(session.id, (s) => (isCutOff(s.status) ? { ...s, status: "idle" } : s));
   }
 
-  private async resume(session: Session, providers: ProviderInfo[]): Promise<void> {
+  private async resume(
+    session: Session,
+    providers: ProviderInfo[],
+  ): Promise<"resumed" | "interrupted" | "skipped"> {
     const provider = providers.find((p) => p.id === session.provider);
     if (!session.resumeToken || !provider?.capabilities.resume) {
       this.deps.launcher.fail(
@@ -241,18 +261,20 @@ export class SessionRecovery {
         "restart",
         new Error("The session was cut off by a restart and cannot be resumed"),
       );
-      return;
+      return "interrupted";
     }
     try {
       this.deps.log?.(`recovery: resuming session ${session.id}`);
       await this.deps.sessions.continueAfterRestart(session.id, RESTART_CONTINUE_MESSAGE);
+      return "resumed";
     } catch (error) {
       // A turn is running: the session came back by another path, so there is nothing to resume.
       if (isTurnRunningError(error)) {
         this.deps.log?.(`recovery: session ${session.id} already has a turn running`);
-        return;
+        return "skipped";
       }
       this.deps.launcher.fail(session.id, "restart", error);
+      return "interrupted";
     }
   }
 }
