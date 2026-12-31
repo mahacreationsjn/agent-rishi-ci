@@ -319,6 +319,99 @@ describe("CI failure log extraction and formatting", () => {
     expect(extracted.excerpt).not.toContain("Post Run actions/checkout");
   });
 
+  it("gives the full window to the failure block instead of the progress line and omits duplicate ##[error]", () => {
+    const passingBefore = Array.from(
+      { length: 20 },
+      (_, i) => `2026-12-31T10:00:00.000Z  ✓ test/before-${i}.test.ts (3 tests) 12ms`,
+    );
+    const passingBetween = Array.from(
+      { length: 25 },
+      (_, i) => `2026-12-31T10:00:10.000Z  ✓ test/between-${i}.test.ts (4 tests) 18ms`,
+    );
+    const diffLines = [
+      "- Expected",
+      "+ Received",
+      "",
+      "  Object {",
+      '    "alpha": 1,',
+      '    "beta": 2,',
+      '    "gamma": 3,',
+      '    "delta": 4,',
+      '    "epsilon": 5,',
+      '    "zeta": 6,',
+      '-   "mode": "strict",',
+      '+   "mode": "loose",',
+      '    "retries": 3,',
+      '    "timeout": 5000,',
+      "  }",
+    ];
+    const log = [
+      ...passingBefore,
+      "2026-12-31T10:00:05.000Z  × test/config.test.ts > parses config > merges defaults 14ms",
+      ...passingBetween,
+      "2026-12-31T10:01:00.000Z ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯",
+      "2026-12-31T10:01:00.001Z  FAIL  test/config.test.ts > parses config > merges defaults",
+      "2026-12-31T10:01:00.002Z AssertionError: expected config to deeply equal defaults",
+      ...diffLines.map((line) => `2026-12-31T10:01:00.003Z ${line}`),
+      "2026-12-31T10:01:00.004Z  ❯ test/config.test.ts:42:18",
+      "2026-12-31T10:01:00.005Z",
+      "2026-12-31T10:01:00.006Z  Test Files  1 failed | 45 passed (46)",
+      "2026-12-31T10:01:00.007Z       Tests  1 failed | 140 passed (141)",
+      "2026-12-31T10:01:01.000Z ##[error]AssertionError: expected config to deeply equal defaults",
+      "2026-12-31T10:01:01.001Z ##[error]Process completed with exit code 1.",
+    ].join("\n");
+
+    const extracted = extractFailureExcerpt(log);
+    expect(extracted.excerpt.split("\n").length).toBeLessThanOrEqual(CI_LOG_MAX_LINES);
+    expect(extracted.failingTests).toEqual([
+      "test/config.test.ts > parses config > merges defaults",
+    ]);
+    for (const diffLine of diffLines) {
+      expect(extracted.excerpt).toContain(diffLine);
+    }
+    expect(extracted.excerpt).toContain("❯ test/config.test.ts:42:18");
+    expect(
+      extracted.excerpt.match(/AssertionError: expected config to deeply equal defaults/g),
+    ).toHaveLength(1);
+    expect(extracted.excerpt).toContain("##[error]Process completed with exit code 1.");
+  });
+
+  it("drops duplicate ##[error] lines even in short logs and preserves both failure blocks when progress lines precede them", () => {
+    const shortLog = [
+      " × test/short.test.ts > fails cleanly 4ms",
+      "AssertionError: expected 1 to be 2",
+      " ❯ test/short.test.ts:10:5",
+      "##[error]AssertionError: expected 1 to be 2",
+      "##[error]Process completed with exit code 1.",
+    ].join("\n");
+    const shortExtracted = extractFailureExcerpt(shortLog);
+    expect(shortExtracted.excerpt.match(/AssertionError: expected 1 to be 2/g)).toHaveLength(1);
+    expect(shortExtracted.excerpt).toContain("##[error]Process completed with exit code 1.");
+
+    const passing = Array.from({ length: 30 }, (_, i) => ` ✓ test/pass-${i}.test.ts 2ms`);
+    const twoFailures = [
+      " × test/first.test.ts > first case 5ms",
+      " × test/second.test.ts > second case 6ms",
+      ...passing,
+      " FAIL  test/first.test.ts > first case",
+      "AssertionError: expected first to match",
+      " ❯ test/first.test.ts:12:3",
+      " FAIL  test/second.test.ts > second case",
+      "AssertionError: expected second to match",
+      " ❯ test/second.test.ts:24:7",
+      ...passing,
+    ].join("\n");
+    const twoExtracted = extractFailureExcerpt(twoFailures);
+    expect(twoExtracted.failingTests).toEqual([
+      "test/first.test.ts > first case",
+      "test/second.test.ts > second case",
+    ]);
+    expect(twoExtracted.excerpt).toContain("AssertionError: expected first to match");
+    expect(twoExtracted.excerpt).toContain("AssertionError: expected second to match");
+    expect(twoExtracted.excerpt).not.toContain("pass-0.test.ts");
+    expect(twoExtracted.excerpt.split("\n").length).toBeLessThanOrEqual(CI_LOG_MAX_LINES);
+  });
+
   it("treats a job that timed out before starting any step as a non-failure rerun", async () => {
     const gh = mockGithub({
       jobs: [
