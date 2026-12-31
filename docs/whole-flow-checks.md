@@ -296,4 +296,22 @@ The acceptance of `docs/research-quality-design.md` §9, with the real Antigravi
 - **Found and fixed on the way:** the first three attempts stopped, each for a fault of Agent Rishi's own, although the roles had done their work (CHANGELOG, 0.12.10). The step that costs most, research done over from the start, took 4 to 9 minutes each time.
 - **The packaged editions of 0.12.10** passed the package, update and real-agent checks of the earlier releases: Windows (base, Solo) and Linux (base, Solo, Enterprise).
 
-**Not covered yet:** the council with the paid final reviewer, and with Codex as a researcher.
+**Not covered there:** the council with the paid final reviewer, and with Codex as a researcher. Both are in the next run.
+
+## The research council with its paid final reviewer, 2026-12-31
+
+The same question and team in the owner's own Solo 0.12.10 on Windows: Antigravity, Claude Sonnet and Codex as the researchers, and Sarvam 105B on an API-key connection as the final reviewer.
+
+| Condition of `docs/research-quality-design.md` §9 | Result |
+|---|---|
+| 1. The council reaches the owner's decision with nobody stepping in | **not met:** it stopped once, at the last report, and was resumed by hand |
+| 2. Every report names its model and the proof | passed for all eight, the final reviewer's with proof `answer` |
+| 3. Outside sources are opened | passed: official documents, a GitHub project and a paper; one page that a role cited without opening it was marked so |
+| 4. A false claim put in on purpose is caught | both, by all three researchers and by the final reviewer, with the lines of code |
+| 5. One strong model alone answers the same question | as in the rehearsal: it was right about all six claims too, and faster |
+
+- **What stopped it:** the provider refused a request of 101,174 tokens with only "Invalid request". The connection's model list was from before Agent Rishi kept what a model takes, so OpenCode asked for a 32,000-token answer on top, more than the model's window. With the list read again the step ran to its end in 76 seconds. The seven reports before it were kept, so nothing was done or paid for twice. Agent Rishi now reads each connection's list again once a day.
+- **Time and cost:** about 15 minutes of work. The final reviewer's three turns, the refused one included, come to about ₹3.80 before tax at the published prices; the provider's own bill wasn't compared.
+- **A paid reviewer isn't an owner:** its first report suggested that the final approval be its own. The gate is the owner's, whatever a report says.
+
+**Not covered yet:** a run of this council that nobody has to touch, now that the limits are known.
