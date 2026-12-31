@@ -155,4 +155,27 @@ describe("a factory session that waits for its automatic retry", () => {
     expect(messagesTo(reviewer)).toBe(before);
     expect(item(id).reviewerSessionId).toBe(reviewer);
   });
+
+  it("waits instead of reminding a builder whose Antigravity CLI turn failed with usage_limit", async () => {
+    env = createFactoryEnv({ providers: ["antigravity", "codex"] });
+    enable("software_factory", { tuning: { builderProvider: "antigravity" } });
+    const { id, builderSessionId } = await building();
+    const builder = builderSessionId as string;
+    const before = messagesTo(builder);
+
+    turnFails(builder, {
+      code: "usage_limit",
+      kind: "usage_limit",
+      retryable: true,
+      message:
+        "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h36m58s.",
+      retryAt: new Date(Date.now() + (3600 + 36 * 60 + 58) * 1000).toISOString(),
+    });
+    await tick();
+    later(HOUR / 2);
+    await tick();
+    expect(messagesTo(builder)).toBe(before);
+    expect(item(id)).toMatchObject({ stage: "building", builderSessionId: builder });
+    expect(item(id).note).toMatch(/usage limit/);
+  });
 });

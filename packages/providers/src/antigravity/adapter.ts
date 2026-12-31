@@ -35,7 +35,9 @@ import {
 import { type AgyOwnServer, agyExtensions, agyOwnServer } from "./extensions";
 import { AGY_EFFORT, agyModelInfos, fallbackAgyModels } from "./models";
 import { AntigravityUtilityModel } from "./one-shot";
+import { readAgyPlanUsage } from "./plan-usage";
 import { AGY_ACP_ARGS, type AgyProbe, listAgyModels, probeAgy } from "./probe";
+import { agyQuotaOutcome } from "./quota";
 import { agyDir, writeAgySettings } from "./settings";
 import { AGY_SUBAGENTS } from "./subagents";
 
@@ -65,6 +67,8 @@ export const ANTIGRAVITY_AGENT: AcpAgentSpec = {
   endsOnRefusal: true,
   // On Windows it runs every command in Windows PowerShell, whatever shell started it.
   shell: () => (process.platform === "win32" ? "powershell" : knownShell()),
+  // Antigravity CLI writes a quota-reached notice as an ordinary message ending in end_turn.
+  endOutcome: agyQuotaOutcome,
 };
 
 /**
@@ -233,7 +237,8 @@ export class AntigravityAdapter implements ProviderAdapter {
     const cliDir = writeAgySettings(this.options.home);
     const agy = agyDir(this.options.home);
     const server = agyOwnServer(OWN_MCP_SERVER, opts.sessionId);
-    const session = new AgySession(withServerName(opts, server), {
+    let session: AgySession | undefined;
+    session = new AgySession(withServerName(opts, server), {
       executable: command,
       spec: {
         ...ANTIGRAVITY_AGENT,
@@ -241,11 +246,14 @@ export class AntigravityAdapter implements ProviderAdapter {
         extensions: agyExtensions(path.join(agy, "brain"), server),
       },
       onSetup: (setup, info) => this.onSetup(setup, info, command),
+      onTurnEnd: (threadId) => session?.reportPlanUsage(threadId),
       ...(this.options.startTimeoutMs ? { startTimeoutMs: this.options.startTimeoutMs } : {}),
       ...(this.options.interruptTimeoutMs
         ? { interruptTimeoutMs: this.options.interruptTimeoutMs }
         : {}),
     });
+    session.exe = command;
+    session.sessionEnv = opts.env;
     session.ownTools = path.join(agy, "mcp", server.alias);
     try {
       await session.start();
@@ -289,8 +297,23 @@ export class AntigravityAdapter implements ProviderAdapter {
 class AgySession extends AcpSession {
   /** Where agy keeps them (`agyOwnServer`). */
   ownTools: string | undefined;
+  /** The CLI executable, for zero-quota `agy usage --json` plan window reads. */
+  exe: ResolvedCommand | undefined;
+  /** Session environment overrides passed to `agy usage --json` when present. */
+  sessionEnv: NodeJS.ProcessEnv | undefined;
+  private ended = false;
+
+  reportPlanUsage(threadId: string): void {
+    if (this.ended || !this.exe) return;
+    void readAgyPlanUsage(this.exe, this.sessionEnv ? { env: this.sessionEnv } : {}).then(
+      (usage) => {
+        if (usage && !this.ended) this.events.push({ type: "usage.updated", threadId, usage });
+      },
+    );
+  }
 
   override async close(): Promise<void> {
+    this.ended = true;
     await super.close();
     if (!this.ownTools) return;
     await rm(this.ownTools, { recursive: true, force: true }).catch(() => {});
