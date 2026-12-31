@@ -31,6 +31,7 @@
 // thread/start and thread/resume answer, as Codex does for a thread it keeps loaded.
 // FAKE_CODEX_THREADS names a JSON file of the threads in the Codex home (`{ id, preview }`):
 // thread/list returns those not archived, two per page.
+// FAKE_CODEX_USAGE=<ThreadTokenUsage JSON> sends `thread/tokenUsage/updated` before each turn ends.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
@@ -46,6 +47,10 @@ const mode = process.env.FAKE_CODEX_MODEL_LIST;
 const turnMode = process.env.FAKE_CODEX_TURN;
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 const refuses = process.env.FAKE_CODEX_REFUSES?.split(",");
+const usage = process.env.FAKE_CODEX_USAGE ? JSON.parse(process.env.FAKE_CODEX_USAGE) : null;
+/** The scripted token usage of a turn, when FAKE_CODEX_USAGE sets one. */
+const sendUsage = (turnId) =>
+  usage && send({ method: "thread/tokenUsage/updated", params: { threadId: "thread-1", turnId, tokenUsage: usage } });
 let threadModel = "gpt-configured";
 let turns = 0;
 let nextRequestId = 9000;
@@ -256,6 +261,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         const item = { id: "a1", type: "agentMessage", text: `via ${threadModel}` };
         setTimeout(() => {
           if (!refused) send({ method: "item/completed", params: { ...params, item } });
+          sendUsage(turn.id);
           const ended = refused ? { ...turn, status: "failed", error: { message } } : turn;
           send({ method: "turn/completed", params: { ...params, turn: ended } });
         }, 20);
@@ -279,6 +285,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
             ...r.params,
           });
         }
+        sendUsage(turn.id);
         if (turnMode !== "open") send({ method: "turn/completed", params: { threadId: "thread-1", turn } });
       }, 50);
       return;

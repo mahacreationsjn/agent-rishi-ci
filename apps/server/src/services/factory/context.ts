@@ -62,7 +62,12 @@ export interface FactoryContext {
   /** What is checked out in a session's worktree, and what differs from it; throws when unknown. */
   worktreeAt: (session: Session) => Promise<{ head: string | null; changed: string[] }>;
   /** One call to the utility model (the "Identify type" step); null when none answered. */
-  complete: (job: string, system: string, prompt: string) => Promise<string | null>;
+  complete: (
+    job: string,
+    system: string,
+    prompt: string,
+    projectId?: string | null,
+  ) => Promise<string | null>;
   /**
    * Archive sessions of finished work in the background, in order, which removes their
    * worktrees (see `cleanup.ts`). Sessions gone, archived or busy by then are left alone.

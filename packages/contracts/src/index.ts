@@ -106,6 +106,7 @@ export * from "./session-rollback";
 export * from "./session-settings";
 export * from "./settings";
 export * from "./slash-commands";
+export * from "./small-jobs";
 export * from "./spec-scope";
 export * from "./static-quality";
 export * from "./team-session";

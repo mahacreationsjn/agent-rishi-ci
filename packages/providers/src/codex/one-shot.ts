@@ -1,13 +1,22 @@
+import type { OneShotUsage } from "@agent-rishi/contracts";
 import type { ResolvedCommand } from "../util/exec";
 import { explicitModel } from "../util/model";
 import { scratchFolder } from "../util/scratch-folder";
-import { type OneShotRequest, oneShotSignal, type UtilityModel } from "../utility";
+import {
+  type OneShotAnswer,
+  OneShotError,
+  type OneShotRequest,
+  oneShotSignal,
+  oneShotUsage,
+  type UtilityModel,
+} from "../utility";
 import { classifyCodexError } from "./errors";
 import { readCodexModels } from "./models";
 import { startAppServer } from "./process";
 import type { ServerNotification } from "./protocol";
 import type { ThreadStartResponse } from "./protocol/v2";
 import { configuredServers, denyServerRequest, toolsOff } from "./restricted";
+import { tokenUsage } from "./usage";
 
 /** Empty string = the user's configured Codex model. */
 export const CODEX_UTILITY_MODEL = "";
@@ -24,7 +33,7 @@ export class CodexUtilityModel implements UtilityModel {
 
   constructor(private readonly resolveExecutable: () => ResolvedCommand | undefined) {}
 
-  async runOneShot(request: OneShotRequest): Promise<string> {
+  async runOneShot(request: OneShotRequest): Promise<OneShotAnswer> {
     const exe = this.resolveExecutable();
     if (!exe) throw new Error("Codex is not installed");
     const { signal, dispose } = oneShotSignal(request);
@@ -48,6 +57,10 @@ export class CodexUtilityModel implements UtilityModel {
     }
     let threadId: string | undefined;
     let last = "";
+    /** The thread's token total so far: an ephemeral thread runs this one turn. */
+    let used: OneShotUsage | undefined;
+    /** The model the last thread ran on, as Codex names it. */
+    let ranOn: string | undefined;
     const onNotification = (n: ServerNotification) => {
       if (
         n.method === "item/completed" &&
@@ -55,10 +68,18 @@ export class CodexUtilityModel implements UtilityModel {
         n.params.threadId === threadId
       ) {
         last = n.params.item.text;
+      } else if (n.method === "thread/tokenUsage/updated" && n.params.threadId === threadId) {
+        used = oneShotUsage(tokenUsage(n.params.tokenUsage));
       } else if (n.method === "turn/completed" && n.params.threadId === threadId) {
         if (n.params.turn.status === "completed") finish(last.trim());
         else
-          fail(new Error(n.params.turn.error?.message ?? `Utility turn ${n.params.turn.status}`));
+          fail(
+            new OneShotError(
+              n.params.turn.error?.message ?? `Utility turn ${n.params.turn.status}`,
+              used,
+              ranOn,
+            ),
+          );
       }
     };
     let started: Awaited<ReturnType<typeof startAppServer>>;
@@ -98,10 +119,9 @@ export class CodexUtilityModel implements UtilityModel {
         scratchFolder(),
       );
       const config = { ...toolsOff(servers), "features.image_generation": false };
-      /** The model the last thread ran on, as Codex names it. */
-      let ranOn: string | undefined;
-      const run = async (on: string | undefined): Promise<string> => {
+      const run = async (on: string | undefined): Promise<OneShotAnswer> => {
         live();
+        used = undefined;
         const thread = await rpc.request<ThreadStartResponse>("thread/start", {
           cwd: scratchFolder(),
           ephemeral: true,
@@ -119,7 +139,8 @@ export class CodexUtilityModel implements UtilityModel {
           input: [{ type: "text", text: request.prompt, text_elements: [] }],
           effort: "low",
         });
-        return done;
+        const text = await done;
+        return { text, ...(ranOn ? { model: ranOn } : {}), ...(used ? { usage: used } : {}) };
       };
       try {
         return await run(model);

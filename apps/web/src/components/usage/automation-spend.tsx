@@ -4,15 +4,20 @@ import { useResolvedTheme } from "@/stores/theme";
 import { money, percent } from "./format";
 import { SERIES_COLORS } from "./palette";
 
-/** Where background work's spend goes: you vs automations vs the factory, then per automation. */
+/**
+ * Where background work's spend goes: you vs automations vs the factory vs small jobs on the
+ * utility model, then per automation.
+ */
 export function AutomationSpend({ report }: { report: UsageReport }) {
   const theme = useResolvedTheme();
   const { manualCostUsd, automationCostUsd, factoryCostUsd, byAutomation } = report.automations;
-  const total = manualCostUsd + automationCostUsd + factoryCostUsd;
+  const utilityCostUsd = report.automations.utilityCostUsd ?? 0;
+  const total = manualCostUsd + automationCostUsd + factoryCostUsd + utilityCostUsd;
   const parts = [
     { label: "Interactive", value: manualCostUsd, color: SERIES_COLORS[0]?.[theme] },
     { label: "Automations", value: automationCostUsd, color: SERIES_COLORS[2]?.[theme] },
     { label: "Factory", value: factoryCostUsd, color: SERIES_COLORS[6]?.[theme] },
+    { label: "Small jobs", value: utilityCostUsd, color: SERIES_COLORS[4]?.[theme] },
   ];
   return (
     <div className="rounded-xl border border-border bg-card px-4 py-3">
@@ -33,7 +38,7 @@ export function AutomationSpend({ report }: { report: UsageReport }) {
             ) : null,
           )}
       </div>
-      <div className="mt-2 grid grid-cols-3 gap-2">
+      <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
         {parts.map((p) => (
           <div key={p.label} className="min-w-0">
             <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">

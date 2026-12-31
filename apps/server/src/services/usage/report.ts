@@ -39,6 +39,7 @@ const SOURCE_LABELS: Record<string, string> = {
   pm: "Project manager",
   automation: "Automations",
   factory: "Factory",
+  utility: "Small jobs",
 };
 const PROVIDER_LABELS: Record<string, string> = {
   claude: "Claude",
@@ -140,9 +141,11 @@ export function buildReport(
   let manual = 0;
   let automation = 0;
   let factory = 0;
+  let utility = 0;
   for (const r of inRange) {
     if (r.source === "factory") factory += r.costUsd;
     else if (r.source === "automation") automation += r.costUsd;
+    else if (r.source === "utility") utility += r.costUsd;
     else manual += r.costUsd;
     if (r.automationId) {
       const a = byAutomation.get(r.automationId) ?? { costUsd: 0, sessions: new Set<string>() };
@@ -174,6 +177,7 @@ export function buildReport(
       manualCostUsd: round(manual),
       automationCostUsd: round(automation),
       factoryCostUsd: round(factory),
+      utilityCostUsd: round(utility),
       byAutomation: [...byAutomation.entries()]
         .map(([automationId, a]) => ({
           automationId,

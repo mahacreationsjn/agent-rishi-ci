@@ -124,7 +124,7 @@ export interface FactoryServiceDeps {
   worktreeAt: FactoryContext["worktreeAt"];
   github: FactoryGithub;
   /** The utility model, for the "Identify type" step (keywords decide without it). */
-  complete?: (job: string, system: string, prompt: string) => Promise<string | null>;
+  complete?: FactoryContext["complete"];
   /** The session archive path (`WorktreeCleanup.archive`): hides it and removes its worktree. */
   archiveSession: (sessionId: string) => Promise<unknown>;
   options?: FactoryOptions;

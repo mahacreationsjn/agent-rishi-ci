@@ -147,7 +147,7 @@ describe("the utility model on its routing list", () => {
         available: () => ["claude", "codex"],
         oneShot: async (id, req) => {
           calls.push([id, req.model]);
-          return id === "codex" ? "A title" : "";
+          return { text: id === "codex" ? "A title" : "", model: req.model ?? "" };
         },
       },
       warn: (m) => warnings.push(m),

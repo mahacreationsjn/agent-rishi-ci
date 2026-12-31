@@ -155,6 +155,7 @@ export async function handoffWork(
           requests[0],
         ),
         folder,
+        source.projectId,
       );
 
   const now = repo.get(source.id);
@@ -200,8 +201,11 @@ async function summaryOf(
   deps: HandoffDeps,
   transcript: string,
   folder: string,
+  projectId: string | null,
 ): Promise<string | null> {
-  return (await deps.utility?.handoffSummary(transcript, folder).catch(() => null)) ?? null;
+  return (
+    (await deps.utility?.handoffSummary(transcript, folder, projectId).catch(() => null)) ?? null
+  );
 }
 
 export const sourceChanged = (when: string) =>

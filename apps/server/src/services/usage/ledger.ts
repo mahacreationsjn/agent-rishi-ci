@@ -3,6 +3,7 @@ import type {
   Session,
   Usage,
   UsageSource,
+  UtilityUsageReceipt,
   VideoUsageReceipt,
 } from "@agent-rishi/contracts";
 import { and, eq } from "drizzle-orm";
@@ -76,6 +77,38 @@ export function applyVideoUsage(
       outputTokens: receipt.outputTokens ?? 0,
       reportedCostUsd: receipt.costUsd ?? null,
       ts: receipt.submittedAt,
+      updatedAt: ts,
+    })
+    .onConflictDoNothing()
+    .run();
+}
+
+/** The ledger's session id of a small job's row: it belongs to no session. */
+export const NO_SESSION = "";
+
+/**
+ * A small job on the utility model (§7.4): its own row, with no session, source `utility`, on the
+ * CLI's own sign-in and for its project, priced at query time as other usage is.
+ */
+export function applyUtilityUsage(tx: Tx, receipt: UtilityUsageReceipt, ts: string): void {
+  tx.insert(usageLedger)
+    .values({
+      sessionId: NO_SESSION,
+      turnId: `utility:${receipt.jobId}`,
+      threadId: NO_SESSION,
+      projectId: receipt.projectId,
+      provider: receipt.provider,
+      connectionId: null,
+      model: receipt.model,
+      role: "agent",
+      source: "utility",
+      automationId: null,
+      teamId: null,
+      teamRunId: null,
+      teamRoleId: null,
+      ...ledgerTokens(receipt.usage),
+      reportedCostUsd: reportedCost(receipt.usage),
+      ts: receipt.at,
       updatedAt: ts,
     })
     .onConflictDoNothing()

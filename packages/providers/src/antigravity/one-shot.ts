@@ -1,9 +1,11 @@
+import type { OneShotUsage } from "@agent-rishi/contracts";
 import { startAgent } from "../acp/process";
 import { withInstructions } from "../acp/prompt";
 import type {
   AcpIncoming,
   AcpPermissionRequest,
   AcpPermissionResult,
+  AcpPromptResult,
   AcpSessionNotification,
   AcpSessionSetup,
 } from "../acp/protocol";
@@ -12,7 +14,14 @@ import { setModel, setOption } from "../acp/setup";
 import type { ResolvedCommand } from "../util/exec";
 import { explicitModel } from "../util/model";
 import { scratchFolder } from "../util/scratch-folder";
-import { type OneShotRequest, oneShotSignal, type UtilityModel } from "../utility";
+import { count } from "../util/text";
+import {
+  type OneShotAnswer,
+  type OneShotRequest,
+  oneShotSignal,
+  oneShotUsage,
+  type UtilityModel,
+} from "../utility";
 import { AGY_EFFORT_OPTION } from "./models";
 import { AGY_ACP_ARGS } from "./probe";
 
@@ -46,7 +55,7 @@ export class AntigravityUtilityModel implements UtilityModel {
     private readonly cliDir: () => string,
   ) {}
 
-  async runOneShot(request: OneShotRequest): Promise<string> {
+  async runOneShot(request: OneShotRequest): Promise<OneShotAnswer> {
     const { signal, dispose } = oneShotSignal(request);
     let stop: (error: Error) => void = () => {};
     const stopped = new Promise<never>((_, reject) => {
@@ -95,7 +104,7 @@ export class AntigravityUtilityModel implements UtilityModel {
     cwd: string,
     request: OneShotRequest,
     said: () => string,
-  ): Promise<string> {
+  ): Promise<OneShotAnswer> {
     let setup = await rpc.request<AcpSessionSetup>("session/new", { cwd, mcpServers: [] });
     const sessionId = setup.sessionId;
     if (!sessionId) throw new Error("Antigravity CLI opened no session");
@@ -103,10 +112,26 @@ export class AntigravityUtilityModel implements UtilityModel {
     if (model) setup = await setModel(rpc, sessionId, setup, model);
     await setOption(rpc, sessionId, setup, AGY_EFFORT_OPTION, "low").catch(() => undefined);
     const input = withInstructions({ text: request.prompt, attachments: [] }, request.system);
-    await rpc.request("session/prompt", {
+    const result = await rpc.request<AcpPromptResult>("session/prompt", {
       sessionId,
       prompt: [{ type: "text", text: input.text }],
     });
-    return said().trim();
+    const usage = promptUsage(result?.usage);
+    return { text: said().trim(), ...(model ? { model } : {}), ...(usage ? { usage } : {}) };
   }
+}
+
+/**
+ * The token counts a `session/prompt` result reports. Antigravity CLI counts cached tokens only
+ * in `cachedReadTokens` and `cachedWriteTokens`, so `inputTokens` is already the fresh input.
+ */
+export function promptUsage(usage: AcpPromptResult["usage"]): OneShotUsage | undefined {
+  if (!usage) return undefined;
+  return oneShotUsage({
+    inputTokens: count(usage.inputTokens),
+    outputTokens: count(usage.outputTokens),
+    cachedInputTokens: count(usage.cachedReadTokens),
+    cacheWriteTokens: count(usage.cachedWriteTokens),
+    reasoningTokens: count(usage.thoughtTokens),
+  });
 }

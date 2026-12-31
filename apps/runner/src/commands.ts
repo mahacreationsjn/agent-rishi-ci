@@ -7,6 +7,7 @@ import type {
 } from "@agent-rishi/contracts";
 import {
   FORK_POINT_MISSING,
+  OneShotError,
   type ProviderRegistry,
   refreshProcessPath,
 } from "@agent-rishi/providers";
@@ -179,16 +180,29 @@ async function runCommand(core: RunnerCore, command: RunnerCommand): Promise<Any
       // A utility job on a provider that can't enforce the owner's tool kinds could reach the
       // user's MCP servers: none runs while any are declared (§7).
       const model = command.model ?? utility.defaultModel;
-      const text = await host.utilityJob(command.providerId, command.toolKindsDigest, (signal) =>
-        utility.runOneShot({
-          prompt: command.prompt,
-          system: command.system,
-          model,
-          timeoutMs: command.timeoutMs,
-          signal,
-        }),
-      );
-      return { text, model };
+      try {
+        const answer = await host.utilityJob(
+          command.providerId,
+          command.toolKindsDigest,
+          (signal) =>
+            utility.runOneShot({
+              prompt: command.prompt,
+              system: command.system,
+              model,
+              timeoutMs: command.timeoutMs,
+              signal,
+            }),
+        );
+        return {
+          text: answer.text,
+          model: answer.model || model,
+          ...(answer.usage ? { usage: answer.usage } : {}),
+        };
+      } catch (error) {
+        // A job that failed after its CLI reported what it used still counts (§7.4).
+        if (!(error instanceof OneShotError) || !error.usage) throw error;
+        return { text: "", model: error.model || model, usage: error.usage, failed: error.message };
+      }
     }
     case "provider.fork": {
       const adapter = registry.get(command.providerId);

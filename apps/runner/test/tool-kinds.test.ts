@@ -101,7 +101,7 @@ describe("tool kinds on a runner", () => {
       // A fork and a utility model that would answer, so only the tool kinds refuse them.
       forkConversation: async (token: string) => `${token}:fork`,
       utilityModel: () =>
-        ({ defaultModel: "m", runOneShot: async () => "ok" }) as unknown as ReturnType<
+        ({ defaultModel: "m", runOneShot: async () => ({ text: "ok" }) }) as unknown as ReturnType<
           NonNullable<ProviderAdapter["utilityModel"]>
         >,
     };

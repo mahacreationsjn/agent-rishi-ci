@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   BudgetCreate,
   BudgetPatch,
+  EventEnvelope,
   ModelPrice,
   RateLimitWindow,
   SessionUsage,
@@ -9,6 +10,7 @@ import {
   UsageEntry,
   UsageQuery,
   UsageSettings,
+  UtilityUsageReceipt,
 } from "../src";
 
 const totals = {
@@ -208,5 +210,35 @@ describe("usage contracts", () => {
         resumeToken: "rt-1",
       }),
     ).toMatchObject({ found: true, state: "succeeded", resumeToken: "rt-1" });
+  });
+});
+
+describe("a small job's usage receipt (§7.4)", () => {
+  const receipt = {
+    jobId: "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
+    job: "session title",
+    provider: "claude",
+    model: "claude-haiku-4-5",
+    projectId: "p1",
+    usage: { inputTokens: 120, outputTokens: 8, cachedInputTokens: 2_000 },
+    at: "2026-12-31T10:00:00.000Z",
+  };
+
+  it("round-trips as an event, a failed job's too", () => {
+    for (const payload of [receipt, { ...receipt, projectId: null, failed: true }]) {
+      const event = {
+        seq: 1,
+        type: "usage.utility.recorded",
+        sessionId: null,
+        ts: "2026-12-31T10:00:01.000Z",
+        payload,
+      };
+      expect(EventEnvelope.parse(JSON.parse(JSON.stringify(event)))).toEqual(event);
+    }
+  });
+
+  it("refuses negative counts and unknown fields", () => {
+    expect(() => UtilityUsageReceipt.parse({ ...receipt, usage: { inputTokens: -1 } })).toThrow();
+    expect(() => UtilityUsageReceipt.parse({ ...receipt, sessionId: "s1" })).toThrow();
   });
 });

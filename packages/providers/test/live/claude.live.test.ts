@@ -180,7 +180,7 @@ describe.skipIf(!LIVE)("Claude live smoke", () => {
   );
 
   it("answers a utility one-shot", { timeout: LIVE_TIMEOUT }, async () => {
-    const text = await adapter
+    const { text } = await adapter
       .utilityModel()
       .runOneShot({ prompt: "Reply with exactly the word pong and nothing else." });
     expect(text.toLowerCase()).toContain("pong");

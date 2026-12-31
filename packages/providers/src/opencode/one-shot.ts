@@ -1,7 +1,12 @@
 import type { ResolvedCommand } from "../util/exec";
 import { explicitModel } from "../util/model";
 import { scratchFolder } from "../util/scratch-folder";
-import { type OneShotRequest, oneShotSignal, type UtilityModel } from "../utility";
+import {
+  type OneShotAnswer,
+  type OneShotRequest,
+  oneShotSignal,
+  type UtilityModel,
+} from "../utility";
 import type { OpenCodeClient } from "./client";
 import { modelRef } from "./config";
 import { cheapUtilityModel } from "./models";
@@ -29,7 +34,7 @@ export class OpenCodeUtilityModel implements UtilityModel {
     private readonly catalog: CatalogPolling = {},
   ) {}
 
-  async runOneShot(request: OneShotRequest): Promise<string> {
+  async runOneShot(request: OneShotRequest): Promise<OneShotAnswer> {
     const exe = this.resolveExecutable();
     if (!exe) throw new Error("OpenCode is not installed");
     const { signal, dispose } = oneShotSignal(request);
@@ -56,7 +61,9 @@ export class OpenCodeUtilityModel implements UtilityModel {
         if (!(await waitForModel(client, model, signal, this.catalog))) throw error;
         return generate();
       });
-      return (res?.data?.text ?? "").trim();
+      // Its answer carries no token counts, so none are reported (unknown, not 0).
+      const text = (res?.data?.text ?? "").trim();
+      return model ? { text, model: `${model.providerID}/${model.id}` } : { text };
     } catch (error) {
       if (signal.aborted) {
         throw signal.reason instanceof Error ? signal.reason : new Error("Aborted");

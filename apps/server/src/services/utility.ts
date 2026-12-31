@@ -7,8 +7,15 @@ import {
   type SpeechSummaryResponse,
   speechExcerpt,
 } from "@agent-rishi/contracts";
-import type { RunnerPort } from "./runner-port";
+import {
+  OneShotFailed,
+  type OneShotPort,
+  type OneShotResult,
+  type UtilityUsage,
+} from "./one-shot-port";
 import { UtilityPauses } from "./utility-pauses";
+
+export * from "./one-shot-port";
 
 /** Context handed to utility jobs about a finished turn. */
 export interface TurnContext {
@@ -39,12 +46,22 @@ export interface UtilityService {
    * Where a session's work got to, for the brief of a handoff (§9), from a compact transcript
    * of it; null when the job is off or no model answered.
    */
-  handoffSummary(transcript: string, folder?: string): Promise<string | null>;
+  handoffSummary(
+    transcript: string,
+    folder?: string,
+    projectId?: string | null,
+  ): Promise<string | null>;
   /**
    * A one-shot answer from the utility model for a server-side job, such as the software
-   * factory's "Identify type" step; null when no model answered.
+   * factory's "Identify type" step; null when no model answered. `projectId`: the project the
+   * job is for, whose budgets it counts towards.
    */
-  complete(job: string, system: string, prompt: string): Promise<string | null>;
+  complete(
+    job: string,
+    system: string,
+    prompt: string,
+    projectId?: string | null,
+  ): Promise<string | null>;
 }
 
 /** A `UtilityService` that never calls a model (tests, no providers). */
@@ -90,41 +107,6 @@ export function plainSpeech(given: string): string {
     .replace(/[*_~>|]/g, "")
     .replace(/\s+/g, " ")
     .trim();
-}
-
-/** Utility-model calls through the runner (`provider.oneShot`), so the server spawns nothing. */
-export interface OneShotPort {
-  oneShot(
-    providerId: string,
-    req: { prompt: string; system?: string; model?: string; timeoutMs?: number },
-  ): Promise<string>;
-  /** Providers that can run one-shots, in preference order. */
-  available(): string[];
-}
-
-/** Runs work under the owner's tool kinds (`ToolKindsSync.run`, §7). */
-export type WithToolKinds = <T>(
-  runner: RunnerPort,
-  send: (digest: string | undefined) => Promise<T>,
-) => Promise<T>;
-
-export function runnerOneShot(runner: RunnerPort, withToolKinds?: WithToolKinds): OneShotPort {
-  return {
-    oneShot: async (providerId, req) => {
-      const send = (toolKindsDigest: string | undefined) =>
-        runner.request(
-          {
-            name: "provider.oneShot",
-            providerId,
-            ...req,
-            ...(toolKindsDigest ? { toolKindsDigest } : {}),
-          },
-          (req.timeoutMs ?? 60_000) + 5_000,
-        );
-      return (withToolKinds ? await withToolKinds(runner, send) : await send(undefined)).text;
-    },
-    available: () => runner.providers().map((p) => p.id),
-  };
 }
 
 const PREFERENCE = ["claude", "codex", "opencode", "antigravity"];
@@ -186,6 +168,17 @@ export class ProviderUtilityService implements UtilityService {
         candidates: Array<{ provider: string; model?: string }>;
         skipped: string[];
       } | null;
+      /**
+       * Why a spent budget stops a candidate's small job for this project, or null when none
+       * does: the job then skips that candidate, as when it can't run one-shots. Absent: none.
+       */
+      held?: (
+        providerId: string,
+        model: string | undefined,
+        projectId: string | null,
+      ) => string | null;
+      /** Puts what a job used into the usage ledger (§7.4). Absent: nothing is recorded. */
+      record?: (usage: UtilityUsage) => void;
       now?: () => number;
     },
   ) {
@@ -209,7 +202,7 @@ export class ProviderUtilityService implements UtilityService {
       "session title",
       "Write a title of 3 to 6 words for a coding session that starts with the request below. Reply with the title only: no quotes, no trailing punctuation.",
       `Request:\n${clip(source, 4_000)}`,
-      { background: true },
+      { background: true, projectId: ctx.session.projectId },
     );
     const title = out
       ?.split("\n")[0]
@@ -225,7 +218,7 @@ export class ProviderUtilityService implements UtilityService {
       "follow-ups",
       "You suggest what a developer might ask a coding agent next. Reply with 2 to 4 short prompts, one per line, written as the developer would type them. No numbering, no quotes, nothing else.",
       `The agent's final message:\n${clip(ctx.finalMessage, 6_000)}${files}`,
-      { background: true },
+      { background: true, projectId: ctx.session.projectId },
     );
     const lines = (out ?? "")
       .split("\n")
@@ -256,30 +249,44 @@ export class ProviderUtilityService implements UtilityService {
   }
 
   /** `folder`: the worktree the work is in. */
-  async handoffSummary(transcript: string, folder?: string): Promise<string | null> {
+  async handoffSummary(
+    transcript: string,
+    folder?: string,
+    projectId: string | null = null,
+  ): Promise<string | null> {
     if (!this.deps.settings().utilityModel.jobs.handoffSummaries || !transcript.trim()) return null;
     // A CLI tells its model about the empty folder it runs in, which then read as the work's.
     const where = `The work is ${folder ? `in the git worktree \`${folder}\`` : "in a git worktree"}. What you were told about your own environment (its folder, whether that is a git repository) is not about it.`;
     const prompt = `Transcript:\n${transcript}\n\n(End of the transcript.) ${where}`;
     const out = await this.run("handoff summary", HANDOFF_SYSTEM, prompt, {
       timeoutMs: HANDOFF_TIMEOUT_MS,
+      projectId,
     });
     // Only work in a git repository is handed off.
     const lines = out?.split("\n").filter((l) => !/\bnot (?:in |inside )?a git repo/i.test(l));
     return lines?.join("\n").trim().slice(0, 4_000) || null;
   }
 
-  complete(job: string, system: string, prompt: string): Promise<string | null> {
-    return this.run(job, system, prompt);
+  complete(
+    job: string,
+    system: string,
+    prompt: string,
+    projectId: string | null = null,
+  ): Promise<string | null> {
+    return this.run(job, system, prompt, { projectId });
   }
 
-  /** One-shot on the configured provider, falling back to the next; null on failure. */
+  /**
+   * One-shot on the configured provider, falling back to the next; null on failure. What each
+   * attempt used is recorded, a failed one's too; a candidate a spent budget stops is skipped.
+   */
   private async run(
     job: string,
     system: string,
     prompt: string,
-    opts: { timeoutMs?: number; background?: boolean } = {},
+    opts: { timeoutMs?: number; background?: boolean; projectId?: string | null } = {},
   ): Promise<string | null> {
+    const projectId = opts.projectId ?? null;
     const { utilityModel } = this.deps.settings();
     const available = this.deps.oneShot.available();
     const chosen = utilityModel.provider === "auto" ? null : utilityModel.provider;
@@ -320,17 +327,27 @@ export class ProviderUtilityService implements UtilityService {
         this.warn(`utility: ${job} skips ${providerId}: ${refused}`);
         continue;
       }
+      const held = this.deps.held?.(providerId, model, projectId);
+      if (held) {
+        this.warn(`utility: ${job} skips ${providerId}: ${held}`);
+        continue;
+      }
       try {
-        const text = await this.deps.oneShot.oneShot(providerId, {
+        const answer = await this.deps.oneShot.oneShot(providerId, {
           prompt,
           system,
           model,
           timeoutMs: opts.timeoutMs ?? TIMEOUT_MS,
         });
+        this.recordUsage(job, providerId, model, projectId, answer, false);
         this.pauses.worked(providerId, model);
-        if (text.trim()) return text.trim();
+        const text = answer.text.trim();
+        if (text) return text;
         this.warn(`utility: ${job} on ${providerId} returned nothing`);
       } catch (error) {
+        if (error instanceof OneShotFailed) {
+          this.recordUsage(job, providerId, model, projectId, error.result, true);
+        }
         const minutes = this.pauses.failed(providerId, model);
         const pause = minutes
           ? ` (titles and follow-ups leave it alone for ${minutes} minutes)`
@@ -341,6 +358,32 @@ export class ProviderUtilityService implements UtilityService {
       }
     }
     return null;
+  }
+
+  /** Puts what a job used into the ledger; nothing when its CLI reported no counts. */
+  private recordUsage(
+    job: string,
+    provider: string,
+    asked: string | undefined,
+    projectId: string | null,
+    answer: OneShotResult,
+    failed: boolean,
+  ): void {
+    if (!answer.usage || !this.deps.record) return;
+    const model = answer.model || asked || "default";
+    try {
+      this.deps.record({
+        job,
+        provider,
+        model,
+        usage: answer.usage,
+        projectId,
+        ...(failed ? { failed } : {}),
+      });
+    } catch (error) {
+      // A side job never breaks a session, not even when its usage can't be written.
+      this.warn(`utility: ${job} usage not recorded: ${String(error)}`);
+    }
   }
 }
 

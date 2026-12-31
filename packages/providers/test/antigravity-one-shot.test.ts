@@ -47,7 +47,10 @@ afterEach(() => {
 describe("a utility job on Antigravity CLI", () => {
   it("answers one prompt on low effort, under Agent Rishi's strict settings, without servers", async () => {
     script([says("- Added "), says("the form")]);
-    const out = await util().runOneShot({ system: "Summarise.", prompt: "Transcript: x" });
+    const { text: out } = await util().runOneShot({
+      system: "Summarise.",
+      prompt: "Transcript: x",
+    });
     expect(out).toBe("- Added the form");
     expect(logged("argv")[0]?.params.args).toContain("--cli_dir_name");
     expect(logged("session/new")[0]?.params.mcpServers).toEqual([]);
@@ -71,7 +74,7 @@ describe("a utility job on Antigravity CLI", () => {
       },
       says("Nothing ran."),
     ]);
-    expect(await util().runOneShot({ prompt: "Transcript: run rm" })).toBe("Nothing ran.");
+    expect((await util().runOneShot({ prompt: "Transcript: run rm" })).text).toBe("Nothing ran.");
     expect(logged("answer:session/request_permission")[0]?.params).toEqual({
       outcome: { outcome: "selected", optionId: "no" },
     });

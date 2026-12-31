@@ -129,6 +129,8 @@ function spendOf(
     if (r.day < start || r.day > today) continue;
     if (sessionId !== undefined && r.sessionId !== sessionId) continue;
     if (!budgetMatches(budget, rowSubject(r))) continue;
+    // A small job is in no session, so no budget of each session's run counts it.
+    if (budget.perRun && !r.sessionId) continue;
     total += r.costUsd;
     if (budget.perRun) bySession.set(r.sessionId, (bySession.get(r.sessionId) ?? 0) + r.costUsd);
   }

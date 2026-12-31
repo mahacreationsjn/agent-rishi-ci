@@ -168,7 +168,7 @@ async function classifyOne(ctx: FactoryContext, project: Project, item: FactoryI
   const labels = item.issue ? (ctx.github.issue(project.id, item.issue.number)?.labels ?? []) : [];
   const classification = await classifyIssue(
     { title: item.title, body: item.summary, labels },
-    (system, prompt) => ctx.complete("factory classification", system, prompt),
+    (system, prompt) => ctx.complete("factory classification", system, prompt, project.id),
     ctx.now(),
   );
   const { type } = classification;

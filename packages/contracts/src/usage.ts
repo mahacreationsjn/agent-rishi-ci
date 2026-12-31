@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { GitHubPrRef, Id, ProviderId, Role, Timestamp } from "./common";
+import { UsageSource } from "./small-jobs";
 import { TeamSession } from "./team-session";
 
 /**
@@ -19,10 +20,6 @@ export type CostSource = z.infer<typeof CostSource>;
  */
 export const BillingMode = z.enum(["api", "subscription", "unknown"]);
 export type BillingMode = z.infer<typeof BillingMode>;
-
-/** Who started the work a ledger row belongs to. `factory`: software- and dark-factory work. */
-export const UsageSource = z.enum(["user", "orchestrator", "pm", "automation", "factory"]);
-export type UsageSource = z.infer<typeof UsageSource>;
 
 /** Token counts in the four billed categories, plus reasoning (a subset of output). */
 export const TokenCounts = z.object({
@@ -408,6 +405,8 @@ export const UsageReport = z.object({
     manualCostUsd: z.number().nonnegative(),
     automationCostUsd: z.number().nonnegative(),
     factoryCostUsd: z.number().nonnegative(),
+    /** Small side jobs on the utility model (§7.4); absent from servers before they were counted. */
+    utilityCostUsd: z.number().nonnegative().optional(),
     byAutomation: z.array(AutomationSpend),
   }),
   averages: z.object({

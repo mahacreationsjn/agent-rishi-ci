@@ -19,7 +19,7 @@ import {
 } from "../services/github/projection";
 import { applyOrchestrationProjection } from "../services/orchestration/projection";
 import { indexUnfinishedItems } from "../services/search/index-writer";
-import { applyUsageReport, applyVideoUsage } from "../services/usage/ledger";
+import { applyUsageReport, applyUtilityUsage, applyVideoUsage } from "../services/usage/ledger";
 import { applyMutations, DbProjectionReader, derivedEvents, type Tx } from "./projection-db";
 import { reduceAgentEvent } from "./reducer/agent";
 import { applyRunnerProjection } from "./runner-projection";
@@ -126,6 +126,9 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
     }
     case "usage.video.recorded":
       if (e.sessionId) applyVideoUsage(tx, e.sessionId, e.payload, e.ts);
+      return [];
+    case "usage.utility.recorded":
+      applyUtilityUsage(tx, e.payload, e.ts);
       return [];
     case "artifact.created":
       tx.insert(artifacts).values(e.payload.artifact).onConflictDoNothing().run();
