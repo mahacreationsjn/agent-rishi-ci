@@ -7,6 +7,7 @@ import {
 import {
   checkCliLatestVersion,
   cliUpdateSpec,
+  DEFAULT_MAX_CLI_UPDATE_MS,
   isNewerCliVersion,
   REAL_CLI_PROVIDER_IDS,
 } from "@agent-rishi/providers";
@@ -30,7 +31,8 @@ import {
 } from "./store";
 
 const ONE_DAY_MS = 24 * 60 * 60_000;
-const UPDATE_REQUEST_TIMEOUT_MS = 6 * 60_000;
+/** Wait longer than the runner's single deadline so the server never clears `inProgress` early. */
+export const UPDATE_REQUEST_TIMEOUT_MS = DEFAULT_MAX_CLI_UPDATE_MS + 30_000;
 
 export interface CliUpdateServiceDeps {
   home: string;

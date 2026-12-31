@@ -1,4 +1,4 @@
-export { CliUpdateService, type CliUpdateServiceDeps } from "./service";
+export { CliUpdateService, type CliUpdateServiceDeps, UPDATE_REQUEST_TIMEOUT_MS } from "./service";
 export {
   type CliInProgress,
   type CliUpdatePersistedState,

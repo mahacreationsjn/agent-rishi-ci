@@ -101,15 +101,22 @@ export function ProviderCliUpdateInfo({
           )}
         </div>
       )}
-      {entry.installed && !entry.canAutoUpdate && entry.ownership !== "user" && (
-        <div>
-          {entry.ownershipReason ?? "Not managed by Agent Rishi"}
-          {entry.updateCommand ? (
-            <>
-              {" · Run "}
-              <code className="font-mono text-foreground">{entry.updateCommand}</code>
-            </>
-          ) : null}
+      {entry.installed && !entry.canAutoUpdate && (
+        <div className="space-y-0.5">
+          <div>
+            {entry.ownershipReason ?? "Not managed by Agent Rishi"}
+            {entry.updateCommand ? (
+              <>
+                {" · Run "}
+                <code className="font-mono text-foreground">{entry.updateCommand}</code>
+              </>
+            ) : null}
+          </div>
+          {entry.executablePath && (
+            <div className="break-all">
+              Found <code className="font-mono text-foreground">{entry.executablePath}</code>
+            </div>
+          )}
         </div>
       )}
       {entry.verificationPending && (

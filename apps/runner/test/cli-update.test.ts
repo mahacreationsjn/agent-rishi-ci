@@ -379,4 +379,45 @@ describe("updateCliProvider & inspectCliProviders", () => {
     expect(res.outcome).toBe("failed");
     expect(res.error).toContain("time limit");
   });
+
+  it("does not start rollback after the shared deadline expires during checks", async () => {
+    vi.useFakeTimers();
+    const state = {
+      status: codexStatus({ version: "0.160.0", loggedIn: true }),
+      verifiedAt: Date.now(),
+    };
+    const registry = new ProviderRegistry([makeAdapter("codex", state)]);
+    const gate = new CliUpdateGate({ maxUpdateMs: 500 });
+    const execute = vi.fn(async (opts: { version?: string; timeoutMs?: number }) => {
+      expect(opts.timeoutMs).toBeLessThanOrEqual(500);
+      await new Promise((r) => setTimeout(r, 600));
+      state.status = codexStatus({ version: "0.162.0", loggedIn: false });
+      return {
+        ok: true,
+        command: `npm install -g @openai/codex@${opts.version}`,
+        timedOut: false,
+        locked: false,
+        error: null,
+      };
+    });
+    const promise = updateCliProvider(
+      {
+        registry,
+        gate,
+        isHostBusy: () => false,
+        ownershipOpts,
+        locate: async () => ({ kind: "native", path: state.status.executablePath ?? "" }),
+        readProcessTable: async () => [],
+        clearCaches: () => undefined,
+        refreshPath: async () => [],
+        execute,
+      },
+      { name: "provider.update", providerId: "codex", trigger: "auto", targetVersion: "0.162.0" },
+    );
+    await vi.advanceTimersByTimeAsync(700);
+    const res = await promise;
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(res.outcome).toBe("failed");
+    expect(res.error).toContain("time limit");
+  });
 });

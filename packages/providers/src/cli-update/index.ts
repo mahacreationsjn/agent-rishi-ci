@@ -1,5 +1,7 @@
 export {
+  CLI_UPDATE_CHECKS_BUDGET_MS,
   DEFAULT_CLI_UPDATE_TIMEOUT_MS,
+  DEFAULT_MAX_CLI_UPDATE_MS,
   type ExecuteCliUpdateOptions,
   type ExecuteCliUpdateResult,
   executeCliUpdate,
