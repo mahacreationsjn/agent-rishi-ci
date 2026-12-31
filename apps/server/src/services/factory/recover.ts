@@ -47,8 +47,8 @@ const LEGACY_REASONS = [
   /CI never started on /,
 ];
 
-/** CI that never reported on the PR's head (the legacy reason included). */
-const NO_CI = /CI never started on |No CI reported on the head commit/;
+/** CI that never reported or didn't fail on the PR's head (the legacy reason included). */
+const NO_CI = /CI never started on |No CI reported on the head commit|CI did not fail on /;
 
 /** Whether the item failed for a reason outside its code. */
 export function isInfraFailure(item: FactoryItem): boolean {
@@ -95,6 +95,7 @@ function freshNudges(nudges: FactoryItem["nudges"], at: string): FactoryItem["nu
       k.startsWith(RECOVERED) ||
       k.startsWith("fix_") ||
       k.startsWith("rebase_") ||
+      k.startsWith("ci_rerun_") ||
       // The reviewer, when it stays, still answers for the head it was asked about.
       k.startsWith(ASKED) ||
       k === "rereview_pending" ||

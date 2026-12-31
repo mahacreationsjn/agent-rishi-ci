@@ -101,6 +101,12 @@ export function windowLabel(id: string): string {
   if (known) return known;
   const m = /^(\d+)([hd])$/.exec(id);
   if (m) return `${m[1]}-${m[2] === "h" ? "hour" : "day"} window`;
+  // A per-model 5-hour window, e.g. `5h-gemini` from Antigravity CLI's usage report.
+  const fiveHour = /^5h-(.+)$/.exec(id)?.[1];
+  if (fiveHour) {
+    const name = fiveHour.replace(/-/g, " ");
+    return `5-hour window (${name.charAt(0).toUpperCase()}${name.slice(1)})`;
+  }
   // A per-model weekly window, e.g. `weekly-haiku` from Claude's plan usage.
   const model = /^weekly-(.+)$/.exec(id)?.[1];
   if (model) {

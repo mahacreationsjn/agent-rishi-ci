@@ -1,3 +1,4 @@
+import type { GithubChecksSummary, GithubPrDetails } from "@agent-rishi/contracts";
 import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { CheckGlyph } from "@/components/github/check-glyph";
@@ -11,6 +12,7 @@ import {
   summaryLabel,
   summaryState,
 } from "@/lib/github-checks";
+import { mergeBlock } from "@/lib/merge-pr";
 
 describe("checkState", () => {
   it("maps every unfinished check-run and commit status", () => {
@@ -156,5 +158,37 @@ describe("ChecksBadge", () => {
     const { container } = render(<ChecksBadge checks={checks([["a", "success"]])} />);
     expect(container.querySelector("svg")?.dataset.checkState).toBe("passed");
     expect(container.querySelector("[aria-hidden]")).toBeNull();
+  });
+
+  it("reports cancelled and unfinished runs truthfully instead of running or green", () => {
+    const cancelledSummary: GithubChecksSummary = {
+      state: "pending",
+      total: 1,
+      passed: 0,
+      failed: 0,
+      pending: 0,
+      checks: [{ name: "ci", status: "completed", conclusion: "cancelled", url: null }],
+    };
+    const erroredSummary: GithubChecksSummary = {
+      state: "pending",
+      total: 1,
+      passed: 0,
+      failed: 0,
+      pending: 0,
+      checks: [{ name: "ci", status: "completed", conclusion: "error", url: null }],
+    };
+    expect(summaryState(cancelledSummary)).toBe("cancelled");
+    expect(summaryLabel(cancelledSummary)).toContain("1 cancelled");
+    expect(summaryState(erroredSummary)).toBe("failed");
+    expect(summaryLabel(erroredSummary)).toContain("1 did not finish");
+
+    const basePr = {
+      headSha: "abc1234",
+      mergeable: "mergeable",
+    } as GithubPrDetails;
+    expect(mergeBlock({ ...basePr, checks: cancelledSummary }, false)).toBe(
+      "Checks were cancelled",
+    );
+    expect(mergeBlock({ ...basePr, checks: erroredSummary }, false)).toBe("Checks did not finish");
   });
 });

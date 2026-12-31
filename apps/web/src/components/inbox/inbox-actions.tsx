@@ -12,6 +12,7 @@ import { platform } from "@/lib/platform";
 import { useLayoutStore } from "@/stores/layout";
 import { BudgetStopActions } from "./budget-stop-actions";
 import { IntegrationApprovalActions } from "./integration-approval-actions";
+import { NewestModelActions } from "./newest-model-actions";
 import { PlanningApprovalActions } from "./planning-approval-actions";
 import { RunFailedActions } from "./run-failed-actions";
 import { TeamApprovalActions } from "./team-approval-actions";
@@ -217,8 +218,13 @@ export function InboxActions({ item }: { item: InboxItem }) {
       return <PlanningApprovalActions item={item} />;
     case "planning_model_wait":
     case "automation_result":
-    case "message":
       return dismissButton;
+    case "message":
+      return item.modelUpdate ? (
+        <NewestModelActions item={item} busy={busy} dismissButton={dismissButton} />
+      ) : (
+        dismissButton
+      );
     default:
       return null;
   }

@@ -312,6 +312,8 @@ export const FactoryItem = z.object({
   triageRequestedAt: Timestamp.nullable(),
   /** Timestamps of nudges sent to the builder or reviewer (keyed by purpose). */
   nudges: z.record(z.string(), Timestamp).default({}),
+  /** Failing CI test or check names per head commit, kept so a passing re-run can note flakes. */
+  ciFlakyFailures: z.record(z.string(), z.string()).optional(),
   /**
    * Why the PM let this item go over the size limit (an initial scaffold, a stack migration:
    * work that can't be split). The size check then passes; every other check still applies.

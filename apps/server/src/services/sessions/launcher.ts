@@ -15,6 +15,7 @@ import {
 import { agentRishiSystemPrompt, MCP_SERVER_NAME } from "../../mcp/prompt";
 import { errorMessage, ServiceError } from "../errors";
 import { hasOwnToolsOnly } from "../factory/starter";
+import { runnerTargetKey } from "../models/newest-model";
 import { agentSandbox } from "../projects/agent-sandbox";
 import {
   clonesWorkspaces,
@@ -448,7 +449,7 @@ export class SessionLauncher {
     if (stored.status === "stopped" || stored.status === "completed") {
       throw new OperationWithdrawnError();
     }
-    const session: Session = {
+    let session: Session = {
       ...given,
       model: stored.model,
       effort: stored.effort,
@@ -456,6 +457,24 @@ export class SessionLauncher {
       autonomy: stored.autonomy,
       planMode: stored.planMode,
     };
+    const meta = this.deps.repo.find(given.id)?.startMeta;
+    const targetKey = runnerTargetKey(runner);
+    const turnsBefore = this.deps.repo.turnCount(session.id);
+    const firstStart = !session.resumeToken && turnsBefore === 0;
+    if (firstStart && meta?.followNewest && this.deps.newestModel && !session.connectionId) {
+      const targetModels = runner.providers().find((p) => p.id === session.provider)?.models ?? [];
+      const guarded = this.deps.newestModel.guardLaunchModel({
+        role: session.role,
+        provider: session.provider,
+        models: targetModels,
+        targetKey,
+        currentModel: session.model,
+      });
+      if (guarded !== session.model) {
+        session = { ...session, model: guarded };
+        this.deps.repo.update(session.id, (s) => ({ ...s, model: guarded }));
+      }
+    }
     assertPermissionsSupported(runner, session);
     const permission = session.team?.permissions;
     if (
@@ -494,7 +513,6 @@ export class SessionLauncher {
         })
       : null;
     this.markVendorHistory(runner, session);
-    const turnsBefore = this.deps.repo.turnCount(session.id);
     try {
       const options = this.sessionOptions(session, token);
       const start = (toolKindsDigest: string | undefined) => {
@@ -554,6 +572,20 @@ export class SessionLauncher {
       setUnanswered(this.deps.repo, session.id, null);
       // Opened on the session's model: no older one is still running.
       clearHostedModel(this.deps.repo, session.id);
+      if (
+        firstStart &&
+        meta?.followNewest &&
+        this.deps.newestModel &&
+        !session.connectionId &&
+        session.model
+      ) {
+        this.deps.newestModel.recordWorkingModel(
+          session.role,
+          session.provider,
+          targetKey,
+          session.model,
+        );
+      }
       return result;
     } catch (failure) {
       const code = runnerErrorCode(failure);

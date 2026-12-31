@@ -1,4 +1,4 @@
-import type { ErrorKind } from "@agent-rishi/contracts";
+import type { AgentEvent, ErrorKind } from "@agent-rishi/contracts";
 import { headOf, tailOf } from "../util/text";
 import { AcpRpcError } from "./rpc";
 
@@ -10,6 +10,14 @@ const LIMIT =
 const TRANSIENT =
   /overload|unavailable|timeout|timed out|econnreset|connection|network|socket|stream|temporar|try again/i;
 
+/** The turn's final assistant message, when it ended on assistant text. */
+export interface AcpLastMessage {
+  /** All text accumulated in the final `assistant_message` item. */
+  text: string;
+  /** The text of the final `agent_message_chunk` notification in that item. */
+  lastChunk: string;
+}
+
 /** How a turn on an ACP agent ended. */
 export type AcpTurnOutcome =
   | { type: "completed"; stopReason?: string }
@@ -20,6 +28,8 @@ export type AcpTurnOutcome =
       code?: string;
       detail?: string;
       kind?: ErrorKind;
+      retryable?: boolean;
+      retryAt?: string;
     };
 
 /**
@@ -72,6 +82,89 @@ export function stopNotice(stopReason: string | undefined, label: string): strin
   if (stopReason === "max_turn_requests")
     return `${label} stopped: the turn hit its request limit.`;
   return undefined;
+}
+
+/** Let an agent classify an `end_turn` whose last message is actually a failure (e.g. quota). */
+export function endOutcomeFor(
+  stopReason: string | undefined,
+  last: AcpLastMessage | undefined,
+  check: ((last: AcpLastMessage) => AcpTurnOutcome | undefined) | undefined,
+): AcpTurnOutcome | undefined {
+  if (stopReason !== "end_turn" || !last || !check) return undefined;
+  return check(last);
+}
+
+/** Build the normalized turn-end `AgentEvent` for an `AcpTurnOutcome`. */
+export function turnEndEvent(
+  ctx: { threadId: string; turnId: string },
+  outcome: AcpTurnOutcome,
+): AgentEvent {
+  if (outcome.type === "completed") {
+    return { type: "turn.completed", ...ctx, stopReason: outcome.stopReason ?? "end_turn" };
+  }
+  if (outcome.type === "interrupted") {
+    return { type: "turn.interrupted", ...ctx, reason: outcome.reason ?? "user" };
+  }
+  return {
+    type: "turn.failed",
+    ...ctx,
+    error: {
+      code: outcome.code ?? "turn_failed",
+      message: outcome.message,
+      ...(outcome.detail ? { detail: outcome.detail } : {}),
+      ...(outcome.kind ? { kind: outcome.kind } : {}),
+      ...(outcome.retryable !== undefined ? { retryable: outcome.retryable } : {}),
+      ...(outcome.retryAt ? { retryAt: outcome.retryAt } : {}),
+    },
+  };
+}
+
+/** Final outcome of a prompt once its stop reason and optional last-message check are known. */
+export function resolveTurnOutcome(
+  stopReason: string | undefined,
+  label: string,
+  interrupted: boolean,
+  ended: AcpTurnOutcome | undefined,
+): AcpTurnOutcome {
+  const outcome = ended ?? stopOutcome(stopReason, label);
+  return interrupted && outcome.type === "completed" ? { type: "interrupted" } : outcome;
+}
+
+/**
+ * Drive a turn's prompt chain (initial prompt, steers, follow-ups) until it stops or the turn
+ * changes. Stops before flushing held steers or follow-ups if `endOutcome` reports a failure.
+ */
+export async function settleAcpTurn<TResult extends { stopReason?: string }>(deps: {
+  turnId: string;
+  label: string;
+  currentTurnId: () => string | undefined;
+  interrupted: () => boolean;
+  settle: () => Promise<TResult | undefined>;
+  flush: () => boolean;
+  holding: () => boolean;
+  nextFollowUp: () => string | undefined;
+  pushFollowUp: (text: string) => void;
+  lastMessage: () => AcpLastMessage | undefined;
+  endOutcome?: (last: AcpLastMessage) => AcpTurnOutcome | undefined;
+}): Promise<{ result?: TResult; outcome: AcpTurnOutcome } | undefined> {
+  let result: TResult | undefined;
+  let ended: AcpTurnOutcome | undefined;
+  for (;;) {
+    result = await deps.settle();
+    if (deps.currentTurnId() !== deps.turnId) return undefined;
+    ended = deps.interrupted()
+      ? undefined
+      : endOutcomeFor(result?.stopReason, deps.lastMessage(), deps.endOutcome);
+    if (deps.interrupted() || result?.stopReason !== "end_turn" || ended) break;
+    if (deps.holding() && deps.flush()) continue;
+    const follow = deps.nextFollowUp();
+    if (!follow) break;
+    deps.pushFollowUp(follow);
+  }
+  return {
+    ...(result ? { result } : {}),
+    outcome: resolveTurnOutcome(result?.stopReason, deps.label, deps.interrupted(), ended),
+  };
 }
 
 /** A `session/prompt` stop reason as a turn outcome. */

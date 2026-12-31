@@ -9,8 +9,9 @@ import { errorMessage } from "../errors";
 import { closingIssueNumbers } from "../github/graphql";
 import { settleApproval, verdictHead } from "./approval";
 import { auditOf } from "./audit";
-import { codeFiles, evaluateChecks, hasTestResults, sameChecks } from "./checks";
+import { codeFiles, evaluateChecks, hasTestResults, notAuthorFixable, sameChecks } from "./checks";
 import { CI_KICK_NUDGE, kickCi } from "./ci-kick";
+import { flakyFailureSummary } from "./ci-logs";
 import { type FactoryContext, visionOf } from "./context";
 import { handleFailure } from "./failures";
 import type { FactoryPr, PrEvidence } from "./github-port";
@@ -167,6 +168,7 @@ export async function advanceVerifying(
     auditConfigured: audit.configured,
     auditImpossible: audit.noWorktree ?? false,
     ciTimedOut: !kicking && now.getTime() - Date.parse(head.since) > ctx.ciGraceMs,
+    ciPendingKick: kicking,
     ciInherited,
     limits: project.factoryLimits,
     tuning: loop.tuning,
@@ -178,16 +180,45 @@ export async function advanceVerifying(
     areas: withVisionFile(vision.parsed.protectedAreas, project.visionPath),
     now: now.toISOString(),
   });
-  let current = ctx.store.updateItem(item.id, (i) => ({
-    ...i,
-    pr: pr.ref,
-    checks: sameChecks(i.checks, checks) ? i.checks : checks,
-    nudges: nudgesFor(i.nudges, i.review),
-  }));
+  const ciCheck = checks.find((c) => c.name === "ci");
+  const headSha = pr.headSha ?? "";
+  let current = ctx.store.updateItem(item.id, (i) => {
+    const nextNudges = nudgesFor(i.nudges, i.review);
+    const previousFlake = headSha ? i.ciFlakyFailures?.[headSha] : undefined;
+    let nextFlaky: Record<string, string> = {};
+    let flakyNote: string | null = null;
+    if (
+      headSha &&
+      pr.checks === "failure" &&
+      ciCheck?.state === "fail" &&
+      !notAuthorFixable(ciCheck)
+    ) {
+      nextFlaky = { [headSha]: flakyFailureSummary(pr.failedChecks, pr.failedCheckDetails) };
+    } else if (headSha && pr.checks === "success" && previousFlake) {
+      flakyNote = `CI passed on a new run of ${headSha.slice(0, 7)}; failed only once (possible flake): ${previousFlake}`;
+    } else if (headSha && previousFlake) {
+      nextFlaky = { [headSha]: previousFlake };
+    }
+    return {
+      ...i,
+      pr: pr.ref,
+      ...(flakyNote ? { note: flakyNote } : {}),
+      checks: sameChecks(i.checks, checks) ? i.checks : checks,
+      nudges: nextNudges,
+      ciFlakyFailures: nextFlaky,
+    };
+  });
 
   if (outcome === "escalate") return escalate(ctx, loop, current, checks);
   if (outcome === "fail") {
-    return handleFailure(ctx, project, loop, current, conflicting ? baseBranchOf(project) : null);
+    return handleFailure(
+      ctx,
+      project,
+      loop,
+      current,
+      conflicting ? baseBranchOf(project) : null,
+      pr.failedCheckDetails ?? [],
+    );
   }
   if (outcome === "pending") {
     // Merge conflicts (another merge came first): the PR's agent rebases, then CI runs again.

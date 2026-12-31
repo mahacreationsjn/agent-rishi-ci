@@ -9,6 +9,7 @@ import type {
   GitHubPrRef,
   GitHubRepo,
   InboxBudgetRef,
+  InboxModelUpdate,
   IntegrationApproval,
   Item,
   JsonValue,
@@ -244,6 +245,8 @@ export const inboxItems = sqliteTable(
     /** A `budget_stop` item's budget and stop episode (`InboxItem.budget`). */
     budget: json<InboxBudgetRef>("budget"),
     integration: json<IntegrationApproval>("integration"),
+    /** Structured payload for a role's newest-model notice (`InboxItem.modelUpdate`). */
+    modelUpdate: json<InboxModelUpdate>("model_update"),
     /** How many times it happened (`InboxItem.attempts`): a failed run counts each retry. */
     attempts: integer("attempts").notNull().default(1),
     createdAt: text("created_at").notNull(),

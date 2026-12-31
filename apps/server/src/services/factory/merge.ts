@@ -115,7 +115,9 @@ export async function readyForYou(
       : "auto-merge is off";
   ctx.store.updateItem(item.id, (i) => ({
     ...i,
-    note: `Ready to merge: every check passed (${why})`,
+    note: i.note?.includes("failed only once")
+      ? `Ready to merge: every check passed (${why}) — ${i.note}`
+      : `Ready to merge: every check passed (${why})`,
   }));
   if (item.nudges.ready) return;
   const at = ctx.now().toISOString();
@@ -252,7 +254,10 @@ export async function autoMerge(
       mergeSha: res.sha,
       mergePath: how.path,
       mergedAt: at,
-      note: how.note ?? "Merged; watching CI on the default branch",
+      note: (() => {
+        const base = how.note ?? "Merged; watching CI on the default branch";
+        return i.note?.includes("failed only once") ? `${base} — ${i.note}` : base;
+      })(),
       followUps: kept.followUps,
       nudges: { ...kept.nudges, ...Object.fromEntries(unverified) },
     };

@@ -22,7 +22,7 @@ fragment PrFields on PullRequest {
   closingIssuesReferences(first: 10) { nodes { number } }
   commits(last: 50) { nodes { commit { oid messageHeadline } } }
   head: commits(last: 1) {
-    nodes { commit { statusCheckRollup { state contexts(first: 100) { nodes {
+    nodes { commit { oid statusCheckRollup { state contexts(first: 100) { nodes {
       __typename
       ... on CheckRun { name status conclusion detailsUrl }
       ... on StatusContext { context state targetUrl }
@@ -78,6 +78,7 @@ export interface GqlPullRequest {
   head: {
     nodes: Array<{
       commit: {
+        oid?: string | null;
         statusCheckRollup: {
           state: string;
           contexts: { nodes: Array<GqlContext | null> };
@@ -190,14 +191,26 @@ ${PR_FIELDS}`;
   return out;
 }
 
-const FAILED = new Set([
-  "FAILURE",
-  "TIMED_OUT",
-  "CANCELLED",
-  "ACTION_REQUIRED",
-  "STARTUP_FAILURE",
-  "ERROR",
-]);
+const REAL_FAILED = new Set(["FAILURE", "TIMED_OUT", "ACTION_REQUIRED"]);
+const NON_FAILED = new Set(["CANCELLED", "STARTUP_FAILURE", "ERROR"]);
+const NON_FAILED_LOWER = new Set(["cancelled", "startup_failure", "error"]);
+
+/**
+ * True when a PR's checks are still genuinely unsettled (still running, missing/expected, or
+ * stale head commit). Cancelled, startup-failure, and runner-error runs with nothing running are
+ * settled so polling stops treating them as in progress.
+ */
+export function hasUnsettledChecks(summary: GithubChecksSummary): boolean {
+  if (summary.state !== "pending") return false;
+  if (summary.pending > 0 || summary.checks.length === 0) return true;
+  const hasNonFailure = summary.checks.some(
+    (c) =>
+      c.status.toLowerCase() === "completed" &&
+      c.conclusion !== null &&
+      NON_FAILED_LOWER.has(c.conclusion.toLowerCase()),
+  );
+  return !hasNonFailure;
+}
 
 /** Summarise a head commit's check runs and commit statuses. */
 export function summarizeChecks(
@@ -207,13 +220,15 @@ export function summarizeChecks(
   let passed = 0;
   let failed = 0;
   let pending = 0;
+  let nonFailed = 0;
   for (const c of rollup?.contexts.nodes ?? []) {
     if (!c) continue;
     if (c.__typename === "CheckRun") {
       const done = c.status === "COMPLETED";
       const conclusion = c.conclusion ?? null;
       if (!done) pending++;
-      else if (conclusion && FAILED.has(conclusion)) failed++;
+      else if (conclusion && NON_FAILED.has(conclusion)) nonFailed++;
+      else if (conclusion && REAL_FAILED.has(conclusion)) failed++;
       else passed++;
       checks.push({
         name: c.name ?? "check",
@@ -225,7 +240,8 @@ export function summarizeChecks(
       const state = c.state ?? "PENDING";
       const done = state !== "PENDING" && state !== "EXPECTED";
       if (!done) pending++;
-      else if (FAILED.has(state)) failed++;
+      else if (NON_FAILED.has(state)) nonFailed++;
+      else if (REAL_FAILED.has(state)) failed++;
       else passed++;
       checks.push({
         name: c.context ?? "status",
@@ -236,7 +252,7 @@ export function summarizeChecks(
     }
   }
   return {
-    state: rollupState(rollup?.state, checks.length),
+    state: rollupState(rollup?.state, checks.length, { failed, pending, nonFailed }),
     total: checks.length,
     passed,
     failed,
@@ -245,12 +261,20 @@ export function summarizeChecks(
   };
 }
 
-function rollupState(state: string | undefined, count: number): ChecksState {
+function rollupState(
+  state: string | undefined,
+  count: number,
+  counts: { failed: number; pending: number; nonFailed: number },
+): ChecksState {
   if (!state || count === 0)
     return state === "PENDING" || state === "EXPECTED" ? "pending" : "none";
-  if (state === "SUCCESS") return "success";
+  if (counts.failed > 0) return "failure";
+  if (counts.pending > 0) return "pending";
+  if (state === "PENDING" || state === "EXPECTED") return "pending";
+  // Cancelled, startup_failure, or runner error: neither a code failure nor green.
+  if (counts.nonFailed > 0) return "pending";
   if (state === "FAILURE" || state === "ERROR") return "failure";
-  return "pending";
+  return "success";
 }
 
 const REVIEW_STATES: Record<string, GithubReview["state"]> = {
@@ -318,6 +342,13 @@ export function toGithubPr(
       : node.mergeable === "CONFLICTING"
         ? "conflicting"
         : "unknown";
+  const headCommit = node.head.nodes.at(-1)?.commit ?? null;
+  const staleHead = Boolean(
+    node.headRefOid && headCommit?.oid && headCommit.oid !== node.headRefOid,
+  );
+  const checks = staleHead
+    ? { state: "pending" as ChecksState, total: 0, passed: 0, failed: 0, pending: 0, checks: [] }
+    : summarizeChecks(headCommit?.statusCheckRollup ?? null);
   return {
     id: githubPrId(projectId, node.number),
     projectId,
@@ -331,7 +362,7 @@ export function toGithubPr(
     fromFork: node.isCrossRepository !== false,
     baseBranch: node.baseRefName,
     headSha: node.headRefOid,
-    checks: summarizeChecks(node.head.nodes.at(-1)?.commit.statusCheckRollup ?? null),
+    checks,
     reviewDecision: decision,
     reviews: node.reviews.nodes
       .filter((r): r is NonNullable<typeof r> => r !== null)
