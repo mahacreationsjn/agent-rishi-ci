@@ -4,6 +4,7 @@ CREATE TABLE `role_model_state` (
 	`target_key` text NOT NULL,
 	`alias_key` text,
 	`tracked_model` text,
+	`tracked_cost` text,
 	`last_working_model` text,
 	`pending_offer_model` text,
 	`deferred_by_budget` integer DEFAULT false NOT NULL,

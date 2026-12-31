@@ -458,8 +458,7 @@ export class SessionLauncher {
       planMode: stored.planMode,
     };
     const meta = this.deps.repo.find(given.id)?.startMeta;
-    const targetProject = this.projectOf(session);
-    const targetKey = runnerTargetKey(runner, targetProject?.execution?.targetId);
+    const targetKey = runnerTargetKey(runner);
     if (meta?.followNewest && this.deps.newestModel && !session.connectionId) {
       const targetModels = runner.providers().find((p) => p.id === session.provider)?.models ?? [];
       const guarded = this.deps.newestModel.guardLaunchModel({
@@ -572,7 +571,7 @@ export class SessionLauncher {
       setUnanswered(this.deps.repo, session.id, null);
       // Opened on the session's model: no older one is still running.
       clearHostedModel(this.deps.repo, session.id);
-      if (this.deps.newestModel && !session.connectionId && session.model) {
+      if (meta?.followNewest && this.deps.newestModel && !session.connectionId && session.model) {
         this.deps.newestModel.recordWorkingModel(
           session.role,
           session.provider,

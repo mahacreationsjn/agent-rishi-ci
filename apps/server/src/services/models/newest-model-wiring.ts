@@ -45,7 +45,11 @@ export function createModelServices(deps: {
     inbox: deps.inbox,
     settings: deps.settings,
     runner: deps.runner,
-    runnerForTarget: (targetKey) => deps.runners.forRunnerId(targetKey),
+    runnerForTarget: (targetKey) => {
+      if (targetKey === "local") return deps.runner;
+      const port = deps.runners.forRunnerId(targetKey);
+      return port.remote && port.runnerId() === targetKey ? port : undefined;
+    },
     authMethod: (provider) => {
       const check = deps.setup()?.lastStatus?.checks.find((c) => c.id === provider);
       return check && "authMethod" in check ? (check.authMethod ?? null) : null;

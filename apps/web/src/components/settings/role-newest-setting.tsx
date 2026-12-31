@@ -1,7 +1,9 @@
 import { type ProviderInfo, type Role, supportsNewest } from "@agent-rishi/contracts";
 import { useId } from "react";
+import { PickerFooterChoice } from "@/components/composer/model-picker/footer";
+import { ModelPicker } from "@/components/composer/model-picker/model-picker";
 import { Switch } from "@/components/ui/switch";
-import { useSettings } from "./settings-ui";
+import { SettingRow, useSettings } from "./settings-ui";
 
 /**
  * The **Newest** option beside a role's provider/model picker (Settings -> Providers -> Defaults
@@ -46,5 +48,62 @@ export function RoleNewestSetting({
         Newest
       </label>
     </div>
+  );
+}
+
+/** One role's provider/model picker row with its optional **Newest** toggle. */
+export function RoleDefaultRow({
+  agentRole,
+  label,
+  help,
+  providers,
+}: {
+  agentRole: Role;
+  label: string;
+  help: string;
+  providers: ProviderInfo[];
+}) {
+  const { settings, update } = useSettings();
+  const current = settings.providers[agentRole];
+  const auto = current.provider === "auto";
+  return (
+    <SettingRow label={label} help={help}>
+      <div className="flex flex-col items-end">
+        <div className="rounded-lg border border-border px-1 py-0.5">
+          <ModelPicker
+            providers={providers}
+            align="end"
+            placeholder="Auto"
+            value={
+              auto
+                ? null
+                : { provider: current.provider, model: current.model, effort: current.effort }
+            }
+            onChange={(next) => update({ providers: { [agentRole]: next } })}
+            footer={(close) => (
+              <PickerFooterChoice
+                active={auto}
+                onClick={() => {
+                  update({
+                    providers: {
+                      [agentRole]: {
+                        provider: "auto",
+                        model: null,
+                        effort: null,
+                        followNewest: false,
+                      },
+                    },
+                  });
+                  close();
+                }}
+              >
+                Auto: the first ready provider and its default model
+              </PickerFooterChoice>
+            )}
+          />
+        </div>
+        <RoleNewestSetting agentRole={agentRole} label={label} providers={providers} />
+      </div>
+    </SettingRow>
   );
 }

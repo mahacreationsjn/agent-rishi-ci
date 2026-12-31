@@ -41,6 +41,7 @@ export class RoleModelStateStore {
         set: {
           aliasKey: row.aliasKey,
           trackedModel: row.trackedModel,
+          trackedCost: row.trackedCost,
           lastWorkingModel: row.lastWorkingModel,
           pendingOfferModel: row.pendingOfferModel,
           deferredByBudget: row.deferredByBudget,
@@ -59,6 +60,72 @@ export class RoleModelStateStore {
       .all()
       .filter((row) => row.targetKey === "local")
       .map((row) => ({ ...row, role: row.role as Role }));
+  }
+
+  persistDecision(
+    role: Role,
+    provider: string,
+    targetKey: string,
+    prev: RoleModelStateRow | null,
+    decision: import("./newest-model-eval").NewestModelDecision,
+    now: string,
+    inbox: { find(id: string): InboxItem | undefined; put(item: InboxItem): InboxItem },
+  ): void {
+    if (decision.action === "noop") {
+      if (
+        prev &&
+        (decision.clearDeferred || decision.clearOffer || decision.updatedCost !== undefined)
+      ) {
+        this.save({
+          ...prev,
+          trackedCost: decision.updatedCost !== undefined ? decision.updatedCost : prev.trackedCost,
+          deferredByBudget: decision.clearDeferred ? false : prev.deferredByBudget,
+          pendingOfferModel: decision.clearOffer ? null : prev.pendingOfferModel,
+          updatedAt: now,
+        });
+      }
+      return;
+    }
+    if (decision.action === "baseline") {
+      this.save({
+        role,
+        provider,
+        targetKey,
+        aliasKey: decision.aliasKey,
+        trackedModel: decision.targetId,
+        trackedCost: decision.targetCost,
+        lastWorkingModel: prev?.lastWorkingModel ?? null,
+        pendingOfferModel: null,
+        deferredByBudget: false,
+        lastNotifiedKey: null,
+        updatedAt: now,
+      });
+      return;
+    }
+    if (decision.action === "defer_budget") {
+      if (prev && !prev.deferredByBudget) {
+        this.save({ ...prev, deferredByBudget: true, updatedAt: now });
+      }
+      return;
+    }
+    const mode =
+      decision.action === "apply" ? "applied" : decision.action === "offer" ? "offered" : "refused";
+    this.save({
+      role,
+      provider,
+      targetKey,
+      aliasKey: decision.aliasKey,
+      trackedModel: decision.action === "apply" ? decision.toModel : (prev?.trackedModel ?? null),
+      trackedCost: decision.action === "apply" ? decision.targetCost : (prev?.trackedCost ?? null),
+      lastWorkingModel: prev?.lastWorkingModel ?? null,
+      pendingOfferModel: decision.action === "offer" ? decision.toModel : null,
+      deferredByBudget: false,
+      lastNotifiedKey: decision.notifyKey,
+      updatedAt: now,
+    });
+    if (prev?.lastNotifiedKey === decision.notifyKey) return;
+    const id = newestModelInboxId(decision.role, decision.provider, decision.targetKey);
+    inbox.put(buildNewestModelInboxItem(mode, decision, inbox.find(id), now));
   }
 }
 

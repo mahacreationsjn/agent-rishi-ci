@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "3c771148-61e5-4e8f-bc01-1ec2d8eb54f3",
+  "id": "5664a203-c488-4729-bcef-6e369f1db50d",
   "prevIds": [
     "2d12632d-3581-4e79-b713-3a2d30888e7f"
   ],
@@ -3661,6 +3661,16 @@
     {
       "table": "role_model_state",
       "name": "tracked_model",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "role_model_state",
+      "name": "tracked_cost",
       "type": "text",
       "notNull": false,
       "autoincrement": false,

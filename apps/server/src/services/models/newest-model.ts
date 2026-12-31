@@ -1,6 +1,7 @@
 import {
   type BudgetHold,
   canStayOnModel,
+  findModelInfo,
   type InboxItem,
   isReadableModelList,
   type ModelInfo,
@@ -21,11 +22,7 @@ import {
   type NewestModelDecision,
   type RoleModelStateRow,
 } from "./newest-model-eval";
-import {
-  buildNewestModelInboxItem,
-  newestModelInboxId,
-  RoleModelStateStore,
-} from "./newest-model-store";
+import { RoleModelStateStore } from "./newest-model-store";
 
 const ROLES: readonly Role[] = ["orchestrator", "pm", "agent"];
 
@@ -37,7 +34,7 @@ export interface NewestModelServiceDeps {
     update(patch: { providers: Partial<Settings["providers"]> }): Settings;
   };
   runner: RunnerPort;
-  /** Resolve the runner port for a remote `targetKey` when checking `stay` actions. */
+  /** Resolve the runner port for a remote `targetKey` (never returns the home runner). */
   runnerForTarget?: (targetKey: string) => RunnerPort | undefined;
   /** Provider authMethod lookup for CLI sign-in vs API-key billing. */
   authMethod?: (provider: string) => string | null;
@@ -63,10 +60,13 @@ function listSignature(models: readonly ModelInfo[]): string {
   );
 }
 
-/** Canonical target key for a runner: `"local"` for the home runner, else its target/runner id. */
-export function runnerTargetKey(runner: RunnerPort, executionTargetId?: string | null): string {
+/**
+ * One canonical target key per runner everywhere: `"local"` for the home runner, and the remote
+ * runner's own `runnerId()` for WSL/SSH targets.
+ */
+export function runnerTargetKey(runner: RunnerPort): string {
   if (!runner.remote) return "local";
-  return executionTargetId || runner.runnerId() || "remote";
+  return runner.runnerId() || "remote";
 }
 
 /**
@@ -91,7 +91,7 @@ export class NewestModelService {
     return this.store.get(role, provider, targetKey);
   }
 
-  /** Record a model that actually started or ran on `targetKey`, for remote/unreadable fallback. */
+  /** Record a model that actually started or ran on `targetKey` (only for `followNewest`). */
   recordWorkingModel(
     role: Role,
     provider: string,
@@ -107,6 +107,7 @@ export class NewestModelService {
       targetKey,
       aliasKey: prev?.aliasKey ?? null,
       trackedModel: prev?.trackedModel ?? null,
+      trackedCost: prev?.trackedCost ?? null,
       lastWorkingModel: model,
       pendingOfferModel: prev?.pendingOfferModel ?? null,
       deferredByBudget: prev?.deferredByBudget ?? false,
@@ -185,10 +186,18 @@ export class NewestModelService {
       projectDefaultOverrides: input.projectDefaultOverrides,
       hasConnection: input.hasConnection,
     });
+    if (
+      (decision.action === "offer" ||
+        decision.action === "refuse" ||
+        decision.action === "defer_budget") &&
+      decision.blockedReason
+    ) {
+      throw conflict(decision.blockedReason, "newest_model_waiting");
+    }
     return decision.effectiveModel;
   }
 
-  /** Guard right before starting a session on a runner: never send a model its CLI doesn't list. */
+  /** Guard right before starting a session on a runner: never send an unlisted or blocked model. */
   guardLaunchModel(input: {
     role: Role;
     provider: string;
@@ -206,9 +215,7 @@ export class NewestModelService {
         ? input.currentModel
         : null;
     }
-    if (input.currentModel && input.models.some((m) => m.id === input.currentModel)) {
-      return input.currentModel;
-    }
+    // Always evaluate against the target runner's live list so an offered/refused alias is blocked.
     const resolved = this.resolveForNewSession({
       role: input.role,
       provider: input.provider,
@@ -262,68 +269,16 @@ export class NewestModelService {
         }) ?? [],
       isFirstEnable: opts.isFirstEnable,
     });
-    this.persistDecision(role, provider, targetKey, state, decision);
-    return decision;
-  }
-
-  private persistDecision(
-    role: Role,
-    provider: string,
-    targetKey: string,
-    prev: RoleModelStateRow | null,
-    decision: NewestModelDecision,
-  ): void {
-    const now = this.nowIso();
-    if (decision.action === "noop") {
-      if (prev && (decision.clearDeferred || decision.clearOffer)) {
-        this.store.save({
-          ...prev,
-          deferredByBudget: decision.clearDeferred ? false : prev.deferredByBudget,
-          pendingOfferModel: decision.clearOffer ? null : prev.pendingOfferModel,
-          updatedAt: now,
-        });
-      }
-      return;
-    }
-    if (decision.action === "baseline") {
-      this.store.save({
-        role,
-        provider,
-        targetKey,
-        aliasKey: decision.aliasKey,
-        trackedModel: decision.targetId,
-        lastWorkingModel: prev?.lastWorkingModel ?? null,
-        pendingOfferModel: null,
-        deferredByBudget: false,
-        lastNotifiedKey: null,
-        updatedAt: now,
-      });
-      return;
-    }
-    if (decision.action === "defer_budget") {
-      if (prev && !prev.deferredByBudget) {
-        this.store.save({ ...prev, deferredByBudget: true, updatedAt: now });
-      }
-      return;
-    }
-    const mode =
-      decision.action === "apply" ? "applied" : decision.action === "offer" ? "offered" : "refused";
-    this.store.save({
+    this.store.persistDecision(
       role,
       provider,
       targetKey,
-      aliasKey: decision.aliasKey,
-      trackedModel: decision.action === "apply" ? decision.toModel : (prev?.trackedModel ?? null),
-      lastWorkingModel: prev?.lastWorkingModel ?? null,
-      pendingOfferModel: decision.action === "offer" ? decision.toModel : null,
-      deferredByBudget: false,
-      lastNotifiedKey: decision.notifyKey,
-      updatedAt: now,
-    });
-    if (prev?.lastNotifiedKey === decision.notifyKey) return;
-    const id = newestModelInboxId(decision.role, decision.provider, decision.targetKey);
-    const existing = this.deps.inbox.find(id);
-    this.deps.inbox.put(buildNewestModelInboxItem(mode, decision, existing, now));
+      state,
+      decision,
+      this.nowIso(),
+      this.deps.inbox,
+    );
+    return decision;
   }
 
   /** Handle `POST /api/inbox/:id/newest-model` (`stay` or `switch`). */
@@ -335,8 +290,14 @@ export class NewestModelService {
     const targetRunner =
       update.targetKey === "local"
         ? this.deps.runner
-        : (this.deps.runnerForTarget?.(update.targetKey) ?? this.deps.runner);
-    const models = targetRunner.providers().find((p) => p.id === update.provider)?.models ?? [];
+        : this.deps.runnerForTarget?.(update.targetKey);
+    if (req.action === "stay" && !targetRunner) {
+      throw conflict(
+        "That target machine isn't connected right now, so its model list can't be checked.",
+        "target_runner_unavailable",
+      );
+    }
+    const models = targetRunner?.providers().find((p) => p.id === update.provider)?.models ?? [];
     const now = this.nowIso();
     if (req.action === "stay") {
       const stay = canStayOnModel(models, update.fromModel, update.toModel);
@@ -358,6 +319,7 @@ export class NewestModelService {
         this.store.save({
           ...prev,
           trackedModel: update.fromModel,
+          trackedCost: findModelInfo(models, update.fromModel)?.cost ?? prev.trackedCost,
           pendingOfferModel: null,
           deferredByBudget: false,
           updatedAt: now,
@@ -375,6 +337,7 @@ export class NewestModelService {
       targetKey: update.targetKey,
       aliasKey: prev?.aliasKey ?? null,
       trackedModel: update.toModel,
+      trackedCost: findModelInfo(models, update.toModel)?.cost ?? null,
       lastWorkingModel: prev?.lastWorkingModel ?? null,
       pendingOfferModel: null,
       deferredByBudget: false,

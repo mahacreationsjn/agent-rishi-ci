@@ -13,6 +13,8 @@ export const roleModelState = sqliteTable(
     targetKey: text("target_key").notNull(),
     aliasKey: text("alias_key"),
     trackedModel: text("tracked_model"),
+    /** Provider-reported cost of `trackedModel` (`"free"` | `"paid"` | null when unknown). */
+    trackedCost: text("tracked_cost").$type<"free" | "paid">(),
     lastWorkingModel: text("last_working_model"),
     pendingOfferModel: text("pending_offer_model"),
     deferredByBudget: integer("deferred_by_budget", { mode: "boolean" }).notNull().default(false),
