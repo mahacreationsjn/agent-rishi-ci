@@ -1,5 +1,4 @@
 import {
-  type BudgetHold,
   canStayOnModel,
   findModelInfo,
   type InboxItem,
@@ -12,63 +11,26 @@ import {
   type Settings,
   supportsNewest,
 } from "@agent-rishi/contracts";
-import type { Db } from "../../db/client";
 import { badRequest, conflict } from "../errors";
-import type { InboxService } from "../inbox-service";
-import type { RunnerPort } from "../runner-port";
-import { billingFromAuthMethod } from "../usage/billing";
 import {
   evaluateNewestModel,
   fallbackModelForTarget,
   type NewestModelDecision,
   type RoleModelStateRow,
 } from "./newest-model-eval";
+import {
+  billingFromAuthLookup,
+  listSignature,
+  type NewestModelServiceDeps,
+  readPendingModelUpdate,
+  runnerTargetKey,
+} from "./newest-model-pending";
 import { RoleModelStateStore } from "./newest-model-store";
 
+export type { NewestModelServiceDeps };
+export { runnerTargetKey };
+
 const ROLES: readonly Role[] = ["orchestrator", "pm", "agent"];
-
-export interface NewestModelServiceDeps {
-  db: Db;
-  inbox: InboxService;
-  settings: {
-    get(): Settings;
-    update(patch: { providers: Partial<Settings["providers"]> }): Settings;
-  };
-  runner: RunnerPort;
-  /** Resolve the runner port for a remote `targetKey` (never returns the home runner). */
-  runnerForTarget?: (targetKey: string) => RunnerPort | undefined;
-  /** Provider authMethod lookup for CLI sign-in vs API-key billing. */
-  authMethod?: (provider: string) => string | null;
-  /** Whether the model profile refuses a target model for `code-agent`. */
-  refusal: (provider: string, model: string) => string | null;
-  /** Budget holds for a `(role, provider, model, projectId)`. */
-  budgetHolds?: (input: {
-    role: Role;
-    provider: string;
-    model: string | null;
-    projectId: string | null;
-  }) => readonly BudgetHold[];
-  /** Notify UI clients after a settings change (`settings.updated`). */
-  onSettingsChanged?: (settings: Settings) => void;
-  now?: () => string;
-  log?: (message: string) => void;
-}
-
-/** Snapshot signature of a provider's model list so unchanged broadcasts do no work. */
-function listSignature(models: readonly ModelInfo[]): string {
-  return JSON.stringify(
-    models.map((m) => [m.id, m.resolvedId ?? null, Boolean(m.isDefault), m.cost ?? null]),
-  );
-}
-
-/**
- * One canonical target key per runner everywhere: `"local"` for the home runner, and the remote
- * runner's own `runnerId()` for WSL/SSH targets.
- */
-export function runnerTargetKey(runner: RunnerPort): string {
-  if (!runner.remote) return "local";
-  return runner.runnerId() || "remote";
-}
 
 /**
  * Tracks each role's **Newest** model per `(role, provider, targetKey)` without mutating running
@@ -183,6 +145,15 @@ export class NewestModelService {
     }
   }
 
+  /** Re-evaluate all roles after a completed setup check updates billing information. */
+  onBillingChecked(): void {
+    for (const p of this.deps.runner.providers()) {
+      for (const role of ROLES) {
+        this.evaluateRole(role, p.id, p.models, { targetKey: "local" });
+      }
+    }
+  }
+
   /** Resolve the model a **new** session should start on for a role configured with `followNewest`. */
   resolveForNewSession(input: {
     role: Role;
@@ -199,12 +170,7 @@ export class NewestModelService {
       projectDefaultOverrides: input.projectDefaultOverrides,
       hasConnection: input.hasConnection,
     });
-    if (
-      (decision.action === "offer" ||
-        decision.action === "refuse" ||
-        decision.action === "defer_budget") &&
-      decision.blockedReason
-    ) {
+    if (decision.action !== "baseline" && decision.blockedReason) {
       throw conflict(decision.blockedReason, "newest_model_waiting");
     }
     return decision.effectiveModel;
@@ -219,10 +185,30 @@ export class NewestModelService {
     currentModel: string | null;
   }): string | null {
     const state = this.store.get(input.role, input.provider, input.targetKey);
+    const setting = this.deps.settings.get().providers[input.role];
     if (!isReadableModelList(input.models)) {
+      if (setting.followNewest && setting.provider === input.provider) {
+        const pending = readPendingModelUpdate(
+          this.deps.inbox,
+          input.role,
+          input.provider,
+          input.targetKey,
+          state,
+        );
+        const decision = this.evalFor(input.role, input.provider, input.models, {
+          targetKey: input.targetKey,
+          state,
+          pending,
+        });
+        if (decision.action !== "baseline" && decision.blockedReason) {
+          throw conflict(decision.blockedReason, "newest_model_waiting");
+        }
+        const aliasKey = setting.model && setting.model !== "default" ? setting.model : null;
+        if (pending && (state?.aliasKey ?? null) === aliasKey) return decision.effectiveModel;
+        if (aliasKey !== null && aliasKey !== (state?.aliasKey ?? null)) return aliasKey;
+      }
       return fallbackModelForTarget(input.models, state?.lastWorkingModel, state?.trackedModel);
     }
-    const setting = this.deps.settings.get().providers[input.role];
     if (!setting.followNewest || setting.provider !== input.provider) {
       return input.currentModel && input.models.some((m) => m.id === input.currentModel)
         ? input.currentModel
@@ -257,20 +243,52 @@ export class NewestModelService {
     if (opts.isFirstEnable) {
       this.lastLists.set(`${targetKey}\n${provider}`, listSignature(models));
     }
-    const settings = this.deps.settings.get();
     const state = this.store.get(role, provider, targetKey);
-    const hasRouting = routeList(settings.routing[role]).length > 0;
-    const apiKeyBilling = billingFromAuthMethod(this.deps.authMethod?.(provider) ?? null) === "api";
-    const decision = evaluateNewestModel({
+    const pending = readPendingModelUpdate(this.deps.inbox, role, provider, targetKey, state);
+    const decision = this.evalFor(role, provider, models, { ...opts, targetKey, state, pending });
+    if (decision.action === "noop" && decision.waitingForBilling) {
+      this.deps.requestBillingCheck?.();
+    }
+    this.store.persistDecision(
       role,
       provider,
       targetKey,
+      state,
+      decision,
+      this.nowIso(),
+      this.deps.inbox,
+    );
+    return decision;
+  }
+
+  private evalFor(
+    role: Role,
+    provider: string,
+    models: readonly ModelInfo[],
+    opts: {
+      targetKey: string;
+      state: RoleModelStateRow | null;
+      pending: ReturnType<typeof readPendingModelUpdate>;
+      projectId?: string | null;
+      projectDefaultOverrides?: boolean;
+      hasConnection?: boolean;
+      isFirstEnable?: boolean;
+    },
+  ): NewestModelDecision {
+    const settings = this.deps.settings.get();
+    const { billingChecked, apiKeyBilling } = billingFromAuthLookup(this.deps.authMethod, provider);
+    return evaluateNewestModel({
+      role,
+      provider,
+      targetKey: opts.targetKey,
       setting: settings.providers[role],
       models,
-      state,
-      hasRouting,
+      state: opts.state,
+      pendingUpdate: opts.pending,
+      hasRouting: routeList(settings.routing[role]).length > 0,
       projectDefaultOverrides: opts.projectDefaultOverrides,
       apiKeyBilling,
+      billingChecked,
       hasConnection: opts.hasConnection ?? false,
       profileRefusal: (modelId) => this.deps.refusal(provider, modelId),
       budgetHolds: (modelId) =>
@@ -282,16 +300,6 @@ export class NewestModelService {
         }) ?? [],
       isFirstEnable: opts.isFirstEnable,
     });
-    this.store.persistDecision(
-      role,
-      provider,
-      targetKey,
-      state,
-      decision,
-      this.nowIso(),
-      this.deps.inbox,
-    );
-    return decision;
   }
 
   /** Handle `POST /api/inbox/:id/newest-model` (`stay` or `switch`). */

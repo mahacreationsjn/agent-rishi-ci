@@ -538,15 +538,15 @@ export function createServices(opts: ServicesOptions): AppServices {
     locate: opts.locate ?? (opts.exec ? execLocate(opts.exec) : undefined),
     refreshPath: opts.refreshPath,
     userHome,
-    // The providers' rows show the runner's detection (Foundation §4.3), which also refreshes
-    // their model lists. Tests that fake every CLI with `exec` see no provider unless they
-    // bring their own detection, and never wait for a runner.
+    // Providers show the runner's detection (Foundation §4.3). Tests faking CLIs via `exec`
+    // see no provider unless they supply `detectProviders`, and never wait for a runner.
     detectProviders:
       opts.detectProviders ??
       runnerProviderDetection(
         opts.runner,
         opts.exec ? { fallback: async () => [], waitMs: 0 } : {},
       ),
+    onChecked: () => newestModel.onBillingChecked(),
   });
   setupRef = setup;
   const claudeSdk = new ClaudeSdkService({ depsDir: opts.paths.deps, log: opts.log });

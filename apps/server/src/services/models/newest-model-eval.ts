@@ -9,6 +9,7 @@ import {
   type RoleDefaults,
   requiresOfferForCost,
 } from "@agent-rishi/contracts";
+import { type PendingModelUpdate, pendingDecisionWhileUnreadable } from "./newest-model-pending";
 
 /** Persisted tracking row for one `(role, provider, targetKey)`. */
 export interface RoleModelStateRow {
@@ -32,9 +33,13 @@ export interface NewestModelEvalInput {
   setting: RoleDefaults;
   models: readonly ModelInfo[];
   state: RoleModelStateRow | null;
+  /** Open offer/refusal Inbox metadata for this `(role, provider, targetKey)`, when available. */
+  pendingUpdate?: PendingModelUpdate | null;
   hasRouting: boolean;
   projectDefaultOverrides?: boolean;
   apiKeyBilling: boolean;
+  /** False while the first setup check since start hasn't finished yet (billing unknown). */
+  billingChecked?: boolean;
   hasConnection: boolean;
   profileRefusal: (modelId: string) => string | null;
   budgetHolds: (modelId: string | null) => readonly BudgetHold[];
@@ -66,7 +71,12 @@ export type NewestModelDecision =
       effectiveModel: string | null;
       clearDeferred?: boolean;
       clearOffer?: boolean;
+      clearNotified?: boolean;
       updatedCost?: "free" | "paid" | null;
+      /** Set when a pending offer/refusal or unchecked billing blocks new sessions. */
+      blockedReason?: string;
+      /** True when a move was held only because provider billing hasn't been checked yet. */
+      waitingForBilling?: boolean;
     }
   | {
       action: "baseline";
@@ -83,12 +93,6 @@ export type NewestModelDecision =
   | ({ action: "apply"; targetCost: "free" | "paid" | null } & NewestModelNoticeData)
   | ({ action: "offer" } & NewestModelNoticeData)
   | ({ action: "refuse" } & NewestModelNoticeData);
-
-const ROLE_LABEL: Record<Role, string> = {
-  orchestrator: "Orchestrator",
-  pm: "Project manager",
-  agent: "Agent sessions",
-};
 
 /**
  * The model id that can safely be passed to a CLI whose model list is `models`: the concrete
@@ -178,38 +182,6 @@ function moneyReason(
   return "Switch only if you want to use the newer model.";
 }
 
-export function formatNewestModelMessage(
-  mode: "applied" | "offered" | "refused",
-  data: Pick<
-    NewestModelNoticeData,
-    | "role"
-    | "provider"
-    | "fromModel"
-    | "toModel"
-    | "reason"
-    | "disappeared"
-    | "canStay"
-    | "cannotStayReason"
-  >,
-): { title: string; body: string } {
-  const roleName = ROLE_LABEL[data.role];
-  const from = data.fromModel ?? "its previous model";
-  const prefix =
-    mode === "applied"
-      ? `${roleName}: moved from ${from} to ${data.toModel}`
-      : mode === "offered"
-        ? `${roleName}: newer model ${data.toModel} available`
-        : `${roleName}: stayed on ${from} (${data.toModel} refused)`;
-  const parts = [data.reason];
-  if (data.disappeared) {
-    parts.unshift(`${from} is no longer listed by ${data.provider}.`);
-  }
-  if (!data.canStay && data.cannotStayReason) {
-    parts.push(data.cannotStayReason);
-  }
-  return { title: prefix, body: parts.join(" ") };
-}
-
 /** Pure decision function for evaluating a role on **Newest** against one runner's model list. */
 export function evaluateNewestModel(input: NewestModelEvalInput): NewestModelDecision {
   const { role, provider, targetKey, setting, models, state } = input;
@@ -225,6 +197,12 @@ export function evaluateNewestModel(input: NewestModelEvalInput): NewestModelDec
   // Unreadable list (empty or bare `default` placeholder): preserve baseline, zero messages.
   // An explicitly picked concrete model is still honoured over any old tracked model.
   if (!isReadableModelList(models)) {
+    const offerWhy = moneyReason(state?.trackedCost ?? undefined, undefined, {
+      apiKeyBilling: input.apiKeyBilling,
+      hasConnection: input.hasConnection,
+    });
+    const pending = pendingDecisionWhileUnreadable(state, aliasKey, input.pendingUpdate, offerWhy);
+    if (pending) return pending;
     return { action: "noop", effectiveModel: aliasKey ?? fallback };
   }
 
@@ -265,6 +243,9 @@ export function evaluateNewestModel(input: NewestModelEvalInput): NewestModelDec
       effectiveModel: launchSame,
       clearDeferred: state.deferredByBudget,
       clearOffer: state.pendingOfferModel !== null,
+      clearNotified:
+        state.lastNotifiedKey?.startsWith("refuse:") === true ||
+        state.lastNotifiedKey?.startsWith("offer:") === true,
       ...(state.trackedCost !== newCost ? { updatedCost: newCost } : {}),
     };
   }
@@ -275,6 +256,20 @@ export function evaluateNewestModel(input: NewestModelEvalInput): NewestModelDec
   const cannotStayReason = stay.canStay ? null : stay.reason;
   // Never fall back to an alias that now resolves to the new model.
   const launchOld = safeOldModel(models, fromModel, state.lastWorkingModel);
+
+  // While billing hasn't been checked yet since start, hold any move to a newer model without
+  // applying, offering, refusing, or saving anything.
+  if (input.billingChecked === false && !input.hasConnection) {
+    const why = `Waiting to check how ${provider} is billed before moving from ${fromModel} to ${resolved.targetId}.`;
+    return {
+      action: "noop",
+      effectiveModel: launchOld,
+      waitingForBilling: true,
+      ...(launchOld === null
+        ? { blockedReason: `${why} ${stay.canStay ? "" : stay.reason}`.trim() }
+        : {}),
+    };
+  }
 
   // 1. Model profile check (about the new model).
   const profileWhy = input.profileRefusal(resolved.targetId);
