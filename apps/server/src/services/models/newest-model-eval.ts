@@ -38,6 +38,8 @@ export interface NewestModelEvalInput {
   hasRouting: boolean;
   projectDefaultOverrides?: boolean;
   apiKeyBilling: boolean;
+  /** False while the first setup check since start hasn't finished yet (billing unknown). */
+  billingChecked?: boolean;
   hasConnection: boolean;
   profileRefusal: (modelId: string) => string | null;
   budgetHolds: (modelId: string | null) => readonly BudgetHold[];
@@ -252,6 +254,19 @@ export function evaluateNewestModel(input: NewestModelEvalInput): NewestModelDec
   const cannotStayReason = stay.canStay ? null : stay.reason;
   // Never fall back to an alias that now resolves to the new model.
   const launchOld = safeOldModel(models, fromModel, state.lastWorkingModel);
+
+  // While billing hasn't been checked yet since start, hold any move to a newer model without
+  // applying, offering, refusing, or saving anything.
+  if (input.billingChecked === false && !input.hasConnection) {
+    const why = `Waiting to check how ${provider} is billed before moving from ${fromModel} to ${resolved.targetId}.`;
+    return {
+      action: "noop",
+      effectiveModel: launchOld,
+      ...(launchOld === null
+        ? { blockedReason: `${why} ${stay.canStay ? "" : stay.reason}`.trim() }
+        : {}),
+    };
+  }
 
   // 1. Model profile check (about the new model).
   const profileWhy = input.profileRefusal(resolved.targetId);

@@ -1,5 +1,42 @@
-import { type InboxItem, NEWEST_MODEL_INBOX_PREFIX, type Role } from "@agent-rishi/contracts";
+import {
+  type InboxItem,
+  type ModelInfo,
+  NEWEST_MODEL_INBOX_PREFIX,
+  type Role,
+} from "@agent-rishi/contracts";
+import type { RunnerPort } from "../runner-port";
+import { billingFromAuthMethod } from "../usage/billing";
 import type { RoleModelStateRow } from "./newest-model-eval";
+
+/** Snapshot signature of a provider's model list so unchanged broadcasts do no work. */
+export function listSignature(models: readonly ModelInfo[]): string {
+  return JSON.stringify(
+    models.map((m) => [m.id, m.resolvedId ?? null, Boolean(m.isDefault), m.cost ?? null]),
+  );
+}
+
+/**
+ * One canonical target key per runner everywhere: `"local"` for the home runner, and the remote
+ * runner's own `runnerId()` for WSL/SSH targets.
+ */
+export function runnerTargetKey(runner: RunnerPort): string {
+  if (!runner.remote) return "local";
+  return runner.runnerId() || "remote";
+}
+
+/**
+ * Resolve billing check status from `authMethod`: `undefined` means setup hasn't finished its
+ * first check since start, while `null` (or an unrecognized method) means checked and unknown.
+ */
+export function billingFromAuthLookup(
+  authMethod: ((provider: string) => string | null | undefined) | undefined,
+  provider: string,
+): { billingChecked: boolean; apiKeyBilling: boolean } {
+  if (!authMethod) return { billingChecked: true, apiKeyBilling: false };
+  const method = authMethod(provider);
+  if (method === undefined) return { billingChecked: false, apiKeyBilling: false };
+  return { billingChecked: true, apiKeyBilling: billingFromAuthMethod(method) === "api" };
+}
 
 /** Pending offer or refusal persisted in the open Inbox item for `(role, provider, targetKey)`. */
 export interface PendingModelUpdate {

@@ -51,7 +51,9 @@ export function createModelServices(deps: {
       return port.remote && port.runnerId() === targetKey ? port : undefined;
     },
     authMethod: (provider) => {
-      const check = deps.setup()?.lastStatus?.checks.find((c) => c.id === provider);
+      const status = deps.setup()?.lastStatus;
+      if (!status) return undefined;
+      const check = status.checks.find((c) => c.id === provider);
       return check && "authMethod" in check ? (check.authMethod ?? null) : null;
     },
     refusal: (provider, model) => models.refusal({ provider, model }, "code-agent"),

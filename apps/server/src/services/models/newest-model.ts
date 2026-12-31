@@ -16,15 +16,21 @@ import type { Db } from "../../db/client";
 import { badRequest, conflict } from "../errors";
 import type { InboxService } from "../inbox-service";
 import type { RunnerPort } from "../runner-port";
-import { billingFromAuthMethod } from "../usage/billing";
 import {
   evaluateNewestModel,
   fallbackModelForTarget,
   type NewestModelDecision,
   type RoleModelStateRow,
 } from "./newest-model-eval";
-import { readPendingModelUpdate } from "./newest-model-pending";
+import {
+  billingFromAuthLookup,
+  listSignature,
+  readPendingModelUpdate,
+  runnerTargetKey,
+} from "./newest-model-pending";
 import { RoleModelStateStore } from "./newest-model-store";
+
+export { runnerTargetKey };
 
 const ROLES: readonly Role[] = ["orchestrator", "pm", "agent"];
 
@@ -38,8 +44,11 @@ export interface NewestModelServiceDeps {
   runner: RunnerPort;
   /** Resolve the runner port for a remote `targetKey` (never returns the home runner). */
   runnerForTarget?: (targetKey: string) => RunnerPort | undefined;
-  /** Provider authMethod lookup for CLI sign-in vs API-key billing. */
-  authMethod?: (provider: string) => string | null;
+  /**
+   * Provider authMethod lookup for CLI sign-in vs API-key billing. Return `undefined` before the
+   * first setup check since start finishes, and `null` when checked but billing is unknown.
+   */
+  authMethod?: (provider: string) => string | null | undefined;
   /** Whether the model profile refuses a target model for `code-agent`. */
   refusal: (provider: string, model: string) => string | null;
   /** Budget holds for a `(role, provider, model, projectId)`. */
@@ -53,22 +62,6 @@ export interface NewestModelServiceDeps {
   onSettingsChanged?: (settings: Settings) => void;
   now?: () => string;
   log?: (message: string) => void;
-}
-
-/** Snapshot signature of a provider's model list so unchanged broadcasts do no work. */
-function listSignature(models: readonly ModelInfo[]): string {
-  return JSON.stringify(
-    models.map((m) => [m.id, m.resolvedId ?? null, Boolean(m.isDefault), m.cost ?? null]),
-  );
-}
-
-/**
- * One canonical target key per runner everywhere: `"local"` for the home runner, and the remote
- * runner's own `runnerId()` for WSL/SSH targets.
- */
-export function runnerTargetKey(runner: RunnerPort): string {
-  if (!runner.remote) return "local";
-  return runner.runnerId() || "remote";
 }
 
 /**
@@ -181,6 +174,15 @@ export class NewestModelService {
     for (const row of this.store.deferredLocal()) {
       const models = this.deps.runner.providers().find((p) => p.id === row.provider)?.models ?? [];
       this.evaluateRole(row.role, row.provider, models, { targetKey: row.targetKey });
+    }
+  }
+
+  /** Re-evaluate all roles once the first setup check finishes and billing is known. */
+  onBillingChecked(): void {
+    for (const p of this.deps.runner.providers()) {
+      for (const role of ROLES) {
+        this.evaluateRole(role, p.id, p.models, { targetKey: "local" });
+      }
     }
   }
 
@@ -303,6 +305,7 @@ export class NewestModelService {
     },
   ): NewestModelDecision {
     const settings = this.deps.settings.get();
+    const { billingChecked, apiKeyBilling } = billingFromAuthLookup(this.deps.authMethod, provider);
     return evaluateNewestModel({
       role,
       provider,
@@ -313,7 +316,8 @@ export class NewestModelService {
       pendingUpdate: opts.pending,
       hasRouting: routeList(settings.routing[role]).length > 0,
       projectDefaultOverrides: opts.projectDefaultOverrides,
-      apiKeyBilling: billingFromAuthMethod(this.deps.authMethod?.(provider) ?? null) === "api",
+      apiKeyBilling,
+      billingChecked,
       hasConnection: opts.hasConnection ?? false,
       profileRefusal: (modelId) => this.deps.refusal(provider, modelId),
       budgetHolds: (modelId) =>
