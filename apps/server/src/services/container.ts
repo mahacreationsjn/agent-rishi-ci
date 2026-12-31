@@ -252,9 +252,7 @@ export interface AppServices {
   inboxSettler: RunFailedSettler;
   triageSettler: TriageSettler;
   artifacts: ArtifactService;
-  /** Session browsers in the runner (§12.2), for the panel and the agent tools. */
   browser: BrowserService;
-  /** `generate_image` engines, caps and the settings test (§12.5). */
   images: ImageService;
   video: VideoService;
   telegram: TelegramApprovals;
@@ -512,14 +510,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     onReleaseDue: () => budgetRelease.wake(),
     log: opts.log,
   });
-  const folderSync = createFolderSync({
-    db: opts.db,
-    store: opts.store,
-    projects,
-    inbox,
-    exec,
-    log: opts.log,
-  });
+  const folderSync = createFolderSync({ ...opts, projects, inbox, exec });
   const github = new GithubService({
     db: opts.db,
     store: opts.store,

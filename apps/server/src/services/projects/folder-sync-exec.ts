@@ -15,7 +15,6 @@ import {
   validateWslFolderPath,
 } from "./folder-sync-wsl";
 
-export type { FolderTarget };
 export {
   buildWslExecCommand,
   isWslUncPrefix,
@@ -25,6 +24,7 @@ export {
   validateWslFolderPath,
   validateWslName,
 } from "./folder-sync-wsl";
+export type { FolderTarget };
 
 export interface FolderGitOptions {
   /** Read-only command: passes `--no-optional-locks` so `.git/index` isn't rewritten. */
@@ -327,7 +327,8 @@ export async function removeStagingRepo(
   const folder = normalizeFolderTarget(rawFolder, opts.platform ?? process.platform);
   if (folder.kind === "wsl") {
     const rm = buildWslExecCommand(folder, ["rm", "-rf", "--", stagingDir], opts);
-    if (rm.ok) await exec(rm.value.command, rm.value.args, { timeoutMs: 10_000 }).catch(() => undefined);
+    if (rm.ok)
+      await exec(rm.value.command, rm.value.args, { timeoutMs: 10_000 }).catch(() => undefined);
     return;
   }
   try {
@@ -370,6 +371,9 @@ export function classifyGitError(stderr: string): { reason: FolderSyncReason; me
 
 /** Normalize a remote URL for repository identity comparison (strips `.git` and trailing `/`). */
 export function normalizeRemoteIdentity(url: string): string {
-  const trimmed = url.trim().replace(/\/+$/, "").replace(/\.git$/i, "");
+  const trimmed = url
+    .trim()
+    .replace(/\/+$/, "")
+    .replace(/\.git$/i, "");
   return trimmed.replace(/^(https?:\/\/)[^@/]+@/i, "$1").toLowerCase();
 }

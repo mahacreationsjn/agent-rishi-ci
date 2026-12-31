@@ -200,7 +200,9 @@ export async function checkLocalSafety(
     const c = classifyGitError(dirsRes.result.stderr);
     return fail(c.reason, c.message, null, "failed");
   }
-  const [rawGitDir = ".git", rawCommonDir = rawGitDir] = dirsRes.result.stdout.trim().split(/\r?\n/);
+  const [rawGitDir = ".git", rawCommonDir = rawGitDir] = dirsRes.result.stdout
+    .trim()
+    .split(/\r?\n/);
   const gitDir = resolveGitDirPath(folder, rawGitDir);
   const commonDir = resolveGitDirPath(folder, rawCommonDir);
 
@@ -232,7 +234,11 @@ export async function checkLocalSafety(
   if (branchRes.result.code !== 0) return fail("detached_head", "Detached HEAD", headSha);
   const currentBranch = branchRes.result.stdout.trim().replace(/^refs\/heads\//, "");
   if (currentBranch !== defaultBranch) {
-    return fail("not_on_default_branch", `On branch ${currentBranch}, not ${defaultBranch}`, headSha);
+    return fail(
+      "not_on_default_branch",
+      `On branch ${currentBranch}, not ${defaultBranch}`,
+      headSha,
+    );
   }
 
   if (!headSha) return fail("git_error", "Could not read HEAD commit", null, "failed");

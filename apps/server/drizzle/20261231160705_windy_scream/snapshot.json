@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "46c71475-8d33-4b63-9f3c-739884449016",
+  "id": "a476dbec-4fcc-4fea-9593-51ffa9f0f040",
   "prevIds": [
-    "2d12632d-3581-4e79-b713-3a2d30888e7f"
+    "5664a203-c488-4729-bcef-6e369f1db50d"
   ],
   "ddl": [
     {
@@ -132,6 +132,10 @@
     },
     {
       "name": "install_owner",
+      "entityType": "tables"
+    },
+    {
+      "name": "role_model_state",
       "entityType": "tables"
     },
     {
@@ -1205,6 +1209,16 @@
     {
       "table": "inbox_items",
       "name": "integration",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "inbox_items",
+      "name": "model_update",
       "type": "text",
       "notNull": false,
       "autoincrement": false,
@@ -3803,6 +3817,116 @@
       "entityType": "columns"
     },
     {
+      "table": "role_model_state",
+      "name": "role",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "role_model_state",
+      "name": "provider",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "role_model_state",
+      "name": "target_key",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "role_model_state",
+      "name": "alias_key",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "role_model_state",
+      "name": "tracked_model",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "role_model_state",
+      "name": "tracked_cost",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "role_model_state",
+      "name": "last_working_model",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "role_model_state",
+      "name": "pending_offer_model",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "role_model_state",
+      "name": "deferred_by_budget",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "false",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "role_model_state",
+      "name": "last_notified_key",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "role_model_state",
+      "name": "updated_at",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
       "table": "runners",
       "name": "id",
       "type": "text",
@@ -5497,6 +5621,17 @@
       "columns": [
         "project_id",
         "number"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "table": "role_model_state",
+      "name": "role_model_state_pk",
+      "columns": [
+        "role",
+        "provider",
+        "target_key"
       ],
       "nameExplicit": false,
       "entityType": "pks"

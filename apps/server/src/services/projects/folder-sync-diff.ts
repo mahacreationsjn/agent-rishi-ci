@@ -223,11 +223,16 @@ export async function checkPathCollisions(
       maxOutput: LARGE_GIT_OUTPUT,
     });
     const tracked = new Set(
-      !("error" in tree) && tree.result.code === 0 ? tree.result.stdout.split("\0").filter(Boolean) : [],
+      !("error" in tree) && tree.result.code === 0
+        ? tree.result.stdout.split("\0").filter(Boolean)
+        : [],
     );
     for (const added of addedPaths) {
       const absAdded = joinFolderPath(folder, folder.path, added);
-      if (!tracked.has(added) && (await folderEntryExists(exec, folder, absAdded, "any", gitOpts))) {
+      if (
+        !tracked.has(added) &&
+        (await folderEntryExists(exec, folder, absAdded, "any", gitOpts))
+      ) {
         return added;
       }
       for (const parent of parentSegments(added)) {

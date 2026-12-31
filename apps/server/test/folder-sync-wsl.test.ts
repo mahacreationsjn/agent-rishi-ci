@@ -217,9 +217,9 @@ describe("folder-sync WSL command & safety rules (#167)", () => {
     });
     const sync = new FolderSyncService({ db: opened.db, store, projects, inbox, exec: runTool });
     const { project } = await projects.create({ source: { type: "local", path: repoA } });
-    await expect(
-      sync.addFolder(project.id, { kind: "local", path: repoB }),
-    ).rejects.toMatchObject({ code: "no_origin" });
+    await expect(sync.addFolder(project.id, { kind: "local", path: repoB })).rejects.toMatchObject({
+      code: "no_origin",
+    });
     opened.close();
   });
 

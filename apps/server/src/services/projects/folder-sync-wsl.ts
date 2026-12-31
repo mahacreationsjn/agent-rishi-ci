@@ -101,9 +101,7 @@ export function buildWslExecCommand(
   folder: Pick<FolderTarget, "wslDistro" | "wslUser">,
   programAndArgs: readonly string[],
   opts: { platform?: NodeJS.Platform; wslCommand?: string } = {},
-):
-  | { ok: true; value: { command: string; args: string[] } }
-  | { ok: false; message: string } {
+): { ok: true; value: { command: string; args: string[] } } | { ok: false; message: string } {
   if ((opts.platform ?? process.platform) !== "win32") {
     return { ok: false, message: "WSL folders are only supported on Windows" };
   }
