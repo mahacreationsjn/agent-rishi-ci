@@ -23,6 +23,7 @@ import { runTool } from "../src/services/exec";
 import { InboxService } from "../src/services/inbox-service";
 import {
   buildFolderGitCommand,
+  FOLDER_GIT_ENV_ARGS,
   FOLDER_GIT_SAFE_ARGS,
   validateWslFolderPath,
 } from "../src/services/projects/folder-sync-exec";
@@ -662,16 +663,17 @@ describe("FolderSyncService real-git safety (#167)", () => {
     expect(built.ok).toBe(true);
     if (built.ok) {
       expect(built.value.command).toBe("wsl.exe");
-      expect(built.value.args.slice(0, 7)).toEqual([
-        "-d",
-        "Ubuntu",
-        "--user",
-        "dev",
-        "--",
+      expect(built.value.args.slice(0, 5)).toEqual(["-d", "Ubuntu", "--user", "dev", "--exec"]);
+      expect(built.value.args.slice(5, 6 + FOLDER_GIT_ENV_ARGS.length)).toEqual([
+        "env",
+        ...FOLDER_GIT_ENV_ARGS,
+      ]);
+      const gitIdx = 6 + FOLDER_GIT_ENV_ARGS.length;
+      expect(built.value.args.slice(gitIdx, gitIdx + 3)).toEqual([
         "git",
         "-C",
+        "/home/user/my repo",
       ]);
-      expect(built.value.args[7]).toBe("/home/user/my repo");
       for (const arg of FOLDER_GIT_SAFE_ARGS) {
         expect(built.value.args).toContain(arg);
       }

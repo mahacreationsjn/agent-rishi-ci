@@ -8,6 +8,7 @@ import {
   type FolderTarget,
   folderEntryExists,
   joinFolderPath,
+  normalizeFolderTarget,
   normalizeRemoteIdentity,
   runFolderGit,
 } from "./folder-sync-exec";
@@ -37,7 +38,10 @@ const IN_PROGRESS_MARKERS: ReadonlyArray<[string, string]> = [
   ["REVERT_HEAD", "Revert in progress"],
 ];
 
-/** Check whether `actualOrigin` matches the project's repository identity. */
+/**
+ * Check whether `actualOrigin` matches the project's repository identity.
+ * Refuses (returns `false`) whenever no expected identity is known.
+ */
 export function matchesProjectRepository(
   ctx: Pick<FolderSyncCheckContext, "github" | "primaryOriginUrl">,
   actualOrigin: string,
@@ -46,19 +50,19 @@ export function matchesProjectRepository(
     const parsed = parseGitHubRemote(actualOrigin);
     return parsed !== null && sameGithubRepo(ctx.github, parsed);
   }
-  if (!ctx.primaryOriginUrl) return true;
+  if (!ctx.primaryOriginUrl) return false;
   return normalizeRemoteIdentity(ctx.primaryOriginUrl) === normalizeRemoteIdentity(actualOrigin);
 }
 
-/** Verify a folder's repository matches the project (used when adding extra folders too). */
-export async function verifyFolderRepository(
+/** Read a folder's `origin` URL without matching against an expected repository (primary lookup). */
+export async function readFolderOrigin(
   exec: Exec,
-  folder: FolderTarget,
-  expected: Pick<FolderSyncCheckContext, "github" | "primaryOriginUrl">,
+  rawFolder: FolderTarget,
   gitOpts?: FolderGitOptions,
 ): Promise<
   { ok: true; originUrl: string } | { ok: false; reason: FolderSyncReason; message: string }
 > {
+  const folder = normalizeFolderTarget(rawFolder, gitOpts?.platform ?? process.platform);
   const exists = await folderEntryExists(exec, folder, folder.path, "dir", gitOpts);
   if (!exists) return { ok: false, reason: "missing_folder", message: "Folder not found" };
   const inside = await runFolderGit(exec, folder, ["rev-parse", "--is-inside-work-tree"], {
@@ -81,14 +85,36 @@ export async function verifyFolderRepository(
     return { ok: false, reason: "no_origin", message: "No origin remote configured" };
   }
   const originUrl = remote.result.stdout.trim();
-  if (!matchesProjectRepository(expected, originUrl)) {
+  if (!originUrl) return { ok: false, reason: "no_origin", message: "No origin remote configured" };
+  return { ok: true, originUrl };
+}
+
+/** Verify a folder's repository matches the project (used when adding extra folders and syncing). */
+export async function verifyFolderRepository(
+  exec: Exec,
+  folder: FolderTarget,
+  expected: Pick<FolderSyncCheckContext, "github" | "primaryOriginUrl">,
+  gitOpts?: FolderGitOptions,
+): Promise<
+  { ok: true; originUrl: string } | { ok: false; reason: FolderSyncReason; message: string }
+> {
+  if (!expected.github && !expected.primaryOriginUrl) {
+    return {
+      ok: false,
+      reason: "no_origin",
+      message: "Project folder has no origin remote to verify against",
+    };
+  }
+  const origin = await readFolderOrigin(exec, folder, gitOpts);
+  if (!origin.ok) return origin;
+  if (!matchesProjectRepository(expected, origin.originUrl)) {
     return {
       ok: false,
       reason: "wrong_repository",
       message: "Folder belongs to a different repository",
     };
   }
-  return { ok: true, originUrl };
+  return origin;
 }
 
 export interface LocalSafetyOk {
@@ -142,10 +168,11 @@ function resolveGitDirPath(folder: FolderTarget, raw: string): string {
 /** Run local safety checks (reused for initial pre-flight AND immediate pre-merge re-check). */
 export async function checkLocalSafety(
   ctx: FolderSyncCheckContext,
-  folder: FolderTarget,
+  rawFolder: FolderTarget,
   defaultBranch: string,
   expectedHeadSha?: string,
 ): Promise<LocalSafetyOk | LocalSafetyFail> {
+  const folder = normalizeFolderTarget(rawFolder, ctx.gitOpts?.platform ?? process.platform);
   const fail = (
     reason: FolderSyncReason,
     message: string,
@@ -173,9 +200,7 @@ export async function checkLocalSafety(
     const c = classifyGitError(dirsRes.result.stderr);
     return fail(c.reason, c.message, null, "failed");
   }
-  const [rawGitDir = ".git", rawCommonDir = rawGitDir] = dirsRes.result.stdout
-    .trim()
-    .split(/\r?\n/);
+  const [rawGitDir = ".git", rawCommonDir = rawGitDir] = dirsRes.result.stdout.trim().split(/\r?\n/);
   const gitDir = resolveGitDirPath(folder, rawGitDir);
   const commonDir = resolveGitDirPath(folder, rawCommonDir);
 
@@ -207,11 +232,7 @@ export async function checkLocalSafety(
   if (branchRes.result.code !== 0) return fail("detached_head", "Detached HEAD", headSha);
   const currentBranch = branchRes.result.stdout.trim().replace(/^refs\/heads\//, "");
   if (currentBranch !== defaultBranch) {
-    return fail(
-      "not_on_default_branch",
-      `On branch ${currentBranch}, not ${defaultBranch}`,
-      headSha,
-    );
+    return fail("not_on_default_branch", `On branch ${currentBranch}, not ${defaultBranch}`, headSha);
   }
 
   if (!headSha) return fail("git_error", "Could not read HEAD commit", null, "failed");

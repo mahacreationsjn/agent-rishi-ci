@@ -6,6 +6,7 @@ import {
   createStagingRepo,
   type FolderTarget,
   joinFolderPath,
+  normalizeFolderTarget,
   removeStagingRepo,
   runFolderFetchTimeout,
   runFolderGit,
@@ -60,9 +61,10 @@ async function revListCount(
 /** Sync one checkout folder strictly by clean, hook-free fast-forward to a verified SHA. */
 export async function syncCheckoutFolder(
   ctx: FolderSyncCheckContext,
-  folder: FolderTarget,
+  rawFolder: FolderTarget,
   defaultBranch: string,
 ): Promise<FolderSyncAttemptResult> {
+  const folder = normalizeFolderTarget(rawFolder, ctx.gitOpts?.platform ?? process.platform);
   const initial = await checkLocalSafety(ctx, folder, defaultBranch);
   if (!initial.ok) {
     return makeResult(initial.outcome, initial.reason, initial.message, initial.headSha);

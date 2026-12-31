@@ -22,12 +22,15 @@ import {
   type FolderGitOptions,
   type FolderTarget,
   isPathInsideFolder,
+  isWslUncPrefix,
+  normalizeFolderTarget,
   normalizeWslPath,
+  parseWslUncPath,
   validateLocalFolderPath,
   validateWslFolderPath,
   validateWslName,
 } from "./folder-sync-exec";
-import { verifyFolderRepository } from "./folder-sync-inspect";
+import { readFolderOrigin, verifyFolderRepository } from "./folder-sync-inspect";
 import { type FolderSyncAttemptResult, syncCheckoutFolder } from "./folder-sync-run";
 import {
   type FolderEntry,
@@ -129,9 +132,27 @@ export class FolderSyncService {
         wslUser: req.wslUser ?? null,
       };
     } else {
-      const err = validateLocalFolderPath(req.path);
-      if (err) throw badRequest(err, "invalid_folder");
-      target = { kind: "local", path: req.path, wslDistro: null, wslUser: null };
+      const parsedUnc =
+        (this.deps.gitOpts?.platform ?? process.platform) === "win32"
+          ? parseWslUncPath(req.path)
+          : null;
+      if (parsedUnc) {
+        target = {
+          kind: "wsl",
+          path: parsedUnc.linuxPath,
+          wslDistro: parsedUnc.distro,
+          wslUser: null,
+        };
+      } else if (
+        (this.deps.gitOpts?.platform ?? process.platform) === "win32" &&
+        isWslUncPrefix(req.path)
+      ) {
+        throw badRequest("Invalid WSL network path", "invalid_folder");
+      } else {
+        const err = validateLocalFolderPath(req.path);
+        if (err) throw badRequest(err, "invalid_folder");
+        target = { kind: "local", path: req.path, wslDistro: null, wslUser: null };
+      }
     }
 
     const key = canonicalFolderKey(target);
@@ -335,19 +356,12 @@ export class FolderSyncService {
 
   private async expectedRepository(project: Project) {
     if (project.kind === "github") return { github: project.github, primaryOriginUrl: null };
-    const primary: FolderTarget = {
-      kind: "local",
-      path: project.path,
-      wslDistro: null,
-      wslUser: null,
-    };
-    const verified = await verifyFolderRepository(
-      this.deps.exec,
-      primary,
-      { github: null, primaryOriginUrl: null },
-      this.deps.gitOpts,
+    const primary = normalizeFolderTarget(
+      { kind: "local", path: project.path, wslDistro: null, wslUser: null },
+      this.deps.gitOpts?.platform ?? process.platform,
     );
-    return { github: null, primaryOriginUrl: verified.ok ? verified.originUrl : null };
+    const origin = await readFolderOrigin(this.deps.exec, primary, this.deps.gitOpts);
+    return { github: null, primaryOriginUrl: origin.ok ? origin.originUrl : null };
   }
 
   private now(): number {

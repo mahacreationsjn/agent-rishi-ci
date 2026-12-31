@@ -9,7 +9,7 @@ import { eq } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { projectCheckoutFolders, projectFolderSyncState } from "../../db/schema";
 import type { InboxService } from "../inbox-service";
-import type { FolderTarget } from "./folder-sync-exec";
+import { type FolderTarget, normalizeFolderTarget } from "./folder-sync-exec";
 import type { FolderSyncAttemptResult } from "./folder-sync-run";
 
 export interface FolderEntry extends FolderTarget {
@@ -29,15 +29,18 @@ export function listFolderEntries(db: Db, project: Project): FolderEntry[] {
     .from(projectCheckoutFolders)
     .where(eq(projectCheckoutFolders.projectId, project.id))
     .all();
+  const primaryTarget = normalizeFolderTarget({
+    kind: "local",
+    path: project.path,
+    wslDistro: null,
+    wslUser: null,
+  });
   return [
     {
       folderId: primaryFolderId(project.id),
       isPrimary: true,
       projectId: project.id,
-      kind: "local",
-      path: project.path,
-      wslDistro: null,
-      wslUser: null,
+      ...primaryTarget,
     },
     ...extras.map((e) => ({
       folderId: e.id,

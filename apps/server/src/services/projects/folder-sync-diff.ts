@@ -4,10 +4,12 @@ import {
   type FolderTarget,
   folderEntryExists,
   joinFolderPath,
+  LARGE_GIT_OUTPUT,
+  normalizeFolderTarget,
   runFolderGit,
 } from "./folder-sync-exec";
 
-const LFS_POINTER_PREFIX = "version https://git-lfs.github.com/spec/v1";
+const LFS_POINTER_PREFIX = Buffer.from("version https://git-lfs.github.com/spec/v1", "utf8");
 
 export interface DiffInspection {
   submoduleUpdate: boolean;
@@ -79,7 +81,31 @@ function gitattributesMatchesLfs(content: string, changedPaths: readonly string[
   return false;
 }
 
-/** True when incoming commits touch LFS-tracked files or LFS pointer blobs. */
+/** Parse `git cat-file --batch` stdout buffer and return true if any blob is an LFS pointer. */
+export function batchContainsLfsPointer(buf: Buffer): boolean {
+  let offset = 0;
+  while (offset < buf.length) {
+    const nl = buf.indexOf(0x0a, offset);
+    if (nl < 0) break;
+    const header = buf.subarray(offset, nl).toString("utf8");
+    const parts = header.split(" ");
+    offset = nl + 1;
+    if (parts[1] === "missing" || parts.length < 3) continue;
+    const size = Number(parts[2]);
+    if (!Number.isFinite(size) || size < 0 || offset + size > buf.length) break;
+    const content = buf.subarray(offset, offset + size);
+    if (
+      content.length >= LFS_POINTER_PREFIX.length &&
+      content.subarray(0, LFS_POINTER_PREFIX.length).equals(LFS_POINTER_PREFIX)
+    ) {
+      return true;
+    }
+    offset += size + 1; // skip trailing newline after object body
+  }
+  return false;
+}
+
+/** True when incoming commits touch LFS-tracked files or LFS pointer blobs (batched via stdin). */
 export async function needsLfsUpdate(
   exec: Exec,
   folder: FolderTarget,
@@ -110,21 +136,32 @@ export async function needsLfsUpdate(
       return true;
     }
   }
-  for (const sha of inspection.changedBlobs) {
-    const sizeRes = await runFolderGit(exec, folder, ["cat-file", "-s", sha], opts);
-    if ("error" in sizeRes || sizeRes.result.code !== 0) continue;
-    const size = Number(sizeRes.result.stdout.trim());
-    if (!Number.isFinite(size) || size === 0 || size > 1024) continue;
-    const blob = await runFolderGit(exec, folder, ["cat-file", "-p", sha], opts);
-    if (
-      !("error" in blob) &&
-      blob.result.code === 0 &&
-      blob.result.stdout.startsWith(LFS_POINTER_PREFIX)
-    ) {
-      return true;
+  if (inspection.changedBlobs.length === 0) return false;
+  const uniqueBlobs = [...new Set(inspection.changedBlobs)];
+  const sizes = await runFolderGit(
+    exec,
+    folder,
+    ["cat-file", "--batch-check=%(objectname)\t%(objecttype)\t%(objectsize)"],
+    { ...opts, input: `${uniqueBlobs.join("\n")}\n`, maxOutput: LARGE_GIT_OUTPUT },
+  );
+  if ("error" in sizes || sizes.result.code !== 0) return false;
+  const candidates: string[] = [];
+  for (const line of sizes.result.stdout.split(/\r?\n/)) {
+    const [sha, type, sizeStr] = line.split("\t");
+    const size = Number(sizeStr);
+    if (sha && type === "blob" && Number.isFinite(size) && size > 0 && size <= 1024) {
+      candidates.push(sha);
     }
   }
-  return false;
+  if (candidates.length === 0) return false;
+  const batch = await runFolderGit(exec, folder, ["cat-file", "--batch"], {
+    ...opts,
+    input: `${candidates.join("\n")}\n`,
+    maxOutput: LARGE_GIT_OUTPUT,
+  });
+  if ("error" in batch || batch.result.code !== 0) return false;
+  const raw = batch.result.stdoutBuf ?? Buffer.from(batch.result.stdout, "utf8");
+  return batchContainsLfsPointer(raw);
 }
 
 function parentSegments(relPath: string): string[] {
@@ -135,20 +172,21 @@ function parentSegments(relPath: string): string[] {
 }
 
 /**
- * Check `addedPaths` against both untracked files AND ignored files (e.g. `.env`), including
- * parent-file and child-directory collisions, so nothing local can ever be overwritten.
+ * Check `addedPaths` against untracked AND ignored files (e.g. `.env`), including parent-file
+ * and child-directory collisions. Uses batched list commands with zero commit paths on argv.
  */
 export async function checkPathCollisions(
   exec: Exec,
-  folder: FolderTarget,
+  rawFolder: FolderTarget,
   headSha: string,
   untrackedPaths: readonly string[],
   addedPaths: readonly string[],
   gitOpts?: FolderGitOptions,
 ): Promise<string | null> {
   if (addedPaths.length === 0) return null;
-  const caseInsensitive =
-    folder.kind === "local" && (gitOpts?.platform ?? process.platform) === "win32";
+  const platform = gitOpts?.platform ?? process.platform;
+  const folder = normalizeFolderTarget(rawFolder, platform);
+  const caseInsensitive = folder.kind === "local" && platform === "win32";
   const norm = (p: string) => (caseInsensitive ? p.toLowerCase() : p);
   const collides = (a: string, b: string) => {
     const na = norm(a);
@@ -160,12 +198,13 @@ export async function checkPathCollisions(
       if (collides(added, u)) return added;
     }
   }
-  const candidates = [...new Set(addedPaths.flatMap((p) => [p, ...parentSegments(p)]))];
+
+  // One batched call lists all existing ignored files with zero commit paths on argv.
   const ignored = await runFolderGit(
     exec,
     folder,
-    ["ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", ...candidates],
-    { ...gitOpts, readOnly: true },
+    ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"],
+    { ...gitOpts, readOnly: true, maxOutput: LARGE_GIT_OUTPUT },
   );
   if (!("error" in ignored) && ignored.result.code === 0) {
     const ignoredList = ignored.result.stdout.split("\0").filter(Boolean);
@@ -175,19 +214,26 @@ export async function checkPathCollisions(
       }
     }
   }
-  for (const added of addedPaths) {
-    const tracked = await runFolderGit(exec, folder, ["cat-file", "-e", `${headSha}:${added}`], {
+
+  // On local folders, do an in-process lstat fallback against HEAD's tree (no extra processes).
+  if (folder.kind === "local") {
+    const tree = await runFolderGit(exec, folder, ["ls-tree", "-r", "-z", "--name-only", headSha], {
       ...gitOpts,
       readOnly: true,
+      maxOutput: LARGE_GIT_OUTPUT,
     });
-    const inHead = !("error" in tracked) && tracked.result.code === 0;
-    const absAdded = joinFolderPath(folder, folder.path, added);
-    if (!inHead && (await folderEntryExists(exec, folder, absAdded, "any", gitOpts))) {
-      return added;
-    }
-    for (const parent of parentSegments(added)) {
-      const absParent = joinFolderPath(folder, folder.path, parent);
-      if (await folderEntryExists(exec, folder, absParent, "file", gitOpts)) return parent;
+    const tracked = new Set(
+      !("error" in tree) && tree.result.code === 0 ? tree.result.stdout.split("\0").filter(Boolean) : [],
+    );
+    for (const added of addedPaths) {
+      const absAdded = joinFolderPath(folder, folder.path, added);
+      if (!tracked.has(added) && (await folderEntryExists(exec, folder, absAdded, "any", gitOpts))) {
+        return added;
+      }
+      for (const parent of parentSegments(added)) {
+        const absParent = joinFolderPath(folder, folder.path, parent);
+        if (await folderEntryExists(exec, folder, absParent, "file", gitOpts)) return parent;
+      }
     }
   }
   return null;

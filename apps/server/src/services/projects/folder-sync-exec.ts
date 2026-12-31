@@ -1,23 +1,41 @@
 import { lstatSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
-import type { FolderSyncReason, ProjectCheckoutFolderKind } from "@agent-rishi/contracts";
-import type { Exec, ExecResult } from "../exec";
+import type { FolderSyncReason } from "@agent-rishi/contracts";
+import { type Exec, type ExecResult, runTool } from "../exec";
+import {
+  buildWslExecCommand,
+  type FolderTarget,
+  isWslUncPrefix,
+  normalizeFolderTarget,
+  normalizeWslPath,
+  parseWslUncPath,
+  type RawExecResult,
+  spawnWithInput,
+  validateWslFolderPath,
+} from "./folder-sync-wsl";
 
-/** A checkout folder target for git operations (primary or user-added). */
-export interface FolderTarget {
-  kind: ProjectCheckoutFolderKind;
-  path: string;
-  wslDistro: string | null;
-  wslUser: string | null;
-}
+export type { FolderTarget };
+export {
+  buildWslExecCommand,
+  isWslUncPrefix,
+  normalizeFolderTarget,
+  normalizeWslPath,
+  parseWslUncPath,
+  validateWslFolderPath,
+  validateWslName,
+} from "./folder-sync-wsl";
 
 export interface FolderGitOptions {
   /** Read-only command: passes `--no-optional-locks` so `.git/index` isn't rewritten. */
   readOnly?: boolean;
   /** Working directory override (e.g. a temporary staging bare repository). */
   cwd?: string;
-  /** Optional stdin input (used only if needed). */
+  /** Optional stdin input passed to the process. */
+  input?: string | Buffer;
+  /** Max stdout bytes kept (default 16 MiB). */
+  maxOutput?: number;
+  /** Command timeout in milliseconds. */
   timeoutMs?: number;
   /** Override platform for tests. */
   platform?: NodeJS.Platform;
@@ -27,17 +45,21 @@ export interface FolderGitOptions {
   gitCommand?: string;
 }
 
-export const SAFE_WSL_NAME_RE = /^[a-zA-Z0-9._-]+$/;
 const DEFAULT_GIT_TIMEOUT_MS = 30_000;
 const FETCH_GIT_TIMEOUT_MS = 120_000;
+export const LARGE_GIT_OUTPUT = 64 * 1024 * 1024;
 
-export const FOLDER_GIT_ENV: NodeJS.ProcessEnv = {
+export const FOLDER_GIT_ENV: Record<string, string> = {
   GIT_TERMINAL_PROMPT: "0",
   GCM_INTERACTIVE: "never",
   GIT_PAGER: "cat",
   GIT_EDITOR: "true",
   LC_ALL: "C",
+  GIT_LITERAL_PATHSPECS: "1",
 };
+
+/** Passed through `env` inside `wsl.exe --exec` so they reach Git inside WSL. */
+export const FOLDER_GIT_ENV_ARGS = Object.entries(FOLDER_GIT_ENV).map(([k, v]) => `${k}=${v}`);
 
 /** Global `-c` overrides that prevent hooks, fsmonitor, auto GC and maintenance. */
 export const FOLDER_GIT_SAFE_ARGS = [
@@ -53,39 +75,6 @@ export const FOLDER_GIT_SAFE_ARGS = [
   "maintenance.auto=false",
 ] as const;
 
-/** Validate a WSL distribution or username token (strict allowlist, no shell chars). */
-export function validateWslName(value: string, field: string): string | null {
-  if (!value || value.length > 128 || !SAFE_WSL_NAME_RE.test(value)) {
-    return `Invalid ${field}: "${value}"`;
-  }
-  return null;
-}
-
-/**
- * Validate a Linux-native absolute path inside WSL. Passed directly as an argv element to
- * `wsl.exe -- git -C <path>` (never through a shell), so spaces are allowed while Windows paths,
- * backslashes, control chars, NUL bytes, newlines, and `..` segments are rejected.
- */
-export function validateWslFolderPath(path: string): string | null {
-  if (!path || path.length > 1024) return "Enter a Linux path inside WSL (e.g. /home/user/repo)";
-  if (/^[a-zA-Z]:[\\/]/.test(path) || path.includes("\\")) {
-    return "WSL folders require a Linux-native path (e.g. /home/user/repo)";
-  }
-  if (!path.startsWith("/")) return "WSL folder path must be absolute (start with /)";
-  for (let i = 0; i < path.length; i++) {
-    const code = path.charCodeAt(i);
-    if (code < 0x20 || code === 0x7f) return "WSL folder path contains invalid control characters";
-  }
-  if (path.split("/").includes("..")) return "Path traversal '..' is not allowed";
-  return null;
-}
-
-/** Normalize a WSL Linux path (collapse repeated slashes, drop trailing slash except `/`). */
-export function normalizeWslPath(path: string): string {
-  const collapsed = path.replace(/\/+/g, "/");
-  return collapsed.length > 1 ? collapsed.replace(/\/+$/, "") : collapsed;
-}
-
 /** Validate a local checkout folder path. */
 export function validateLocalFolderPath(path: string): string | null {
   if (!path || path.length > 1024) return "Enter an absolute folder path";
@@ -99,24 +88,33 @@ export function validateLocalFolderPath(path: string): string | null {
 
 /** Canonical mutex key so two references to the same folder never sync concurrently. */
 export function canonicalFolderKey(folder: FolderTarget, platform = process.platform): string {
-  if (folder.kind === "wsl") {
-    return `wsl:${folder.wslDistro ?? ""}:${normalizeWslPath(folder.path)}`;
+  const norm = normalizeFolderTarget(folder, platform);
+  if (norm.kind === "wsl") {
+    return `wsl:${(norm.wslDistro ?? "").toLowerCase()}:${normalizeWslPath(norm.path)}`;
   }
-  const abs = resolve(folder.path);
+  const abs = resolve(norm.path);
   return platform === "win32" ? `local:${abs.toLowerCase()}` : `local:${abs}`;
 }
 
-/** True when `candidate` is the same folder as `folder` or a path inside it. */
+/** True when `candidatePath` is the same folder as `folder` or a path inside it. */
 export function isPathInsideFolder(
   folder: FolderTarget,
   candidatePath: string,
   platform = process.platform,
 ): boolean {
-  if (folder.kind === "wsl") {
-    // Only match Linux-native absolute paths against WSL folders.
-    if (!candidatePath.startsWith("/") || candidatePath.includes("\\")) return false;
-    const base = normalizeWslPath(folder.path);
-    const target = normalizeWslPath(candidatePath);
+  const normFolder = normalizeFolderTarget(folder, platform);
+  if (normFolder.kind === "wsl") {
+    let candidateLinux = candidatePath;
+    if (platform === "win32" && isWslUncPrefix(candidatePath)) {
+      const parsed = parseWslUncPath(candidatePath);
+      if (!parsed) return false;
+      if (parsed.distro.toLowerCase() !== (normFolder.wslDistro ?? "").toLowerCase()) return false;
+      candidateLinux = parsed.linuxPath;
+    } else if (!candidatePath.startsWith("/") || candidatePath.includes("\\")) {
+      return false;
+    }
+    const base = normalizeWslPath(normFolder.path);
+    const target = normalizeWslPath(candidateLinux);
     return base === "/" ? true : target === base || target.startsWith(`${base}/`);
   }
   const norm = (p: string) => {
@@ -124,7 +122,7 @@ export function isPathInsideFolder(
     return platform === "win32" ? abs.toLowerCase() : abs;
   };
   const sep = platform === "win32" ? "\\" : "/";
-  const base = norm(folder.path);
+  const base = norm(normFolder.path);
   const target = norm(candidatePath);
   return target === base || target.startsWith(`${base}${sep}`);
 }
@@ -132,15 +130,19 @@ export function isPathInsideFolder(
 export interface BuiltGitCommand {
   command: string;
   args: string[];
-  cwd?: string;
 }
 
-/** Build the argv to run `git` for either a local folder or a WSL folder (inside WSL). */
+/**
+ * Build the argv to run `git` for either a local folder or a WSL folder (via `wsl.exe --exec env
+ * ... git -C <dir> ...`). Never uses a shell and never adds `safe.directory` or `core.fileMode`.
+ */
 export function buildFolderGitCommand(
-  folder: FolderTarget,
+  rawFolder: FolderTarget,
   gitArgs: readonly string[],
   opts: FolderGitOptions = {},
 ): { ok: true; value: BuiltGitCommand } | { ok: false; reason: FolderSyncReason; message: string } {
+  const platform = opts.platform ?? process.platform;
+  const folder = normalizeFolderTarget(rawFolder, platform);
   const safeArgs = [
     ...FOLDER_GIT_SAFE_ARGS,
     ...(opts.readOnly ? ["--no-optional-locks"] : []),
@@ -149,68 +151,58 @@ export function buildFolderGitCommand(
   const targetDir = opts.cwd ?? folder.path;
 
   if (folder.kind === "wsl") {
-    const platform = opts.platform ?? process.platform;
-    if (platform !== "win32") {
-      return {
-        ok: false,
-        reason: "wsl_unavailable",
-        message: "WSL folders are only supported on Windows",
-      };
-    }
-    const distroErr = validateWslName(folder.wslDistro ?? "", "WSL distribution");
-    if (distroErr) return { ok: false, reason: "wsl_unavailable", message: distroErr };
-    if (folder.wslUser) {
-      const userErr = validateWslName(folder.wslUser, "WSL username");
-      if (userErr) return { ok: false, reason: "wsl_unavailable", message: userErr };
-    }
     const pathErr = validateWslFolderPath(targetDir);
     if (pathErr) return { ok: false, reason: "missing_folder", message: pathErr };
-    const wslArgs = ["-d", folder.wslDistro as string];
-    if (folder.wslUser) wslArgs.push("--user", folder.wslUser);
-    wslArgs.push("--", "git", "-C", targetDir, ...safeArgs);
-    return {
-      ok: true,
-      value: { command: opts.wslCommand ?? "wsl.exe", args: wslArgs },
-    };
+    const built = buildWslExecCommand(
+      folder,
+      ["env", ...FOLDER_GIT_ENV_ARGS, "git", "-C", targetDir, ...safeArgs],
+      { platform, wslCommand: opts.wslCommand },
+    );
+    if (!built.ok) return { ok: false, reason: "wsl_unavailable", message: built.message };
+    return { ok: true, value: built.value };
   }
 
+  if (platform === "win32" && isWslUncPrefix(targetDir)) {
+    return {
+      ok: false,
+      reason: "wsl_unavailable",
+      message: "Invalid WSL network path",
+    };
+  }
   return {
     ok: true,
-    value: {
-      command: opts.gitCommand ?? "git",
-      args: ["-C", targetDir, ...safeArgs],
-    },
+    value: { command: opts.gitCommand ?? "git", args: ["-C", targetDir, ...safeArgs] },
   };
 }
 
-/** Build the argv for a small non-git utility command inside WSL (`test`, `mktemp`, `rm`). */
-function buildWslUtility(
-  folder: FolderTarget,
-  utilityArgs: readonly string[],
-  opts: FolderGitOptions = {},
-): BuiltGitCommand | null {
-  if ((opts.platform ?? process.platform) !== "win32") return null;
-  if (!folder.wslDistro || validateWslName(folder.wslDistro, "WSL distribution")) return null;
-  if (folder.wslUser && validateWslName(folder.wslUser, "WSL username")) return null;
-  const args = ["-d", folder.wslDistro];
-  if (folder.wslUser) args.push("--user", folder.wslUser);
-  args.push("--", ...utilityArgs);
-  return { command: opts.wslCommand ?? "wsl.exe", args };
-}
-
-/** Run `git` against `folder` (local or inside WSL) with all safety flags and non-interactive env. */
+/** Run `git` against `folder` (local or inside WSL) with safety flags, env, and optional stdin. */
 export async function runFolderGit(
   exec: Exec,
-  folder: FolderTarget,
+  rawFolder: FolderTarget,
   gitArgs: readonly string[],
   opts: FolderGitOptions = {},
-): Promise<{ result: ExecResult } | { error: { reason: FolderSyncReason; message: string } }> {
+): Promise<
+  | { result: ExecResult & { stdoutBuf?: Buffer } }
+  | { error: { reason: FolderSyncReason; message: string } }
+> {
+  const platform = opts.platform ?? process.platform;
+  const folder = normalizeFolderTarget(rawFolder, platform);
   const built = buildFolderGitCommand(folder, gitArgs, opts);
   if (!built.ok) return { error: { reason: built.reason, message: built.message } };
-  const result = await exec(built.value.command, built.value.args, {
-    timeoutMs: opts.timeoutMs ?? DEFAULT_GIT_TIMEOUT_MS,
-    env: FOLDER_GIT_ENV,
-  });
+
+  const result: ExecResult | RawExecResult =
+    opts.input !== undefined || (opts.maxOutput !== undefined && exec === runTool)
+      ? await spawnWithInput(built.value.command, built.value.args, {
+          env: { ...process.env, ...FOLDER_GIT_ENV },
+          input: opts.input,
+          timeoutMs: opts.timeoutMs ?? DEFAULT_GIT_TIMEOUT_MS,
+          maxOutput: opts.maxOutput,
+        })
+      : await exec(built.value.command, built.value.args, {
+          timeoutMs: opts.timeoutMs ?? DEFAULT_GIT_TIMEOUT_MS,
+          env: FOLDER_GIT_ENV,
+        });
+
   if (result.notFound) {
     return {
       error: {
@@ -221,10 +213,7 @@ export async function runFolderGit(
   }
   if (result.timedOut) {
     return {
-      error: {
-        reason: "offline",
-        message: `Git timed out running ${gitArgs[0] ?? "command"}`,
-      },
+      error: { reason: "offline", message: `Git timed out running ${gitArgs[0] ?? "command"}` },
     };
   }
   return { result };
@@ -239,25 +228,25 @@ export async function runFolderFetchTimeout(
   return runFolderGit(exec, folder, gitArgs, { ...opts, timeoutMs: FETCH_GIT_TIMEOUT_MS });
 }
 
-/** Check whether a path exists inside the folder's environment (local or WSL). */
+/** Check whether a fixed internal path (like `.git/index.lock`) exists (local or WSL `--exec`). */
 export async function folderEntryExists(
   exec: Exec,
-  folder: FolderTarget,
+  rawFolder: FolderTarget,
   fullPath: string,
   kind: "any" | "dir" | "file" = "any",
   opts: FolderGitOptions = {},
 ): Promise<boolean> {
+  const folder = normalizeFolderTarget(rawFolder, opts.platform ?? process.platform);
   if (folder.kind === "wsl") {
     const flag = kind === "dir" ? "-d" : kind === "file" ? "-f" : "-e";
-    const cmd = buildWslUtility(folder, ["test", flag, fullPath], opts);
-    if (!cmd) return false;
-    const res = await exec(cmd.command, cmd.args, { timeoutMs: 10_000 });
+    const cmd = buildWslExecCommand(folder, ["test", flag, fullPath], opts);
+    if (!cmd.ok) return false;
+    const res = await exec(cmd.value.command, cmd.value.args, { timeoutMs: 10_000 });
     if (res.code === 0) return true;
-    // Check dangling symlinks when testing `"any"` (`test -L`).
     if (kind === "any") {
-      const sym = buildWslUtility(folder, ["test", "-L", fullPath], opts);
-      if (!sym) return false;
-      return (await exec(sym.command, sym.args, { timeoutMs: 10_000 })).code === 0;
+      const sym = buildWslExecCommand(folder, ["test", "-L", fullPath], opts);
+      if (!sym.ok) return false;
+      return (await exec(sym.value.command, sym.value.args, { timeoutMs: 10_000 })).code === 0;
     }
     return false;
   }
@@ -272,24 +261,24 @@ export async function folderEntryExists(
 }
 
 /** Join a base folder path and a relative posix path in the folder's native format. */
-export function joinFolderPath(folder: FolderTarget, base: string, rel: string): string {
-  if (folder.kind === "wsl") {
-    return `${base.replace(/\/+$/, "")}/${rel.replace(/^\/+/, "")}`;
-  }
+export function joinFolderPath(rawFolder: FolderTarget, base: string, rel: string): string {
+  const folder = normalizeFolderTarget(rawFolder);
+  if (folder.kind === "wsl") return `${base.replace(/\/+$/, "")}/${rel.replace(/^\/+/, "")}`;
   return join(base, ...rel.split("/"));
 }
 
-/** Create an isolated bare staging repository pointing alternates at `objectsDir`. */
+/** Create an isolated bare staging repository pointing alternates at `objectsDir` (no shell). */
 export async function createStagingRepo(
   exec: Exec,
-  folder: FolderTarget,
+  rawFolder: FolderTarget,
   objectsDir: string,
   opts: FolderGitOptions = {},
 ): Promise<string | null> {
+  const folder = normalizeFolderTarget(rawFolder, opts.platform ?? process.platform);
   if (folder.kind === "wsl") {
-    const mk = buildWslUtility(folder, ["mktemp", "-d", "/tmp/agent-rishi-sync-XXXXXX"], opts);
-    if (!mk) return null;
-    const res = await exec(mk.command, mk.args, { timeoutMs: 10_000 });
+    const mk = buildWslExecCommand(folder, ["mktemp", "-d", "/tmp/agent-rishi-sync-XXXXXX"], opts);
+    if (!mk.ok) return null;
+    const res = await exec(mk.value.command, mk.value.args, { timeoutMs: 10_000 });
     if (res.code !== 0) return null;
     const dir = res.stdout.trim();
     if (validateWslFolderPath(dir)) return null;
@@ -301,12 +290,16 @@ export async function createStagingRepo(
       await removeStagingRepo(exec, folder, dir, opts);
       return null;
     }
-    const write = buildWslUtility(
-      folder,
-      ["sh", "-c", 'printf "%s\\n" "$1" > "$2"', "_", objectsDir, `${dir}/objects/info/alternates`],
-      opts,
-    );
-    if (!write || (await exec(write.command, write.args, { timeoutMs: 10_000 })).code !== 0) {
+    const tee = buildWslExecCommand(folder, ["tee", `${dir}/objects/info/alternates`], opts);
+    if (!tee.ok) {
+      await removeStagingRepo(exec, folder, dir, opts);
+      return null;
+    }
+    const written = await spawnWithInput(tee.value.command, tee.value.args, {
+      input: `${objectsDir}\n`,
+      timeoutMs: 10_000,
+    });
+    if (written.code !== 0) {
       await removeStagingRepo(exec, folder, dir, opts);
       return null;
     }
@@ -327,13 +320,14 @@ export async function createStagingRepo(
 
 export async function removeStagingRepo(
   exec: Exec,
-  folder: FolderTarget,
+  rawFolder: FolderTarget,
   stagingDir: string,
   opts: FolderGitOptions = {},
 ): Promise<void> {
+  const folder = normalizeFolderTarget(rawFolder, opts.platform ?? process.platform);
   if (folder.kind === "wsl") {
-    const rm = buildWslUtility(folder, ["rm", "-rf", "--", stagingDir], opts);
-    if (rm) await exec(rm.command, rm.args, { timeoutMs: 10_000 }).catch(() => undefined);
+    const rm = buildWslExecCommand(folder, ["rm", "-rf", "--", stagingDir], opts);
+    if (rm.ok) await exec(rm.value.command, rm.value.args, { timeoutMs: 10_000 }).catch(() => undefined);
     return;
   }
   try {
@@ -376,10 +370,6 @@ export function classifyGitError(stderr: string): { reason: FolderSyncReason; me
 
 /** Normalize a remote URL for repository identity comparison (strips `.git` and trailing `/`). */
 export function normalizeRemoteIdentity(url: string): string {
-  const trimmed = url
-    .trim()
-    .replace(/\/+$/, "")
-    .replace(/\.git$/i, "");
-  // Strip embedded credentials from http(s) URLs.
+  const trimmed = url.trim().replace(/\/+$/, "").replace(/\.git$/i, "");
   return trimmed.replace(/^(https?:\/\/)[^@/]+@/i, "$1").toLowerCase();
 }
