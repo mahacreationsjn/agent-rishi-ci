@@ -22,6 +22,10 @@ export const Checkpoint = z.object({
   /** The turn that ended; null for the baseline. */
   turnId: Id.nullable(),
   createdAt: Timestamp,
+  /** When the checkpoint ref was found damaged and moved aside after an unclean stop. */
+  lostAt: Timestamp.nullable().optional(),
+  /** Why the checkpoint was marked lost. */
+  lostReason: z.string().nullable().optional(),
 });
 export type Checkpoint = z.infer<typeof Checkpoint>;
 
@@ -154,9 +158,19 @@ export const DiffResult = z.object({
   scope: DiffScope,
   files: z.array(DiffFile),
   /** Turns that have checkpoints, oldest first. */
-  turns: z.array(z.object({ id: Id, index: CheckpointIndex, label: z.string(), at: Timestamp })),
+  turns: z.array(
+    z.object({
+      id: Id,
+      index: CheckpointIndex,
+      label: z.string(),
+      at: Timestamp,
+      lost: z.boolean().optional(),
+    }),
+  ),
   /** For a `compare` diff: the other session's checkpoint it starts from. */
   against: DiffAgainst.optional(),
+  /** Set when the requested turn's checkpoint was lost after an unclean stop. */
+  lostReason: z.string().nullable().optional(),
 });
 export type DiffResult = z.infer<typeof DiffResult>;
 

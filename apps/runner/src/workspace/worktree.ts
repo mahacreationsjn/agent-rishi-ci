@@ -6,6 +6,7 @@ import type { RunnerCommandOf, RunnerCommandResult, RunnerEvent } from "@agent-r
 import { CommandError } from "../errors";
 import { restoreFiles, topLevel } from "../git/checkpoints";
 import { git, gitOk, gitText, isWorkTree } from "../git/exec";
+import { classifyFetchError, fetchErrorText } from "../git/fetch-error";
 import { currentBranch, defaultBranch } from "../git/ops";
 import type { ProcessSupervisor } from "../process/supervisor";
 import { endProcessesInside } from "../process/worktree-processes";
@@ -57,27 +58,52 @@ async function uniqueBranch(cwd: string, wanted: string): Promise<string> {
   throw new CommandError("branch_exists", `No free branch name for ${wanted}`);
 }
 
+interface ResolvedBase {
+  base: string;
+  fetchStatus: "ok" | "offline" | "skipped";
+  fetchNote?: string;
+}
+
 /**
  * The ref a new worktree branches from: `cmd.baseRef`, else the repository's default branch.
  * After a successful `fetch`, a local branch with nothing of its own is swapped for its freshly
- * fetched `origin/` copy (see `freshestBase`). A failed fetch (offline) keeps the local ref.
+ * fetched `origin/` copy (see `freshestBase`). An offline fetch keeps the local ref and reports
+ * `fetchStatus: "offline"`. A damaged repository throws `repo_damaged` and never starts from
+ * a stale base silently.
  */
 async function resolveBase(
   repo: string,
   cmd: RunnerCommandOf<"workspace.prepare">,
-): Promise<string> {
+): Promise<ResolvedBase> {
   let fetched = false;
+  let fetchStatus: "ok" | "offline" | "skipped" = "skipped";
+  let fetchNote: string | undefined;
   const hasOrigin = await gitOk(repo, ["remote", "get-url", "origin"]);
   if (cmd.fetch && hasOrigin) {
-    fetched = await git(repo, ["fetch", "--prune", "--no-recurse-submodules", "origin"], {
-      timeoutMs: 120_000,
-    }).then(
-      () => true,
-      () => false,
-    );
+    try {
+      await git(repo, ["fetch", "--prune", "--no-recurse-submodules", "origin"], {
+        timeoutMs: 120_000,
+      });
+      fetched = true;
+      fetchStatus = "ok";
+    } catch (error) {
+      const detail = fetchErrorText(error).trim();
+      if (classifyFetchError(detail) === "damaged") {
+        throw new CommandError(
+          "repo_damaged",
+          `Repository is damaged; git fetch failed (${detail}). Refusing to start a new worktree from a stale local base.`,
+        );
+      }
+      fetchStatus = "offline";
+      fetchNote = `Could not reach origin; started from local branch (${detail})`;
+    }
   }
   const base = cmd.baseRef ?? (await defaultBranch(repo)) ?? "HEAD";
-  return fetched ? freshestBase(repo, base) : base;
+  return {
+    base: fetched ? await freshestBase(repo, base) : base,
+    fetchStatus,
+    ...(fetchNote ? { fetchNote } : {}),
+  };
 }
 
 /**
@@ -131,7 +157,14 @@ async function clearTarget(
 async function createWorktree(
   cmd: RunnerCommandOf<"workspace.prepare">,
   ctx: WorkspaceContext,
-): Promise<{ cwd: string; branch: string | null; created: boolean; newBranch?: boolean }> {
+): Promise<{
+  cwd: string;
+  branch: string | null;
+  created: boolean;
+  newBranch?: boolean;
+  fetchStatus?: "ok" | "offline" | "skipped";
+  fetchNote?: string;
+}> {
   const repoPath = repoPathOf(cmd);
   // `not_a_repo` outside git; any other failure keeps git's own reason (e.g. dubious ownership).
   const repo = await topLevel(repoPath);
@@ -141,7 +174,8 @@ async function createWorktree(
   const reuse = await clearTarget(repo, path, ctx);
   if (reuse) return reuse;
   await mkdir(dirname(path), { recursive: true });
-  const base = await resolveBase(repo, cmd);
+  const { base, fetchStatus, fetchNote } = await resolveBase(repo, cmd);
+  const fetchInfo = { fetchStatus, ...(fetchNote ? { fetchNote } : {}) };
   if (cmd.detachedCommit) {
     const commit = `${cmd.detachedCommit}^{commit}`;
     if (cmd.fetch && !(await gitOk(repo, ["cat-file", "-e", commit]))) {
@@ -151,7 +185,15 @@ async function createWorktree(
         {
           timeoutMs: 120_000,
         },
-      ).catch(() => undefined);
+      ).catch((error) => {
+        const detail = fetchErrorText(error).trim();
+        if (classifyFetchError(detail) === "damaged") {
+          throw new CommandError(
+            "repo_damaged",
+            `Repository is damaged; git fetch failed (${detail}).`,
+          );
+        }
+      });
     }
     if (!(await gitOk(repo, ["cat-file", "-e", commit]))) {
       throw new CommandError(
@@ -163,21 +205,21 @@ async function createWorktree(
       timeoutMs: 10 * 60_000,
       hooks: true,
     });
-    return { cwd: path, branch: null, created: true };
+    return { cwd: path, branch: null, created: true, ...fetchInfo };
   }
   if (cmd.branch && (await branchExists(repo, cmd.branch))) {
     await git(repo, ["worktree", "add", path, cmd.branch], {
       timeoutMs: 10 * 60_000,
       hooks: true,
     });
-    return { cwd: path, branch: cmd.branch, created: true };
+    return { cwd: path, branch: cmd.branch, created: true, ...fetchInfo };
   }
   const branch = cmd.branch ?? (await uniqueBranch(repo, `agent-rishi/${short}`));
   await git(repo, ["worktree", "add", "--no-track", "-b", branch, path, base], {
     timeoutMs: 10 * 60_000,
     hooks: true,
   });
-  return { cwd: path, branch, created: true, newBranch: true };
+  return { cwd: path, branch, created: true, newBranch: true, ...fetchInfo };
 }
 
 /**
@@ -219,7 +261,13 @@ export async function prepareWorkspace(
   cmd: RunnerCommandOf<"workspace.prepare">,
   ctx: WorkspaceContext,
 ): Promise<RunnerCommandResult<"workspace.prepare">> {
-  let target: { cwd: string; branch: string | null; created: boolean };
+  let target: {
+    cwd: string;
+    branch: string | null;
+    created: boolean;
+    fetchStatus?: "ok" | "offline" | "skipped";
+    fetchNote?: string;
+  };
   switch (cmd.strategy) {
     case "repo_root": {
       const repoPath = repoPathOf(cmd);

@@ -337,6 +337,9 @@ export const checkpoints = sqliteTable(
     commit: text("commit_sha").notNull(),
     turnId: text("turn_id"),
     createdAt: text("created_at").notNull(),
+    /** Set when the checkpoint ref was found damaged and moved aside after an unclean stop. */
+    lostAt: text("lost_at"),
+    lostReason: text("lost_reason"),
   },
   (t) => [
     primaryKey({ columns: [t.sessionId, t.index] }),

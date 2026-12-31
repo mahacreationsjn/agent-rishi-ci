@@ -74,11 +74,21 @@ export class SessionLauncher {
   private budgetGateFn: ((target: BudgetTarget) => BudgetHold[]) | undefined;
   private heldChangedFn: (() => void) | undefined;
   private reservations: SpendReservationPort | undefined;
+  private repoDamagedFn:
+    | ((projectId: string, runner: RunnerPort) => Promise<string | null> | string | null)
+    | undefined;
 
   constructor(private readonly deps: LauncherDeps) {
     this.budgetGateFn = deps.budgetGate;
     this.heldChangedFn = deps.onHeldChanged;
     this.reservations = deps.spendReservations;
+  }
+
+  /** Refuse new worktrees in projects whose repository failed startup health checks. */
+  setRepoDamagedCheck(
+    check: (projectId: string, runner: RunnerPort) => Promise<string | null> | string | null,
+  ): void {
+    this.repoDamagedFn = check;
   }
 
   /** Wire the budget gate and held-work notifier once `UsageService` is built (§8, F10b). */
@@ -848,6 +858,8 @@ export class SessionLauncher {
       });
     }
     if (req.mode === "repo_root") return plain(project.path);
+    const damaged = await this.repoDamagedFn?.(project.id, runner);
+    if (damaged) throw new ServiceError(409, "repo_damaged", damaged);
     if (req.mode === "existing") {
       if (!req.path || !existsSync(req.path)) {
         throw new ServiceError(400, "workspace_missing", `Folder not found: ${req.path ?? ""}`);
@@ -888,13 +900,15 @@ export class SessionLauncher {
         },
         PREPARE_TIMEOUT_MS,
       );
+      const setupNote = await settleSetup(this.gate(runner), session, project, result);
+      const offline = result.fetchStatus === "offline" ? result.fetchNote : undefined;
       return {
         cwd: result.cwd,
         worktreePath: req.mode === "worktree" || fork?.takeOverWorktree ? result.cwd : null,
         branch: result.branch,
         baseBranch: fork ? fork.baseBranch : (baseRef ?? null),
         fallback: null,
-        setupNote: await settleSetup(this.gate(runner), session, project, result),
+        setupNote: [setupNote, offline].filter(Boolean).join("\n") || null,
       };
     } catch (error) {
       // A fork needs its own worktree (the source's code); it never falls back to the root.

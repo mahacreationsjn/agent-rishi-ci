@@ -318,6 +318,19 @@ agent-rishi restore <name>          # put that backup in place
 
 The database it replaces is kept next to it as `agent-rishi.db.before-restore-<time>`, never deleted. Restoring loses what happened after the backup was taken, also what you took back since. So a restore removes every Vault grant (grant again what you still want), ends every session's access token and stops the factory in every project until you start it again. Vault items you deleted or changed after the backup are back as they were: check them in Settings. Your repositories, worktrees and branches are not part of the database and are not touched.
 
+## Damaged checkpoint refs or repository errors after a power cut
+
+Agent Rishi saves turn checkpoints with Git's command-line `core.fsync` options (`core.fsync=loose-object,reference` and `core.fsyncMethod=fsync`) so checkpoint objects and refs are flushed to disk before a turn counts as saved. Your own Git configuration is never changed.
+
+If the computer loses power or Agent Rishi stops unexpectedly, the next start checks each project's repository on the machine that hosts it:
+
+- **Damaged Agent Rishi refs** (empty files, invalid content, or pointing to a missing object under `refs/agent-rishi/`) are **moved aside** into `~/.agent-rishi/quarantine/git-refs/` — never deleted. The matching checkpoint is marked **lost** in the Diff panel, and undo offers the checkpoint before it. Agent Rishi then retries `git fetch` automatically.
+- **Anything of yours** (a branch, tag, remote ref, `HEAD`, index, object, or worktree metadata file) is **never modified** — Agent Rishi never runs `git gc`, `git prune`, `git reset`, or a forced checkout. It pauses new work in that project and posts an Inbox message naming each damaged item and the read-only Git command that shows more (for example `git show-ref --verify refs/heads/<branch>; git fsck --full` or `git status && git ls-files --stage`).
+- **Offline vs damaged fetches:** when a `git fetch` fails because the remote is unreachable (offline, DNS, timeout, missing remote), Agent Rishi carries on from the local branch and notes that on the session. When it fails because the repository is damaged (`bad object`, `did not send all necessary objects`, corrupt object/ref/index), Agent Rishi refuses to start a new worktree from a stale local base and tells you why.
+- **Interrupted work:** sessions cut off mid-turn carry on automatically when the provider supports resume, or are marked interrupted otherwise. Uncommitted files stay intact, and factory items do not lose a revise round over the interruption.
+- **One Inbox message** summarizes what was checked, repaired, lost, and resumed after such a restart. When nothing was wrong (or after an ordinary restart/update), no message is posted.
+- **Remote targets:** projects hosted on a WSL or SSH execution target runner are not checked by this startup check yet.
+
 ## Starting fresh
 
 To reset Agent Rishi completely, stop it and remove the data directory. This deletes your projects list, sessions, transcripts, usage history and worktrees under `~/.agent-rishi/wt/` (commit or push anything you want to keep first). Your repositories and your provider, GitHub and keychain logins are not touched.

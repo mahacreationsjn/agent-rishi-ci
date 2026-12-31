@@ -15,6 +15,7 @@ import {
   listCheckpoints,
   restoreFiles,
 } from "./git/checkpoints";
+import { checkRepoHealth } from "./git/health";
 import * as gitOps from "./git/ops";
 import { push } from "./git/push";
 import { unpushed } from "./git/unpushed";
@@ -240,6 +241,8 @@ async function runCommand(core: RunnerCore, command: RunnerCommand): Promise<Any
     }
     case "git.status":
       return gitOps.status(command.cwd);
+    case "git.checkHealth":
+      return checkRepoHealth(command, core.home);
     case "git.unpushed":
       return unpushed(command.cwd);
     case "git.diff":

@@ -11,7 +11,7 @@ import { ProviderCliCommandResults, ProviderCliCommands } from "../cli-updates";
 import { AutonomyLevel, ErrorInfo, Id, ProviderId, ReasoningEffort } from "../common";
 import { UnpushedWork } from "../execution";
 import { UserInput } from "../input";
-import { CHECK_MAX_TIMEOUT_SEC, ProjectConfigFile } from "../project-config";
+import { CHECK_MAX_TIMEOUT_SEC } from "../project-config";
 import {
   ProjectModels,
   ProviderInfo,
@@ -25,7 +25,11 @@ import { OneShotResult } from "../small-jobs";
 import { BrowserCommandResults, BrowserCommands } from "./browser";
 import { BrowserFormCommandResults, BrowserFormCommands } from "./browser-forms";
 import { CheckpointIndex, DiffFileStat, RecordedCheckpoint } from "./checkpoint";
+import { RepoHealthCommandResults, RepoHealthCommands } from "./repo-health";
 import { GitCredential, WorkspaceFsCommandResults, WorkspaceFsCommands } from "./workspace-fs";
+import { SETUP_TAIL_LIMIT, WorkspacePrepareResult } from "./workspace-prepare";
+
+export { SETUP_TAIL_LIMIT };
 
 /** Terminal (node-pty) id, unique per runner. */
 export const PtyId = z.string().min(1).max(100);
@@ -33,9 +37,6 @@ export const PtyId = z.string().min(1).max(100);
 /** Stable id of a dispatched operation across retries, reopens and resumes (§8, F10b). */
 export const OperationId = z.string().min(1).max(100);
 export type OperationId = z.infer<typeof OperationId>;
-
-/** Most characters of a failed setup command's output kept in `workspace.prepare` results. */
-export const SETUP_TAIL_LIMIT = 2000;
 
 /**
  * Commands the server sends to a runner (§4.3), discriminated on `name`.
@@ -432,6 +433,7 @@ export const RunnerCommand = z.discriminatedUnion("name", [
   }),
   /** `fs.*` and `transfer.*` (`docs/remote-runners.md` §10), defined in `./workspace-fs`. */
   ...WorkspaceFsCommands,
+  ...RepoHealthCommands,
 ]);
 export type RunnerCommand = z.infer<typeof RunnerCommand>;
 export type RunnerCommandName = RunnerCommand["name"];
@@ -479,42 +481,7 @@ export const RunnerCommandResults = {
   "provider.fork": z.object({ resumeToken: z.string().min(1) }),
   ...ProviderHistoryCommandResults,
   ...ProviderCliCommandResults,
-  "workspace.prepare": z.object({
-    cwd: z.string(),
-    branch: z.string().nullable(),
-    created: z.boolean(),
-    /** Parsed `.agent-rishi/project.json`, when present and valid. */
-    config: ProjectConfigFile.nullable().optional(),
-    /** Setup commands that ran, in order (stops at the first failure). */
-    setup: z
-      .array(
-        z.object({
-          command: z.string(),
-          /** Null when the command was killed (timed out) before it exited. */
-          exitCode: z.int().nullable(),
-          ok: z.boolean(),
-          /**
-           * The end of a failed command's output (at most `SETUP_TAIL_LIMIT` characters), so
-           * the server can tell the agent why setup failed. Absent for commands that succeeded
-           * and from older runners.
-           */
-          outputTail: z.string().max(SETUP_TAIL_LIMIT).optional(),
-        }),
-      )
-      .optional(),
-    /**
-     * Project setup that matched none of `seenSetups`, so it did not run: its commands, and the
-     * last commit that changed `.agent-rishi/project.json` in the workspace (short sha and subject,
-     * null when git can't tell). Absent when project setup ran, or there was none.
-     */
-    heldSetup: z
-      .object({
-        commands: z.array(z.string()),
-        commit: z.string().nullable(),
-        subject: z.string().nullable(),
-      })
-      .optional(),
-  }),
+  "workspace.prepare": WorkspacePrepareResult,
   "check.run": z.object({
     /** Null when it was killed (timed out, cancelled) or couldn't start. */
     exitCode: z.int().nullable(),
@@ -608,6 +575,7 @@ export const RunnerCommandResults = {
   }),
   "mcp.test": McpServerTestResult,
   ...WorkspaceFsCommandResults,
+  ...RepoHealthCommandResults,
 } satisfies Record<RunnerCommandName, z.ZodType>;
 
 /** Result type of a command: `RunnerCommandResult<"session.start">`. */

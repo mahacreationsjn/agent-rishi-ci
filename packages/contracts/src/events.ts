@@ -24,6 +24,7 @@ import { GITHUB_EVENT_PAYLOADS } from "./github";
 import { Continuation } from "./input";
 import { ConflictRecord, Notice } from "./orchestration";
 import { PlanningRun } from "./planning-runs";
+import { CheckpointIndex } from "./runner/checkpoint";
 import { PtyId } from "./runner/commands";
 import { RunnerDeletedPayload, RunnerRecordRef, RunnerRegisteredPayload } from "./runners";
 import { Settings } from "./settings";
@@ -142,6 +143,18 @@ export const EventEnvelope = z.discriminatedUnion("type", [
   globalEvent("session.setup", z.object({ sessionId: Id, step: SetupStep })),
   /** A turn checkpoint was written (projected into `checkpoints`, used for diffs). */
   globalEvent("checkpoint.created", z.object({ checkpoint: Checkpoint })),
+  /** A damaged checkpoint ref was moved aside after an unclean stop (marked lost in `checkpoints`). */
+  globalEvent(
+    "checkpoint.lost",
+    z.object({
+      sessionId: Id,
+      ref: z.string(),
+      index: CheckpointIndex.optional(),
+      reason: z.string(),
+      movedTo: z.string().nullable(),
+      at: Timestamp,
+    }),
+  ),
   /** A message was queued behind the running turn. */
   globalEvent("message.queued", z.object({ message: QueuedMessage })),
   /** A queued message left the queue: delivered, dropped (interrupt, stop) or deleted. */

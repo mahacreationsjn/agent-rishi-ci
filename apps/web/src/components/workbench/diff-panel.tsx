@@ -1,4 +1,4 @@
-import type { DiffFile, DiffScope, RestoreFilesRequest, Session } from "@agent-rishi/contracts";
+import type { DiffFile, DiffScope, Session } from "@agent-rishi/contracts";
 import type { SelectedLineRange } from "@pierre/diffs";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -39,7 +39,13 @@ import { isNotGitRepo } from "@/lib/session-workspace";
 import { cn } from "@/lib/utils";
 import { type ReviewComment, sessionComments, useDiffReviewStore } from "@/stores/diff-review";
 import { useResolvedTheme } from "@/stores/theme";
-import { CompareLegend, CompareMenuItems, sessionName } from "./diff-compare";
+import {
+  CompareLegend,
+  CompareMenuItems,
+  diffEmptyState,
+  restoreTarget,
+  scopeLabel,
+} from "./diff-compare";
 import { DiffLinePicker } from "./diff-line-picker";
 import {
   LineComments,
@@ -63,27 +69,6 @@ const hoverReveal = "opacity-0 group-hover:opacity-100 focus-visible:opacity-100
  * keep their accessible names and tooltips.
  */
 const cardLabel = "hidden @lg/file:inline";
-
-function scopeLabel(
-  scope: DiffScope,
-  turns: { id: string; label: string }[],
-  compareWith: Session | undefined,
-): string {
-  if (scope.kind === "session") return "All changes";
-  if (scope.kind === "uncommitted") return "Uncommitted";
-  if (scope.kind === "compare") return `vs ${sessionName(compareWith)}`;
-  return turns.find((t) => t.id === scope.turnId)?.label ?? "Turn";
-}
-
-/**
- * Where "restore" puts files back to: the session baseline, or the state before a turn. None
- * for uncommitted work, nor for a comparison, whose `−` side is another session's code.
- */
-function restoreTarget(scope: DiffScope): Omit<RestoreFilesRequest, "paths"> | null {
-  if (scope.kind === "session") return { index: 0 };
-  if (scope.kind === "turn") return { turnId: scope.turnId };
-  return null;
-}
 
 /**
  * Session and per-turn diffs from checkpoints, with file restore, and comparisons with related
@@ -312,17 +297,23 @@ export function DiffPanel({ sessionId }: { sessionId: string }) {
             {error?.message}
           </EmptyState>
         ) : files.length === 0 ? (
-          <EmptyState
-            icon={<FileDiff />}
-            title={comparing ? `Same code as ${sessionName(compareWith)}` : "No changes yet"}
-            className={anchors.outdated.length > 0 ? undefined : "h-full"}
-          >
-            {comparing
-              ? "This session's files match its latest checkpoint."
-              : noCheckpoints
-                ? "Diffs appear once the session's first checkpoint is written."
-                : "Diffs appear here from the session's turn checkpoints."}
-          </EmptyState>
+          (() => {
+            const empty = diffEmptyState({
+              lostReason: data?.lostReason,
+              comparing,
+              compareWith,
+              noCheckpoints,
+            });
+            return (
+              <EmptyState
+                icon={<FileDiff />}
+                title={empty.title}
+                className={anchors.outdated.length > 0 ? undefined : "h-full"}
+              >
+                {empty.body}
+              </EmptyState>
+            );
+          })()
         ) : (
           <div className="space-y-3 p-2">
             {files.map((f) => (
