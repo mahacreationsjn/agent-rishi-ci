@@ -1,8 +1,12 @@
 name: CI
 
-# One Linux job: typecheck, lint, the fast test suites, a build, and the published package
-# installed and started the way a user would. That is the bar for every pull request and push
-# to main: the code builds, the core logic holds, and the app installs and runs.
+# Two jobs run side by side for code changes:
+# - Linux ("Build, test and install"): typecheck, lint, the fast test suites, a build, and the
+#   published package installed and started the way a user would.
+# - Windows ("Every check on Windows"): the same checks through `node scripts/verify.mjs
+#   --keep-going`, in public repositories where Actions minutes are free.
+# That is the bar for every pull request and push to main: the code builds, the core logic holds,
+# and the app installs and runs.
 #
 # Deliberately not here: the real-browser and real-process suites (`pnpm test:slow`), the
 # Playwright e2e suite (`pnpm e2e`) and the desktop smoke test (`pnpm e2e:desktop`). They were
@@ -138,26 +142,47 @@ jobs:
           agent-rishi stop --home "$AGENT_RISHI_HOME" || true
           cat server.log
 
-  # The one check to require in branch protection: green when the check passed, or was skipped
-  # because the change only touches documentation.
+  windows:
+    name: Every check on Windows
+    needs: changes
+    if: ${{ !github.event.repository.private && needs.changes.outputs.code == 'true' }}
+    timeout-minutes: 60
+    runs-on: windows-latest
+    steps:
+      - run: git config --global core.longpaths true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: node scripts/verify.mjs --keep-going
+
+  # The one check to require in branch protection: green when both checks passed, or were skipped
+  # only for an allowed reason (documentation-only change, or private repository for Windows).
   result:
     name: CI result
-    needs: [changes, check]
+    needs: [changes, check, windows]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: The check passed or was skipped by change detection
+      - name: Both checks passed or were skipped for an allowed reason
         shell: bash
         env:
           CHANGES: ${{ needs.changes.result }}
           CODE: ${{ needs.changes.outputs.code }}
           CHECK: ${{ needs.check.result }}
+          WINDOWS: ${{ needs.windows.result }}
+          PRIVATE: ${{ github.event.repository.private }}
         run: |
-          echo "changes: $CHANGES (code: $CODE), check: $CHECK"
+          echo "changes: $CHANGES (code: $CODE, private: $PRIVATE), check: $CHECK, windows: $WINDOWS"
           if [ "$CHANGES" != "success" ]; then
             echo "::error::Change detection did not succeed"; exit 1
           fi
-          if [ "$CHECK" = "success" ]; then exit 0; fi
-          if [ "$CHECK" = "skipped" ] && [ "$CODE" = "false" ]; then exit 0; fi
-          echo "::error::The check did not pass ($CHECK)"; exit 1
+          if [ "$CHECK" != "success" ] && ! { [ "$CHECK" = "skipped" ] && [ "$CODE" = "false" ]; }; then
+            echo "::error::The Linux check did not pass ($CHECK)"; exit 1
+          fi
+          if [ "$WINDOWS" != "success" ] && ! { [ "$WINDOWS" = "skipped" ] && { [ "$CODE" = "false" ] || [ "$PRIVATE" = "true" ]; }; }; then
+            echo "::error::The Windows check did not pass ($WINDOWS)"; exit 1
+          fi
