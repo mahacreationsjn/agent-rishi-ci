@@ -219,6 +219,10 @@ export class FactorySessions {
     this.deps.availability.recheck();
   }
 
+  /** Underlying session service for factory limit-switching (`limit-switch.ts`). */
+  get sessionService(): SessionService {
+    return this.deps.sessions;
+  }
   /** Stop one session; failures are only logged. */
   async stop(sessionId: string): Promise<void> {
     try {

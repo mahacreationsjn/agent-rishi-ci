@@ -6,11 +6,12 @@ import {
   specHeld,
 } from "@agent-rishi/contracts";
 import { errorMessage } from "../errors";
-import { builderAwaitsRetry } from "./awaiting-retry";
+import { builderAwaitsRetryOrSwitch } from "./awaiting-retry";
 import { type FactoryContext, factoryNotice, pauseLoop, raiseInbox } from "./context";
 import { stoppedSinceNudge } from "./idle";
 import { awaitingStart, awaitingStartNote } from "./late-start";
 import { confirmLearned } from "./lessons";
+import { recoverPendingSwitch } from "./limit-switch";
 import { MERGED_AFTER } from "./merge";
 import { failItem } from "./outcomes";
 import { mergedMeanwhile, prGone } from "./pr-gone";
@@ -63,6 +64,10 @@ export async function advanceBuilding(
   };
   // Its builder stopped on purpose, with a reason: that call, never a failure (`stops.ts`).
   if (stoppedOnPurpose(ctx, item)) return endStopped(ctx, loop, item);
+  // Complete any in-progress provider switch before normal building checks (`limit-switch.ts`).
+  const recovered = await recoverPendingSwitch(ctx, project, loop, item);
+  if (recovered) return recovered;
+  item = ctx.store.item(item.id) ?? item;
   // A spec waiting for a person, or their decision on its way to the builder (`spec-approval.ts`).
   const held = await advanceSpec(ctx, project, loop, item, s);
   if (held) return held;
@@ -94,8 +99,9 @@ export async function advanceBuilding(
   // After a fix request, wait until the builder has taken a turn since.
   if (fixAt && Date.parse(s.updatedAt) <= Date.parse(fixAt) && s.status === "idle") return loop;
   const pr = builderOpenPr(ctx, project.id, s);
-  // It carries on by itself. A pull request that was open before a fix isn't that fix's.
-  if ((!pr || fixAt) && builderAwaitsRetry(ctx, item, s)) return loop;
+  // It carries on by itself, or switches provider at a far usage limit.
+  if ((!pr || fixAt) && (await builderAwaitsRetryOrSwitch(ctx, project, loop, item, s)))
+    return loop;
   // Opened while the spec is being revised: it waits for the approval (`spec-early-pr.ts`).
   if (pr && (specHeld(item) || specOwed(ctx, item))) item = await holdEarlyPr(ctx, item, pr);
   else if (pr) {

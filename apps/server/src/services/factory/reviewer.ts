@@ -1,6 +1,5 @@
 import type { FactoryItem, FactoryLoop, Project, Session } from "@agent-rishi/contracts";
 import { withAskedHead } from "./approval";
-import { type ProviderCause, unavailableText } from "./availability";
 import { awaitedRetry } from "./awaiting-retry";
 import { isCiStatusNote } from "./ci-logs";
 import { letGoReviewer } from "./cleanup";
@@ -10,6 +9,8 @@ import type { FactoryPr } from "./github-port";
 import { stoppedSinceNudge } from "./idle";
 import { awaitingStart, awaitingStartNote } from "./late-start";
 import { briefLessons } from "./lessons";
+import { skippedBySwitch } from "./limit-switch";
+import { handleReviewerProviderFailure } from "./limit-switch-reviewer";
 import { failItem } from "./outcomes";
 import { REVIEW_PROOF, REVIEWER_NUDGE, untrustedCommentsLine } from "./prompts";
 import { recheckPrompt } from "./prompts-integration";
@@ -17,8 +18,6 @@ import {
   MAX_PROVIDER_RESTARTS,
   providerFailure,
   providerRestarts,
-  providerWide,
-  skipProvider,
   skippedProviders,
 } from "./provider-failure";
 import { baseBranchOf } from "./rebase";
@@ -61,6 +60,7 @@ function chooseReviewer(
   item: FactoryItem,
 ): ReviewerChoice | ReviewerWait {
   const skipped = skippedProviders(item, ctx.now());
+  const limitSkipped = new Set(skippedBySwitch(item, ctx.now()));
   const builder = item.builderSessionId ? ctx.repo.find(item.builderSessionId)?.session : undefined;
   return pickReviewer({
     author: {
@@ -68,8 +68,20 @@ function chooseReviewer(
       model: builder?.model ?? null,
     },
     tuning: loop.tuning,
-    available: ctx.sessions.providers().filter((p) => !skipped.some((s) => s.provider === p)),
-    unavailable: [...ctx.sessions.unavailable(), ...skipped],
+    available: ctx.sessions
+      .providers()
+      .filter((p) => !limitSkipped.has(p) && !skipped.some((s) => s.provider === p)),
+    unavailable: [
+      ...ctx.sessions.unavailable(),
+      ...skipped,
+      ...[...limitSkipped]
+        .filter((p) => !skipped.some((s) => s.provider === p))
+        .map((provider) => ({
+          provider,
+          reason: "at its usage limit",
+          until: item.nudges[`limit_switch_skip_${provider}`] ?? null,
+        })),
+    ],
     name: (id) => ctx.sessions.displayName(id),
   });
 }
@@ -361,7 +373,7 @@ export async function reviewerStalled(
   }
   const cause =
     providerRestarts(item) < MAX_PROVIDER_RESTARTS ? providerFailure(ctx.repo, ctx.inbox, s) : null;
-  if (cause) return reviewerProviderFailed(ctx, loop, item, s, cause);
+  if (cause) return handleReviewerProviderFailure(ctx, project, loop, item, s, cause);
   if (s.status === "failed") return reviewerDied(ctx, loop, item);
   if (s.status === "stopped") {
     if (item.nudges.reviewer_restarted)
@@ -401,34 +413,6 @@ export async function reviewerStalled(
     }
     return failReview(ctx, project, loop, item, "The reviewer ended without a verdict");
   }
-  return loop;
-}
-
-/**
- * The reviewer failed because of its provider (usage limit, sign-in, a CLI too old, never
- * started), not the work: a fresh reviewer starts on the fallback, never the same provider, and
- * the failure uses neither a revise round nor the reviewer's restarts. A usage limit, sign-in
- * problem or CLI too old also keeps other factory work off that provider for a while. Its
- * session, which may be waiting to retry after the limit resets, is stopped.
- */
-async function reviewerProviderFailed(
-  ctx: FactoryContext,
-  loop: FactoryLoop,
-  item: FactoryItem,
-  s: Session,
-  cause: ProviderCause,
-): Promise<FactoryLoop> {
-  if (providerWide(cause)) ctx.sessions.providerFailed(s.provider, cause);
-  if (s.status === "idle") await ctx.sessions.stop(s.id);
-  const name = ctx.sessions.displayName(s.provider);
-  ctx.log?.(`factory: ${item.id}: reviewer on ${s.provider} failed (${cause.reason})`);
-  ctx.store.updateItem(item.id, (i) => ({
-    ...i,
-    // Archived once a fresh reviewer has started (`cleanup.ts`); until then the note says why.
-    ...letGoReviewer(i),
-    note: `The reviewer stopped: ${unavailableText(name, cause)}. A fresh reviewer starts on an available provider.`,
-    nudges: skipProvider(withoutRecheckRequest(i.nudges), s.provider, cause.until, ctx.now()),
-  }));
   return loop;
 }
 

@@ -48,7 +48,9 @@ async function building(title = "Add a counter", issue = 3): Promise<FactoryItem
 describe("a factory session that waits for its automatic retry", () => {
   it("is not reminded of its pull request, and the item says what it waits for", async () => {
     env = createFactoryEnv({ providers: ["claude", "codex"] });
-    enable("software_factory", { tuning: { builderProvider: "claude" } });
+    enable("software_factory", {
+      tuning: { builderProvider: "claude", switchProviderOnLimit: false },
+    });
     const { id, builderSessionId } = await building();
     const builder = builderSessionId as string;
     const before = messagesTo(builder);
@@ -122,7 +124,9 @@ describe("a factory session that waits for its automatic retry", () => {
 
   it("holds nothing up once its pull request was merged by a person", async () => {
     env = createFactoryEnv({ providers: ["claude", "codex"] });
-    enable("software_factory", { tuning: { maxOpenPrs: 1 } });
+    enable("software_factory", {
+      tuning: { maxOpenPrs: 1, switchProviderOnLimit: false },
+    });
     const { id, pr } = await revisingAtLimit();
     const next = backlogItem("Add a timer", 4).id;
     await tick();
@@ -158,7 +162,9 @@ describe("a factory session that waits for its automatic retry", () => {
 
   it("waits instead of reminding a builder whose Antigravity CLI turn failed with usage_limit", async () => {
     env = createFactoryEnv({ providers: ["antigravity", "codex"] });
-    enable("software_factory", { tuning: { builderProvider: "antigravity" } });
+    enable("software_factory", {
+      tuning: { builderProvider: "antigravity", switchProviderOnLimit: false },
+    });
     const { id, builderSessionId } = await building();
     const builder = builderSessionId as string;
     const before = messagesTo(builder);

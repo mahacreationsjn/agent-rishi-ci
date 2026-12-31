@@ -282,6 +282,88 @@ export function createFactoryEnv(
       env.stopped.push(sessionId);
       return repo.update(sessionId, (s) => ({ ...s, status: "stopped" }));
     },
+    stopKeepingQueue: async (sessionId: string) => {
+      env.stopped.push(sessionId);
+      const taken = env.queued
+        .filter((m) => m.sessionId === sessionId)
+        .map((m) => ({
+          id: randomUUID(),
+          sessionId,
+          input: { text: m.text, attachments: [], from: m.from as "factory" | "user" },
+          from: m.from as "factory" | "user",
+          queuedAt: new Date().toISOString(),
+        }));
+      const kept = env.queued.filter((m) => m.sessionId !== sessionId);
+      env.queued.splice(0, env.queued.length, ...kept);
+      repo.update(sessionId, (s) => ({ ...s, status: "stopped" }));
+      return taken;
+    },
+    followups: {
+      modelAllowed: () => true,
+      budgetBlocked: () => false,
+      canTakeOverWorktree: (sessionId: string) =>
+        Boolean(repo.find(sessionId)?.session.worktreePath),
+      factoryTakeover: (
+        sourceId: string,
+        opts: {
+          provider: string;
+          model?: string | null;
+          brief: string;
+          by: Pick<Session, "parentSessionId" | "startedBy">;
+          pr?: Session["pr"];
+        },
+        onCreated?: (session: Session) => void,
+      ) => {
+        const source = repo.get(sourceId);
+        env.starts.push({
+          projectId: source.projectId ?? project.id,
+          role: "agent",
+          provider: opts.provider,
+          model: opts.model ?? undefined,
+          workKey: source.workKey,
+          purpose: source.purpose,
+          startedBy: opts.by.startedBy,
+          workspace: { mode: "existing", path: source.worktreePath ?? source.cwd },
+          input: { text: opts.brief, attachments: [], from: "factory" },
+        } as StartSessionRequest);
+        const session: Session = {
+          ...sampleSession,
+          id: randomUUID(),
+          projectId: source.projectId,
+          role: "agent",
+          ...opts.by,
+          purpose: source.purpose,
+          workKey: source.workKey,
+          scope: source.scope,
+          provider: opts.provider,
+          model: opts.model ?? null,
+          status: "running",
+          issue: source.issue,
+          pr: opts.pr === undefined ? source.pr : opts.pr,
+          cwd: source.worktreePath ?? source.cwd,
+          worktreePath: source.worktreePath,
+          branch: source.branch,
+          baseBranch: source.baseBranch,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+        repo.create(session, {
+          workspaceMode: "existing",
+          workspaceFallback: null,
+          forced: null,
+          queuedBehind: [],
+          forkStart: source.worktreePath
+            ? {
+                workspace: { mode: "existing", path: source.worktreePath },
+                fork: { baseBranch: source.baseBranch, takeOverWorktree: true },
+              }
+            : null,
+        });
+        onCreated?.(session);
+        env.messages.push({ sessionId: session.id, text: opts.brief });
+        return { sessionId: session.id };
+      },
+    },
     // "Compact now": refused, as on a provider that can't compact, unless a test scripts it.
     compact: async () => {
       throw new ServiceError(409, "unsupported", "This provider can't compact on demand.");

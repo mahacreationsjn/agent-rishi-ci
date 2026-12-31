@@ -13,6 +13,7 @@ import {
   TOO_OLD,
 } from "@/components/composer/model-picker/logic";
 import { useSetupStatus, useSnapshotData } from "@/lib/queries";
+import { LimitSwitchFields } from "./limit-switch-fields";
 
 /** The agent knobs of the factory's tuning: who builds and who reviews, on which model. */
 export type AgentsDraft = Pick<
@@ -24,6 +25,8 @@ export type AgentsDraft = Pick<
   | "reviewerProvider"
   | "reviewerModel"
   | "reviewerFallback"
+  | "switchProviderOnLimit"
+  | "switchProviderWaitMin"
 >;
 
 const FALLBACKS: Array<{ id: ReviewerFallback; label: string }> = [
@@ -123,6 +126,7 @@ export function AgentsTuning({
           ))}
         </select>
       </Field>
+      <LimitSwitchFields value={value} onChange={(next) => onChange({ ...value, ...next })} />
     </div>
   );
 }

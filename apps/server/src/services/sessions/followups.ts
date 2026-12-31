@@ -1,4 +1,5 @@
 import type {
+  ForkSessionResponse,
   HandoffPreviewRequest,
   HandoffPreviewResponse,
   ProviderInfo,
@@ -6,9 +7,11 @@ import type {
   SendReviewResponse,
   Session,
 } from "@agent-rishi/contracts";
-import { type RunnerPort, runnerForSession } from "../runner-port";
+import { badRequest } from "../errors";
+import { clonesWorkspaces, type RunnerPort, runnerForSession } from "../runner-port";
 import { assertProjectActive } from "./archived-project";
-import { previewHandoff } from "./handoff";
+import { factoryTakeoverPlan, previewHandoff, targetProvider } from "./handoff";
+import type { StartedFrom } from "./origin";
 import type { SessionRepo } from "./repo";
 import { sendReview } from "./review-send";
 import { rollBack, rollbackRefusal } from "./rollback";
@@ -31,7 +34,10 @@ function folderBusy(repo: SessionRepo, session: Session): boolean {
 export class SessionFollowups {
   constructor(
     private readonly deps: SessionServiceDeps,
-    private readonly sessions: Pick<SessionService, "send" | "whileIdle">,
+    private readonly sessions: Pick<
+      SessionService,
+      "send" | "whileIdle" | "launchPlan" | "budgetHolds"
+    >,
   ) {}
 
   /** The brief a handoff would send, to edit before it is sent; creates nothing. */
@@ -73,6 +79,66 @@ export class SessionFollowups {
           turnId,
         ),
     );
+  }
+
+  /** Whether the model profile allows `provider` (and optional `model`) for `code-agent`. */
+  modelAllowed(provider: string, model: string | null = null): boolean {
+    if (!this.deps.models?.refusal) return true;
+    return this.deps.models.refusal({ provider, model, connectionId: null }, "code-agent") === null;
+  }
+
+  /** Whether a budget holds a new agent session on `provider` for `projectId`. */
+  budgetBlocked(projectId: string, provider: string, model: string | null = null): boolean {
+    const holds = this.sessions.budgetHolds({
+      projectId,
+      role: "agent",
+      connection: `sign-in:${provider}`,
+      sessionId: null,
+      provider,
+      model,
+    });
+    return holds.length > 0;
+  }
+
+  /** True when `sessionId` has a local non-clone worktree that another provider can take over. */
+  canTakeOverWorktree(sessionId: string): boolean {
+    const session = this.deps.repo.find(sessionId)?.session;
+    if (!session?.worktreePath) return false;
+    return !clonesWorkspaces(this.runnerOf(sessionId));
+  }
+
+  /** Start a replacement factory builder taking over `sourceId`'s existing worktree (§10.1). */
+  factoryTakeover(
+    sourceId: string,
+    opts: {
+      provider: string;
+      model?: string | null;
+      brief: string;
+      by: StartedFrom;
+      pr?: Session["pr"];
+    },
+    onCreated?: (session: Session) => void,
+  ): ForkSessionResponse {
+    const source = this.deps.repo.get(sourceId);
+    if (!source.projectId || !source.worktreePath) {
+      throw badRequest("The session has no local worktree to take over", "workspace_missing");
+    }
+    const runner = this.runnerOf(sourceId);
+    if (clonesWorkspaces(runner)) {
+      throw badRequest("Cannot take over a remote clone workspace", "workspace_missing");
+    }
+    const project = this.deps.projects.get(source.projectId);
+    const target = targetProvider(runner, source, opts.provider);
+    const plan = factoryTakeoverPlan(
+      source,
+      project,
+      target,
+      opts.brief,
+      opts.by,
+      opts.model ?? null,
+      opts.pr === undefined ? source.pr : opts.pr,
+    );
+    return this.sessions.launchPlan(plan, undefined, onCreated);
   }
 
   private runnerOf(id: string): RunnerPort {

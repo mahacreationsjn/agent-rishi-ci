@@ -1,9 +1,10 @@
-import type { ErrorInfo, FactoryItem, Session } from "@agent-rishi/contracts";
+import type { ErrorInfo, FactoryItem, FactoryLoop, Project, Session } from "@agent-rishi/contracts";
 import { awaitsRetryDecision } from "../../events/reducer/retry";
 import type { SessionRepo } from "../sessions/repo";
 import { turnLine } from "../sessions/turn-line";
 import { untilText } from "./availability";
 import type { FactoryContext } from "./context";
+import { maybeSwitchBuilderOnLimit } from "./limit-switch";
 import { providerFailure } from "./provider-failure";
 
 /**
@@ -42,4 +43,34 @@ export function builderAwaitsRetry(ctx: FactoryContext, item: FactoryItem, s: Se
     ctx.store.updateItem(item.id, (i) => ({ ...i, note }), { touch: false });
   }
   return true;
+}
+
+/**
+ * Check whether the builder waits for its automatic retry or switches to another eligible
+ * provider when a usage limit reset is further away than `switchProviderWaitMin`.
+ */
+export async function builderAwaitsRetryOrSwitch(
+  ctx: FactoryContext,
+  project: Project,
+  loop: FactoryLoop,
+  item: FactoryItem,
+  s: Session,
+): Promise<boolean> {
+  const waits = awaitedRetry(ctx.repo, s);
+  if (!waits) return false;
+  const limit = waits.error.kind === "usage_limit" ? providerFailure(ctx.repo, ctx.inbox, s) : null;
+  if (limit) {
+    ctx.sessions.providerFailed(s.provider, limit, waits.failedAt);
+    const outcome = await maybeSwitchBuilderOnLimit(ctx, project, loop, item, s, limit);
+    if (outcome.switched) return true;
+    const name = ctx.sessions.displayName(s.provider);
+    const why = outcome.reason ? ` (${outcome.reason})` : "";
+    const note = `${name} is ${limit.reason}${untilText(limit.until)}: the builder carries on by itself after that${why}`;
+    const current = ctx.store.item(item.id) ?? item;
+    if (current.note !== note) {
+      ctx.store.updateItem(item.id, (i) => ({ ...i, note }), { touch: false });
+    }
+    return true;
+  }
+  return builderAwaitsRetry(ctx, item, s);
 }

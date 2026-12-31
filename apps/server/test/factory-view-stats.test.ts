@@ -52,6 +52,7 @@ const base: FactoryItem = {
   revertOf: null,
   triageRequestedAt: null,
   nudges: {},
+  pendingSwitch: null,
   largeChange: null,
   sessionsArchivedAt: null,
   earlierSessionIds: [],

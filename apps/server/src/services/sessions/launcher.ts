@@ -890,7 +890,7 @@ export class SessionLauncher {
       );
       return {
         cwd: result.cwd,
-        worktreePath: req.mode === "worktree" ? result.cwd : null,
+        worktreePath: req.mode === "worktree" || fork?.takeOverWorktree ? result.cwd : null,
         branch: result.branch,
         baseBranch: fork ? fork.baseBranch : (baseRef ?? null),
         fallback: null,

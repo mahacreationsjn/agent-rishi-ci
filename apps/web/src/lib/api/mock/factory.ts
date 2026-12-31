@@ -342,6 +342,7 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
       reviewerNote: null,
       review: w.mergedAt ? demoReview(itemId) : null,
       seenCommenters: [],
+      pendingSwitch: null,
       lessonsNote: itemId === DROPPED_LESSONS.itemId ? DROPPED_LESSONS.note : null,
       // Merged: the first follow-up is filed already, the other waits for "File issue".
       spotCheck: spotCheckOf(s, itemId),

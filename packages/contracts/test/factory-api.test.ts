@@ -97,6 +97,7 @@ const item: FactoryItem = {
   revertOf: null,
   triageRequestedAt: ts,
   nudges: { verifying: ts },
+  pendingSwitch: null,
   largeChange: null,
   sessionsArchivedAt: null,
   earlierSessionIds: [],

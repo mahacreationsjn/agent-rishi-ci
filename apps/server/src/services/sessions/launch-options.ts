@@ -88,6 +88,8 @@ export interface LaunchFork {
   baseBranch: string | null;
   /** The source's latest checkpoint; omitted when it has none yet. */
   restoreCheckpoint?: { sessionId: string; index: number };
+  /** Take over an existing worktree as its owner (factory builder switch at a usage limit). */
+  takeOverWorktree?: boolean;
 }
 
 export interface ResumedDelivery {

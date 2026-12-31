@@ -150,9 +150,12 @@ function archiveEarlier(ctx: FactoryContext, item: FactoryItem): void {
     .map((id) => ctx.repo.find(id)?.session)
     .filter(archivable);
   if (sessions.some(isBusy)) return;
-  const held = new Set(
-    awaitingReviewer(item) ? sessions.filter((s) => endedInFailure(ctx, s)).map((s) => s.id) : [],
-  );
+  const held = new Set([
+    ...(awaitingReviewer(item)
+      ? sessions.filter((s) => endedInFailure(ctx, s)).map((s) => s.id)
+      : []),
+    ...(item.pendingSwitch ? [item.pendingSwitch.fromSessionId] : []),
+  ]);
   const handled = new Set(item.earlierSessionIds.filter((id) => !held.has(id)));
   if (handled.size === 0) return;
   ctx.store.updateItem(

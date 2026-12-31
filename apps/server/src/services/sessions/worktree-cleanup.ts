@@ -34,6 +34,8 @@ export interface WorktreeCleanupDeps extends RunnerDeps {
   retryDelaysMs?: readonly number[];
   /** Waits between attempts (tests). */
   sleep?: (ms: number) => Promise<void>;
+  /** True when a worktree path is held by an in-progress factory switch (never remove it). */
+  isWorktreeHeld?: (path: string) => boolean;
   now?: () => Date;
   /** How often the inactivity sweep runs (default hourly). */
   intervalMs?: number;
@@ -211,6 +213,9 @@ export class WorktreeCleanup {
     if (this.sharedWithLiveSession(session)) {
       return done(outcome("failed", "Another session is working in this worktree, so it was kept"));
     }
+    if (this.deps.isWorktreeHeld?.(session.worktreePath)) {
+      return done(outcome("failed", "Worktree is held for a provider switch, so it was kept"));
+    }
     let repoPath: string;
     try {
       repoPath = this.deps.projects.get(session.projectId).path;
@@ -276,6 +281,7 @@ export class WorktreeCleanup {
       for (const session of this.deps.repo.withWorktrees()) {
         const leftover = roleLeftover(session, now, this.deps.repo);
         if (!leftover && !cleanupDue(session, now, settings)) continue;
+        if (session.worktreePath && this.deps.isWorktreeHeld?.(session.worktreePath)) continue;
         if (this.kept.get(session.id) === session.updatedAt) continue;
         const force = leftover || (Boolean(session.archivedAt) && this.forced.has(session.id));
         const result = await this.removeWorktree(session.id, { force });

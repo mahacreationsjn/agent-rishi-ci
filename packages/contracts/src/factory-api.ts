@@ -31,6 +31,7 @@ import {
   SpotCheck,
   SpotCheckPercent,
 } from "./factory-spot-checks";
+import { FACTORY_SWITCH_TUNING_SHAPE, FactoryPendingSwitch } from "./factory-switch";
 
 /**
  * The factory loop of software-factory and dark-factory projects (§10.1): work items, merge
@@ -315,6 +316,8 @@ export const FactoryItem = z.object({
   triageRequestedAt: Timestamp.nullable(),
   /** Timestamps of nudges sent to the builder or reviewer (keyed by purpose). */
   nudges: z.record(z.string(), Timestamp).default({}),
+  /** In-progress builder provider switch at a usage limit (`factory-switch.ts`). */
+  pendingSwitch: FactoryPendingSwitch.nullable().default(null),
   /** Failing CI test or check names per head commit, kept so a passing re-run can note flakes. */
   ciFlakyFailures: z.record(z.string(), z.string()).optional(),
   /**
@@ -451,6 +454,7 @@ export const FactoryTuning = z.object({
   reviewerModel: z.string().min(1).nullable().default(null),
   /** What a review does when its chosen provider isn't available (see `ReviewerFallback`). */
   reviewerFallback: ReviewerFallback.default("builder"),
+  ...FACTORY_SWITCH_TUNING_SHAPE,
   /** Minutes to wait for main CI after a merge before calling it done. */
   watchTimeoutMin: z.int().positive().default(120),
   /**

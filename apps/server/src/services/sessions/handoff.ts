@@ -166,6 +166,52 @@ export function handoffPlan(
 }
 
 /**
+ * Plan a factory builder takeover of `source`'s existing worktree at a usage limit (§10.1):
+ * reuses the folder, checked-out branch, `baseBranch`, and `pr` without `git worktree add`,
+ * `restoreCheckpoint`, or re-running setup. Opt-in `takeOverWorktree: true` tells the launcher
+ * to record `worktreePath` on the new session without affecting reviewer `existing` mode.
+ */
+export function factoryTakeoverPlan(
+  source: Session,
+  project: Project,
+  target: ProviderInfo,
+  brief: string,
+  by: StartedFrom,
+  model: string | null = null,
+  pr: Session["pr"] = source.pr,
+): HandoffPlan {
+  if (!source.worktreePath) {
+    throw badRequest("The session has no local worktree to take over", "workspace_missing");
+  }
+  const baseBranch = source.baseBranch ?? project.defaultBranch ?? null;
+  const plan = handoffPlan(
+    source,
+    project,
+    target,
+    null,
+    brief,
+    { provider: target.id, model },
+    by,
+  );
+  const start: ForkStart = {
+    workspace: { mode: "existing", path: source.worktreePath },
+    fork: { baseBranch, takeOverWorktree: true },
+  };
+  return {
+    session: {
+      ...plan.session,
+      cwd: source.worktreePath,
+      worktreePath: source.worktreePath,
+      branch: source.branch,
+      baseBranch,
+      pr,
+    },
+    start,
+    meta: { ...plan.meta, workspaceMode: "existing", forkStart: start },
+  };
+}
+
+/**
  * The input that opens a handoff (§9) whose brief is still to be delivered: the brief alone,
  * or with the message that starts the session after its first start failed (that message's
  * attachments kept). The brief comes first, so the agent reads the context before the request.
@@ -185,7 +231,7 @@ export function withHandoffBrief(brief: UserInput, input: UserInput | undefined)
  * source's permissions: read-only needs native enforcement, and a session still planning needs
  * plan mode (§11.2), so neither is quietly dropped.
  */
-function targetProvider(runner: RunnerPort, source: Session, id: string): ProviderInfo {
+export function targetProvider(runner: RunnerPort, source: Session, id: string): ProviderInfo {
   const target = runner.providers().find((p) => p.id === id);
   if (!target) throw badRequest(`Provider ${id} is not available`, "unknown_provider");
   const readOnly = readOnlyUnsupported("agent", source.autonomy, target);
