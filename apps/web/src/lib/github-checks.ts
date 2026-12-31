@@ -108,6 +108,11 @@ export function summaryState(summary: GithubChecksSummary): CheckState | null {
   if (summary.state === "success") return "passed";
   if (summary.state === "failure") return "failed";
   const b = checksBreakdown(summary.checks);
+  if (b.running === 0 && b.queued === 0 && summary.checks.length > 0) {
+    const states = summary.checks.map((c) => checkState(c.status, c.conclusion));
+    if (states.some((s) => s === "failed" || s === "timed_out")) return "failed";
+    if (states.some((s) => s === "cancelled")) return "cancelled";
+  }
   // Without the per-check list a pending summary is shown as running.
   return b.running > 0 || b.queued === 0 ? "running" : "queued";
 }
@@ -120,5 +125,16 @@ export function summaryLabel(summary: GithubChecksSummary): string {
   if (summary.failed) parts.push(`${summary.failed} failed`);
   if (b.running) parts.push(`${b.running} running`);
   if (b.queued) parts.push(`${b.queued} queued`);
+  if (summary.state === "pending" && b.running === 0 && b.queued === 0) {
+    const cancelled = summary.checks.filter(
+      (c) => checkState(c.status, c.conclusion) === "cancelled",
+    ).length;
+    const unfinished = summary.checks.filter((c) => {
+      const s = c.conclusion?.toLowerCase();
+      return s === "startup_failure" || s === "error";
+    }).length;
+    if (cancelled) parts.push(`${cancelled} cancelled`);
+    if (unfinished) parts.push(`${unfinished} did not finish`);
+  }
   return parts.join(", ");
 }

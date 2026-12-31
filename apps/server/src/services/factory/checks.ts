@@ -10,6 +10,7 @@ import {
   type ReviewVerdict,
   type WorkType,
 } from "@agent-rishi/contracts";
+import { DID_NOT_FAIL, evaluateCiCheck, NEVER_STARTED } from "./ci-logs";
 import type { FactoryPr } from "./github-port";
 import {
   changedPaths,
@@ -57,6 +58,8 @@ export interface CheckInputs {
    * first saw the head); before that "no checks" counts as not reported yet.
    */
   ciTimedOut: boolean;
+  /** True while a kick request (for CI that never started or was cancelled) is still pending. */
+  ciPendingKick?: boolean;
   /**
    * The PR's red CI fails only checks that fail on the default branch too (`inherited-ci.ts`):
    * the `ci` check waits with this detail instead of failing. Absent or null: judged as usual.
@@ -116,17 +119,18 @@ export function newCommitsDetail(approved: string | null, head: string | null): 
   return `${recheckWhy("commits", approved, head)}: the approval covers only the head it reviewed, so the reviewer re-reviews what changed (git range-diff)`;
 }
 
-const NEVER_STARTED = "CI never started on ";
-
 /** Why the `ci` check failed when no CI ever reported on the head commit. */
 export function ciNeverStarted(headSha: string | null): string {
   const head = headSha ? headSha.slice(0, 7) : "the head commit";
   return `${NEVER_STARTED}${head}: is the workflow disabled, or are GitHub Actions turned off for the repository? Fix that and re-run CI, or turn off "Require CI" in the factory settings`;
 }
 
-/** A failed check the author can't fix in code: CI that never started. */
+/** A failed check the author can't fix in code: CI never started, or didn't fail (cancelled/error). */
 export function notAuthorFixable(check: MergeCheck): boolean {
-  return check.name === "ci" && (check.detail ?? "").startsWith(NEVER_STARTED);
+  const detail = check.detail ?? "";
+  return (
+    check.name === "ci" && (detail.startsWith(NEVER_STARTED) || detail.startsWith(DID_NOT_FAIL))
+  );
 }
 
 /**
@@ -221,33 +225,16 @@ export function evaluateChecks(i: CheckInputs): { checks: MergeCheck[]; outcome:
   else if (i.largeChange) set("size", "pass", `${measured}; allowed by the PM: ${i.largeChange}`);
   else set("size", "fail", `${measured}, over the limit of ${sizeLimitText(i.tuning)}`);
 
-  // A PR with merge conflicts can't merge and gets no new CI: it waits for the author's rebase
-  // (red CI on it still fails, so the revise round fixes both).
-  if (i.pr.mergeable === "conflicting" && i.pr.checks !== "failure")
-    set("ci", "pending", CONFLICTS_DETAIL);
-  else
-    switch (i.pr.checks) {
-      case "success":
-        set("ci", "pass", null);
-        break;
-      case "failure":
-        if (i.ciInherited) set("ci", "pending", i.ciInherited);
-        else set("ci", "fail", `CI failed: ${list(i.pr.failedChecks) || "see the PR"}`);
-        break;
-      case "pending":
-        set("ci", "pending", "CI is running");
-        break;
-      case "none":
-        if (!i.tuning.requireCi) set("ci", "skipped", "No CI configured (not required)");
-        else if (!i.ciTimedOut)
-          set(
-            "ci",
-            "pending",
-            `Waiting for CI to start on ${i.pr.headSha?.slice(0, 7) ?? "the head"}`,
-          );
-        else set("ci", "fail", ciNeverStarted(i.pr.headSha));
-        break;
-    }
+  const ciResult = evaluateCiCheck({
+    pr: i.pr,
+    conflictsDetail: CONFLICTS_DETAIL,
+    requireCi: i.tuning.requireCi,
+    ciTimedOut: i.ciTimedOut,
+    ciPendingKick: i.ciPendingKick,
+    ciInherited: i.ciInherited,
+    neverStartedDetail: ciNeverStarted,
+  });
+  set("ci", ciResult.state, ciResult.detail);
 
   // Code and UI count under a rename's old path too: moving code into docs/ removes the code.
   const paths = changedPaths(i.pr);

@@ -21,6 +21,7 @@ import { EVIDENCE_HEADING } from "../github/evidence";
 import type { GithubService } from "../github/github-service";
 import { authorAssociation } from "../github/graphql";
 import { confirmedAssociation } from "../github/write-access";
+import { readCheckFailures } from "./github-port-ci";
 import * as commentOps from "./github-port-comments";
 import * as prOps from "./github-port-prs";
 import * as revertOps from "./github-port-revert";
@@ -237,6 +238,13 @@ export class GithubFactoryPort implements FactoryGithub {
     const listed = new Set(pr.files.map((f) => f.path));
     const renamedFrom = new Set(pr.files.flatMap((f) => (f.previousPath ? [f.previousPath] : [])));
     for (const path of diff.paths) if (!listed.has(path)) renamedFrom.add(path);
+    const classified = await readCheckFailures(this.github, pr.checks.checks);
+    const hasRealFailure = classified.failedChecks.length > 0;
+    const checksState = hasRealFailure
+      ? "failure"
+      : pr.checks.state === "failure" && classified.rerunChecks.length > 0
+        ? "pending"
+        : pr.checks.state;
     return {
       diffKey: diff.key,
       ...(await prOps.prDiffPatches(this.github, projectId, number, pr.files)),
@@ -246,10 +254,11 @@ export class GithubFactoryPort implements FactoryGithub {
       headSha: pr.headSha,
       headBranch: pr.headBranch,
       baseBranch: pr.baseBranch,
-      checks: pr.checks.state,
-      failedChecks: pr.checks.checks
-        .filter((c) => c.conclusion && !["success", "neutral", "skipped"].includes(c.conclusion))
-        .map((c) => c.name),
+      checks: checksState,
+      failedChecks: classified.failedChecks,
+      failedCheckDetails: classified.failedCheckDetails,
+      rerunChecks: classified.rerunChecks,
+      pendingChecks: pr.checks.pending,
       mergeable: pr.mergeable,
       mergeState: pr.mergeState ?? "unknown",
       additions: pr.additions,

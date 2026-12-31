@@ -6,7 +6,9 @@ import {
   type WorkType,
 } from "@agent-rishi/contracts";
 import { AGENT_RISHI_HOME_RULE } from "../orchestration/prompts";
+import { formatCiFailurePromptBlock } from "./ci-logs";
 import { commentersText, type UntrustedCommenter } from "./comment-trust";
+import type { CiFailureInfo } from "./github-port-types";
 import { block } from "./prompt-block";
 import {
   type DocsAccess,
@@ -371,10 +373,13 @@ export function fixPrompt(
   failed: MergeCheck[],
   /** The base branch, when the PR also has merge conflicts with it. */
   conflictsWith: string | null = null,
+  ciFailures: readonly CiFailureInfo[] = [],
 ): string {
+  const ciLogs = formatCiFailurePromptBlock(ciFailures);
   return [
     `**Revise**: the checks for your pull request${item.pr ? ` #${item.pr.number}` : ""} failed:`,
     ...failed.map((c) => `- ${c.name}: ${c.detail ?? "failed"}`),
+    ciLogs,
     item.review && item.review.verdict !== "approve" ? `Reviewer: ${item.review.summary}` : "",
     conflictsWith
       ? `It also has merge conflicts with \`${conflictsWith}\`: rebase onto the latest \`origin/${conflictsWith}\` first and resolve them, keeping both sides' intent.`

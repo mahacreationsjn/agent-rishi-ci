@@ -2,6 +2,7 @@ import type { FactoryItem, FactoryLoop, Project, Session } from "@agent-rishi/co
 import { withAskedHead } from "./approval";
 import { type ProviderCause, unavailableText } from "./availability";
 import { awaitedRetry } from "./awaiting-retry";
+import { isCiStatusNote } from "./ci-logs";
 import { letGoReviewer } from "./cleanup";
 import type { FactoryContext } from "./context";
 import { failReview } from "./failures";
@@ -215,16 +216,15 @@ export async function ensureReviewer(
       const next = withReviewer(i, res);
       const { rereview_pending: _pending, ...rest } = next.nudges;
       const nudges = withAskedHead(rest, pr.headSha, ctx.now().toISOString());
-      return { ...next, note: null, nudges };
+      return { ...next, note: isCiStatusNote(next.note) ? next.note : null, nudges };
     });
   });
   if ("waiting" in res) return ctx.store.updateItem(item.id, (i) => ({ ...i, note: res.waiting }));
-  if ("status" in res) {
+  if ("status" in res)
     return ctx.store.updateItem(item.id, (i) => ({
       ...i,
       note: `Review not started (${res.status})`,
     }));
-  }
   return ctx.store.item(item.id) ?? item;
 }
 

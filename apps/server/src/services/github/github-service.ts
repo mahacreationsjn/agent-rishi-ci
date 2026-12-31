@@ -426,6 +426,7 @@ export class GithubService {
     return project.github;
   }
 
+  knownSecretValues = (): readonly string[] => this.deps.knownValues?.() ?? [];
   private repoOrNull(projectId: string): GitHubRepo | null {
     try {
       return this.githubRepo(projectId);

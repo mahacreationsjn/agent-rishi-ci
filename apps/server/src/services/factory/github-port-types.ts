@@ -47,6 +47,35 @@ export interface IssueAuthor {
 /** Who wrote a comment or a review on an issue or pull request, fresh from GitHub. */
 export type Commenter = IssueAuthor;
 
+/** Details extracted from a failing CI check / GitHub Actions job log. */
+export interface CiFailureInfo {
+  /** Name of the check run or commit status. */
+  check: string;
+  /** Name of the failing job inside the workflow run, when known. */
+  job: string | null;
+  /** Link to the workflow run or job. */
+  url: string | null;
+  /** Lower-cased conclusion (`failure`, `timed_out`, `action_required`, ...). */
+  conclusion: string;
+  /** Failing test names extracted from the log, if any. */
+  failingTests: string[];
+  /** Primary error line extracted from the log, if any. */
+  error: string | null;
+  /** Redacted excerpt of up to ~60 lines around the failure; null when unreadable. */
+  excerpt: string | null;
+  /** True when the log was longer than the excerpt. */
+  truncated?: boolean;
+  /** Why the log could not be read; null when it was read. */
+  logError: string | null;
+}
+
+/** A check run or status that ended without a code failure (cancelled, startup failure, error). */
+export interface CiRerunCheck {
+  name: string;
+  conclusion: string;
+  url: string | null;
+}
+
 /** A pull request as the merge checks read it. */
 export interface FactoryPr {
   ref: GitHubPrRef;
@@ -59,6 +88,12 @@ export interface FactoryPr {
   /** Combined state of CI on the head commit. */
   checks: ChecksState;
   failedChecks: string[];
+  /** Structured details and redacted log excerpts for real-failed checks. */
+  failedCheckDetails?: CiFailureInfo[];
+  /** Checks that ended without a code failure (cancelled, startup_failure, error). */
+  rerunChecks?: CiRerunCheck[];
+  /** Count of checks still genuinely running (`queued`, `in_progress`, `pending`, `expected`). */
+  pendingChecks?: number;
   /**
    * Whether it merges cleanly into its base. GitHub runs no `pull_request` workflows while it
    * is `conflicting`, so no CI reports until the author resolves the conflicts.
