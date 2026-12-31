@@ -7,12 +7,14 @@ import type {
   ProviderCliUpdateResult,
   ProviderStatus,
 } from "@agent-rishi/contracts";
+import { DEFAULT_MAX_CLI_UPDATE_MS } from "@agent-rishi/providers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CliUpdateService,
   cliUpdatesStateFile,
   loadCliUpdateState,
   saveCliUpdateState,
+  UPDATE_REQUEST_TIMEOUT_MS,
 } from "../src/services/cli-updates";
 import type { RunnerPort, RunnerRouter } from "../src/services/runner-port";
 
@@ -369,5 +371,9 @@ describe("CliUpdateService", () => {
     expect(codex?.lastResult).toContain("interrupted");
     expect(codex?.lastResult).toContain("0.161.5");
     service.stop();
+  });
+
+  it("waits at least as long as the runner's single update + rollback deadline", () => {
+    expect(UPDATE_REQUEST_TIMEOUT_MS).toBeGreaterThanOrEqual(DEFAULT_MAX_CLI_UPDATE_MS);
   });
 });

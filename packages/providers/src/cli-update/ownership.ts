@@ -2,6 +2,12 @@ import { accessSync, constants, existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { CliOwnership, CliUpdateMethod } from "@agent-rishi/contracts";
+import {
+  defaultReadFile,
+  isNpmShimExt,
+  matchNpmPackagePath,
+  matchNpmPackageShim,
+} from "./npm-match";
 import type { CliUpdateSpec } from "./specs";
 
 export interface CliOwnershipResult {
@@ -26,6 +32,8 @@ export interface OwnershipOptions {
   isWritable?: (dir: string) => boolean;
   /** Override file existence check (tests). */
   exists?: (file: string) => boolean;
+  /** Override file reading for neighbouring package.json checks (tests). */
+  readFile?: (file: string) => string | undefined;
 }
 
 function defaultWritable(dir: string): boolean {
@@ -92,20 +100,6 @@ function isSystemManagedPath(file: string, win: boolean, env: NodeJS.ProcessEnv)
   return null;
 }
 
-/** Match an npm global install of the provider's exact package name. */
-function isNpmPackageInstall(
-  resolvedPath: string,
-  executablePath: string,
-  npmPackage: string | null,
-  win: boolean,
-): boolean {
-  if (!npmPackage) return false;
-  const pkgFragment = `/node_modules/${npmPackage.toLowerCase()}/`;
-  return (
-    norm(resolvedPath, win).includes(pkgFragment) || norm(executablePath, win).includes(pkgFragment)
-  );
-}
-
 /** Recognized user-local native/standalone installer folders for each provider. */
 function isKnownStandaloneInstall(
   spec: CliUpdateSpec,
@@ -121,34 +115,56 @@ function isKnownStandaloneInstall(
 
   switch (spec.providerId) {
     case "claude":
+      // Official native installer (claude.ai/install.sh, install.ps1): ~/.local/bin and
+      // ~/.local/share/claude on all platforms; legacy ~/.claude/local on macOS/Linux.
       candidates.push(
         { dir: p.join(home, ".local", "bin"), label: "Claude Code native installer" },
         { dir: p.join(home, ".local", "share", "claude"), label: "Claude Code native installer" },
-        { dir: p.join(home, ".claude", "local"), label: "Claude Code local installer" },
+        ...(win
+          ? []
+          : [{ dir: p.join(home, ".claude", "local"), label: "Claude Code local installer" }]),
       );
       break;
     case "codex":
+      // Official standalone installer (chatgpt.com/codex/install.sh, install.ps1):
+      // $CODEX_HOME/packages/standalone, %LOCALAPPDATA%\Programs\OpenAI\Codex\bin on Windows,
+      // and ~/.local/bin on macOS/Linux.
       candidates.push(
-        {
-          dir: p.join(codexHome, "packages", "standalone"),
-          label: "Codex standalone installer",
-        },
-        ...(win
-          ? []
-          : [{ dir: p.join(home, ".local", "bin"), label: "Codex standalone installer" }]),
+        { dir: p.join(codexHome, "packages", "standalone"), label: "Codex standalone installer" },
+        win
+          ? {
+              dir: p.join(localAppData, "Programs", "OpenAI", "Codex", "bin"),
+              label: "Codex standalone installer",
+            }
+          : { dir: p.join(home, ".local", "bin"), label: "Codex standalone installer" },
       );
       break;
     case "opencode":
+      // Official install script (opencode.ai/v2/install): default fallback ~/.opencode/bin.
       candidates.push({ dir: p.join(home, ".opencode", "bin"), label: "OpenCode installer" });
       break;
     case "antigravity":
-      candidates.push({ dir: p.join(home, ".local", "bin"), label: "Antigravity CLI installer" });
-      break;
-    case "cursor":
+      // Official installer (antigravity.google/cli/install.ps1, install.sh):
+      // %LOCALAPPDATA%\agy\bin on Windows, ~/.local/bin on macOS/Linux.
       candidates.push(
         win
-          ? { dir: p.join(localAppData, "cursor-agent"), label: "Cursor CLI installer" }
-          : { dir: p.join(home, ".local", "bin"), label: "Cursor CLI installer" },
+          ? { dir: p.join(localAppData, "agy", "bin"), label: "Antigravity CLI installer" }
+          : { dir: p.join(home, ".local", "bin"), label: "Antigravity CLI installer" },
+      );
+      break;
+    case "cursor":
+      // Official installer (cursor.com/install?win32=true, cursor.com/install):
+      // %LOCALAPPDATA%\cursor-agent on Windows, ~/.local/bin and ~/.local/share/cursor-agent elsewhere.
+      candidates.push(
+        ...(win
+          ? [{ dir: p.join(localAppData, "cursor-agent"), label: "Cursor CLI installer" }]
+          : [
+              { dir: p.join(home, ".local", "bin"), label: "Cursor CLI installer" },
+              {
+                dir: p.join(home, ".local", "share", "cursor-agent"),
+                label: "Cursor CLI installer",
+              },
+            ]),
       );
       break;
     default:
@@ -196,6 +212,7 @@ export function classifyCliOwnership(
   const env = opts.env ?? process.env;
   const realpath = opts.realpath ?? defaultRealpath;
   const isWritable = opts.isWritable ?? defaultWritable;
+  const readFile = opts.readFile ?? defaultReadFile;
   const binaryName = binaryNameFor(spec, executablePath, win);
   const resolved = realpath(executablePath);
   const resolvedDir = p.dirname(resolved);
@@ -229,16 +246,17 @@ export function classifyCliOwnership(
     };
   }
 
-  // 3. Recognized npm global install (exact package name inside node_modules).
-  if (spec.npmPackage && isNpmPackageInstall(resolved, executablePath, spec.npmPackage, win)) {
-    const pkgFragment = `/node_modules/${spec.npmPackage.toLowerCase()}/`;
-    const matchPath = norm(resolved, win).includes(pkgFragment) ? resolved : executablePath;
-    const matchIdx = norm(matchPath, win).indexOf(pkgFragment);
-    const prefixDir = matchIdx >= 0 ? matchPath.slice(0, matchIdx) : resolvedDir;
+  // 3. Recognized npm global install (path inside node_modules or shim next to exact package.json).
+  const npmMatch =
+    matchNpmPackagePath(resolved, executablePath, spec.npmPackage, win) ??
+    matchNpmPackageShim(resolved, executablePath, spec.npmPackage, win, readFile);
+  if (spec.npmPackage && npmMatch) {
+    const shimExecDir = npmMatch.execDir ?? execDir;
     const writable =
       isWritable(resolvedDir) &&
-      isWritable(p.join(prefixDir, "node_modules")) &&
-      isWritable(execDir);
+      isWritable(npmMatch.pkgDir) &&
+      isWritable(npmMatch.nodeModulesDir) &&
+      isWritable(shimExecDir);
     if (!writable) {
       return {
         ownership: "system",
@@ -309,9 +327,13 @@ export function classifyCliOwnership(
   }
 
   // 6. Unrecognized installer location -> report-only.
+  const unknownReason =
+    spec.npmPackage && isNpmShimExt(executablePath, win)
+      ? `Not in a known installer folder and no matching ${spec.npmPackage} package was found beside it`
+      : `Not in a known installer folder for ${spec.displayName}`;
   return {
     ownership: "unknown",
-    reason: "Could not tell which installer manages this copy",
+    reason: unknownReason,
     method: "none",
     updateCommand: null,
     canRollback: false,

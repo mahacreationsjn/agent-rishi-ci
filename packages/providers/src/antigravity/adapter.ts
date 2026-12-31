@@ -95,6 +95,9 @@ const BASE_CAPABILITIES: ProviderCapabilities = {
   skills: true,
   liveAutonomy: true,
   readOnly: true,
+  // Antigravity CLI cannot open web pages by itself in a read-only session (`research-quality-design.md` §9)
+  // and lacks a built-in page fetch tool; use Agent Rishi's browser tools when available.
+  webFetch: false,
 };
 
 export interface AntigravityAdapterOptions {

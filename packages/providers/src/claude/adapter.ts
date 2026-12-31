@@ -55,6 +55,9 @@ const capabilities: ProviderCapabilities = {
   // `--append-system-prompt` is sent on every start and resume and survives compaction.
   systemPrompt: true,
   osSandbox: true,
+  // Built-in `WebSearch` and `WebFetch` stay allowed under `ownToolsOnly` (`strictMcpConfig`).
+  webSearch: true,
+  webFetch: true,
 };
 
 const EFFORTS: ReasoningEffort[] = ["low", "medium", "high", "xhigh", "max"];

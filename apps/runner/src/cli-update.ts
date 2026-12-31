@@ -4,6 +4,7 @@ import {
   clearExecutableCache,
   clearSelfUpdateHelpCache,
   cliUpdateSpec,
+  DEFAULT_CLI_UPDATE_TIMEOUT_MS,
   type ExecuteCliUpdateOptions,
   type ExecuteCliUpdateResult,
   executeCliUpdate,
@@ -99,6 +100,27 @@ export async function updateCliProvider(
       clearSelfUpdateHelpCache();
     });
   const runUpdate = deps.execute ?? executeCliUpdate;
+  const maxCommandMs = deps.commandTimeoutMs ?? DEFAULT_CLI_UPDATE_TIMEOUT_MS;
+  const remainingTimeoutMs = () => Math.min(maxCommandMs, lock.remainingMs());
+  const expiredResult = (
+    previousVersion: string | null,
+    ownership: { ownership: ProviderCliUpdateResult["ownership"]; reason?: string | null },
+    updateCommand: string | null,
+    detail: string,
+  ): ProviderCliUpdateResult => ({
+    providerId,
+    outcome: "failed",
+    previousVersion,
+    version: previousVersion,
+    ownership: ownership.ownership,
+    ownershipReason: ownership.reason ?? null,
+    updateCommand,
+    verified: false,
+    authOk: null,
+    modelsOk: null,
+    message: `${spec.displayName} ${detail}.`,
+    error: "time limit exceeded",
+  });
 
   try {
     const [previousStatus] = await deps.registry.detect([providerId]);
@@ -134,8 +156,8 @@ export async function updateCliProvider(
         authOk: previousStatus?.loggedIn ?? null,
         modelsOk: null,
         message: ownership.updateCommand
-          ? `${ownership.reason}. Run \`${ownership.updateCommand}\` to update ${spec.displayName}.`
-          : `${ownership.reason}. ${spec.displayName} is reported only and not updated automatically.`,
+          ? `${ownership.reason} (${inspect.executablePath}). Run \`${ownership.updateCommand}\` to update ${spec.displayName}.`
+          : `${ownership.reason} (${inspect.executablePath}). ${spec.displayName} is reported only and not updated automatically.`,
       };
     }
 
@@ -161,20 +183,13 @@ export async function updateCliProvider(
       }
     }
 
-    if (!lock.isCurrent()) {
-      return {
-        providerId,
-        outcome: "failed",
+    if (!lock.isCurrent() || remainingTimeoutMs() <= 0) {
+      return expiredResult(
         previousVersion,
-        version: previousVersion,
-        ownership: ownership.ownership,
-        updateCommand: ownership.updateCommand,
-        verified: false,
-        authOk: previousStatus?.loggedIn ?? null,
-        modelsOk: null,
-        message: `${spec.displayName} update exceeded its time limit before starting.`,
-        error: "time limit exceeded",
-      };
+        ownership,
+        ownership.updateCommand,
+        "update exceeded its time limit before starting",
+      );
     }
 
     const version = command.rollbackTo ?? command.targetVersion;
@@ -183,24 +198,17 @@ export async function updateCliProvider(
       method: ownership.method,
       exe,
       version: ownership.method === "npm" ? version : undefined,
-      timeoutMs: deps.commandTimeoutMs,
+      timeoutMs: remainingTimeoutMs(),
     });
 
     if (!lock.isCurrent()) {
       deps.log?.(`cli-update: ignoring late completion for ${providerId} (lock expired)`);
-      return {
-        providerId,
-        outcome: "failed",
+      return expiredResult(
         previousVersion,
-        version: previousVersion,
-        ownership: ownership.ownership,
-        updateCommand: ownership.updateCommand,
-        verified: false,
-        authOk: null,
-        modelsOk: null,
-        message: `${spec.displayName} update exceeded its time limit.`,
-        error: "time limit exceeded",
-      };
+        ownership,
+        ownership.updateCommand,
+        "update exceeded its time limit",
+      );
     }
 
     clearCaches();
@@ -229,7 +237,25 @@ export async function updateCliProvider(
 
     // Re-detect (version, login) and refresh model list so new models appear immediately.
     const [nextStatus] = await deps.registry.detect([providerId]);
+    if (!lock.isCurrent()) {
+      deps.log?.(`cli-update: lock expired after re-detect for ${providerId}`);
+      return expiredResult(
+        previousVersion,
+        ownership,
+        execResult.command || ownership.updateCommand,
+        "update exceeded its time limit while checking the new version",
+      );
+    }
     const models = await refreshModelsSafely(deps.registry, providerId);
+    if (!lock.isCurrent()) {
+      deps.log?.(`cli-update: lock expired after model refresh for ${providerId}`);
+      return expiredResult(
+        previousVersion,
+        ownership,
+        execResult.command || ownership.updateCommand,
+        "update exceeded its time limit while refreshing models",
+      );
+    }
     const verified = classifyPostUpdate({
       displayName: spec.displayName,
       previousStatus: previousStatus ?? null,
@@ -287,16 +313,36 @@ export async function updateCliProvider(
 
     // Proven broken: roll back only when the installer can pin the previous version.
     if (ownership.canRollback && previousVersion && !command.rollbackTo) {
+      const rollbackTimeoutMs = remainingTimeoutMs();
+      if (!lock.isCurrent() || rollbackTimeoutMs <= 0) {
+        return expiredResult(
+          previousVersion,
+          ownership,
+          execResult.command || ownership.updateCommand,
+          "update exceeded its time limit before rolling back",
+        );
+      }
       const rollback = await runUpdate({
         spec,
         method: "npm",
         exe,
         version: previousVersion,
-        timeoutMs: deps.commandTimeoutMs,
+        timeoutMs: rollbackTimeoutMs,
       });
+      if (!lock.isCurrent()) {
+        deps.log?.(
+          `cli-update: ignoring late rollback completion for ${providerId} (lock expired)`,
+        );
+        return expiredResult(
+          previousVersion,
+          ownership,
+          rollback.command || ownership.updateCommand,
+          "rollback exceeded its time limit",
+        );
+      }
       clearCaches();
       const [restored] = await deps.registry.detect([providerId]);
-      await refreshModelsSafely(deps.registry, providerId);
+      if (lock.isCurrent()) await refreshModelsSafely(deps.registry, providerId);
       if (rollback.ok) {
         return {
           providerId,

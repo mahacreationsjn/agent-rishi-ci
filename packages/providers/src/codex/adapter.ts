@@ -61,6 +61,10 @@ const capabilities: ProviderCapabilities = {
   // `developerInstructions` goes with `thread/start` and `thread/resume` alike.
   systemPrompt: true,
   osSandbox: true,
+  // `othersToolsOff` leaves `web_search` on, but it does not return page text (`team-evidence.ts`)
+  // and `auto` keeps shell `networkAccess: false`.
+  webSearch: true,
+  webFetch: false,
 };
 
 const CONFIGURED_MODEL = "The model configured in ~/.codex/config.toml";

@@ -5,7 +5,16 @@ import { type RunNpmOptions, runNpm } from "../util/npm-run";
 import type { CliUpdateSpec } from "./specs";
 import { isExactSemver } from "./version";
 
+/** Max time for a single update or rollback command (4 minutes). */
 export const DEFAULT_CLI_UPDATE_TIMEOUT_MS = 4 * 60_000;
+/** Budget for detection, PATH refresh, and model refresh around update and rollback commands. */
+export const CLI_UPDATE_CHECKS_BUDGET_MS = 2 * 60_000;
+/**
+ * Single deadline covering the whole update lifecycle: initial command, checks, optional rollback
+ * command, and post-rollback checks (10 minutes).
+ */
+export const DEFAULT_MAX_CLI_UPDATE_MS =
+  DEFAULT_CLI_UPDATE_TIMEOUT_MS * 2 + CLI_UPDATE_CHECKS_BUDGET_MS;
 
 export interface ExecuteCliUpdateOptions {
   spec: CliUpdateSpec;
