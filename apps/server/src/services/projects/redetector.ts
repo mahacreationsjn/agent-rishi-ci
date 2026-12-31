@@ -82,6 +82,11 @@ export class ProjectRedetector {
     await Promise.allSettled([...this.running.values()]);
   }
 
+  /** True while a re-detection check is running in `projectId`'s folder. */
+  isChecking(projectId: string): boolean {
+    return this.running.has(projectId);
+  }
+
   /**
    * Detect one project again now (joins a check already running for it). `accept` is the repository
    * the user moves it to.

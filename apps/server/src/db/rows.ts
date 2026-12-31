@@ -52,6 +52,7 @@ export function projectToRow(p: Project): ProjectRow {
     timezone: p.timezone,
     agentCiEnv: p.agentCiEnv,
     sandboxAgents: p.sandboxAgents ?? false,
+    keepDefaultBranchUpdated: p.keepDefaultBranchUpdated ?? false,
     // Events written before the setting existed carry none: those projects run locally.
     executionBackend: p.execution?.backend ?? "local",
     executionTargetId: p.execution?.targetId ?? p.execution?.backend ?? "local",

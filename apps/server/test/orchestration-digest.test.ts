@@ -38,6 +38,7 @@ const project = (id: string, name: string): Project => ({
   timezone: null,
   agentCiEnv: true,
   sandboxAgents: false,
+  keepDefaultBranchUpdated: false,
   execution: { backend: "local" },
   pinned: false,
   sortOrder: 0,

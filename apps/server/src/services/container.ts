@@ -61,6 +61,7 @@ import { OrchestrationService } from "./orchestration/orchestration-service";
 import type { AutomationPort, GithubPort } from "./orchestration/ports";
 import { ensureLocalOwner } from "./owner";
 import { agentSandbox } from "./projects/agent-sandbox";
+import { createFolderSync, type FolderSyncService } from "./projects/folder-sync-service";
 import { ProjectService } from "./projects/project-service";
 import { ProjectRedetector } from "./projects/redetector";
 import { ProviderHistoryService } from "./providers/history";
@@ -234,23 +235,20 @@ export interface AppServices {
   planning: PlanningService;
   utility: UtilityService;
   projects: ProjectService;
-  /** Re-detects projects' git checkout and GitHub remote (§9): on demand, on start, after turns. */
+  /** Re-detects projects' git checkout and GitHub remote (§9). */
   redetector: ProjectRedetector;
+  folderSync: FolderSyncService;
   sessionRepo: SessionRepo;
   sessions: SessionService;
-  /** The queued-message tray: list, edit, delete and send-now. */
   queue: QueueService;
   lifecycle: SessionLifecycle;
   recovery: SessionRecovery;
   questions: QuestionBroker;
   mcpTokens: McpTokenStore;
-  /** Agent Rishi's tool registry (§8.3), exposed over MCP and to API handlers. */
   tools: ToolRegistry;
   workbench: WorkbenchService;
   inbox: InboxService;
-  /** Settles failed runs whose work moved on (§11.1), at startup and as work changes. */
   inboxSettler: RunFailedSettler;
-  /** Resolves triage decisions whose issue closed on GitHub (§11.1). */
   triageSettler: TriageSettler;
   artifacts: ArtifactService;
   /** Session browsers in the runner (§12.2), for the panel and the agent tools. */
@@ -508,6 +506,14 @@ export function createServices(opts: ServicesOptions): AppServices {
     utility,
     tokens: mcpTokens,
     onReleaseDue: () => budgetRelease.wake(),
+    log: opts.log,
+  });
+  const folderSync = createFolderSync({
+    db: opts.db,
+    store: opts.store,
+    projects,
+    inbox,
+    exec,
     log: opts.log,
   });
   const github = new GithubService({
@@ -839,6 +845,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     utility,
     projects,
     redetector,
+    folderSync,
     sessionRepo,
     sessions,
     queue,

@@ -411,6 +411,7 @@ describe("issue intake ownership (§10.1)", () => {
     timezone: null,
     agentCiEnv: true,
     sandboxAgents: false,
+    keepDefaultBranchUpdated: false,
     execution: { backend: "local" },
     pinned: false,
     sortOrder: 0,

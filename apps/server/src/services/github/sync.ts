@@ -30,6 +30,8 @@ export interface GithubSyncDeps {
   /** How often the scheduler checks for due projects (default 5 s). */
   tickMs?: number;
   now?: () => number;
+  /** Called after a successful sync poll of a project (e.g. throttled default-branch sync). */
+  onSynced?: (projectId: string) => void;
   log?: (message: string) => void;
 }
 
@@ -48,12 +50,9 @@ const BODY_LIMIT = 20_000;
 const MAX_NEW_COMMENTS = 10;
 
 /**
- * Polls GitHub for each GitHub project (§9): the issues listing with `If-None-Match` (a 304
- * costs nothing), then batched GraphQL for the PRs that changed or still have pending checks.
- * Differences become domain events, appended (with their projections) in one transaction. The
- * interval adapts: fast while a session's PR is open, slow otherwise, backing off on errors.
+ * Polls GitHub for each GitHub project (§9): issues with `If-None-Match`, then batched GraphQL
+ * for changed or pending PRs. Differences become domain events in one transaction.
  */
-/** Whether `node` is the session's own pull request, not one of that number in another repository. */
 const isPrOf = (s: { pr?: { number: number; url: string } | null }, node: GqlPullRequest) =>
   s.pr?.number === node.number && s.pr.url.toLowerCase() === node.url.toLowerCase();
 
@@ -61,8 +60,13 @@ export class GithubSync {
   private timer: NodeJS.Timeout | undefined;
   private readonly schedules = new Map<string, Schedule>();
   private readonly running = new Map<string, Promise<void>>();
-
-  constructor(private readonly deps: GithubSyncDeps) {}
+  private onSynced?: (projectId: string) => void;
+  constructor(private readonly deps: GithubSyncDeps) {
+    this.onSynced = deps.onSynced;
+  }
+  setOnSynced(fn: (projectId: string) => void): void {
+    this.onSynced = fn;
+  }
 
   start(): void {
     if (this.timer) return;
@@ -88,11 +92,7 @@ export class GithubSync {
     this.running.set(projectId, run);
     return run;
   }
-
-  /**
-   * Poll this project at the next scheduler tick (after creating a PR, merging, ...). A project
-   * that just became a GitHub project (or moved to another repository) is polled right away.
-   */
+  /** Poll this project soon (or right away when `now: true`). */
   soon(projectId: string, opts: { now?: boolean } = {}): void {
     const schedule = this.schedules.get(projectId);
     if (schedule) schedule.nextAt = 0;
@@ -150,6 +150,7 @@ export class GithubSync {
         ? (this.deps.activeIntervalMs ?? 15_000)
         : this.idleMs();
       schedule.nextAt = this.now() + schedule.intervalMs;
+      this.onSynced?.(projectId);
     } catch (error) {
       schedule.failures++;
       state.lastError = errorMessage(error);

@@ -200,6 +200,9 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
   services.github.start({ sync: opts.github?.sync ?? process.env.AGENT_RISHI_GITHUB_SYNC !== "0" });
   // A folder may have gained a git checkout or a GitHub remote while Agent Rishi was away.
   services.redetector.start();
+  services.folderSync.setProjectBusy((id) => services.redetector.isChecking(id));
+  services.github.sync.setOnSynced((id) => services.folderSync.onRegularSync(id));
+  services.folderSync.start();
   services.usage.start();
   services.video.start();
   const videoWakes = new Set(["settings.updated", "project.updated"]);
@@ -399,6 +402,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
       services.github.stop();
       // Its git checks run in project folders: waited for below, before the database closes.
       const redetectorStopped = services.redetector.stop();
+      const folderSyncStopped = services.folderSync.stop();
       stopVideoWakes();
       services.waitingModels.stop();
       await Promise.all([services.video.stop(), services.telegram.stop()]);
@@ -418,7 +422,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
       services.cliUpdates.stop();
       await searchBackfill.stop();
       await services.localStt.stop();
-      await redetectorStopped;
+      await Promise.all([redetectorStopped, folderSyncStopped]);
       stopUpdateEvents();
       stopCliUpdateEvents();
       stopTerminalEvents();

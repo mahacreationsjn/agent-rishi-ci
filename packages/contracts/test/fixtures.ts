@@ -216,6 +216,7 @@ export const sampleProject: Project = {
   timezone: null,
   agentCiEnv: true,
   sandboxAgents: false,
+  keepDefaultBranchUpdated: false,
   execution: { backend: "local" },
   pinned: false,
   sortOrder: 0,

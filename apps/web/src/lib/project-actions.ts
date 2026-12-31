@@ -123,6 +123,24 @@ export function useProjectActions() {
           return false;
         }
       },
+      /** Toggle keeping the project's default branch folders up to date via fast-forward only. */
+      setKeepDefaultBranchUpdated: async (project: Project, keepDefaultBranchUpdated: boolean) => {
+        const set = (value: boolean) =>
+          setProjects((list) =>
+            list.map((p) => (p.id === project.id ? { ...p, keepDefaultBranchUpdated: value } : p)),
+          );
+        set(keepDefaultBranchUpdated);
+        try {
+          await client.updateProject(project.id, { keepDefaultBranchUpdated });
+          return true;
+        } catch (error) {
+          set(project.keepDefaultBranchUpdated);
+          toast.error(`Couldn't change ${project.name}'s default branch sync`, {
+            description: message(error),
+          });
+          return false;
+        }
+      },
       /** Where the project's new agent sessions run (`Project.execution`); refused with a toast. */
       setExecutionBackend: async (project: Project, backend: ProjectExecutionBackend) => {
         const set = (value: ProjectExecutionBackend) =>

@@ -129,11 +129,11 @@ export class ProjectService {
     if (patch.autonomy !== undefined) next.autonomy = patch.autonomy;
     if (patch.timezone !== undefined) next.timezone = patch.timezone;
     if (patch.defaultBranch !== undefined) next.defaultBranch = patch.defaultBranch;
-    // Pinning keeps `sortOrder`, so a project lands in its group by its manual position.
     if (patch.pinned !== undefined) next.pinned = patch.pinned;
-    // Applies to agent sessions opened from now on; running ones keep the environment they have.
+    if (patch.keepDefaultBranchUpdated !== undefined)
+      next.keepDefaultBranchUpdated = patch.keepDefaultBranchUpdated;
+    // New sessions inherit agentCiEnv and execution target; running ones stay as started.
     if (patch.agentCiEnv !== undefined) next.agentCiEnv = patch.agentCiEnv;
-    // Applies to sessions started from now on; running ones stay where they run.
     if (patch.execution !== undefined) {
       const requestedTargetId =
         patch.execution.targetId ??
@@ -374,6 +374,7 @@ export class ProjectService {
       timezone: null,
       agentCiEnv: true,
       sandboxAgents: false,
+      keepDefaultBranchUpdated: false,
       execution: { backend: "local" as const },
       pinned: false,
       sortOrder: this.nextSortOrder(),

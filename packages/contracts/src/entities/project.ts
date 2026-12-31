@@ -81,6 +81,12 @@ const projectBase = {
    */
   execution: ProjectExecution.prefault({}),
   /**
+   * Keep the project folder's (and any user-added checkout folders') default branch up to date
+   * via a strict, hook-free fast-forward after merges and on regular sync. Off by default; only
+   * a person changes it.
+   */
+  keepDefaultBranchUpdated: z.boolean().default(false),
+  /**
    * Pinned projects are listed above the rest (§13). Defaults to false so events written
    * before pinning existed still parse.
    */

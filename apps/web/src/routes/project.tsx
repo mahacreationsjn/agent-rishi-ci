@@ -20,6 +20,7 @@ import { ArchivedSessionsList, SessionsList } from "@/components/project/lists";
 import { NowNext } from "@/components/project/now-next";
 import { PlanningPanel } from "@/components/project/planning-panel";
 import { ProjectExecution } from "@/components/project/project-execution";
+import { ProjectFolderSync } from "@/components/project/project-folder-sync";
 import { ProjectSettings } from "@/components/project/project-settings";
 import { TeamsPanel } from "@/components/project/teams-panel";
 import { ProjectMemory } from "@/components/settings/memory";
@@ -166,6 +167,7 @@ export function ProjectPage({
           ) : view === "settings" ? (
             <div className="max-w-3xl">
               <ProjectSettings project={project} />
+              {project.isGitRepo && <ProjectFolderSync project={project} />}
               <ProjectMemory project={project} />
               <ProjectExecution project={project} />
             </div>

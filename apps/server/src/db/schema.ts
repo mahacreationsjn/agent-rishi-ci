@@ -8,6 +8,7 @@ export * from "./schema-connections";
 export * from "./schema-core";
 export * from "./schema-execution";
 export * from "./schema-factory";
+export * from "./schema-folder-sync";
 export * from "./schema-github";
 export * from "./schema-memories";
 export * from "./schema-orchestration";
