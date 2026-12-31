@@ -12,6 +12,7 @@ export * from "./schema-github";
 export * from "./schema-memories";
 export * from "./schema-orchestration";
 export * from "./schema-ownership";
+export * from "./schema-role-models";
 export * from "./schema-runners";
 export * from "./schema-search";
 export * from "./schema-teams";

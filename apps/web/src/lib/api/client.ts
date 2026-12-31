@@ -31,6 +31,7 @@ import type {
   IntegrationApprovalDecision,
   LoginCommandResponse,
   LoginToolId,
+  NewestModelActionRequest,
   Project,
   ProjectCheck,
   ProjectModelsResponse,
@@ -234,16 +235,10 @@ export interface AgentRishiClient extends SessionFollowupsApi {
 
   // Inbox (§11.1).
   resolveInbox(itemId: string, resolution: InboxResolution): Promise<InboxItem>;
-  /**
-   * Run a failed run's session again on its provider. Rejects with the reason (and fix) when
-   * the provider can't run, or with the new error when it fails again (the item then counts
-   * one more attempt); resolves with the resolved item when it starts.
-   */
+  respondNewestModel(itemId: string, request: NewestModelActionRequest): Promise<InboxItem>;
+  /** Run a failed session again on its provider (rejects when it cannot run or fails again). */
   retryInbox(itemId: string): Promise<InboxItem>;
-  /**
-   * Dismiss several items in one request. Items that wait on the user (`inboxWaitsOnYou`) and
-   * ids that aren't open are skipped; the answer lists the ones dismissed, for Undo.
-   */
+  /** Dismiss several items at once (skips items waiting on you and non-open ids). */
   dismissInbox(itemIds: string[]): Promise<DismissInboxResponse>;
   /** Undo a bulk dismiss: reopen those of `itemIds` it closed that are still dismissed. */
   restoreInbox(itemIds: string[]): Promise<RestoreInboxResponse>;

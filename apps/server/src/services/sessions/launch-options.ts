@@ -13,6 +13,7 @@ import type { ConnectionService } from "../connections/connection-service";
 import type { GitBroker } from "../git-broker";
 import type { InboxService } from "../inbox-service";
 import type { ModelService } from "../models/model-service";
+import type { NewestModelService } from "../models/newest-model";
 import type { ProjectService } from "../projects/project-service";
 import type { RunnerDeps } from "../runner-port";
 import type { VaultSessionEnv } from "../vault/session-env";
@@ -68,6 +69,8 @@ export interface LauncherDeps extends RunnerDeps {
    * changed since the session was made refuses it from then on. Absent: allow all.
    */
   models?: Pick<ModelService, "assertAllowed">;
+  /** Guards `followNewest` sessions against their target runner's own model list (#156). */
+  newestModel?: Pick<NewestModelService, "guardLaunchModel" | "recordWorkingModel">;
   budgetGate?: (target: BudgetTarget) => BudgetHold[];
   spendReservations?: SpendReservationPort;
   outbox?: Outbox;

@@ -40,7 +40,7 @@ import { defaultRunnerLaunch } from "./runner/launcher";
 import { loopbackOrigins, securityMiddleware } from "./security";
 import type { RunningServer, StartServerOptions } from "./server-options";
 import { ConnectionLists } from "./services/connections/connection-lists";
-import { createServices } from "./services/container";
+import { type AppServices, createServices } from "./services/container";
 import { safely } from "./services/errors";
 import { runTool } from "./services/exec";
 import { FILE_RESET_NOTICES, reportFileReset } from "./services/file-reset-notice";
@@ -80,6 +80,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
   let port = opts.port;
   let runner: RunnerClient | undefined;
   let closing: Promise<void> | undefined;
+  let servicesRef: AppServices | undefined;
 
   // Runners call back into the terminal and browser bridges and session recovery, which exist
   // once the services and routes below are made; nothing connects before `add` at the end.
@@ -91,15 +92,27 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
     mcpLink: (request, mcpOpts) => mcp(request, mcpOpts),
     artifactsDir: paths.artifacts,
     revive: (record) => remoteTargets.revive(record),
-    onStatus: () => hub.broadcastRunner(runners.status()),
+    onStatus: () => {
+      hub.broadcastRunner(runners.status());
+      const home = runners.home();
+      servicesRef?.newestModel.onProvidersUpdated(home.providers(), {
+        targetKey: "local",
+        ready: home.isConnected(),
+      });
+    },
     onStream: (stream) => {
       if (stream.kind === "pty.output") terminals.onStream(stream);
       else browserBridge.onStream(stream);
     },
     onReady: (runnerId) => {
       // The owner's tool kinds (§7), for the sessions it may still be running.
-      void services.toolKinds.refresh(runners.forRunnerId(runnerId));
+      const port = runners.forRunnerId(runnerId);
+      void services.toolKinds.refresh(port);
       services.checksLoop.onRunnerReady();
+      services.newestModel.onProvidersUpdated(port.providers(), {
+        targetKey: port.remote ? runnerId : "local",
+        ready: port.isConnected(),
+      });
       void services.recovery.onRunnerReady(runnerId);
     },
     requestTimeoutFloorMs: opts.runnerRequestTimeoutFloorMs,
@@ -193,6 +206,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
     gitBroker: opts.gitBroker,
     log,
   });
+  servicesRef = services;
   // Find out early whether `generate_image` can be offered to agents.
   void services.images.refresh();
   services.lifecycle.start();

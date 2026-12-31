@@ -99,7 +99,7 @@ import { applyPendingConfig, closeHosted, hostedModel, updateSession } from "./r
 import type { PendingStart, RoutableStart, SessionRepo, StoredStartMeta } from "./repo";
 import { planReview } from "./review";
 import type { RollbackBusy } from "./rollback";
-import { fallbackMeta, roleModelDefaults } from "./start-defaults";
+import { extraStartMeta, fallbackMeta, roleStartDefaults } from "./start-defaults";
 import { startWorkspace } from "./start-workspace";
 import { cliFromSettings } from "./target-cli";
 import type { ToolKindsSync } from "./tool-kinds-sync";
@@ -134,6 +134,7 @@ export interface SessionServiceDeps extends RunnerDeps {
    * agent sessions, at its start and before each new piece of model work. Absent: allow all.
    */
   models?: Pick<ModelService, "assertAllowed"> & Partial<Pick<ModelService, "refusal">>;
+  newestModel?: Pick<import("../models/newest-model").NewestModelService, "resolveForNewSession">;
   /**
    * Routing (`docs/foundation.md` §6): a start left to settings takes its role's first usable
    * choice. Absent, or an empty list: the role's provider setting, then Auto, as before.
@@ -637,11 +638,7 @@ export class SessionService {
         : null,
       ...(routed ? { routing: routed.route } : {}),
       ...(cliFromSettings(req, options) ? { cliFromSettings: true as const } : {}),
-      ...(options?.rolePredecessorId ? { rolePredecessorId: options.rolePredecessorId } : {}),
-      // What a role session is compared with when its role's provider setting changes.
-      ...(req.role !== "agent" && {
-        roleProvider: this.deps.settings.get().providers[req.role].provider,
-      }),
+      ...extraStartMeta(this.deps, req, session.provider, routed, options?.rolePredecessorId),
     };
     repo.create(session, meta);
     if (queued) {
@@ -2606,7 +2603,7 @@ export class SessionService {
         ? { model: connection.model, effort: null }
         : placeholderRoute
           ? { model: null, effort: null }
-          : roleModelDefaults(settings.providers[req.role], provider, this.provider(provider));
+          : roleStartDefaults(this.deps, req.role, provider, this.provider(provider), project);
     const autonomy = req.autonomy ?? project?.autonomy ?? settings.autonomy.default;
     if (!placeholderRoute) {
       // A `docker` project's sessions run in containers, which no provider credentials reach yet.
@@ -2991,7 +2988,6 @@ export class SessionService {
       return "failed";
     }
     try {
-      const settings = this.deps.settings.get();
       const target = routed?.target ?? null;
       const provider =
         target?.provider ??
@@ -3005,14 +3001,10 @@ export class SessionService {
           project ? projectDefaultProvider(project) : null,
         );
       const connectionId = target?.connectionId ?? null;
-      const model = target
-        ? target.model
-        : roleModelDefaults(settings.providers[routable.role], provider, this.provider(provider))
-            .model;
-      const effort = target
-        ? null
-        : roleModelDefaults(settings.providers[routable.role], provider, this.provider(provider))
-            .effort;
+      const defaults = target
+        ? { model: target.model, effort: null }
+        : roleStartDefaults(this.deps, routable.role, provider, this.provider(provider), project);
+      const { model, effort } = defaults;
       this.deps.sandboxes?.assertStartable(routable.role, project, this.provider(provider));
       this.assertReadOnlySupported(routable.role, provider, session.autonomy);
       if (session.planMode) this.assertPlanModeSupported(routable.role, provider);
