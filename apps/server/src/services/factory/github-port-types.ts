@@ -45,7 +45,13 @@ export interface IssueAuthor {
 }
 
 /** Who wrote a comment or a review on an issue or pull request, fresh from GitHub. */
-export type Commenter = IssueAuthor;
+export interface Commenter extends IssueAuthor {
+  /** What the comment says, with the id of the comment (`c` conversation, `r` review, `i` review comment on a line). */
+  id?: string;
+  body?: string;
+  /** Where on a pull request a review comment sits. */
+  path?: string;
+}
 
 /** Details extracted from a failing CI check / GitHub Actions job log. */
 export interface CiFailureInfo {

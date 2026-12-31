@@ -10,14 +10,22 @@ import type { Commenter } from "./github-port";
 
 /** What GitHub's comment and review listings say about their author. */
 interface Authored {
+  id?: number;
+  body?: string | null;
+  path?: string;
   user?: { login: string } | null;
   author_association?: string | null;
 }
 
-const commenter = (c: Authored): Commenter => ({
-  login: c.user?.login ?? null,
-  association: authorAssociation(c.author_association),
-});
+const commenter =
+  (kind: "c" | "r" | "i") =>
+  (c: Authored): Commenter => ({
+    login: c.user?.login ?? null,
+    association: authorAssociation(c.author_association),
+    ...(c.id !== undefined && { id: `${kind}${c.id}` }),
+    ...(c.body ? { body: c.body } : {}),
+    ...(c.path ? { path: c.path } : {}),
+  });
 
 /**
  * One entry per comment on the issue or pull request's conversation and, for a pull request
@@ -36,12 +44,16 @@ export async function commenters(
       ...page,
       issue_number: number,
     });
-    if (!pr) return conversation.map(commenter);
+    if (!pr) return conversation.map(commenter("c"));
     const [reviews, inline] = await Promise.all([
       o.paginate(o.rest.pulls.listReviews, { ...page, pull_number: number }),
       o.paginate(o.rest.pulls.listReviewComments, { ...page, pull_number: number }),
     ]);
-    return [...conversation, ...reviews, ...inline].map(commenter);
+    return [
+      ...conversation.map(commenter("c")),
+      ...reviews.map(commenter("r")),
+      ...inline.map(commenter("i")),
+    ];
   });
   for (const c of found) {
     c.association = await confirmedAssociation(

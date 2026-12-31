@@ -131,8 +131,14 @@ export class FakeFactoryGithub implements FactoryGithub {
     this.commenterReads.push(number);
     if (!this.commentsReadable) throw new Error("GitHub is having a moment (502)");
     return this.comments
-      .filter((c) => c.number === number)
-      .map((c) => ({ login: c.author ?? this.viewer, association: c.association ?? "none" }));
+      .map((c, i) => ({ c, id: `c${i}` }))
+      .filter(({ c }) => c.number === number)
+      .map(({ c, id }) => ({
+        id,
+        body: c.body,
+        login: c.author ?? this.viewer,
+        association: c.association ?? "none",
+      }));
   }
 
   /** An issue opened on GitHub by `author` (what the sync would project). */
