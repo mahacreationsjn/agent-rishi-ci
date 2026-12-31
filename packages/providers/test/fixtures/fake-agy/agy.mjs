@@ -31,6 +31,10 @@ if (args[0] === "--version") {
   console.log(env.FAKE_AGY_VERSION ?? "1.5.18");
   process.exit(0);
 }
+if (args[0] === "usage" && args[1] === "--json" && env.FAKE_AGY_USAGE) {
+  console.log(env.FAKE_AGY_USAGE);
+  process.exit(0);
+}
 if (args[0] !== "acp" || env.FAKE_AGY_NO_ACP === "1") {
   console.error(`unknown command: ${args[0] ?? ""}`);
   process.exit(1);

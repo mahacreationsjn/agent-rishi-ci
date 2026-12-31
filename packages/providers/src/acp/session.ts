@@ -16,7 +16,7 @@ import { explicitModel } from "../util/model";
 import { undeliveredNotice } from "../util/text";
 import { answerPermission } from "./approvals";
 import { acpMcpServers, agentCan, modelsOf, skippedNotice } from "./config";
-import { exitedOutcome, failedPrompt, stopNotice, stopOutcome } from "./errors";
+import { exitedOutcome, failedPrompt, settleAcpTurn, stopNotice } from "./errors";
 import { type AcpExtensionHost, type AcpSessionConfig, extensionHost } from "./extensions";
 import { FollowUps } from "./follow-ups";
 import { AcpEventMapper } from "./mapper";
@@ -295,26 +295,27 @@ export class AcpSession implements ProviderSession {
    * usage adds up every prompt's.
    */
   private async runPrompt(turnId: string, prompt: unknown): Promise<void> {
-    const prompts = this.prompts;
-    prompts.begin(prompt);
+    this.prompts.begin(prompt);
     try {
-      let result: AcpPromptResult | undefined;
-      for (;;) {
-        result = await prompts.settle();
-        if (this.mapper.currentTurnId !== turnId) return;
-        if (this.interrupted || result?.stopReason !== "end_turn") break;
-        if (prompts.holding && prompts.flush()) continue;
-        const follow = this.followUps.next();
-        if (!follow) break;
-        prompts.push([{ type: "text", text: follow }]);
-      }
-      this.mapper.promptUsage(prompts.usage());
-      const outcome = stopOutcome(result?.stopReason, this.config.spec.label);
-      const limit = stopNotice(result?.stopReason, this.config.spec.label);
-      if (limit) this.mapper.notice("warning", limit, String(result?.stopReason));
-      this.mapper.endTurn(
-        this.interrupted && outcome.type === "completed" ? { type: "interrupted" } : outcome,
-      );
+      const settled = await settleAcpTurn({
+        turnId,
+        label: this.config.spec.label,
+        currentTurnId: () => this.mapper.currentTurnId,
+        interrupted: () => this.interrupted,
+        settle: () => this.prompts.settle(),
+        holding: () => this.prompts.holding,
+        flush: () => this.prompts.flush(),
+        nextFollowUp: () => this.followUps.next(),
+        pushFollowUp: (text) => this.prompts.push([{ type: "text", text }]),
+        lastMessage: () => this.mapper.lastMessage(),
+        ...(this.config.spec.endOutcome ? { endOutcome: this.config.spec.endOutcome } : {}),
+      });
+      if (!settled) return;
+      this.mapper.promptUsage(this.prompts.usage());
+      const limit = stopNotice(settled.result?.stopReason, this.config.spec.label);
+      if (limit) this.mapper.notice("warning", limit, String(settled.result?.stopReason));
+      this.mapper.endTurn(settled.outcome);
+      this.config.onTurnEnd?.(this.mapper.threadId);
     } catch (error) {
       if (this.mapper.currentTurnId !== turnId) return;
       this.mapper.endTurn(
