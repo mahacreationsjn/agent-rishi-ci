@@ -40,38 +40,31 @@ export async function turnModel(
 }
 
 /**
- * Before a new thread starts with no chosen model, compare the user's configured model
- * (`config/read`) with the account's `model/list`. When the config uses the default provider,
- * the list was read, and the configured model isn't in it, return the list's own default and a
- * warning for the session. Otherwise return undefined so Codex keeps its configured choice.
+ * After a new thread starts with no chosen model, compare the model and provider Codex reported
+ * (`thread/start`) with the account's `model/list`. When the thread uses the default provider,
+ * the list was read, and that model isn't in it, return the list's own default and a warning
+ * for the session. Otherwise return undefined so Codex keeps its choice.
  */
-export async function resolveConfiguredModel(
+export async function resolveAccountModel(
   rpc: CodexRpc,
-  cwd?: string | null,
+  model: string | null | undefined,
+  modelProvider: string | null | undefined,
 ): Promise<ReplacedModel | undefined> {
-  let config: Record<string, unknown>;
-  try {
-    const params = cwd ? { cwd, includeLayers: false } : { includeLayers: false };
-    ({ config } = await rpc.request<{ config: Record<string, unknown> }>("config/read", params));
-  } catch {
-    return undefined;
-  }
-  const provider =
-    typeof config.model_provider === "string" ? config.model_provider.trim() : undefined;
+  const provider = modelProvider?.trim();
   if (provider && provider !== "openai") return undefined;
-  const configured = typeof config.model === "string" ? config.model.trim() : undefined;
-  if (!configured) return undefined;
+  const started = model?.trim();
+  if (!started) return undefined;
   let offered: ModelInfo[];
   try {
     offered = await readCodexModels(rpc);
   } catch {
     return undefined;
   }
-  if (!offered.length || offered.some((m) => m.id === configured)) return undefined;
+  if (!offered.length || offered.some((m) => m.id === started)) return undefined;
   const fallback = offered.find((m) => m.isDefault)?.id;
   if (!fallback) return undefined;
   return {
     model: fallback,
-    note: `Codex's configured model '${configured}' is not available for this account; started on '${fallback}' instead.`,
+    note: `Codex selected '${started}', which is not available for this account; switched to '${fallback}' instead.`,
   };
 }

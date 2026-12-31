@@ -479,6 +479,7 @@ export class CodexSession implements ProviderSession {
       (message, code) => this.notices.add(message, code),
       { skipDefaultModelCheck: Boolean(opts.apiConnection) },
     );
+    if (res.replacedModel) this.nextTurn.model ??= res.replacedModel;
     this.parking.opened(rpc);
     const mismatch = sandboxMismatch(sandbox, res.sandbox);
     if (mismatch) this.notices.add(mismatch, "sandbox_mismatch");

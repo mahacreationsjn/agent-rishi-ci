@@ -71,29 +71,28 @@ const ended = (events: AgentEvent[]) =>
 const notices = (events: AgentEvent[]) =>
   events.flatMap((e) => (e.type === "item.completed" && e.item.kind === "notice" ? [e.item] : []));
 
-const threadCalls = (method: "thread/start" | "thread/resume") =>
+const calls = (method: "thread/start" | "thread/resume" | "turn/start") =>
   requests()
     .filter((r) => r.method === method)
     .map((r) => r.params);
 
-const beforeMethod = (method: "thread/start" | "thread/resume") => {
-  const all = requests();
-  const idx = all.findIndex((r) => r.method === method);
-  return idx === -1 ? all : all.slice(0, idx);
-};
+const pagedModelCheckRan = () =>
+  requests().some((r) => r.method === "model/list" && r.params?.cursor === "page-2");
 
 describe("Codex session default model", () => {
-  it("falls back to the account default model when the configured model is not in model/list", async () => {
-    process.env.FAKE_CODEX_CONFIG_MODEL = "gpt-configured";
+  it("falls back to the account default model when thread/start reports a model not in model/list", async () => {
+    // Matches the issue reproduction directly: no FAKE_CODEX_CONFIG_MODEL, so config/read has no model.
     process.env.FAKE_CODEX_REFUSES = "gpt-configured";
     process.env.FAKE_CODEX_MODEL_LIST = "paged";
     const { session, events } = await openSession();
     await session.send({ text: "Hello", attachments: [] });
     await vi.waitFor(() => expect(ended(events)).toHaveLength(1), WAIT);
+    await session.send({ text: "Again", attachments: [] });
+    await vi.waitFor(() => expect(ended(events)).toHaveLength(2), WAIT);
 
-    const [outcome] = ended(events);
-    expect(outcome).toEqual(expect.objectContaining({ type: "turn.completed" }));
-    expect(threadCalls("thread/start").map((p) => p.model)).toEqual(["gpt-sol"]);
+    expect(ended(events).map((e) => e.type)).toEqual(["turn.completed", "turn.completed"]);
+    expect(calls("thread/start").map((p) => p.model)).toEqual([undefined]);
+    expect(calls("turn/start").map((p) => p.model)).toEqual(["gpt-sol", "gpt-sol"]);
     expect(events.find((e) => e.type === "session.updated")).toMatchObject({
       type: "session.updated",
       model: "gpt-sol",
@@ -108,7 +107,7 @@ describe("Codex session default model", () => {
     expect(notices(events)[0]?.message).toContain("gpt-sol");
   });
 
-  it("keeps the configured model when model/list includes it", async () => {
+  it("keeps the reported model when model/list includes it", async () => {
     process.env.FAKE_CODEX_CONFIG_MODEL = "gpt-luna";
     process.env.FAKE_CODEX_MODEL_LIST = "paged";
     const { session, events } = await openSession();
@@ -116,23 +115,23 @@ describe("Codex session default model", () => {
     await vi.waitFor(() => expect(ended(events)).toHaveLength(1), WAIT);
 
     expect(ended(events)[0]).toEqual(expect.objectContaining({ type: "turn.completed" }));
-    expect(threadCalls("thread/start").map((p) => p.model)).toEqual([undefined]);
+    expect(calls("thread/start").map((p) => p.model)).toEqual([undefined]);
+    expect(calls("turn/start").map((p) => p.model)).toEqual([undefined]);
     expect(notices(events)).toEqual([]);
   });
 
-  it("keeps the configured model when model/list cannot be read", async () => {
-    process.env.FAKE_CODEX_CONFIG_MODEL = "gpt-configured";
+  it("keeps the reported model when model/list cannot be read", async () => {
     process.env.FAKE_CODEX_MODEL_LIST = "error";
     const { session, events } = await openSession();
     await session.send({ text: "Hello", attachments: [] });
     await vi.waitFor(() => expect(ended(events)).toHaveLength(1), WAIT);
 
     expect(ended(events)[0]).toEqual(expect.objectContaining({ type: "turn.completed" }));
-    expect(threadCalls("thread/start").map((p) => p.model)).toEqual([undefined]);
+    expect(calls("turn/start").map((p) => p.model)).toEqual([undefined]);
     expect(notices(events)).toEqual([]);
   });
 
-  it("keeps the configured model when config names another model provider", async () => {
+  it("keeps the reported model when thread/start names another model provider", async () => {
     process.env.FAKE_CODEX_CONFIG_MODEL = "custom-model";
     process.env.FAKE_CODEX_CONFIG_PROVIDER = "my-proxy";
     process.env.FAKE_CODEX_MODEL_LIST = "paged";
@@ -141,38 +140,37 @@ describe("Codex session default model", () => {
     await vi.waitFor(() => expect(ended(events)).toHaveLength(1), WAIT);
 
     expect(ended(events)[0]).toEqual(expect.objectContaining({ type: "turn.completed" }));
-    expect(threadCalls("thread/start").map((p) => p.model)).toEqual([undefined]);
-    expect(beforeMethod("thread/start").map((r) => r.method)).not.toContain("model/list");
+    expect(calls("turn/start").map((p) => p.model)).toEqual([undefined]);
+    expect(pagedModelCheckRan()).toBe(false);
     expect(notices(events)).toEqual([]);
   });
 
   it("never replaces a model chosen by a person", async () => {
-    process.env.FAKE_CODEX_CONFIG_MODEL = "gpt-configured";
     process.env.FAKE_CODEX_MODEL_LIST = "paged";
     const { session, events } = await openSession({ model: "gpt-chosen" });
     await session.send({ text: "Hello", attachments: [] });
     await vi.waitFor(() => expect(ended(events)).toHaveLength(1), WAIT);
 
-    expect(threadCalls("thread/start").map((p) => p.model)).toEqual(["gpt-chosen"]);
-    expect(beforeMethod("thread/start").map((r) => r.method)).not.toContain("config/read");
+    expect(calls("thread/start").map((p) => p.model)).toEqual(["gpt-chosen"]);
+    expect(calls("turn/start").map((p) => p.model)).toEqual([undefined]);
+    expect(pagedModelCheckRan()).toBe(false);
     expect(notices(events)).toEqual([]);
   });
 
   it("does not replace the model on a resumed thread", async () => {
-    process.env.FAKE_CODEX_CONFIG_MODEL = "gpt-configured";
     process.env.FAKE_CODEX_MODEL_LIST = "paged";
     const { session, events } = await openSession({ resumeToken: "thread-1" });
     await session.send({ text: "Hello", attachments: [] });
     await vi.waitFor(() => expect(ended(events)).toHaveLength(1), WAIT);
 
-    expect(threadCalls("thread/resume").map((p) => p.model)).toEqual([undefined]);
-    expect(threadCalls("thread/start")).toEqual([]);
-    expect(beforeMethod("thread/resume").map((r) => r.method)).not.toContain("config/read");
+    expect(calls("thread/resume").map((p) => p.model)).toEqual([undefined]);
+    expect(calls("thread/start")).toEqual([]);
+    expect(calls("turn/start").map((p) => p.model)).toEqual([undefined]);
+    expect(pagedModelCheckRan()).toBe(false);
     expect(notices(events)).toEqual([]);
   });
 
   it("skips the check on an API-key connection", async () => {
-    process.env.FAKE_CODEX_CONFIG_MODEL = "gpt-configured";
     process.env.FAKE_CODEX_MODEL_LIST = "paged";
     const { session, events } = await openSession({
       apiConnection: {
@@ -185,8 +183,8 @@ describe("Codex session default model", () => {
     await session.send({ text: "Hello", attachments: [] });
     await vi.waitFor(() => expect(ended(events)).toHaveLength(1), WAIT);
 
-    expect(threadCalls("thread/start").map((p) => p.model)).toEqual([undefined]);
-    expect(beforeMethod("thread/start").map((r) => r.method)).not.toContain("model/list");
+    expect(calls("turn/start").map((p) => p.model)).toEqual([undefined]);
+    expect(pagedModelCheckRan()).toBe(false);
     expect(notices(events)).toEqual([]);
   });
 });

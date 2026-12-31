@@ -27,8 +27,8 @@
 // FAKE_CODEX_REFUSES=<model>,… fails the turns of a thread on one of these models as a ChatGPT
 // account that doesn't have it does; every other turn then answers "via <model>". A thread started
 // without a model runs on "gpt-configured".
-// FAKE_CODEX_CONFIG_MODEL=<model> and FAKE_CODEX_CONFIG_PROVIDER=<provider> set `model` and
-// `model_provider` in the `config/read` response.
+// FAKE_CODEX_CONFIG_MODEL=<model> and FAKE_CODEX_CONFIG_PROVIDER=<provider> set the effective
+// model and provider reported by `thread/start` and `config/read`.
 // FAKE_CODEX_SANDBOX=<type> reports that sandbox (`readOnly`, `workspaceWrite`) in every
 // thread/start and thread/resume answer, as Codex does for a thread it keeps loaded.
 // FAKE_CODEX_THREADS names a JSON file of the threads in the Codex home (`{ id, preview }`):
@@ -184,14 +184,26 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       if (mode === "hang") return;
       return send({ id: msg.id, result: { userAgent: "fake-codex/0.0.0" } });
     case "thread/start":
-      threadModel = msg.params?.model ?? "gpt-configured";
+      threadModel = msg.params?.model ?? process.env.FAKE_CODEX_CONFIG_MODEL ?? "gpt-configured";
       return send({
         id: msg.id,
-        result: { thread: { id: "thread-1" }, ...opened, model: threadModel },
+        result: {
+          thread: { id: "thread-1" },
+          ...opened,
+          model: threadModel,
+          modelProvider: process.env.FAKE_CODEX_CONFIG_PROVIDER ?? "openai",
+        },
       });
     case "thread/resume":
       if (isArchived(msg, msg.params?.threadId)) return;
-      return send({ id: msg.id, result: { thread: { id: "thread-1" }, ...opened } });
+      return send({
+        id: msg.id,
+        result: {
+          thread: { id: "thread-1" },
+          ...opened,
+          modelProvider: process.env.FAKE_CODEX_CONFIG_PROVIDER ?? "openai",
+        },
+      });
     case "thread/archive":
     case "thread/unarchive":
       return archiveRequest(msg);
@@ -260,6 +272,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         return fail(msg, `thread not found: ${msg.params.threadId}`);
       }
       if (turnMode === "fail") return fail(msg, "turn refused");
+      if (msg.params?.model) threadModel = msg.params.model;
       const turn = { id: `turn-${++turns}`, status: "completed", items: [], error: null };
       send({ id: msg.id, result: { turn: { ...turn, status: "inProgress" } } });
       echoUserMessage(turn.id, msg.params);
