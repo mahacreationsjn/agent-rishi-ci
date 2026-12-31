@@ -196,8 +196,21 @@ describe("Newest model UI", () => {
       },
     ];
     const mock = createMockClient();
+    // The snapshot itself carries the settings: written into the cache after rendering, they
+    // were lost when the mock's delayed snapshot arrived later, on a slow machine.
+    const loaded = await mock.getSnapshot();
+    vi.spyOn(mock, "getSnapshot").mockResolvedValue({
+      ...loaded,
+      settings: {
+        ...loaded.settings,
+        providers: {
+          ...loaded.settings.providers,
+          agent: { provider: "claude", model: null, effort: null, followNewest: true },
+        },
+      },
+    });
     const updateSettings = vi.spyOn(mock, "updateSettings");
-    const { queryClient } = renderAppWithClient(
+    renderAppWithClient(
       <RoleDefaultRow
         agentRole="agent"
         label="Agent sessions"
@@ -206,19 +219,7 @@ describe("Newest model UI", () => {
       />,
       mock,
     );
-    queryClient.setQueryData(snapshotKey, (old: Record<string, unknown> | undefined) => ({
-      ...old,
-      runner: { providers: listed },
-      settings: {
-        ...((old?.settings as Record<string, unknown> | undefined) ?? {}),
-        providers: {
-          orchestrator: { provider: "auto", model: null, effort: null, followNewest: false },
-          pm: { provider: "auto", model: null, effort: null, followNewest: false },
-          agent: { provider: "claude", model: null, effort: null, followNewest: true },
-          autoSwitchOnLimit: true,
-        },
-      },
-    }));
+    expect(await screen.findByRole("switch", { name: /Follow newest model/i })).toBeTruthy();
     await userEvent.click(await screen.findByRole("button", { name: /Provider and model/i }));
     await userEvent.click(await screen.findByRole("option", { name: /Model One/i }));
     expect(updateSettings).toHaveBeenCalledWith({
