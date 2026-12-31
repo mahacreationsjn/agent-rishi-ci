@@ -23,6 +23,7 @@ import {
   type NewestModelDecision,
   type RoleModelStateRow,
 } from "./newest-model-eval";
+import { readPendingModelUpdate } from "./newest-model-pending";
 import { RoleModelStateStore } from "./newest-model-store";
 
 const ROLES: readonly Role[] = ["orchestrator", "pm", "agent"];
@@ -199,12 +200,7 @@ export class NewestModelService {
       projectDefaultOverrides: input.projectDefaultOverrides,
       hasConnection: input.hasConnection,
     });
-    if (
-      (decision.action === "offer" ||
-        decision.action === "refuse" ||
-        decision.action === "defer_budget") &&
-      decision.blockedReason
-    ) {
+    if (decision.action !== "baseline" && decision.blockedReason) {
       throw conflict(decision.blockedReason, "newest_model_waiting");
     }
     return decision.effectiveModel;
@@ -219,10 +215,30 @@ export class NewestModelService {
     currentModel: string | null;
   }): string | null {
     const state = this.store.get(input.role, input.provider, input.targetKey);
+    const setting = this.deps.settings.get().providers[input.role];
     if (!isReadableModelList(input.models)) {
+      if (setting.followNewest && setting.provider === input.provider) {
+        const pending = readPendingModelUpdate(
+          this.deps.inbox,
+          input.role,
+          input.provider,
+          input.targetKey,
+          state,
+        );
+        const decision = this.evalFor(input.role, input.provider, input.models, {
+          targetKey: input.targetKey,
+          state,
+          pending,
+        });
+        if (decision.action !== "baseline" && decision.blockedReason) {
+          throw conflict(decision.blockedReason, "newest_model_waiting");
+        }
+        const aliasKey = setting.model && setting.model !== "default" ? setting.model : null;
+        if (pending && (state?.aliasKey ?? null) === aliasKey) return decision.effectiveModel;
+        if (aliasKey !== null && aliasKey !== (state?.aliasKey ?? null)) return aliasKey;
+      }
       return fallbackModelForTarget(input.models, state?.lastWorkingModel, state?.trackedModel);
     }
-    const setting = this.deps.settings.get().providers[input.role];
     if (!setting.followNewest || setting.provider !== input.provider) {
       return input.currentModel && input.models.some((m) => m.id === input.currentModel)
         ? input.currentModel
@@ -257,20 +273,47 @@ export class NewestModelService {
     if (opts.isFirstEnable) {
       this.lastLists.set(`${targetKey}\n${provider}`, listSignature(models));
     }
-    const settings = this.deps.settings.get();
     const state = this.store.get(role, provider, targetKey);
-    const hasRouting = routeList(settings.routing[role]).length > 0;
-    const apiKeyBilling = billingFromAuthMethod(this.deps.authMethod?.(provider) ?? null) === "api";
-    const decision = evaluateNewestModel({
+    const pending = readPendingModelUpdate(this.deps.inbox, role, provider, targetKey, state);
+    const decision = this.evalFor(role, provider, models, { ...opts, targetKey, state, pending });
+    this.store.persistDecision(
       role,
       provider,
       targetKey,
+      state,
+      decision,
+      this.nowIso(),
+      this.deps.inbox,
+    );
+    return decision;
+  }
+
+  private evalFor(
+    role: Role,
+    provider: string,
+    models: readonly ModelInfo[],
+    opts: {
+      targetKey: string;
+      state: RoleModelStateRow | null;
+      pending: ReturnType<typeof readPendingModelUpdate>;
+      projectId?: string | null;
+      projectDefaultOverrides?: boolean;
+      hasConnection?: boolean;
+      isFirstEnable?: boolean;
+    },
+  ): NewestModelDecision {
+    const settings = this.deps.settings.get();
+    return evaluateNewestModel({
+      role,
+      provider,
+      targetKey: opts.targetKey,
       setting: settings.providers[role],
       models,
-      state,
-      hasRouting,
+      state: opts.state,
+      pendingUpdate: opts.pending,
+      hasRouting: routeList(settings.routing[role]).length > 0,
       projectDefaultOverrides: opts.projectDefaultOverrides,
-      apiKeyBilling,
+      apiKeyBilling: billingFromAuthMethod(this.deps.authMethod?.(provider) ?? null) === "api",
       hasConnection: opts.hasConnection ?? false,
       profileRefusal: (modelId) => this.deps.refusal(provider, modelId),
       budgetHolds: (modelId) =>
@@ -282,16 +325,6 @@ export class NewestModelService {
         }) ?? [],
       isFirstEnable: opts.isFirstEnable,
     });
-    this.store.persistDecision(
-      role,
-      provider,
-      targetKey,
-      state,
-      decision,
-      this.nowIso(),
-      this.deps.inbox,
-    );
-    return decision;
   }
 
   /** Handle `POST /api/inbox/:id/newest-model` (`stay` or `switch`). */

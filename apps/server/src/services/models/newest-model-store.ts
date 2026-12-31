@@ -1,16 +1,48 @@
-import { type InboxItem, NEWEST_MODEL_INBOX_PREFIX, type Role } from "@agent-rishi/contracts";
+import type { InboxItem, Role } from "@agent-rishi/contracts";
 import { and, eq } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { roleModelState } from "../../db/schema";
-import {
-  formatNewestModelMessage,
-  type NewestModelNoticeData,
-  type RoleModelStateRow,
-} from "./newest-model-eval";
+import type { NewestModelNoticeData, RoleModelStateRow } from "./newest-model-eval";
+import { newestModelInboxId } from "./newest-model-pending";
 
-/** Deterministic Inbox item id per `(role, provider, targetKey)`. */
-export function newestModelInboxId(role: Role, provider: string, targetKey: string): string {
-  return `${NEWEST_MODEL_INBOX_PREFIX}${role}:${provider}:${targetKey}`;
+export { newestModelInboxId };
+
+const ROLE_LABEL: Record<Role, string> = {
+  orchestrator: "Orchestrator",
+  pm: "Project manager",
+  agent: "Agent sessions",
+};
+
+export function formatNewestModelMessage(
+  mode: "applied" | "offered" | "refused",
+  data: Pick<
+    NewestModelNoticeData,
+    | "role"
+    | "provider"
+    | "fromModel"
+    | "toModel"
+    | "reason"
+    | "disappeared"
+    | "canStay"
+    | "cannotStayReason"
+  >,
+): { title: string; body: string } {
+  const roleName = ROLE_LABEL[data.role];
+  const from = data.fromModel ?? "its previous model";
+  const prefix =
+    mode === "applied"
+      ? `${roleName}: moved from ${from} to ${data.toModel}`
+      : mode === "offered"
+        ? `${roleName}: newer model ${data.toModel} available`
+        : `${roleName}: stayed on ${from} (${data.toModel} refused)`;
+  const parts = [data.reason];
+  if (data.disappeared) {
+    parts.unshift(`${from} is no longer listed by ${data.provider}.`);
+  }
+  if (!data.canStay && data.cannotStayReason) {
+    parts.push(data.cannotStayReason);
+  }
+  return { title: prefix, body: parts.join(" ") };
 }
 
 /** Persistence helpers over `role_model_state` for `NewestModelService`. */
@@ -74,13 +106,17 @@ export class RoleModelStateStore {
     if (decision.action === "noop") {
       if (
         prev &&
-        (decision.clearDeferred || decision.clearOffer || decision.updatedCost !== undefined)
+        (decision.clearDeferred ||
+          decision.clearOffer ||
+          decision.clearNotified ||
+          decision.updatedCost !== undefined)
       ) {
         this.save({
           ...prev,
           trackedCost: decision.updatedCost !== undefined ? decision.updatedCost : prev.trackedCost,
           deferredByBudget: decision.clearDeferred ? false : prev.deferredByBudget,
           pendingOfferModel: decision.clearOffer ? null : prev.pendingOfferModel,
+          lastNotifiedKey: decision.clearNotified ? null : prev.lastNotifiedKey,
           updatedAt: now,
         });
       }

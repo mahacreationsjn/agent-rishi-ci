@@ -1,4 +1,5 @@
 import {
+  isReadableModelList,
   type ModelInfo,
   type ProviderInfo,
   type Role,
@@ -43,13 +44,18 @@ export function roleModelDefaults(
   const effort = hasEffort ? defaults.effort : null;
   if (defaults.followNewest && ctx?.newest) {
     const models = ctx.models ?? info?.models ?? [];
-    if (defaults.model && defaults.model !== "default" && !supportsNewest(models, defaults.model)) {
+    if (
+      defaults.model &&
+      defaults.model !== "default" &&
+      isReadableModelList(models) &&
+      !supportsNewest(models, defaults.model)
+    ) {
       return { model: defaults.model, effort };
     }
     const model = ctx.newest.resolveForNewSession({
       role: ctx.role,
       provider,
-      models: ctx.models ?? info?.models ?? [],
+      models,
       targetKey: ctx.targetKey ?? "local",
       projectId: ctx.projectId,
       projectDefaultOverrides: ctx.projectDefaultOverrides,
@@ -72,7 +78,12 @@ export function followsNewestSession(
   routed: unknown,
   models: readonly ModelInfo[] = [],
 ): boolean {
-  if (defaults.model && defaults.model !== "default" && !supportsNewest(models, defaults.model)) {
+  if (
+    defaults.model &&
+    defaults.model !== "default" &&
+    isReadableModelList(models) &&
+    !supportsNewest(models, defaults.model)
+  ) {
     return false;
   }
   return Boolean(
