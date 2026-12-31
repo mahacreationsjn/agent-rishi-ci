@@ -1,5 +1,6 @@
 import {
   AGENT_RISHI_VERSION,
+  type CliUpdatesStatus,
   type RawEventEnvelope,
   UI_PROTOCOL_VERSION,
   UiClientMessage,
@@ -148,6 +149,11 @@ export class WsHub {
   /** Push an update check or self-update change to every client (§16). */
   broadcastUpdate(update: UpdateStatus): void {
     for (const client of this.clients) send(client.ws, { type: "update", update });
+  }
+
+  /** Push an agent CLI update check or update change to every client. */
+  broadcastCliUpdates(status: CliUpdatesStatus): void {
+    for (const client of this.clients) send(client.ws, { type: "cli_updates", status });
   }
 
   close(): void {

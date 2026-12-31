@@ -7,12 +7,14 @@ import { ModelPicker } from "@/components/composer/model-picker/model-picker";
 import { KillSwitchButton } from "@/components/factory/kill-switch";
 import { AUTONOMY } from "@/components/thread/autonomy";
 import { Switch } from "@/components/ui/switch";
+import { useCliUpdateActions, useCliUpdates } from "@/lib/cli-updates";
 import { UTILITY_USE } from "@/lib/model-policy";
 import { useSetupStatus, useSnapshotData } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { type ThemePreference, useThemeStore } from "@/stores/theme";
 import { AgentEnvironmentSettings } from "./agent-environment";
 import { AgentSandboxSettings } from "./agent-sandbox";
+import { CliUpdateModeSetting, ProviderCliUpdateInfo } from "./cli-updates";
 import { CustomModelSettings } from "./custom-models";
 import { ModelVisibilitySettings } from "./model-visibility";
 import { ProviderHistorySettings } from "./provider-history";
@@ -171,22 +173,36 @@ export function ProviderSettings() {
   const providers = useSnapshotData((s) => s.runner.providers, []);
   // The same checks as the setup checklist, so the two screens never disagree.
   const checks = useSetupStatus({ staleTime: 60_000 }).data?.checks;
+  const cliUpdates = useCliUpdates().data;
+  const { updateOne } = useCliUpdateActions();
+  const cliById = new Map(cliUpdates?.entries.map((e) => [e.providerId, e]));
   return (
     <>
       <SettingsSection
         title="Installed providers"
         description="Detected on this machine and reused with their own logins."
       >
+        <CliUpdateModeSetting />
         {providers.map((p) => {
           const availability = providerAvailability(p.id, checks);
+          const cliEntry = cliById.get(p.id);
           return (
             <SettingRow
               key={p.id}
               label={p.displayName}
               help={
-                availability.ready
-                  ? `${p.models.length} models · ${Object.entries(p.capabilities).filter(([, v]) => v).length} capabilities`
-                  : (availability.detail ?? undefined)
+                <>
+                  <span>
+                    {availability.ready
+                      ? `${p.models.length} models · ${Object.entries(p.capabilities).filter(([, v]) => v).length} capabilities`
+                      : (availability.detail ?? "")}
+                  </span>
+                  <ProviderCliUpdateInfo
+                    entry={cliEntry}
+                    onUpdate={(id) => updateOne.mutate(id)}
+                    updating={updateOne.isPending && updateOne.variables === p.id}
+                  />
+                </>
               }
             >
               <div className="flex items-center gap-2">

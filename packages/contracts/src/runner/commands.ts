@@ -7,6 +7,7 @@ import {
   McpStdioEnv,
 } from "../agent-config-mcp-test";
 import { CHECK_OUTPUT_LIMIT } from "../checks";
+import { ProviderCliCommandResults, ProviderCliCommands } from "../cli-updates";
 import { AutonomyLevel, ErrorInfo, Id, ProviderId, ReasoningEffort } from "../common";
 import { UnpushedWork } from "../execution";
 import { UserInput } from "../input";
@@ -122,13 +123,13 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     /** An existing folder of the project, for providers that run a process to fork. */
     cwd: z.string().min(1),
     /**
-     * Copy only through the turn that reported this fork point (`forkPoint` on a turn's end
-     * event); later turns are left out. Omitted: the whole conversation.
+     * Copy only through this fork point (`forkPoint` on a turn's end event).
      */
     upTo: z.string().min(1).optional(),
   }),
-  /** `provider.history.*` (`capabilities.vendorHistory`), defined in `../provider-history`. */
+  /** `provider.history.*` and CLI updates. */
   ...ProviderHistoryCommands,
+  ...ProviderCliCommands,
   /**
    * Create or reuse a session's working directory, then run setup commands. `clone` is for a
    * runner that doesn't share the server's disk (`docs/remote-runners.md` §9.1): it clones
@@ -477,6 +478,7 @@ export const RunnerCommandResults = {
   "provider.oneShot": OneShotResult,
   "provider.fork": z.object({ resumeToken: z.string().min(1) }),
   ...ProviderHistoryCommandResults,
+  ...ProviderCliCommandResults,
   "workspace.prepare": z.object({
     cwd: z.string(),
     branch: z.string().nullable(),

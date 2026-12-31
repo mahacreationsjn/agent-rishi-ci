@@ -5,6 +5,7 @@ export * from "./antigravity";
 export { ApprovalBroker, type ItemCtx } from "./approvals";
 export * from "./async-queue";
 export * from "./claude";
+export * from "./cli-update";
 export * from "./codex";
 export * from "./connection-launch";
 export { ConnectionLevels, connectionLevel } from "./connection-level";

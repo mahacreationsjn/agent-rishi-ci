@@ -1,5 +1,7 @@
 import { createImageEngineRegistry, type ImageEngineRegistry } from "@agent-rishi/providers";
+import { CliUpdateService } from "./cli-updates";
 import type { ServicesOptions } from "./container";
+import type { RunnerRouter } from "./runner-port";
 import type { SecretStore } from "./secrets";
 import { DesktopUpdateService } from "./updates/desktop";
 import { notesSources, selfUpdateOn, updateRegistry } from "./updates/registry";
@@ -44,5 +46,19 @@ export function createUpdates(
     home: opts.paths.home,
     host: opts.selfUpdate,
     registry: updateRegistry(),
+  });
+}
+
+/** Agent CLI version checks and updates (daily, on Refresh models, and manual). */
+export function createCliUpdates(
+  opts: Pick<ServicesOptions, "settings" | "paths" | "runner" | "log">,
+  runners: RunnerRouter,
+): CliUpdateService {
+  return new CliUpdateService({
+    home: opts.paths.home,
+    mode: () => opts.settings.get().providers.cliUpdates,
+    runner: opts.runner,
+    runners,
+    log: opts.log,
   });
 }
