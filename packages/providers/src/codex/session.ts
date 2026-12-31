@@ -472,11 +472,12 @@ export class CodexSession implements ProviderSession {
         approvalPolicy,
         sandbox,
         config: codexConfigOverrides(opts, undefined, excluded, configured),
-        // "Default" is left out so Codex uses the model from the user's config.
+        // "Default" is left out; openCodexThread replaces it when the account lacks it.
         ...(explicitModel(this.opts.model) ? { model: explicitModel(this.opts.model) } : {}),
         ...(this.opts.systemPrompt ? { developerInstructions: this.opts.systemPrompt } : {}),
       },
-      (message) => this.notices.add(message),
+      (message, code) => this.notices.add(message, code),
+      { skipDefaultModelCheck: Boolean(opts.apiConnection) },
     );
     this.parking.opened(rpc);
     const mismatch = sandboxMismatch(sandbox, res.sandbox);
