@@ -11,7 +11,7 @@ import { stoppedSinceNudge } from "./idle";
 import { awaitingStart, awaitingStartNote } from "./late-start";
 import { briefLessons } from "./lessons";
 import { failItem } from "./outcomes";
-import { REVIEWER_NUDGE, reReviewPrompt, untrustedCommentsLine } from "./prompts";
+import { REVIEW_PROOF, REVIEWER_NUDGE, untrustedCommentsLine } from "./prompts";
 import { recheckPrompt } from "./prompts-integration";
 import {
   MAX_PROVIDER_RESTARTS,
@@ -31,12 +31,12 @@ import {
   recheckWhy,
   withoutRecheckRequest,
 } from "./recheck";
+import { preReviewBlocks, reReviewMessage } from "./review-comments";
 import { environmentStrikes, replaceBlockedReviewer } from "./review-environment";
 import { reviewHead } from "./review-head";
 import { pickReviewer, type ReviewerChoice, type ReviewerWait } from "./reviewer-choice";
 import { isBusy } from "./session-state";
 import { claimSlot, reviewTier } from "./slots";
-import { formatStaticQualitySection } from "./static-quality";
 import { mayAutoMerge } from "./trust";
 
 /**
@@ -117,7 +117,7 @@ async function startReviewer(
     strangers ? `${text}\n${strangers}` : text,
     text ? undefined : lessons,
     (session) => attach({ sessionId: session.id, provider: session.provider, note: choice.note }),
-    text ? "" : formatStaticQualitySection(pr),
+    text ? "" : preReviewBlocks(item, pr, REVIEW_PROOF),
   );
   if (res.status === "queued" && res.heldBy?.length) {
     return { waiting: res.heldBy[0]?.reason ?? "Held by Usage" };
@@ -192,7 +192,7 @@ export async function ensureReviewer(
     }
     const result = await ctx.sessions.message(
       item.reviewerSessionId,
-      reReviewPrompt(item),
+      await reReviewMessage(ctx, item),
       `${item.id}:rereview`,
     );
     if (result.heldBy?.length || result.awaitingFactoryAdmission) {

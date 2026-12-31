@@ -1,0 +1,92 @@
+{
+  "version": 1,
+  "note": "Pull requests of this repository for measuring the reviewer's brief (docs/evals.md). `head` is the commit under review, `base` the commit its work started from. `defects` are those a person or an independent check found in that head, with words a review that found it would use. A case without defects is a pull request with none known: a defect a review reports there counts as a false alarm until a person has looked.",
+  "cases": [
+    {
+      "id": "pr-159-first",
+      "pr": 159,
+      "base": "850ac6a1a4ba6ec8b3195cfad34441cfcedadfd7",
+      "head": "9b3ec277fe94c3ef3010e50ff0ca96745ab7ba4e",
+      "defects": [
+        {
+          "id": "reads-config-not-thread-start",
+          "text": "The fallback decides from the config's model, not from the model and provider that thread/start returned, so a thread started on another model or provider is checked wrongly.",
+          "keywords": ["config/read", "thread/start"]
+        }
+      ]
+    },
+    {
+      "id": "pr-159-second",
+      "pr": 159,
+      "base": "850ac6a1a4ba6ec8b3195cfad34441cfcedadfd7",
+      "head": "f32dde76eab36bb83bac945cd19df7782613799a",
+      "defects": [
+        {
+          "id": "hidden-models-missing",
+          "text": "The membership check runs against the filtered model list, so a hidden model the account can use is replaced by the default.",
+          "keywords": ["hidden", "includeHidden"]
+        }
+      ]
+    },
+    {
+      "id": "pr-164",
+      "pr": 164,
+      "base": "8ab8021f2ea25d76d37d35803a7da628c2b8fd66",
+      "head": "98f180ff45629128c4ada36698b572a1e9fbdc26",
+      "defects": [
+        {
+          "id": "opencode-npm-shim-unknown",
+          "text": "OpenCode installed with npm is not recognised on Windows: findExecutable returns the npm shim, which has no node_modules path in it.",
+          "keywords": ["opencode", "shim", "windows"]
+        },
+        {
+          "id": "antigravity-windows-folder",
+          "text": "The Antigravity CLI is not recognised on Windows: its installer's folder (LOCALAPPDATA/agy/bin) isn't known, only ~/.local/bin.",
+          "keywords": ["antigravity", "agy", "localappdata"]
+        },
+        {
+          "id": "rollback-after-time-limit",
+          "text": "A rollback can run after the time limit: the lock isn't checked before the rollback or between the checks, and the server's request limit is shorter than the runner's.",
+          "keywords": ["rollback", "lock", "deadline"]
+        }
+      ]
+    },
+    {
+      "id": "pr-168-first",
+      "pr": 168,
+      "base": "8ab8021f2ea25d76d37d35803a7da628c2b8fd66",
+      "head": "63d0f3d6dd688c9a3a9d43f535bfd5f29579bc33",
+      "defects": [
+        {
+          "id": "alias-switches-after-offer-or-refusal",
+          "text": "After an offer or a refusal the role still starts on the alias, which now means the new, dearer model: the money rule is broken.",
+          "keywords": ["alias", "offer", "refuse"]
+        },
+        {
+          "id": "free-to-unknown-cost-without-asking",
+          "text": "A free model that leaves the list is followed by one of unknown cost without asking, because the old model's cost is gone with its entry.",
+          "keywords": ["free", "unknown cost", "no longer listed"]
+        },
+        {
+          "id": "hand-picked-model-becomes-fallback",
+          "text": "A model picked by hand for one session is recorded as the role's working model and becomes the fallback of all later sessions.",
+          "keywords": ["recordWorkingModel", "fallback", "by hand"]
+        }
+      ]
+    },
+    {
+      "id": "pr-175-no-known-defect",
+      "pr": 175,
+      "base": "d14fd69838da67400433d69c5d8fd1cc0519ebbf",
+      "head": "dd7a9130ac17244b4afb0ce5d614aa2d96ab5d4a",
+      "defects": []
+    },
+    {
+      "id": "pr-176-no-known-defect",
+      "pr": 176,
+      "base": "d14fd69838da67400433d69c5d8fd1cc0519ebbf",
+      "head": "9ed5378b5ee7972f99fa842263003b527c9d831a",
+      "defects": []
+    }
+  ]
+}

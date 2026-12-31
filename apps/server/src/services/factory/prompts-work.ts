@@ -11,6 +11,14 @@
 export const COMPREHENSION_FIRST = false;
 
 /**
+ * Whether reviews prove each rule (§10.1): the reviewer's brief asks for how each acceptance
+ * criterion and spec rule was checked, risky changes get a second look, people's comments reach
+ * the reviewer and the author, and `factory_submit_review` refuses an approval that leaves proof
+ * out. Off until `docs/evals.md` shows it finds more defects without more false alarms.
+ */
+export const REVIEW_PROOF = false;
+
+/**
  * For the builder: understand, then the smallest complete change. It asks for actions ("search for
  * every caller") rather than for care: a fix at the one place a report names is small and wrong.
  */

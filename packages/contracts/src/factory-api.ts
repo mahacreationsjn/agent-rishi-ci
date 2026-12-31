@@ -24,6 +24,7 @@ import {
   WorkType,
 } from "./factory-pipeline";
 import { FactoryFailureKind, FactoryPrEntry } from "./factory-prs";
+import { boundProof, ReviewProofFields } from "./factory-review-proof";
 import {
   DigestSpotChecks,
   FactorySpotChecks,
@@ -138,6 +139,7 @@ export function boundVerdict<T extends ReviewVerdict>(verdict: T): T {
     vision: noted(verdict.vision),
     tests: noted(verdict.tests),
     security: { concerns: verdict.security.concerns.slice(0, VERDICT_ENTRIES).map(cut) },
+    ...boundProof(verdict),
   };
 }
 
@@ -174,6 +176,7 @@ export const ReviewVerdict = z.object({
    * verdicts stored before they existed.
    */
   followUps: ReviewFollowUps.optional(),
+  ...ReviewProofFields,
   /**
    * What stops an approval, with `request_changes`. `pr` (the default, when absent): something
    * wrong with the pull request (a defect, a missing criterion, red CI). `environment`: only the
