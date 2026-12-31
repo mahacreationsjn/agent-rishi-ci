@@ -697,7 +697,6 @@ export function createServices(opts: ServicesOptions): AppServices {
     // The factory is created below; a role's fallback and the digest ask it when needed.
     readyProviders: async () =>
       (await factory.providerChoices()).flatMap((c) => (c.runnable ? [c.id] : [])),
-    // The model a new role session gets there: its own setting, else the provider's default.
     modelAllowed: (provider, role) => {
       const own = opts.settings.get().providers[role];
       const model = own.provider === provider ? own.model : null;
