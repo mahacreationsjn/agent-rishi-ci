@@ -57,6 +57,7 @@ import { httpAutomationsApi } from "./automations-api";
 import { httpCliUpdatesApi } from "./cli-updates-api";
 import type { AgentRishiClient, SendMode } from "./client";
 import { httpFactoryApi } from "./factory-api";
+import { httpFolderSyncApi } from "./folder-sync-api";
 import { httpFollowups } from "./followups-api";
 import { createFetcher } from "./http";
 import {
@@ -336,6 +337,7 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     voice: httpVoiceApi(http),
     orchestration: httpOrchestrationApi(http),
     github: httpGithubApi(http),
+    folderSync: httpFolderSyncApi(http),
   };
 }
 

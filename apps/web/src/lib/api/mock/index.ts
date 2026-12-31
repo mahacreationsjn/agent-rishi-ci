@@ -20,6 +20,7 @@ import { startFactoryDemo } from "./factory-demo";
 import { mockFeatureApis } from "./feature-apis";
 import { makeSession } from "./fixtures/helpers";
 import { setupChecks } from "./fixtures/ops";
+import { mockFolderSyncApi } from "./folder-sync";
 import { mockFollowups } from "./followups";
 import { mockInboxBulkApi } from "./inbox-bulk";
 import { type Script, scriptedTurn, uid } from "./live";
@@ -421,6 +422,7 @@ export function createMockClient(opts: MockClientOptions = {}): AgentRishiClient
       return settings;
     },
     ...workbenchApi(world),
+    folderSync: mockFolderSyncApi(world),
     ...mockFeatureApis(world),
     ...mockOrchestration(world, {
       sendMessage: (id, input, mode) => client.sendMessage(id, input, mode),

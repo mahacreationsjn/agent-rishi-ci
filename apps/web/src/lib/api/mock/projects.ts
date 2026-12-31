@@ -199,17 +199,16 @@ export function mockProjectApi(world: MockWorld): MockProjectApi {
               .at(-1)
               ?.replace(/\.git$/, "")}`;
       const name = input.name ?? path.split("\\").at(-1) ?? "project";
-      const slug =
-        name
-          .toLowerCase()
-          .replace(/[^a-z0-9-]+/g, "-")
-          .slice(0, 40) || "project";
       const now = new Date().toISOString();
       const project: Project = {
         id: uid("p"),
         kind: "local",
         name,
-        slug,
+        slug:
+          name
+            .toLowerCase()
+            .replace(/[^a-z0-9-]+/g, "-")
+            .slice(0, 40) || "project",
         path,
         isGitRepo: true,
         defaultBranch: "main",
@@ -224,6 +223,7 @@ export function mockProjectApi(world: MockWorld): MockProjectApi {
         timezone: null,
         agentCiEnv: true,
         sandboxAgents: false,
+        keepDefaultBranchUpdated: false,
         execution: { backend: "local" },
         pinned: false,
         sortOrder: Math.max(-1, ...world.snapshot.projects.map((p) => p.sortOrder)) + 1,

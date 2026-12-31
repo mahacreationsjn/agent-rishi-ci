@@ -83,6 +83,10 @@ export const projects = sqliteTable(
     agentCiEnv: integer("agent_ci_env", { mode: "boolean" }).notNull().default(true),
     /** Agents, checks and setup run in an OS sandbox (§11.2). */
     sandboxAgents: integer("sandbox_agents", { mode: "boolean" }).notNull().default(false),
+    /** Keep the project's default branch folders up to date via fast-forward only. */
+    keepDefaultBranchUpdated: integer("keep_default_branch_updated", { mode: "boolean" })
+      .notNull()
+      .default(false),
     /** Derived from the referenced execution target's `kind` (`local`, `docker`, `wsl`, `ssh`). */
     executionBackend: text("execution_backend", { enum: ["local", "docker", "wsl", "ssh"] })
       .notNull()

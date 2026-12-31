@@ -33,6 +33,7 @@ function project(
     timezone: null,
     agentCiEnv: true,
     sandboxAgents: false,
+    keepDefaultBranchUpdated: false,
     execution: { backend: "local" as const },
     pinned: false,
     sortOrder: 0,

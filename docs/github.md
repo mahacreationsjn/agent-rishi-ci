@@ -59,6 +59,18 @@ When a session's PR is merged, Agent Rishi:
 
 In **Manual** and **Assisted** projects, nothing is ever merged without you. Automatic merges only happen in the experimental [factory modes](software-factory.md) with auto-merge turned on, only for work from trusted authors, and only after every merge check passes.
 
+### Keeping your checkout folders up to date
+
+New worktrees always start from the freshly fetched default branch, while your own checkouts stay where you left them. Under **Project → Settings → Default branch folders**, you can turn on **Keep the project folder's default branch up to date** (off by default, including for existing projects) and optionally add extra local or WSL checkouts of the same repository.
+
+When enabled, Agent Rishi checks the folders after any pull request of the project merges (including one merged on GitHub by a person) and during regular GitHub sync (throttled to the idle poll interval). **Sync now** runs the same checks on demand even when the setting is off.
+
+- Only a clean, hook-free fast-forward of the default branch to the exact checked commit ever happens. Never a merge commit, rebase, reset, stash, forced checkout, branch switch, prune, tag change, remote/config edit, or Git hook.
+- Folders are left untouched when an active session or Agent Rishi check is working in them, when on another branch or detached HEAD, with staged/unstaged changes, local commits, an operation in progress or `index.lock`, an untracked or ignored file (such as `.env`) that incoming commits would overwrite, submodule or Git LFS updates, wrong repository, ownership mismatch, or when offline.
+- On Windows, folders added in a WSL distribution are updated by Git inside that distribution so file modes, line endings, and Git's ownership check stay as they are.
+- Each folder shows its current commit, when it was last updated, and why it was left alone. An inbox notice is raised only when the same folder has been behind for 7 days, and settles automatically once it catches up.
+- Only a person can change the setting or add/remove folders: no agent, automation, or `.agent-rishi/project.json` field can.
+
 ### Feedback on your sessions' pull requests
 
 When a pull request owned by a session **you** started fails its checks, gets a trusted review that requests changes (see below), or runs into merge conflicts, Agent Rishi sends the session a message (from Agent Rishi, queued behind a running turn) so the agent can fix it without you relaying anything: the failing checks with their links (and a hint to read the logs with `gh run view <run-id> --log-failed`), the reviewer's comments, or the base branch to merge. Each problem is sent once per head commit, and at most three messages go out per pull request; after that it's up to you. Archived and stopped sessions aren't messaged. Sessions started by a project manager, the orchestrator or an automation are followed up by the project manager instead. Turn it off under **Settings › General › Agent sessions › Pass on pull request feedback**.

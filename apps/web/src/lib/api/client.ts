@@ -94,6 +94,7 @@ import type {
   VideoApi,
   VoiceApi,
 } from "./feature-apis";
+import type { FolderSyncApi } from "./folder-sync-api";
 import type { SessionFollowupsApi } from "./followups-api";
 import type { MemoryApi } from "./memory-api";
 import type { AuthApi, NetworkApi } from "./network-api";
@@ -380,15 +381,14 @@ export interface AgentRishiClient extends SessionFollowupsApi {
   remoteImageUrl(url: string): Promise<string>;
   /** Compress a final message for read-aloud with the utility model (§11.3). */
   speechSummary(text: string): Promise<SpeechSummaryResponse>;
-
   // Agent configuration (§12.4), image generation (§12.5), cloud voice (§11.3).
   readonly agentConfig: AgentConfigApi;
   readonly images: ImagesApi;
   readonly approvalChannels: ApprovalChannelsApi;
   readonly video: VideoApi;
   readonly voice: VoiceApi;
-
-  // Orchestration (§8) and GitHub (§9).
+  // Orchestration (§8), GitHub (§9) and default branch folder sync (#167).
   readonly orchestration: OrchestrationApi;
   readonly github: GithubApi;
+  readonly folderSync: FolderSyncApi;
 }

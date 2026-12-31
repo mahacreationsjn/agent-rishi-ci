@@ -112,6 +112,8 @@ export const UpdateProjectRequest = z.object({
   agentCiEnv: z.boolean().optional(),
   /** Run its agents in an OS sandbox (`Project.sandboxAgents`); 409 where there is none. */
   sandboxAgents: z.boolean().optional(),
+  /** Keep default branch folders up to date via fast-forward only (`Project.keepDefaultBranchUpdated`). */
+  keepDefaultBranchUpdated: z.boolean().optional(),
   /** Where new agent sessions run (`Project.execution`); `backend` must match `targetId`'s. */
   execution: z
     .object({

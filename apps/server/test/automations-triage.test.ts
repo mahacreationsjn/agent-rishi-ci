@@ -82,6 +82,7 @@ describe("issue triage (§10)", () => {
       timezone: null,
       agentCiEnv: true,
       sandboxAgents: false,
+      keepDefaultBranchUpdated: false,
       execution: { backend: "local" },
       pinned: false,
       sortOrder: 0,

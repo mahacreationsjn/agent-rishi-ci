@@ -48,6 +48,7 @@ export * from "./factory-review-proof";
 export * from "./factory-scorecard";
 export * from "./factory-spot-checks";
 export * from "./factory-vision-api";
+export * from "./folder-sync";
 export * from "./form-answers";
 export * from "./github";
 export * from "./github-triage";
