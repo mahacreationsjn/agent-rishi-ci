@@ -221,7 +221,9 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
     uncleanShutdown,
     log,
   });
-  services.sessions.setRepoDamagedCheck((projectId) => startupHealth.damagedMessage(projectId));
+  services.sessions.setRepoDamagedCheck((projectId, port) =>
+    startupHealth.checkRepoDamaged(projectId, port),
+  );
   // Find out early whether `generate_image` can be offered to agents.
   void services.images.refresh();
   services.lifecycle.start();

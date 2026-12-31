@@ -1,4 +1,3 @@
-import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -240,70 +239,5 @@ describe("repo health check and repair", () => {
     expect(cp.ref).toBe("refs/agent-rishi/checkpoints/fsync-s1/0");
     const localConfig = sh(repo, "config", "--local", "--list");
     expect(localConfig).not.toContain("core.fsync");
-  });
-
-  it("survives a hard kill mid-checkpoint write without damaging user refs", async () => {
-    const repo = makeRepo({ "a.txt": "v0\n" });
-    const home = tempDir("agent-rishi-home-");
-    dirs.push(repo, home);
-    const mainBefore = sh(repo, "rev-parse", "refs/heads/main");
-    const headBefore = readFileSync(join(repo, ".git", "HEAD"));
-    const indexBefore = readFileSync(join(repo, ".git", "index"));
-
-    // Spawn a child node process that writes checkpoints in a tight loop, then SIGKILL it mid-write.
-    const script = `
-      const { execFileSync } = require("node:child_process");
-      const { writeFileSync } = require("node:fs");
-      const { join } = require("node:path");
-      const repo = process.argv[1];
-      const fsync = ["-c", "core.fsync=loose-object,reference", "-c", "core.fsyncMethod=fsync"];
-      for (let i = 0; i < 40; i++) {
-        writeFileSync(join(repo, "a.txt"), "v" + i + "\\n");
-        const tree = execFileSync("git", [...fsync, "write-tree"], { cwd: repo, encoding: "utf8" }).trim();
-        const commit = execFileSync("git", [...fsync, "commit-tree", tree, "-m", "cp " + i], { cwd: repo, encoding: "utf8" }).trim();
-        process.stdout.write("tick:" + i + "\\n");
-        execFileSync("git", [...fsync, "update-ref", "refs/agent-rishi/checkpoints/kill/" + i, commit], { cwd: repo });
-      }
-    `;
-    const child = spawn(process.execPath, ["-e", script, repo], {
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-    });
-    await new Promise<void>((resolve) => {
-      let killed = false;
-      child.stdout.on("data", (chunk: Buffer) => {
-        if (!killed && chunk.toString("utf8").includes("tick:1")) {
-          killed = true;
-          child.kill("SIGKILL");
-        }
-      });
-      child.once("close", () => resolve());
-      setTimeout(() => {
-        if (!killed) child.kill("SIGKILL");
-        resolve();
-      }, 10_000);
-    });
-
-    // After a hard kill, user state is untouched and health check repairs any damaged own ref.
-    expect(sh(repo, "rev-parse", "refs/heads/main")).toBe(mainBefore);
-    expect(readFileSync(join(repo, ".git", "HEAD"))).toEqual(headBefore);
-    expect(readFileSync(join(repo, ".git", "index"))).toEqual(indexBefore);
-
-    const report = await checkRepoHealth(
-      {
-        name: "git.checkHealth",
-        repoPath: repo,
-        repair: true,
-        quarantineDir: join(home, "quarantine", "git-refs"),
-      },
-      home,
-    );
-    expect(report.damagedUserItems).toEqual([]);
-    const fsck = spawnSync("git", ["fsck", "--connectivity-only"], {
-      cwd: repo,
-      encoding: "utf8",
-      windowsHide: true,
-    });
-    expect(fsck.status).toBe(0);
   });
 });

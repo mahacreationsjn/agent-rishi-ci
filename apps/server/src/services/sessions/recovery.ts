@@ -38,6 +38,12 @@ export const CUT_OFF_START =
 const CUT_OFF = ["running", "waiting", "interrupted"] as const;
 const isCutOff = (status: string) => (CUT_OFF as readonly string[]).includes(status);
 
+/** Sessions found cut off during recovery on one runner. */
+export interface RecoverySummary {
+  resumed: string[];
+  interrupted: string[];
+}
+
 /**
  * After a runner (re)connects: resume its sessions whose turn was cut off by a runner drain,
  * restart or crash, with an automatic "continue" message (not when that turn was a compaction:
@@ -45,11 +51,6 @@ const isCutOff = (status: string) => (CUT_OFF as readonly string[]).includes(sta
  * are resumed lazily on their next message.
  * Only sessions that runner hosts (`sessions.runnerId`, else the home runner) are touched.
  */
-export interface RecoverySummary {
-  resumed: string[];
-  interrupted: string[];
-}
-
 export class SessionRecovery {
   private readonly running = new Map<string, Promise<void>>();
   /** The vendor-history sweep in progress (or queued) for each runner. */

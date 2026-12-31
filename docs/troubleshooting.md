@@ -328,7 +328,8 @@ If the computer loses power or Agent Rishi stops unexpectedly, the next start ch
 - **Anything of yours** (a branch, tag, remote ref, `HEAD`, index, object, or worktree metadata file) is **never modified** — Agent Rishi never runs `git gc`, `git prune`, `git reset`, or a forced checkout. It pauses new work in that project and posts an Inbox message naming each damaged item and the read-only Git command that shows more (for example `git show-ref --verify refs/heads/<branch>; git fsck --full` or `git status && git ls-files --stage`).
 - **Offline vs damaged fetches:** when a `git fetch` fails because the remote is unreachable (offline, DNS, timeout, missing remote), Agent Rishi carries on from the local branch and notes that on the session. When it fails because the repository is damaged (`bad object`, `did not send all necessary objects`, corrupt object/ref/index), Agent Rishi refuses to start a new worktree from a stale local base and tells you why.
 - **Interrupted work:** sessions cut off mid-turn carry on automatically when the provider supports resume, or are marked interrupted otherwise. Uncommitted files stay intact, and factory items do not lose a revise round over the interruption.
-- **One Inbox message** summarizes what was checked, repaired, lost, and resumed after such a restart. When nothing was wrong, no message is posted.
+- **One Inbox message** summarizes what was checked, repaired, lost, and resumed after such a restart. When nothing was wrong (or after an ordinary restart/update), no message is posted.
+- **Remote targets:** projects hosted on a WSL or SSH execution target runner are not checked by this startup check yet.
 
 ## Starting fresh
 

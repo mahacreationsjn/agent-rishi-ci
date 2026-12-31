@@ -239,7 +239,9 @@ export class SessionService {
   }
 
   /** Refuse new worktrees in projects whose repository failed startup health checks. */
-  setRepoDamagedCheck(check: (projectId: string) => string | null): void {
+  setRepoDamagedCheck(
+    check: (projectId: string, runner: RunnerPort) => Promise<string | null> | string | null,
+  ): void {
     this.deps.launcher.setRepoDamagedCheck(check);
   }
 

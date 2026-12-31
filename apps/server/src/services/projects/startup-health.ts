@@ -6,12 +6,7 @@ import { checkpoints } from "../../db/schema";
 import type { EventStore } from "../../events/store";
 import { errorMessage } from "../errors";
 import type { RunnerPort } from "../runner-port";
-
-/** Sessions found cut off during recovery on one runner. */
-export interface RecoverySummary {
-  resumed: string[];
-  interrupted: string[];
-}
+import type { RecoverySummary } from "../sessions/recovery";
 
 export interface StartupHealthDeps {
   db: Db;
@@ -27,6 +22,18 @@ export interface StartupHealthDeps {
 }
 
 const CHECKPOINT_REF_RE = /^refs\/agent-rishi\/checkpoints\/([^/]+)\/(\d+)$/;
+
+/** Minimum time between read-only re-checks of a project paused for repository damage. */
+export const RECHECK_COOLDOWN_MS = 30_000;
+
+/**
+ * Whether a health report blocks starting new work in the project. Damage confined to an old
+ * worktree's own metadata files is reported in the Inbox, but does not harm new worktrees or
+ * fetches and therefore does not block the whole project.
+ */
+export function hasBlockingDamage(report: RepoHealthReport): boolean {
+  return report.damagedUserItems.length > 0 || report.fetchAfterRepair === "damaged";
+}
 
 /** Format a human-readable summary of a damaged repository for errors and Inbox notices. */
 export function formatDamagedRepoMessage(
@@ -44,13 +51,6 @@ export function formatDamagedRepoMessage(
         .join("; "),
     );
   }
-  if (report.damagedWorktrees.length > 0) {
-    parts.push(
-      report.damagedWorktrees
-        .map((w) => `worktree ${w.path} has empty files: ${w.emptyFiles.join(", ")}`)
-        .join("; "),
-    );
-  }
   if (report.fetchAfterRepair === "damaged") {
     parts.push(`git fetch still failed as damaged (${report.fetchError ?? "unknown error"})`);
   }
@@ -62,14 +62,15 @@ export function formatDamagedRepoMessage(
  * - Moves only damaged loose refs under `refs/agent-rishi/` into `<home>/quarantine/git-refs`.
  * - Marks matching checkpoints as lost (`checkpoint.lost`), so undo offers the one before.
  * - Never modifies user branches, tags, remotes, HEAD, index or objects; reports them with a
- *   read-only command that shows more and blocks new work in that project.
- * - Posts exactly one Inbox item per runner check when anything was repaired, lost, damaged,
- *   or resumed/interrupted; posts nothing when everything was clean.
+ *   read-only command that shows more and blocks new work in that project until repaired.
+ * - Posts exactly one Inbox item after an unclean stop (once per runner per boot) when anything
+ *   was repaired, lost, damaged, or resumed/interrupted; posts nothing after clean stops.
  */
 export class StartupHealthService {
-  private readonly damaged = new Map<string, RepoHealthReport>();
+  private readonly damaged = new Map<string, { report: RepoHealthReport; checkedAt: number }>();
   private readonly reportsByRunner = new Map<string, RepoHealthReport[]>();
   private readonly checkedRunners = new Set<string>();
+  private readonly publishedRunners = new Set<string>();
   private readonly bootId: string;
   private readonly now: () => Date;
 
@@ -78,17 +79,56 @@ export class StartupHealthService {
     this.bootId = deps.bootId ?? this.now().toISOString().replace(/[:.]/g, "-");
   }
 
-  /** Health report for a project that still has un-repaired damage, if any. */
+  /** Health report for a project that still has blocking damage, if any. */
   damagedProject(projectId: string): RepoHealthReport | undefined {
-    return this.damaged.get(projectId);
+    return this.damaged.get(projectId)?.report;
   }
 
   /** Error message blocking new work in a damaged project, or null when healthy. */
   damagedMessage(projectId: string): string | null {
-    const report = this.damaged.get(projectId);
-    if (!report) return null;
+    const entry = this.damaged.get(projectId);
+    if (!entry) return null;
     const project = this.deps.projects.list().find((p) => p.id === projectId);
-    return formatDamagedRepoMessage(project ?? { name: projectId }, report);
+    return formatDamagedRepoMessage(project ?? { name: projectId }, entry.report);
+  }
+
+  /**
+   * Before refusing new work in a project marked damaged, re-check it read-only (at most once
+   * every `RECHECK_COOLDOWN_MS`) and lift the block automatically once the damage is gone.
+   */
+  async checkRepoDamaged(projectId: string, runner: RunnerPort): Promise<string | null> {
+    const entry = this.damaged.get(projectId);
+    if (!entry) return null;
+    const nowMs = this.now().getTime();
+    const project = this.deps.projects.list().find((p) => p.id === projectId);
+    if (!project) {
+      this.damaged.delete(projectId);
+      return null;
+    }
+    if (nowMs - entry.checkedAt < RECHECK_COOLDOWN_MS) {
+      return formatDamagedRepoMessage(project, entry.report);
+    }
+    try {
+      const fresh = await runner.request(
+        {
+          name: "git.checkHealth",
+          repoPath: project.path,
+          repair: false,
+          fetchAfterRepair: false,
+        },
+        30_000,
+      );
+      if (!hasBlockingDamage(fresh)) {
+        this.damaged.delete(projectId);
+        return null;
+      }
+      this.damaged.set(projectId, { report: fresh, checkedAt: nowMs });
+      return formatDamagedRepoMessage(project, fresh);
+    } catch (error) {
+      this.deps.log?.(`startup-health: recheck ${project.name}: ${errorMessage(error)}`);
+      this.damaged.set(projectId, { report: entry.report, checkedAt: nowMs });
+      return formatDamagedRepoMessage(project, entry.report);
+    }
   }
 
   /** Projects hosted by this runner (local runner hosts projects without a remote execution target). */
@@ -129,12 +169,11 @@ export class StartupHealthService {
         );
         reports.push(report);
         this.recordLostCheckpoints(report);
-        const stillDamaged =
-          report.damagedUserItems.length > 0 ||
-          report.damagedWorktrees.length > 0 ||
-          report.fetchAfterRepair === "damaged";
-        if (stillDamaged) this.damaged.set(project.id, report);
-        else this.damaged.delete(project.id);
+        if (hasBlockingDamage(report)) {
+          this.damaged.set(project.id, { report, checkedAt: this.now().getTime() });
+        } else {
+          this.damaged.delete(project.id);
+        }
       } catch (error) {
         this.deps.log?.(`startup-health: ${project.name}: ${errorMessage(error)}`);
       }
@@ -198,10 +237,13 @@ export class StartupHealthService {
   }
 
   /**
-   * Post one Inbox summary item for `runnerId` if anything was repaired, lost, damaged, or
-   * resumed/interrupted during recovery. Posts nothing when everything was clean.
+   * Post one Inbox summary item for `runnerId` after an unclean stop (once per runner per boot)
+   * if anything was repaired, lost, damaged, or resumed/interrupted. Posts nothing after a clean
+   * stop, on runner reconnects in the same boot, or when everything was healthy.
    */
   publishSummary(runnerId: string, recovery?: RecoverySummary): InboxItem | null {
+    if (!this.deps.uncleanShutdown || this.publishedRunners.has(runnerId)) return null;
+    this.publishedRunners.add(runnerId);
     const reports = this.reportsByRunner.get(runnerId) ?? [];
     const repaired = reports.flatMap((r) =>
       r.damagedOwnRefs.filter((d) => d.movedTo !== null).map((d) => ({ repo: r.repoPath, ...d })),

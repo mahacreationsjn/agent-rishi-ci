@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { openDatabase } from "../src/db/client";
 import { checkpoints, inboxItems } from "../src/db/schema";
 import { EventStore } from "../src/events/store";
-import { StartupHealthService } from "../src/services/projects/startup-health";
+import { RECHECK_COOLDOWN_MS, StartupHealthService } from "../src/services/projects/startup-health";
 import type { RunnerPort } from "../src/services/runner-port";
 import { SessionRecovery } from "../src/services/sessions/recovery";
 import { SessionRepo } from "../src/services/sessions/repo";
@@ -350,6 +350,130 @@ describe("StartupHealthService and lost checkpoints", () => {
     const item = health.publishSummary("home", summary);
     expect(item?.body).toContain("Resumed 1 session");
     expect(item?.body).toContain("uncommitted files were kept");
+    database.close();
+  });
+
+  it("re-checks a damaged project read-only after 30 s and lifts the block once healthy", async () => {
+    const { home, database, store } = setupDb();
+    let clock = Date.parse("2027-01-01T00:00:00.000Z");
+    const calls: Array<{ name: string; repair?: boolean; fetchAfterRepair?: boolean }> = [];
+    const damagedReport: RepoHealthReport = {
+      ...CLEAN_REPORT,
+      ok: false,
+      damagedUserItems: [
+        {
+          kind: "branch",
+          name: "refs/heads/main",
+          reason: "empty",
+          detail: "ref file is 0 bytes",
+          inspectCommand: "git show-ref --verify refs/heads/main; git fsck --full",
+        },
+      ],
+    };
+    let current = damagedReport;
+    const runner = {
+      remote: false,
+      runnerId: () => "home",
+      isConnected: () => true,
+      waitForConnection: async () => true,
+      providers: () => [],
+      request: vi.fn(
+        async (cmd: { name: string; repair?: boolean; fetchAfterRepair?: boolean }) => {
+          calls.push(cmd);
+          return current;
+        },
+      ),
+    } as unknown as RunnerPort;
+
+    const health = new StartupHealthService({
+      db: database.db,
+      store,
+      projects: { list: () => [fakeProject()] },
+      home,
+      uncleanShutdown: true,
+      now: () => new Date(clock),
+    });
+    await health.checkRunner("home", runner);
+    expect(calls).toHaveLength(1);
+
+    // Within 30 s: refuses without re-checking.
+    clock += RECHECK_COOLDOWN_MS - 1_000;
+    expect(await health.checkRepoDamaged("proj-1", runner)).toContain("refs/heads/main");
+    expect(calls).toHaveLength(1);
+
+    // After 30 s while still damaged: re-checks read-only and stays blocked.
+    clock += 1_000;
+    expect(await health.checkRepoDamaged("proj-1", runner)).toContain("refs/heads/main");
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toMatchObject({ repair: false, fetchAfterRepair: false });
+
+    // Repair happens; within next 30 s still cached, after 30 s block is lifted automatically.
+    current = CLEAN_REPORT;
+    clock += RECHECK_COOLDOWN_MS;
+    expect(await health.checkRepoDamaged("proj-1", runner)).toBeNull();
+    expect(calls).toHaveLength(3);
+    expect(calls[2]).toMatchObject({ repair: false, fetchAfterRepair: false });
+    expect(health.damagedProject("proj-1")).toBeUndefined();
+    database.close();
+  });
+
+  it("reports a damaged worktree without blocking new work in the project", async () => {
+    const { home, database, store } = setupDb();
+    const runner = fakeRunner({
+      ...CLEAN_REPORT,
+      ok: false,
+      damagedWorktrees: [
+        {
+          path: "/wt/old-wt",
+          emptyFiles: ["index"],
+          managed: true,
+        },
+      ],
+    });
+    const health = new StartupHealthService({
+      db: database.db,
+      store,
+      projects: { list: () => [fakeProject()] },
+      home,
+      uncleanShutdown: true,
+    });
+    await health.checkRunner("home", runner);
+    expect(health.damagedProject("proj-1")).toBeUndefined();
+    expect(health.damagedMessage("proj-1")).toBeNull();
+    expect(await health.checkRepoDamaged("proj-1", runner)).toBeNull();
+    const inbox = health.publishSummary("home");
+    expect(inbox).not.toBeNull();
+    expect(inbox?.body).toContain("/wt/old-wt");
+    expect(inbox?.body).toContain("empty: index");
+    database.close();
+  });
+
+  it("posts no summary on a clean restart and only once per runner after an unclean stop", async () => {
+    const { home, database, store } = setupDb();
+    const cleanStart = new StartupHealthService({
+      db: database.db,
+      store,
+      projects: { list: () => [fakeProject()] },
+      home,
+      uncleanShutdown: false,
+      bootId: "clean-boot",
+    });
+    expect(cleanStart.publishSummary("home", { resumed: ["sess-1"], interrupted: [] })).toBeNull();
+    expect(database.db.select().from(inboxItems).all()).toEqual([]);
+
+    const uncleanStart = new StartupHealthService({
+      db: database.db,
+      store,
+      projects: { list: () => [fakeProject()] },
+      home,
+      uncleanShutdown: true,
+      bootId: "unclean-boot",
+    });
+    const first = uncleanStart.publishSummary("home", { resumed: ["sess-1"], interrupted: [] });
+    const second = uncleanStart.publishSummary("home", { resumed: ["sess-2"], interrupted: [] });
+    expect(first).not.toBeNull();
+    expect(second).toBeNull();
+    expect(database.db.select().from(inboxItems).all()).toHaveLength(1);
     database.close();
   });
 });

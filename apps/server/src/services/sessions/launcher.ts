@@ -74,7 +74,9 @@ export class SessionLauncher {
   private budgetGateFn: ((target: BudgetTarget) => BudgetHold[]) | undefined;
   private heldChangedFn: (() => void) | undefined;
   private reservations: SpendReservationPort | undefined;
-  private repoDamagedFn: ((projectId: string) => string | null) | undefined;
+  private repoDamagedFn:
+    | ((projectId: string, runner: RunnerPort) => Promise<string | null> | string | null)
+    | undefined;
 
   constructor(private readonly deps: LauncherDeps) {
     this.budgetGateFn = deps.budgetGate;
@@ -83,7 +85,9 @@ export class SessionLauncher {
   }
 
   /** Refuse new worktrees in projects whose repository failed startup health checks. */
-  setRepoDamagedCheck(check: (projectId: string) => string | null): void {
+  setRepoDamagedCheck(
+    check: (projectId: string, runner: RunnerPort) => Promise<string | null> | string | null,
+  ): void {
     this.repoDamagedFn = check;
   }
 
@@ -854,7 +858,7 @@ export class SessionLauncher {
       });
     }
     if (req.mode === "repo_root") return plain(project.path);
-    const damaged = this.repoDamagedFn?.(project.id);
+    const damaged = await this.repoDamagedFn?.(project.id, runner);
     if (damaged) throw new ServiceError(409, "repo_damaged", damaged);
     if (req.mode === "existing") {
       if (!req.path || !existsSync(req.path)) {

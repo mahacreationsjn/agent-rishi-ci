@@ -62,14 +62,6 @@ export type RepoFetchAfterRepair = z.infer<typeof RepoFetchAfterRepair>;
 export const WorkspaceFetchStatus = z.enum(["ok", "offline", "skipped"]);
 export type WorkspaceFetchStatus = z.infer<typeof WorkspaceFetchStatus>;
 
-/** Extra fetch metadata returned on `workspace.prepare` results. */
-export const WorkspacePrepareFetchFields = {
-  /** Outcome of `fetch` when preparing a worktree (`offline` kept the local base). */
-  fetchStatus: WorkspaceFetchStatus.optional(),
-  /** Human-readable note when `fetchStatus` is `offline`. */
-  fetchNote: z.string().optional(),
-};
-
 /** Summary returned by `git.checkHealth`. */
 export const RepoHealthReport = z.object({
   repoPath: z.string(),
