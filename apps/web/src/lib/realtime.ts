@@ -11,6 +11,7 @@ import { useTranscriptsStore } from "@/stores/transcripts";
 import type { AgentRishiClient } from "./api/client";
 import { syncSessionQueries } from "./archived-sessions";
 import { invalidateAutomations } from "./automations";
+import { cliUpdatesKey } from "./cli-updates";
 import { invalidateFactory } from "./factory";
 import { snapshotKey } from "./queries";
 import { applyDomainEvent } from "./snapshot-reducer";
@@ -111,6 +112,9 @@ export function startRealtime(client: AgentRishiClient, queryClient: QueryClient
           break;
         case "update":
           queryClient.setQueryData(updatesKey, msg.update);
+          break;
+        case "cli_updates":
+          queryClient.setQueryData(cliUpdatesKey, msg.status);
           break;
         case "events":
           for (const e of msg.events) apply(e);

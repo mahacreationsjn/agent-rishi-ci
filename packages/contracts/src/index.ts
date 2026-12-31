@@ -16,6 +16,7 @@ export * from "./automations-sharing";
 export * from "./browser-api";
 export * from "./cache-metrics";
 export * from "./checks";
+export * from "./cli-updates";
 export * from "./common";
 export * from "./connection-level";
 export * from "./connections";

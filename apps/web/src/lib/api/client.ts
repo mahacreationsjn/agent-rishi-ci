@@ -77,6 +77,7 @@ import type {
   WslDiscoveryResponse,
 } from "@agent-rishi/contracts";
 import type { AutomationsApi } from "./automations-api";
+import type { CliUpdatesApi } from "./cli-updates-api";
 import type { FactoryApi } from "./factory-api";
 import type {
   AgentConfigApi,
@@ -330,6 +331,8 @@ export interface AgentRishiClient extends SessionFollowupsApi {
   loginCommand(tool: LoginToolId): Promise<LoginCommandResponse>;
   /** Ask a provider for its models again (a model was released, the CLI was updated). */
   refreshModels(providerId: string): Promise<RefreshModelsResponse>;
+  /** Agent CLI version checks and updates (`settings.providers.cliUpdates`). */
+  readonly cliUpdates: CliUpdatesApi;
   /**
    * A provider's models for one project (`capabilities.projectModels`: with the project's own
    * config); `refresh` asks the provider again.

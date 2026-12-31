@@ -27,6 +27,7 @@ import { serve, upgradeWebSocket } from "@hono/node-server";
 import { Hono } from "hono";
 import { WebSocketServer } from "ws";
 import { BrowserManager, createBrowserCommandHandlers } from "./browser";
+import { CliUpdateGate } from "./cli-update-gate";
 import { type RunnerCore, stopSession } from "./commands";
 import { connectionHandlers, type ServerConnection } from "./connection";
 import { DeltaBatcher } from "./delta-batcher";
@@ -149,6 +150,9 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     if (!stopped) attached?.deliver({ type: "providers", providers: registry.info() });
   });
   const supervisor = new ProcessSupervisor();
+  const cliUpdateGate = new CliUpdateGate({
+    onExpire: (providerId) => log(`cli-update: lock expired for ${providerId}; releasing provider`),
+  });
   const receipts = new OperationReceipts();
   const host = new SessionHost(registry, emit, { log, receipts });
   const terminals = new TerminalHost({ supervisor, emit, stream });
@@ -192,6 +196,7 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
     terminals,
     supervisor,
     registry,
+    cliUpdateGate,
     browser,
     files,
     checks: new CheckRunner(supervisor, process.env, opts.home),
@@ -327,6 +332,7 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
       clearInterval(lockWatch);
       removeLock();
       stopProviderUpdates();
+      cliUpdateGate.dispose();
       const graceful = (async () => {
         await host.closeAll();
         await terminals.closeAll();
