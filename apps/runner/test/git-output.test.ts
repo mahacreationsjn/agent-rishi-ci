@@ -21,15 +21,10 @@ it("stops a git whose output is more than the runner can hold, and takes one tha
 });
 
 it("includes stdout in git_failed when stderr is empty", async () => {
-  writeFileSync(
-    join(repo, ".git", "hooks", "pre-commit"),
-    "#!/bin/sh\necho 'hook rejected commit'\nexit 1\n",
-    { mode: 0o755 },
-  );
-  await expect(
-    git(repo, ["commit", "--allow-empty", "-m", "x"], { hooks: true }),
-  ).rejects.toMatchObject({
+  // `git diff --exit-code` exits 1 with the diff on stdout and nothing on stderr.
+  writeFileSync(join(repo, "a.txt"), "changed-stdout-line\n");
+  await expect(git(repo, ["diff", "--exit-code"])).rejects.toMatchObject({
     code: "git_failed",
-    message: expect.stringContaining("hook rejected commit"),
+    message: expect.stringContaining("+changed-stdout-line"),
   });
 });
