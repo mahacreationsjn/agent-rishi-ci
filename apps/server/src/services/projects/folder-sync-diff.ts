@@ -172,6 +172,22 @@ function parentSegments(relPath: string): string[] {
 }
 
 /**
+ * Whether a path of a commit meets one of the `existing` files: the same path, one inside it or a
+ * folder above it. Looks each path up instead of comparing every pair.
+ */
+function collisionIndex(
+  existing: readonly string[],
+  norm: (path: string) => string,
+): (added: string) => boolean {
+  const files = new Set(existing.map(norm));
+  const folders = new Set([...files].flatMap(parentSegments));
+  return (added) => {
+    const path = norm(added);
+    return files.has(path) || folders.has(path) || parentSegments(path).some((p) => files.has(p));
+  };
+}
+
+/**
  * Check `addedPaths` against untracked AND ignored files (e.g. `.env`), including parent-file
  * and child-directory collisions. Uses batched list commands with zero commit paths on argv.
  */
@@ -188,31 +204,32 @@ export async function checkPathCollisions(
   const folder = normalizeFolderTarget(rawFolder, platform);
   const caseInsensitive = folder.kind === "local" && platform === "win32";
   const norm = (p: string) => (caseInsensitive ? p.toLowerCase() : p);
-  const collides = (a: string, b: string) => {
-    const na = norm(a);
-    const nb = norm(b);
-    return na === nb || na.startsWith(`${nb}/`) || nb.startsWith(`${na}/`);
-  };
-  for (const added of addedPaths) {
-    for (const u of untrackedPaths) {
-      if (collides(added, u)) return added;
-    }
-  }
+  const inTheWay = collisionIndex(untrackedPaths, norm);
+  const untracked = addedPaths.find(inTheWay);
+  if (untracked !== undefined) return untracked;
 
-  // One batched call lists all existing ignored files with zero commit paths on argv.
+  // One call, with zero commit paths on argv. `--directory` names a wholly ignored folder once
+  // (`node_modules/`) instead of its files, which can be hundreds of thousands.
   const ignored = await runFolderGit(
     exec,
     folder,
-    ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"],
+    ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"],
     { ...gitOpts, readOnly: true, maxOutput: LARGE_GIT_OUTPUT },
   );
   if (!("error" in ignored) && ignored.result.code === 0) {
-    const ignoredList = ignored.result.stdout.split("\0").filter(Boolean);
-    for (const added of addedPaths) {
-      for (const ig of ignoredList) {
-        if (collides(added, ig)) return added;
-      }
-    }
+    const listed = ignored.result.stdout.split("\0").filter(Boolean);
+    const isDir = (p: string) => p.endsWith("/");
+    // What a listed folder holds isn't known here. A local folder is looked at below; in WSL a
+    // new file inside it counts as in the way.
+    const whole = listed.filter(isDir).map((p) => p.slice(0, -1));
+    const files = listed.filter((p) => !isDir(p));
+    const hit = addedPaths.find(
+      collisionIndex(folder.kind === "wsl" ? [...files, ...whole] : files, norm),
+    );
+    if (hit !== undefined) return hit;
+    const folders = new Set(whole.flatMap((p) => [p, ...parentSegments(p)]).map(norm));
+    const replaced = addedPaths.find((p) => folders.has(norm(p)));
+    if (replaced !== undefined) return replaced;
   }
 
   // On local folders, do an in-process lstat fallback against HEAD's tree (no extra processes).

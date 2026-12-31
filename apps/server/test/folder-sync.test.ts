@@ -19,8 +19,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openDatabase } from "../src/db/client";
 import { sessions } from "../src/db/schema";
 import { EventStore } from "../src/events/store";
-import { runTool } from "../src/services/exec";
+import { type Exec, runTool } from "../src/services/exec";
 import { InboxService } from "../src/services/inbox-service";
+import { checkPathCollisions } from "../src/services/projects/folder-sync-diff";
+import type { FolderTarget } from "../src/services/projects/folder-sync-exec";
 import {
   buildFolderGitCommand,
   FOLDER_GIT_ENV_ARGS,
@@ -278,6 +280,32 @@ describe("FolderSyncService real-git safety (#167)", () => {
     expect(readFileSync(join(r.work, ".env"), "utf8")).toBe("SECRET=keep-me\n");
     expect(snapshotDir(r.work)).toEqual(before);
     h.opened.close();
+  });
+
+  it("asks git for whole ignored folders and still sees a file inside one", async () => {
+    const folder = { kind: "local" as const, path: baseDir, wslDistro: null, wslUser: null };
+    const wslFolder = { kind: "wsl" as const, path: "/repo", wslDistro: "Ubuntu", wslUser: null };
+    const asked: string[][] = [];
+    const exec: Exec = async (_command, args) => {
+      asked.push([...args]);
+      const stdout = args.includes("--ignored") ? "deps/\0.env\0out/build/\0" : "a.ts\0";
+      return { code: 0, stdout, stderr: "", notFound: false, timedOut: false, path: null };
+    };
+    mkdirSync(join(baseDir, "deps"), { recursive: true });
+    writeFileSync(join(baseDir, "deps", "kept.txt"), "mine", "utf8");
+    const check = (path: string, where = folder as FolderTarget) =>
+      checkPathCollisions(exec, where, "HEAD", ["notes/todo.md"], [path], { platform: "win32" });
+
+    expect(await check("deps/new.txt")).toBeNull();
+    expect(await check("deps/kept.txt")).toBe("deps/kept.txt");
+    expect(asked.some((a) => a.includes("--ignored") && a.includes("--directory"))).toBe(true);
+    for (const path of ["deps", "out", ".env", ".ENV", ".env/x", "notes", "notes/todo.md/x"]) {
+      expect(await check(path), path).toBe(path);
+    }
+    expect(await check("notes/other.md")).toBeNull();
+    // Inside WSL nothing looks into the folder, so a new file there is left alone.
+    expect(await check("deps/new.txt", wslFolder)).toBe("deps/new.txt");
+    expect(await check(".ENV", wslFolder)).toBeNull();
   });
 
   it("refuses when merge.autoStash=true is set with dirty changes and creates no stash", async () => {
