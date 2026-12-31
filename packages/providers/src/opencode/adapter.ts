@@ -50,6 +50,9 @@ const capabilities: ProviderCapabilities = {
   compact: true,
   projectModels: true,
   osSandbox: true,
+  // `websearch` is in `READING_ACTIONS`; `webfetch` clears `classifyFetch` without `allowedHosts`.
+  webSearch: true,
+  webFetch: true,
 };
 
 export interface OpenCodeAdapterOptions {

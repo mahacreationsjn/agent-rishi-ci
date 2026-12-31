@@ -27,7 +27,9 @@
   "osSandbox": true,
   "hookRuns": true,
   "systemPrompt": true,
-  "toolKinds": true
+  "toolKinds": true,
+  "webSearch": true,
+  "webFetch": true
  },
  "preamble": [],
  "turns": [

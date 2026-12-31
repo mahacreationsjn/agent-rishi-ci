@@ -8,6 +8,12 @@ import {
 import { AGENT_RISHI_HOME_RULE } from "../orchestration/prompts";
 import { commentersText, type UntrustedCommenter } from "./comment-trust";
 import { block } from "./prompt-block";
+import {
+  type DocsAccess,
+  docsAccessOf,
+  officialDocsGuidance,
+  reviewOfficialDocsGuidance,
+} from "./prompts-docs";
 import { SPEC_PENDING_STEP, specFeedback, specResumeStep } from "./prompts-spec";
 import {
   ANALYZE_GUIDANCE,
@@ -22,6 +28,7 @@ import { ANALYZE_SCOPE_GUIDANCE, formatSpecScopePromptBlock } from "./scope-chec
 
 export { lateReviewPrompt, REBASE_WHY, rebasePrompt, tooLargePrompt } from "./prompts-followups";
 export * from "./prompts-work";
+export { type DocsAccess, docsAccessOf };
 
 /**
  * Prompts of the software factory's pipelines (§10.1): the builder's steps (reproduce and fix a
@@ -126,7 +133,7 @@ export const workRules = (guided: boolean): string[] => [
 ];
 
 /** Step 2 of a bug: the fix, after the reproduction. */
-export function fixStep(item: FactoryItem): string {
+export function fixStep(item: FactoryItem, docsAccess?: DocsAccess | null): string {
   const test = item.investigation?.testPath ? ` (\`${item.investigation.testPath}\`)` : "";
   return [
     `**Create fix** (step 2 of the bug pipeline): make the reproduction${test} pass with the smallest correct change, and keep it as a regression test.`,
@@ -138,6 +145,8 @@ export function fixStep(item: FactoryItem): string {
         : ["The reported bug no longer happens", "A regression test covers it"],
     ),
     "",
+    officialDocsGuidance("build", docsAccess),
+    "",
     ...PR_STEPS,
     "- In `## Test results`, show the reproduction failing before your fix and passing after it.",
     "An independent reviewer checks the fix next. If it asks for changes, they come back to you.",
@@ -145,7 +154,7 @@ export function fixStep(item: FactoryItem): string {
 }
 
 /** Step 2 of a feature: the implementation, after the analysis. */
-export function implementStep(item: FactoryItem): string {
+export function implementStep(item: FactoryItem, docsAccess?: DocsAccess | null): string {
   const spec = item.investigation?.details;
   const scope = formatSpecScopePromptBlock(item.investigation);
   return [
@@ -155,6 +164,8 @@ export function implementStep(item: FactoryItem): string {
     "",
     "Acceptance criteria:",
     criteriaList(item.acceptanceCriteria),
+    "",
+    officialDocsGuidance("build", docsAccess),
     "",
     "- Add or update tests that prove every criterion, and update the docs the feature changes.",
     ...PR_STEPS,
@@ -177,17 +188,18 @@ function docsStep(item: FactoryItem): string {
   ].join("\n");
 }
 
-function reproduceStep(): string {
+function reproduceStep(docsAccess?: DocsAccess | null): string {
   return [
     "**Reproduce** (step 1): don't assume the report is right.",
     "- Write an automated test (preferred) or a small probe script that shows the bug, and run it. It must fail for the reason the issue describes.",
+    officialDocsGuidance("reproduce", docsAccess),
     "- Don't fix anything yet and don't open a pull request.",
     "- Call `factory_report_reproduction`: `reproduced: true` with `steps`, `command`, non-zero `exitCode`, failing `evidence`, and `testPath`; or `reproduced: false` with what you tried and what information is missing.",
     "Agent Rishi then gives you the next step.",
   ].join("\n");
 }
 
-function analyzeStep(item: FactoryItem, guided: boolean): string {
+function analyzeStep(item: FactoryItem, guided: boolean, docsAccess?: DocsAccess | null): string {
   const asked = specFeedback(item);
   return [
     "**Analyze** (step 1): don't assume the request is valid, or still missing.",
@@ -199,6 +211,7 @@ function analyzeStep(item: FactoryItem, guided: boolean): string {
       : []),
     "- Check whether it already exists or can already be done; write and run a small probe if that settles it.",
     "- Check that it fits the vision (and its out-of-scope list), the architecture, backward compatibility, and which docs would change.",
+    officialDocsGuidance("analyze", docsAccess),
     ...(guided ? [ANALYZE_GUIDANCE] : []),
     "- Don't implement anything yet and don't open a pull request.",
     `- Call \`factory_submit_analysis\`: \`implement\` with a short spec and testable acceptance criteria; or \`already_done\`, \`needs_info\` or \`out_of_scope\` with the reason. ${ANALYZE_SCOPE_GUIDANCE}`,
@@ -210,11 +223,11 @@ function analyzeStep(item: FactoryItem, guided: boolean): string {
  * A feature's step: Analyze, or the changes a person asked for to its spec; Implement once the
  * spec stands; nothing while the spec waits for a person's approval (`spec-approval.ts`).
  */
-function featureStep(item: FactoryItem, guided: boolean): string {
+function featureStep(item: FactoryItem, guided: boolean, docsAccess?: DocsAccess | null): string {
   if (item.specApproval?.state === "pending") return SPEC_PENDING_STEP;
   return item.investigation && !specFeedback(item)
-    ? implementStep(item)
-    : analyzeStep(item, guided);
+    ? implementStep(item, docsAccess)
+    : analyzeStep(item, guided, docsAccess);
 }
 
 /**
@@ -226,17 +239,18 @@ export function builderPrompt(
   vision: string,
   lessons: BriefLessons = NO_LESSONS,
   guided = COMPREHENSION_FIRST,
+  docsAccess?: DocsAccess | null,
 ): string {
   const type = item.type ?? "feature";
   // Items accepted before the pipelines existed have no type: build them to their criteria.
   const step = !item.type
-    ? implementStep(item)
+    ? implementStep(item, docsAccess)
     : type === "bug"
       ? item.investigation
-        ? fixStep(item)
-        : reproduceStep()
+        ? fixStep(item, docsAccess)
+        : reproduceStep(docsAccess)
       : type === "feature"
-        ? featureStep(item, guided)
+        ? featureStep(item, guided, docsAccess)
         : docsStep(item);
   const old = item.rebuiltFrom;
   const learned = lessonsBlock(lessons.lessons);
@@ -310,6 +324,7 @@ export function reviewerPrompt(
   lessons: BriefLessons = NO_LESSONS,
   staticQuality = "",
   guided = COMPREHENSION_FIRST,
+  docsAccess?: DocsAccess | null,
 ): string {
   const pr = item.pr ? `#${item.pr.number} (${item.pr.url})` : "the pull request";
   const read = localBase
@@ -323,6 +338,7 @@ export function reviewerPrompt(
     NON_INTERACTIVE_COMMANDS,
     `Judge: ${REVIEW_FOCUS[type]} Does it fit the vision and stay out of its out-of-scope list and protected areas? Are there tests that prove the behaviour (or are none needed)? Any security problems (injection, secrets, unsafe input, risky dependencies)?`,
     guided && type !== "docs" ? REVIEW_GUIDANCE : "",
+    type !== "docs" ? reviewOfficialDocsGuidance(docsAccess) : "",
     TESTS_NOTE,
     CI_IS_AUTHORITATIVE,
     UNTRUSTED_INPUT,

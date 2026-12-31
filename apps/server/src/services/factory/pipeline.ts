@@ -86,7 +86,10 @@ export async function reportReproduction(
     throw badRequest(`This is a ${item.type ?? "untyped"} item, not a bug`, "wrong_pipeline");
   }
   if (item.investigation) {
-    return { recorded: false, next: `Already recorded. Carry on:\n\n${fixStep(item)}` };
+    return {
+      recorded: false,
+      next: `Already recorded. Carry on:\n\n${fixStep(item, ctx.sessions.docsAccess?.(session.provider))}`,
+    };
   }
   if (report.reproduced) {
     if (report.exitCode === 0) {
@@ -156,7 +159,7 @@ export async function reportReproduction(
       "\nNext: Create fix.",
     ].join("\n"),
   );
-  return { recorded: true, next: fixStep(updated) };
+  return { recorded: true, next: fixStep(updated, ctx.sessions.docsAccess?.(session.provider)) };
 }
 
 const STOP_REASON: Record<Exclude<FactoryAnalysisReport["decision"], "implement">, string> = {
@@ -180,7 +183,10 @@ export async function submitAnalysis(
   if (item.investigation && !revising) {
     if (specPending(item))
       return { recorded: false, next: `Already recorded. ${SPEC_AWAITS_APPROVAL}` };
-    return { recorded: false, next: `Already recorded. Carry on:\n\n${implementStep(item)}` };
+    return {
+      recorded: false,
+      next: `Already recorded. Carry on:\n\n${implementStep(item, ctx.sessions.docsAccess?.(session.provider))}`,
+    };
   }
   const investigation: Investigation = {
     kind: "analysis",
@@ -247,5 +253,10 @@ export async function submitAnalysis(
         : "Next: Implement.",
     ].join("\n"),
   );
-  return { recorded: true, next: gated ? SPEC_AWAITS_APPROVAL : implementStep(updated) };
+  return {
+    recorded: true,
+    next: gated
+      ? SPEC_AWAITS_APPROVAL
+      : implementStep(updated, ctx.sessions.docsAccess?.(session.provider)),
+  };
 }
