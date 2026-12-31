@@ -60,6 +60,8 @@ export function tuningDraft(t: FactoryTuning): TuningDraft {
     reviewerProvider: t.reviewerProvider,
     reviewerModel: t.reviewerModel,
     reviewerFallback: t.reviewerFallback,
+    switchProviderOnLimit: t.switchProviderOnLimit,
+    switchProviderWaitMin: t.switchProviderWaitMin,
   };
 }
 

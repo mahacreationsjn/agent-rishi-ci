@@ -737,30 +737,30 @@ export class SessionService {
   }
 
   /** Create a planned fork, handoff or review and launch it, or queue it while a budget holds it. */
-  private launchPlan(plan: ForkPlan, operationId = randomUUID()): ForkSessionResponse {
-    const { repo } = this.deps;
+  launchPlan(
+    plan: ForkPlan,
+    operationId = randomUUID(),
+    onCreated?: (session: Session) => void,
+  ): ForkSessionResponse {
     const { session, meta, start } = plan;
     this.assertModelAllowed(session);
     const holds = this.budgetHolds(sessionBudgetTarget(session, session.id));
     if (holds.length > 0) {
       const orderKey = this.nextOrder();
-      repo.create(
-        { ...session, status: "queued" },
-        {
-          ...meta,
-          pending: {
-            workspace: start.workspace,
-            fork: start.fork,
-            ...(orderKey !== undefined ? { orderKey } : {}),
-            operationId,
-            heldBy: holds,
-          },
-        },
-      );
+      const pending = {
+        workspace: start.workspace,
+        fork: start.fork,
+        ...(orderKey !== undefined ? { orderKey } : {}),
+        operationId,
+        heldBy: holds,
+      };
+      this.deps.repo.create({ ...session, status: "queued" }, { ...meta, pending });
+      onCreated?.(session);
       this.notifyHeldChanged();
       return { sessionId: session.id, status: "queued", heldBy: holds };
     }
-    repo.create(session, meta);
+    this.deps.repo.create(session, meta);
+    onCreated?.(session);
     this.launchInBackground(session.id, undefined, start.workspace, start.fork, { operationId });
     return { sessionId: session.id };
   }

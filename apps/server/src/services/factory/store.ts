@@ -19,6 +19,7 @@ import {
   factoryLoops,
 } from "../../db/schema-factory";
 import type { EventStore } from "../../events/store";
+import { folderKey } from "../sessions/repo";
 import { ItemReads } from "./item-reads";
 import { localDay } from "./policy";
 import { keepScoutReports } from "./scout-merge";
@@ -316,6 +317,20 @@ export class FactoryStore {
       .orderBy(desc(factoryItems.updatedAt))
       .all()
       .map((r) => withItemDefaults(r.item));
+  }
+
+  /** True when any item's in-progress provider switch holds `worktreePath` (`limit-switch.ts`). */
+  holdsWorktree(worktreePath: string): boolean {
+    const target = folderKey(worktreePath);
+    const rows = this.db
+      .select({ item: factoryItems.item })
+      .from(factoryItems)
+      .where(sql`json_extract(${factoryItems.item}, '$.pendingSwitch.worktreePath') is not null`)
+      .all();
+    return rows.some((r) => {
+      const held = r.item.pendingSwitch?.worktreePath;
+      return typeof held === "string" && folderKey(held) === target;
+    });
   }
 
   /** The item a builder, reviewer or revert session works on. */

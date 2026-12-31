@@ -43,7 +43,7 @@ function refusedOpen(sessionId: string) {
 /** The session's turn fails on its provider's usage limit; it waits idle for a retry. */
 function hitsUsageLimit(sessionId: string) {
   const T = `t-${sessionId}`;
-  const retryAt = new Date(Date.now() + 30 * 60_000).toISOString();
+  const retryAt = new Date(Date.now() + 2 * 60 * 60_000).toISOString();
   env.store.append(
     [
       { type: "thread.started", thread: { id: T } } as const,

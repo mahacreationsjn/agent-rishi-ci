@@ -515,6 +515,8 @@ Settings are **enforced by the server**, never left to agent judgement. Open the
 | `scoutProvider` / `scoutModel` | The scout: Scout provider / Scout model (the scout and its area reviewers) | `auto` (**Automatic**: the project's provider, else the agent role's) / `null` (the provider's default) |
 | `reviewerProvider` / `reviewerModel` | Agents: Reviewer provider / Reviewer model | `auto` (**Automatic**: a different provider from the builder's) / `null` (the provider's default) |
 | `reviewerFallback` | Agents: When the reviewer's provider is unavailable | `builder` |
+| `switchProviderOnLimit` | Agents: Switch provider at a usage limit (in-progress builders and reviewers move to another eligible provider when the reset is further away than the wait time) | `true` |
+| `switchProviderWaitMin` | Agents: Wait before switching (minutes) (`0` switches immediately; resets nearer than this are waited for) | `30` |
 | `areas` (dark factory: the review areas the scout may use) | API only | all eight |
 | `idleGraceMin` (minutes a builder or reviewer may stay idle after its last turn, once reminded of its step, before the item or review fails) | API only | `10` |
 
@@ -533,6 +535,12 @@ New builders, reviewers and scouts start only on an **available** provider: inst
   - **Review on any available provider** (`any`);
   - **Wait until it is available again** (`wait`).
 - **No provider available at all:** the build or review waits, whatever the setting, and the item says until when ("Waiting: no review provider available until …"). No new scout or area reviewer starts either.
+
+**Switching provider at a usage limit.** With **Switch provider at a usage limit** on (the default) and a reset further away than **Wait before switching** (default 30 minutes; or unknown):
+
+- **Builders** stop cleanly (waiting for the old agent and any processes in its worktree to exit), then the replacement takes over the **exact same worktree, branch and open pull request** — keeping uncommitted changes, untracked files and ignored files (`node_modules`, build caches), with no second pull request opened. Its spec and approval state, revise round count, cumulative spend against the per-item cap, and queued factory requests carry over. The old session is stopped so a later reset never resumes it, and clearing its worktree ownership ensures archiving or cleaning it up never removes the worktree or branch the new session uses (including across a restart in the middle of the switch).
+- **Reviewers** are replaced using the same rules, preferring a provider different from the builder's whenever one is available.
+- **Eligibility** matches new work: installed, signed in, not at its limit, allowed by the model profile and budgets. It never switches to a token-billed (`api`) provider when the current provider isn't (`subscription` moves only to `subscription`; `unknown` excludes `api`), makes **at most two switches per item**, and never bounces back to a provider still at its limit. With no eligible provider, the item waits and says why. Each completed switch is noted once on the item and once in the inbox.
 
 The item's page notes when a review didn't run where the settings asked, and why.
 

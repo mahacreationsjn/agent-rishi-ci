@@ -715,6 +715,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     stopSession: (id) => (sessions as SessionService).stop(id),
     sandboxes,
     inbox,
+    isWorktreeHeld: (path) => factory.data.holdsWorktree(path),
     ...opts.worktreeCleanup,
     log: opts.log,
   });

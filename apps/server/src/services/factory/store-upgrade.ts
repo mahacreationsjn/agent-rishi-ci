@@ -18,6 +18,7 @@ export const ITEM_DEFAULTS = {
   investigation: null,
   specApproval: null,
   nudges: {},
+  pendingSwitch: null,
   seenCommenters: [],
   largeChange: null,
   sessionsArchivedAt: null,
