@@ -193,6 +193,24 @@ ${PR_FIELDS}`;
 
 const REAL_FAILED = new Set(["FAILURE", "TIMED_OUT", "ACTION_REQUIRED"]);
 const NON_FAILED = new Set(["CANCELLED", "STARTUP_FAILURE", "ERROR"]);
+const NON_FAILED_LOWER = new Set(["cancelled", "startup_failure", "error"]);
+
+/**
+ * True when a PR's checks are still genuinely unsettled (still running, missing/expected, or
+ * stale head commit). Cancelled, startup-failure, and runner-error runs with nothing running are
+ * settled so polling stops treating them as in progress.
+ */
+export function hasUnsettledChecks(summary: GithubChecksSummary): boolean {
+  if (summary.state !== "pending") return false;
+  if (summary.pending > 0 || summary.checks.length === 0) return true;
+  const hasNonFailure = summary.checks.some(
+    (c) =>
+      c.status.toLowerCase() === "completed" &&
+      c.conclusion !== null &&
+      NON_FAILED_LOWER.has(c.conclusion.toLowerCase()),
+  );
+  return !hasNonFailure;
+}
 
 /** Summarise a head commit's check runs and commit statuses. */
 export function summarizeChecks(

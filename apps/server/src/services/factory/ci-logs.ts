@@ -107,9 +107,51 @@ export interface ExtractedFailure {
   truncated: boolean;
 }
 
+const STACK_LINE = /^\s*(?:❯\s+\S+|at\s+(?:\S+\s+\()?\S+:\d+:\d+\)?|File ".*", line \d+)/;
+const CLEANUP_START =
+  /^(?:Post job cleanup\.|##\[group\]Post\s|Cleaning up orphan processes|Evaluate and set job outputs|Complete job)/i;
+const SUMMARY_LINE =
+  /^\s*(?:Test Files\s+\d+|Tests\s+\d+|FAIL\s+\d+\s+tests?|Passed:\s+\d+|Failed:\s+\d+)/;
+const FIRST_FAILURE_MAX_AFTER = 30;
+const FIRST_FAILURE_FALLBACK_AFTER = 20;
+const OTHER_FAILURE_MAX_AFTER = 12;
+
+/** Drop the runner's post-job cleanup lines after the last `##[error]` (or trailing cleanup). */
+function dropRunnerCleanup(lines: string[]): { lines: string[]; dropped: boolean } {
+  let lastError = -1;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if ((lines[i] ?? "").includes("##[error]")) {
+      lastError = i;
+      break;
+    }
+  }
+  const searchFrom = lastError >= 0 ? lastError + 1 : 0;
+  for (let i = searchFrom; i < lines.length; i++) {
+    if (CLEANUP_START.test((lines[i] ?? "").trim())) {
+      return { lines: lines.slice(0, i), dropped: true };
+    }
+  }
+  return { lines, dropped: false };
+}
+
+/** Find the end index for a failure hit: extend through its stack line (bounded). */
+function failureWindowEnd(
+  lines: string[],
+  hit: number,
+  maxAfter: number,
+  fallback: number,
+): number {
+  const limit = Math.min(lines.length - 1, hit + maxAfter);
+  for (let i = hit + 1; i <= limit; i++) {
+    if (STACK_LINE.test(lines[i] ?? "")) return i;
+  }
+  return Math.min(lines.length - 1, hit + fallback);
+}
+
 /**
  * Extract up to `maxLines` lines around the failure from a CI job log, identifying failing tests
- * and the primary error line, with all secrets redacted.
+ * and the primary error line, dropping post-job cleanup lines, extending the first failure window
+ * through its stack line, and redacting all secrets.
  */
 export function extractFailureExcerpt(
   rawLog: string,
@@ -119,14 +161,18 @@ export function extractFailureExcerpt(
   const known = opts.known ?? [];
   const rawLines = rawLog.split(/\r?\n/).map(cleanLogLine);
   while (rawLines.length > 0 && rawLines[rawLines.length - 1] === "") rawLines.pop();
+  const { lines: trimmedLines, dropped } = dropRunnerCleanup(rawLines);
+  while (trimmedLines.length > 0 && trimmedLines[trimmedLines.length - 1] === "") {
+    trimmedLines.pop();
+  }
 
   const failingTests: string[] = [];
   const seenTests = new Set<string>();
   const hitIndices: number[] = [];
   let error: string | null = null;
 
-  for (let i = 0; i < rawLines.length; i++) {
-    const line = rawLines[i] ?? "";
+  for (let i = 0; i < trimmedLines.length; i++) {
+    const line = trimmedLines[i] ?? "";
     if (!FAILURE_LINE.test(line)) continue;
     hitIndices.push(i);
     for (const pattern of TEST_NAME_PATTERNS) {
@@ -147,26 +193,32 @@ export function extractFailureExcerpt(
   }
 
   let selected: number[];
-  if (rawLines.length <= maxLines) {
-    selected = rawLines.map((_, idx) => idx);
+  if (trimmedLines.length <= maxLines) {
+    selected = trimmedLines.map((_, idx) => idx);
   } else if (hitIndices.length === 0) {
-    const start = Math.max(0, rawLines.length - maxLines);
-    selected = Array.from({ length: rawLines.length - start }, (_, i) => start + i);
+    const start = Math.max(0, trimmedLines.length - maxLines);
+    selected = Array.from({ length: trimmedLines.length - start }, (_, i) => start + i);
   } else {
     const keep = new Set<number>();
-    const addWindow = (center: number, before: number, after: number) => {
-      const from = Math.max(0, center - before);
-      const to = Math.min(rawLines.length - 1, center + after);
-      for (let idx = from; idx <= to; idx++) keep.add(idx);
+    const addRange = (from: number, to: number) => {
+      const lo = Math.max(0, from);
+      const hi = Math.min(trimmedLines.length - 1, to);
+      for (let idx = lo; idx <= hi && keep.size < maxLines; idx++) keep.add(idx);
     };
-    for (const hit of hitIndices) {
-      if (keep.size >= maxLines) break;
-      addWindow(hit, 2, 4);
+    const first = hitIndices[0] as number;
+    addRange(
+      first - 2,
+      failureWindowEnd(trimmedLines, first, FIRST_FAILURE_MAX_AFTER, FIRST_FAILURE_FALLBACK_AFTER),
+    );
+    for (let h = 1; h < hitIndices.length && keep.size < maxLines; h++) {
+      const hit = hitIndices[h] as number;
+      if (keep.has(hit)) continue;
+      addRange(hit - 1, failureWindowEnd(trimmedLines, hit, OTHER_FAILURE_MAX_AFTER, 8));
     }
-    // Always keep the last few summary lines if there is room.
-    const tailStart = Math.max(0, rawLines.length - 8);
-    for (let idx = tailStart; idx < rawLines.length && keep.size < maxLines; idx++) {
-      keep.add(idx);
+    // Keep concise test summary lines (before cleanup) if room remains.
+    for (let i = Math.max(0, trimmedLines.length - 12); i < trimmedLines.length; i++) {
+      if (keep.size >= maxLines) break;
+      if (SUMMARY_LINE.test(trimmedLines[i] ?? "")) keep.add(i);
     }
     selected = [...keep].sort((a, b) => a - b).slice(0, maxLines);
   }
@@ -175,7 +227,7 @@ export function extractFailureExcerpt(
   for (let i = 0; i < selected.length; i++) {
     const idx = selected[i] as number;
     if (i > 0 && idx > (selected[i - 1] as number) + 1) lines.push("...");
-    lines.push(rawLines[idx] ?? "");
+    lines.push(trimmedLines[idx] ?? "");
   }
   const finalLines = lines.length > maxLines ? lines.slice(0, maxLines) : lines;
   const excerpt = redactCiText(finalLines.join("\n"), known);
@@ -183,7 +235,7 @@ export function extractFailureExcerpt(
     failingTests: failingTests.slice(0, 10),
     error,
     excerpt,
-    truncated: rawLines.length > selected.length,
+    truncated: dropped || trimmedLines.length > selected.length,
   };
 }
 

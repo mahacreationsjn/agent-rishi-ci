@@ -11,7 +11,7 @@ import type { EventStore } from "../../events/store";
 import { errorMessage, safely } from "../errors";
 import { type GithubClient, GithubNotConnectedError, GithubRateLimitError } from "./client";
 import { diffIssue, diffPr, type RestIssue, toGithubIssue } from "./diff";
-import { fetchPullRequests, type GqlPullRequest, toGithubPr } from "./graphql";
+import { fetchPullRequests, type GqlPullRequest, hasUnsettledChecks, toGithubPr } from "./graphql";
 import { isAgentRishiComment, withoutMarker } from "./issues";
 import type { GithubStore, SyncState } from "./store";
 
@@ -265,7 +265,7 @@ export class GithubSync {
     const refresh = new Set(changedPrs);
     const sessionBranches = this.sessionBranches(projectId);
     for (const pr of open) {
-      const unsettled = pr.checks.state === "pending" || pr.mergeable === "unknown";
+      const unsettled = hasUnsettledChecks(pr.checks) || pr.mergeable === "unknown";
       // An unlinked PR whose head branch a session now works on is linked on this poll.
       const linkable =
         pr.sessionId === null && pr.fromFork !== true && sessionBranches.has(pr.headBranch);

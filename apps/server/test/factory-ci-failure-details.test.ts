@@ -1,5 +1,5 @@
-import type { GithubCheck } from "@agent-rishi/contracts";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { FactoryItem, type GithubCheck } from "@agent-rishi/contracts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CI_LOG_MAX_LINES,
   extractFailureExcerpt,
@@ -7,9 +7,13 @@ import {
   formatCiFailurePromptBlock,
   parseActionsUrl,
 } from "../src/services/factory/ci-logs";
-import { readCheckFailures } from "../src/services/factory/github-port-ci";
+import {
+  clearJobLogCache,
+  MAX_RAW_LOG_BYTES,
+  readCheckFailures,
+} from "../src/services/factory/github-port-ci";
 import type { GithubService } from "../src/services/github/github-service";
-import { summarizeChecks, toGithubPr } from "../src/services/github/graphql";
+import { hasUnsettledChecks, summarizeChecks, toGithubPr } from "../src/services/github/graphql";
 import { createFactoryEnv, type FactoryEnv } from "./support/factory-env";
 import { factorySteps } from "./support/factory-steps";
 
@@ -26,6 +30,7 @@ import { factorySteps } from "./support/factory-steps";
  */
 
 let env: FactoryEnv;
+beforeEach(() => clearJobLogCache());
 afterEach(() => env?.close());
 const { item, tick, enable, backlogItem, review } = factorySteps(() => env);
 
@@ -246,6 +251,74 @@ describe("CI failure log extraction and formatting", () => {
     expect(prompt).toContain("[redacted]");
   });
 
+  it("caches finished job log extracts so two reads fetch once, and caps huge raw logs", async () => {
+    const calls: string[] = [];
+    const hugePrefix = "x".repeat(MAX_RAW_LOG_BYTES + 1024);
+    const gh = mockGithub({
+      jobs: [
+        {
+          id: 901,
+          name: "windows-tests",
+          html_url: "https://github.com/acme/app/actions/runs/500/job/901",
+          conclusion: "failure",
+        },
+      ],
+      logs: {
+        901: `${hugePrefix}\n× handles huge output 3ms\nAssertionError: expected 1 to be 2\n`,
+      },
+      onCall: (call) => calls.push(call),
+    });
+    const checks: GithubCheck[] = [
+      {
+        name: "ci/windows",
+        status: "completed",
+        conclusion: "failure",
+        url: "https://github.com/acme/app/actions/runs/500/job/901",
+      },
+    ];
+    const first = await readCheckFailures(gh, checks);
+    const second = await readCheckFailures(gh, checks);
+    expect(calls).toEqual(["getJob", "GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs"]);
+    expect(first.failedCheckDetails[0]?.failingTests).toEqual(["handles huge output"]);
+    expect(second.failedCheckDetails[0]?.failingTests).toEqual(["handles huge output"]);
+    expect(second.failedCheckDetails[0]?.excerpt?.split("\n").length).toBeLessThanOrEqual(
+      CI_LOG_MAX_LINES,
+    );
+  });
+
+  it("keeps the full assertion diff up to its stack line and drops post-job cleanup output", () => {
+    const filler = Array.from({ length: 40 }, (_, i) => `step log ${i}`);
+    const log = [
+      ...filler,
+      "2026-12-31T10:01:00.000Z FAIL test/windows.test.ts",
+      "2026-12-31T10:01:00.001Z × resolves drive path 8ms",
+      "2026-12-31T10:01:00.002Z AssertionError: expected value to match",
+      "2026-12-31T10:01:00.003Z",
+      "2026-12-31T10:01:00.004Z - Expected:",
+      "2026-12-31T10:01:00.005Z + Received:",
+      "2026-12-31T10:01:00.006Z",
+      '2026-12-31T10:01:00.007Z - "C:/repo/src/index.ts"',
+      '2026-12-31T10:01:00.008Z + "C:\\\\repo\\\\src\\\\index.ts"',
+      "2026-12-31T10:01:00.009Z",
+      "2026-12-31T10:01:00.010Z  ❯ test/windows.test.ts:42:18",
+      "2026-12-31T10:01:01.000Z ##[error]Process completed with exit code 1.",
+      "2026-12-31T10:01:02.000Z Post job cleanup.",
+      "2026-12-31T10:01:03.000Z ##[group]Post Run actions/checkout@v4",
+      "2026-12-31T10:01:04.000Z /usr/bin/git version",
+      "2026-12-31T10:01:05.000Z Cleaning up orphan processes",
+    ].join("\n");
+
+    const extracted = extractFailureExcerpt(log);
+    expect(extracted.excerpt).toContain("Expected:");
+    expect(extracted.excerpt).toContain("Received:");
+    expect(extracted.excerpt).toContain('"C:/repo/src/index.ts"');
+    expect(extracted.excerpt).toContain('"C:\\\\repo\\\\src\\\\index.ts"');
+    expect(extracted.excerpt).toContain("❯ test/windows.test.ts:42:18");
+    expect(extracted.excerpt).not.toContain("Post job cleanup");
+    expect(extracted.excerpt).not.toContain("Cleaning up orphan processes");
+    expect(extracted.excerpt).not.toContain("Post Run actions/checkout");
+  });
+
   it("treats a job that timed out before starting any step as a non-failure rerun", async () => {
     const gh = mockGithub({
       jobs: [
@@ -305,11 +378,13 @@ describe("factory loop CI handling", () => {
     await tick();
     expect(reviseMessages(created.id)).toHaveLength(0);
     expect(item(created.id).nudges.ci_rerun_1).toBeTruthy();
+    expect(() => FactoryItem.parse(item(created.id))).not.toThrow();
 
     // Recovery puts it back in verifying and asks for a new run (attempt 1: empty commit or integrator).
     await tick();
     expect(item(created.id).stage).toBe("verifying");
     expect(item(created.id).nudges[`ci_kicked_${pr.headSha}`]).toBeTruthy();
+    expect(() => FactoryItem.parse(item(created.id))).not.toThrow();
 
     // New commit comes in, and gets cancelled a 2nd time.
     pr.headSha = "head201-b";
@@ -319,6 +394,7 @@ describe("factory loop CI handling", () => {
     await tick();
     expect(reviseMessages(created.id)).toHaveLength(0);
     expect(item(created.id).nudges.ci_rerun_2).toBeTruthy();
+    expect(() => FactoryItem.parse(item(created.id))).not.toThrow();
 
     // Recovery asks for a new run (attempt 2).
     await tick();
@@ -367,7 +443,10 @@ describe("factory loop CI handling", () => {
     await env.setStatus(builder, "idle");
     await tick();
     await tick();
-    expect(item(created.id).nudges[`ci_flaky_${pr.headSha}`]).toBe("handles timeout under load");
+    expect(item(created.id).ciFlakyFailures?.[pr.headSha as string]).toBe(
+      "handles timeout under load",
+    );
+    expect(() => FactoryItem.parse(item(created.id))).not.toThrow();
 
     // Same head commit passes on a re-run (no code change).
     pr.checks = "success";
@@ -383,6 +462,66 @@ describe("factory loop CI handling", () => {
     expect(item(created.id).note).toContain("handles timeout under load");
     expect(item(created.id).note).toMatch(/failed only once/i);
     expect(item(created.id).stage).toBe("watching");
+    expect(() => FactoryItem.parse(item(created.id))).not.toThrow();
+  });
+
+  it("marks cancelled/errored runs settled for sync while keeping running/expected checks unsettled", () => {
+    const cancelled = summarizeChecks({
+      state: "FAILURE",
+      contexts: {
+        nodes: [
+          {
+            __typename: "CheckRun",
+            name: "ci/test",
+            status: "COMPLETED",
+            conclusion: "CANCELLED",
+            detailsUrl: null,
+          },
+        ],
+      },
+    });
+    expect(hasUnsettledChecks(cancelled)).toBe(false);
+
+    const errored = summarizeChecks({
+      state: "ERROR",
+      contexts: {
+        nodes: [
+          {
+            __typename: "StatusContext",
+            context: "ci/runner",
+            state: "ERROR",
+            targetUrl: null,
+          },
+        ],
+      },
+    });
+    expect(hasUnsettledChecks(errored)).toBe(false);
+
+    const expectedMissing = summarizeChecks({
+      state: "EXPECTED",
+      contexts: {
+        nodes: [
+          { __typename: "StatusContext", context: "ci/build", state: "SUCCESS", targetUrl: null },
+        ],
+      },
+    });
+    expect(hasUnsettledChecks(expectedMissing)).toBe(true);
+
+    const running = summarizeChecks({
+      state: "PENDING",
+      contexts: {
+        nodes: [
+          {
+            __typename: "CheckRun",
+            name: "ci/test",
+            status: "IN_PROGRESS",
+            conclusion: null,
+            detailsUrl: null,
+          },
+        ],
+      },
+    });
+    expect(hasUnsettledChecks(running)).toBe(true);
   });
 
   it("never reports green when a second status arrives late or is expected", () => {

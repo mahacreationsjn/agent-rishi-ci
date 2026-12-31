@@ -25,7 +25,6 @@ import { joinQueue, leaveQueue } from "./queue";
 import {
   advanceConflicting,
   baseBranchOf,
-  CI_FLAKY,
   restoreForAudit,
   settleConflict,
   trackHead,
@@ -183,21 +182,22 @@ export async function advanceVerifying(
   });
   const ciCheck = checks.find((c) => c.name === "ci");
   const headSha = pr.headSha ?? "";
-  const flakyKey = headSha ? `${CI_FLAKY}${headSha}` : null;
   let current = ctx.store.updateItem(item.id, (i) => {
     const nextNudges = nudgesFor(i.nudges, i.review);
-    const previousFlake = flakyKey ? i.nudges[flakyKey] : undefined;
+    const previousFlake = headSha ? i.ciFlakyFailures?.[headSha] : undefined;
+    let nextFlaky: Record<string, string> = {};
     let flakyNote: string | null = null;
     if (
-      flakyKey &&
+      headSha &&
       pr.checks === "failure" &&
       ciCheck?.state === "fail" &&
       !notAuthorFixable(ciCheck)
     ) {
-      nextNudges[flakyKey] = flakyFailureSummary(pr.failedChecks, pr.failedCheckDetails);
-    } else if (flakyKey && pr.checks === "success" && previousFlake) {
-      delete nextNudges[flakyKey];
+      nextFlaky = { [headSha]: flakyFailureSummary(pr.failedChecks, pr.failedCheckDetails) };
+    } else if (headSha && pr.checks === "success" && previousFlake) {
       flakyNote = `CI passed on a new run of ${headSha.slice(0, 7)}; failed only once (possible flake): ${previousFlake}`;
+    } else if (headSha && previousFlake) {
+      nextFlaky = { [headSha]: previousFlake };
     }
     return {
       ...i,
@@ -205,6 +205,7 @@ export async function advanceVerifying(
       ...(flakyNote ? { note: flakyNote } : {}),
       checks: sameChecks(i.checks, checks) ? i.checks : checks,
       nudges: nextNudges,
+      ciFlakyFailures: nextFlaky,
     };
   });
 

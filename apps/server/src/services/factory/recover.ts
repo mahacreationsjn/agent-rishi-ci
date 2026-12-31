@@ -96,7 +96,6 @@ function freshNudges(nudges: FactoryItem["nudges"], at: string): FactoryItem["nu
       k.startsWith("fix_") ||
       k.startsWith("rebase_") ||
       k.startsWith("ci_rerun_") ||
-      k.startsWith("ci_flaky_") ||
       // The reviewer, when it stays, still answers for the head it was asked about.
       k.startsWith(ASKED) ||
       k === "rereview_pending" ||
