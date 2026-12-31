@@ -19,3 +19,12 @@ it("stops a git whose output is more than the runner can hold, and takes one tha
   const { stdout } = await git(repo, ["diff", "--cached"]);
   expect(stdout.length).toBeGreaterThan(2_000_000);
 });
+
+it("includes stdout in git_failed when stderr is empty", async () => {
+  // `git diff --exit-code` exits 1 with the diff on stdout and nothing on stderr.
+  writeFileSync(join(repo, "a.txt"), "changed-stdout-line\n");
+  await expect(git(repo, ["diff", "--exit-code"])).rejects.toMatchObject({
+    code: "git_failed",
+    message: expect.stringContaining("+changed-stdout-line"),
+  });
+});
