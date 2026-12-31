@@ -1,7 +1,6 @@
-import type { ModelInfo } from "@agent-rishi/contracts";
 import type { SessionConfigChange } from "../adapter";
 import { explicitModel } from "../util/model";
-import { readCodexModels } from "./models";
+import { readAllCodexModels } from "./models";
 import type { Model } from "./protocol/v2";
 import type { CodexRpc } from "./rpc";
 
@@ -41,9 +40,10 @@ export async function turnModel(
 
 /**
  * After a new thread starts with no chosen model, compare the model and provider Codex reported
- * (`thread/start`) with the account's `model/list`. When the thread uses the default provider,
- * the list was read, and that model isn't in it, return the list's own default and a warning
- * for the session. Otherwise return undefined so Codex keeps its choice.
+ * (`thread/start`) with the account's full `model/list` (including hidden models). When the
+ * thread uses the default provider, the list was read, and that model isn't in it, return the
+ * list's own visible default and a warning for the session. Otherwise return undefined so Codex
+ * keeps its choice.
  */
 export async function resolveAccountModel(
   rpc: CodexRpc,
@@ -54,14 +54,14 @@ export async function resolveAccountModel(
   if (provider && provider !== "openai") return undefined;
   const started = model?.trim();
   if (!started) return undefined;
-  let offered: ModelInfo[];
+  let offered: Model[];
   try {
-    offered = await readCodexModels(rpc);
+    offered = await readAllCodexModels(rpc, { includeHidden: true });
   } catch {
     return undefined;
   }
-  if (!offered.length || offered.some((m) => m.id === started)) return undefined;
-  const fallback = offered.find((m) => m.isDefault)?.id;
+  if (!offered.length || offered.some((m) => m.model === started)) return undefined;
+  const fallback = offered.find((m) => !m.hidden && m.isDefault && m.model)?.model;
   if (!fallback) return undefined;
   return {
     model: fallback,

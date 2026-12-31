@@ -102,7 +102,11 @@ const PAGES = {
 
 function modelList(msg) {
   if (mode === "error") return send({ id: msg.id, error: { code: -32603, message: "no models" } });
-  if (mode === "paged") return send({ id: msg.id, result: PAGES[msg.params?.cursor ?? "first"] });
+  if (mode === "paged") {
+    const page = PAGES[msg.params?.cursor ?? "first"];
+    const data = msg.params?.includeHidden ? page.data : page.data.filter((m) => !m.hidden);
+    return send({ id: msg.id, result: { ...page, data } });
+  }
   return send({
     id: msg.id,
     result: {

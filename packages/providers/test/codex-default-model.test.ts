@@ -120,6 +120,21 @@ describe("Codex session default model", () => {
     expect(notices(events)).toEqual([]);
   });
 
+  it("keeps a supported model that is hidden from the picker", async () => {
+    process.env.FAKE_CODEX_CONFIG_MODEL = "gpt-internal";
+    process.env.FAKE_CODEX_MODEL_LIST = "paged";
+    const { session, events } = await openSession();
+    await session.send({ text: "Hello", attachments: [] });
+    await vi.waitFor(() => expect(ended(events)).toHaveLength(1), WAIT);
+
+    expect(ended(events)[0]).toEqual(expect.objectContaining({ type: "turn.completed" }));
+    expect(calls("turn/start").map((p) => p.model)).toEqual([undefined]);
+    expect(notices(events)).toEqual([]);
+    expect(
+      requests().some((r) => r.method === "model/list" && r.params?.includeHidden === true),
+    ).toBe(true);
+  });
+
   it("keeps the reported model when model/list cannot be read", async () => {
     process.env.FAKE_CODEX_MODEL_LIST = "error";
     const { session, events } = await openSession();

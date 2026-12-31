@@ -82,18 +82,27 @@ async function fetchModels(exe: ResolvedCommand, signal: AbortSignal): Promise<M
   return readCodexModels(rpc);
 }
 
-/** Every page of a running app-server's `model/list`: what the account can use. */
-export async function readCodexModels(rpc: CodexRpc): Promise<ModelInfo[]> {
+/** Every page of a running app-server's raw `model/list` entries. */
+export async function readAllCodexModels(
+  rpc: CodexRpc,
+  opts: { includeHidden?: boolean } = {},
+): Promise<Model[]> {
   const models: Model[] = [];
   let cursor: string | null = null;
   for (let page = 0; page < MAX_PAGES; page += 1) {
-    const res: ModelListResponse = await rpc.request<ModelListResponse>(
-      "model/list",
-      cursor ? { cursor } : {},
-    );
+    const params = {
+      ...(cursor ? { cursor } : {}),
+      ...(opts.includeHidden ? { includeHidden: true } : {}),
+    };
+    const res: ModelListResponse = await rpc.request<ModelListResponse>("model/list", params);
     models.push(...(res.data ?? []));
     cursor = res.nextCursor ?? null;
     if (!cursor) break;
   }
-  return visibleCodexModels(models);
+  return models;
+}
+
+/** Every page of a running app-server's `model/list`: what the account can use. */
+export async function readCodexModels(rpc: CodexRpc): Promise<ModelInfo[]> {
+  return visibleCodexModels(await readAllCodexModels(rpc));
 }
