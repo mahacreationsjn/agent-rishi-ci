@@ -1,9 +1,12 @@
+import { DEFAULT_MAX_CLI_UPDATE_MS } from "@agent-rishi/providers";
 import { CommandError } from "./errors";
 
-export const DEFAULT_MAX_CLI_UPDATE_MS = 5 * 60_000;
+export { DEFAULT_MAX_CLI_UPDATE_MS };
 
 export interface UpdateLockHandle {
   readonly gen: number;
+  readonly deadlineAt: number;
+  readonly remainingMs: () => number;
   readonly isCurrent: () => boolean;
   readonly release: () => void;
 }
@@ -72,6 +75,7 @@ export class CliUpdateGate {
 
     const gen = this.nextGen++;
     const maxUpdateMs = this.opts.maxUpdateMs ?? DEFAULT_MAX_CLI_UPDATE_MS;
+    const deadlineAt = Date.now() + maxUpdateMs;
     const timer = setTimeout(() => {
       const current = this.active.get(providerId);
       if (current?.gen === gen) {
@@ -82,6 +86,7 @@ export class CliUpdateGate {
     timer.unref();
     this.active.set(providerId, { gen, timer });
 
+    const remainingMs = () => Math.max(0, deadlineAt - Date.now());
     const isCurrent = () => this.active.get(providerId)?.gen === gen;
     const release = () => {
       const current = this.active.get(providerId);
@@ -89,7 +94,7 @@ export class CliUpdateGate {
       clearTimeout(current.timer);
       this.active.delete(providerId);
     };
-    return { gen, isCurrent, release };
+    return { gen, deadlineAt, remainingMs, isCurrent, release };
   }
 
   /** Clear all deadline timers on runner shutdown. */

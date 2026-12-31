@@ -71,4 +71,27 @@ describe("ProviderCliUpdateInfo", () => {
       "Ubuntu WSL (WSL): 0.159.0",
     );
   });
+
+  it("shows which file was found and why it was left alone for report-only rows", () => {
+    renderWithClient(
+      <ProviderCliUpdateInfo
+        entry={makeEntry({
+          providerId: "opencode",
+          displayName: "OpenCode",
+          executablePath: "C:\\Users\\me\\custom\\opencode.cmd",
+          ownership: "unknown",
+          ownershipReason:
+            "Not in a known installer folder and no matching @opencode/cli package was found beside it",
+          updateCommand: null,
+          canAutoUpdate: false,
+          canRollback: false,
+        })}
+        onUpdate={vi.fn()}
+        updating={false}
+      />,
+    );
+    expect(screen.queryByTestId("cli-update-now-opencode")).toBeNull();
+    expect(screen.getByText(/no matching @opencode\/cli package/)).toBeTruthy();
+    expect(screen.getByText("C:\\Users\\me\\custom\\opencode.cmd")).toBeTruthy();
+  });
 });
