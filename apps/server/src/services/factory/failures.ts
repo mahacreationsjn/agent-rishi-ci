@@ -12,6 +12,7 @@ import { MERGE_QUEUED } from "./queue";
 import { repairSlot } from "./rebase";
 import { reviseRoundsAllowed } from "./rereview";
 import { revertBlocked } from "./revert-blocked";
+import { reviseCommentsBlock } from "./review-comments";
 
 /**
  * Failed merge checks (§10.1, Review and revise): a revise round when one is allowed, the
@@ -104,7 +105,7 @@ export async function handleFailure(
     }
     const result = await ctx.sessions.message(
       builder.id,
-      fixPrompt(item, failed, conflictsWith, ciFailures),
+      fixPrompt(item, failed, conflictsWith, ciFailures, await reviseCommentsBlock(ctx, item)),
       `${item.id}:fix:${item.attempts + 1}`,
     );
     if (result.heldBy?.length || result.awaitingFactoryAdmission) {

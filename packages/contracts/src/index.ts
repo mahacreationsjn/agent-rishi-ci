@@ -44,6 +44,7 @@ export * from "./factory-needs-you";
 export * from "./factory-pipeline";
 export * from "./factory-prs";
 export * from "./factory-retry";
+export * from "./factory-review-proof";
 export * from "./factory-scorecard";
 export * from "./factory-spot-checks";
 export * from "./factory-vision-api";

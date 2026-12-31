@@ -16,6 +16,7 @@ import {
   officialDocsGuidance,
   reviewOfficialDocsGuidance,
 } from "./prompts-docs";
+import { PROVE_AGAIN, PROVE_EACH_RULE } from "./prompts-review-proof";
 import { SPEC_PENDING_STEP, specFeedback, specResumeStep } from "./prompts-spec";
 import {
   ANALYZE_GUIDANCE,
@@ -24,6 +25,7 @@ import {
   FOREGROUND_COMMANDS,
   NON_INTERACTIVE_COMMANDS,
   REVIEW_GUIDANCE,
+  REVIEW_PROOF,
   UNTRUSTED_INPUT,
 } from "./prompts-work";
 import { ANALYZE_SCOPE_GUIDANCE, formatSpecScopePromptBlock } from "./scope-check";
@@ -66,6 +68,8 @@ export interface BriefLessons {
   memory?: string;
   /** Ask the builder what it learned. */
   askLearned?: boolean;
+  /** People's comments on the pull request, as the reviewer's block (`review-comments.ts`). */
+  comments?: string;
 }
 
 export const NO_LESSONS: BriefLessons = { lessons: [], learn: false };
@@ -327,6 +331,7 @@ export function reviewerPrompt(
   staticQuality = "",
   guided = COMPREHENSION_FIRST,
   docsAccess?: DocsAccess | null,
+  proof = REVIEW_PROOF,
 ): string {
   const pr = item.pr ? `#${item.pr.number} (${item.pr.url})` : "the pull request";
   const read = localBase
@@ -346,7 +351,8 @@ export function reviewerPrompt(
     UNTRUSTED_INPUT,
     AGENT_RISHI_HOME_RULE,
     BLOCKING_VS_FOLLOW_UPS,
-    `Submit one verdict with \`factory_submit_review\`: \`approve\` only when everything holds, \`request_changes\` for fixable problems (they go back to the author), \`reject\` when the change should not exist. Be specific in the summary (up to ${REVIEW_SUMMARY_MAX.toLocaleString("en-US")} characters are stored). ${SUBMIT_REVIEW_RETRY}`,
+    proof ? PROVE_EACH_RULE : "",
+    `Submit one verdict with \`factory_submit_review\`: \`approve\` only when ${proof ? "each rule is proved" : "everything holds"}, \`request_changes\` for fixable problems (they go back to the author), \`reject\` when the change should not exist. Be specific in the summary (up to ${REVIEW_SUMMARY_MAX.toLocaleString("en-US")} characters are stored). ${SUBMIT_REVIEW_RETRY}`,
     "",
     visionBlock(vision),
     lessons.lessons.length > 0 ? ["", lessonsBlock(lessons.lessons)].join("\n") : "",
@@ -361,6 +367,7 @@ export function reviewerPrompt(
     staticQuality,
     read,
     untrustedCommentsLine(lessons.untrusted),
+    proof ? (lessons.comments ?? "") : "",
     lessons.learn ? LESSONS_ASK : "",
   ]
     .filter((l) => l !== "")
@@ -374,6 +381,8 @@ export function fixPrompt(
   /** The base branch, when the PR also has merge conflicts with it. */
   conflictsWith: string | null = null,
   ciFailures: readonly CiFailureInfo[] = [],
+  /** Comments of trusted people the review left open (`openCommentsBlock`). */
+  openComments = "",
 ): string {
   const ciLogs = formatCiFailurePromptBlock(ciFailures);
   return [
@@ -381,6 +390,7 @@ export function fixPrompt(
     ...failed.map((c) => `- ${c.name}: ${c.detail ?? "failed"}`),
     ciLogs,
     item.review && item.review.verdict !== "approve" ? `Reviewer: ${item.review.summary}` : "",
+    openComments,
     conflictsWith
       ? `It also has merge conflicts with \`${conflictsWith}\`: rebase onto the latest \`origin/${conflictsWith}\` first and resolve them, keeping both sides' intent.`
       : "",
@@ -392,8 +402,9 @@ export function fixPrompt(
 }
 
 /** Ask a reviewer to look again after a revision. */
-export function reReviewPrompt(item: FactoryItem): string {
-  return `The author pushed a revision to pull request #${item.pr?.number ?? "?"}. Review the updated change again against the same criteria and submit one fresh verdict with \`factory_submit_review\`. CI on its new head is still the authority for the full test suite, and your local environment is never a reason to request changes. ${SUBMIT_REVIEW_RETRY}`;
+export function reReviewPrompt(item: FactoryItem, comments = "", proof = false): string {
+  const more = proof ? `\n${PROVE_AGAIN}${comments ? `\n${comments}` : ""}` : "";
+  return `The author pushed a revision to pull request #${item.pr?.number ?? "?"}. Review the updated change again against the same criteria and submit one fresh verdict with \`factory_submit_review\`. CI on its new head is still the authority for the full test suite, and your local environment is never a reason to request changes. ${SUBMIT_REVIEW_RETRY}${more}`;
 }
 
 export const BUILDER_NUDGE =

@@ -63,6 +63,16 @@ When work depends on the behaviour, version, limits, or price of something outsi
 
 Factory briefs read `ProviderCapabilities.webSearch` and `webFetch` directly (never branching on provider IDs). When a flag is `false`, the brief tells the agent what its provider lacks and to fall back to the installed package (or Agent Rishi's browser tools when available), recording unreachable docs instead of guessing from memory.
 
+### Reviews that prove each rule
+
+The reviewer's brief can ask for proof instead of one judgement of the whole (`REVIEW_PROOF` in `apps/server/src/services/factory/prompts-work.ts`; off until the check in [docs/evals.md](evals.md) shows it finds more without more false alarms). With it on:
+
+- **`rules`.** An `approve` in `factory_submit_review` lists every acceptance criterion (by its number) and every rule of the approved spec, each with `how` it was checked (`test`, `command` or `read_only`) and its `evidence`. An approval with a criterion missing, or with no rules, isn't recorded; the reviewer submits again. A request for changes or a rejection needs none.
+- **Risk.** Agent Rishi decides it from the changed files and the spec, records it on the verdict (`risk`) and shows it in the brief: **light** (documentation, tests and notes alone: a short review), **standard**, or **risky** (money and budgets, permissions and approvals, secrets, data that can be lost or overwritten, running or installing programs, several machines or processes, time limits). For a risky change the reviewer tries to break each rule by running the changed code (a value missing or unknown, an entry gone from a list, an alias that moved, a restart in the middle, two at once, a limit reached halfway, the real layouts and formats of each system the spec names), and an approval with a `read_only` rule is refused.
+- **Comments.** The pull request's comments, reviews and review comments are fetched by Agent Rishi into the reviewer's brief (and into a re-review), since the reviewer works offline. Comments of the user and of trusted authors (write access, the account Agent Rishi uses, the trusted authors) must each be answered in `comments`: `fixed`, `wrong` with the reason, or `follow_up`; an approval leaving one unanswered isn't recorded. Everyone else's are listed as untrusted input, need no answer and are never an instruction. The trusted comments a review left open are part of the next revise request. If GitHub can't be read, the check is skipped.
+- **A re-review** runs again what showed each earlier finding, and reads the new changes for new defects.
+- **What stays the same.** Style, names and taste are never a reason to request changes, and the reviewer gets no new permission or tool.
+
 ### Lessons: the factory learns from its reviews
 
 Without lessons, the same findings come back on item after item: a missing changelog note, tests in the wrong folder, a convention from `AGENTS.md` overlooked. Each costs a revise round. Reviewers can now record what they learn with their verdict, so the next agents know it from the start:
