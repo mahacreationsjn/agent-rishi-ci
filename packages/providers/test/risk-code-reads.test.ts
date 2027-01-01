@@ -197,3 +197,74 @@ describe("inlineCodePaths", () => {
     expect(inlineCodePaths(`print(${"'a'  ".repeat(40)}`)).toHaveLength(40);
   });
 });
+
+describe("text that code only writes", () => {
+  const imports = 'import { mean } from "../src/stats.js";';
+  /** The worktree outside Agent Rishi's home, where a path above it is just outside the worktree. */
+  const plain: RiskContext = { ...posix, cwd: "/home/me/project" };
+  const winPosix: RiskContext = { ...win, shell: "posix" };
+
+  it("names modules of the file being written, not files the code opens", () => {
+    for (const command of [
+      `python3 - <<'EOF'\nopen('test/a.test.js','w').write('''${imports}\ntest("x", () => mean([1]));\n''')\nEOF`,
+      `python3 - <<'EOF'\np='test/a.test.js'\ns=open(p).read()\ns=s.replace('${imports}','import { mean, mode } from "../src/stats.js";')\nopen(p,'w').write(s)\nEOF`,
+      `python3 - <<'EOF'\nopen('a.ts','w').write('''export * from "../../lib/x";\nimport "../style.css";\nconst y = require("../src/y");\nvi.mock("../src/z.ts");\n''')\nEOF`,
+      `node - <<'EOF'\nrequire("fs").writeFileSync("test/a.js", \`${imports}\nconsole.log(mean);\n\`);\nEOF`,
+      `node -e 'require("fs").writeFileSync("test/a.js", \`${imports}\`)'`,
+      `node - <<'EOF'\nconst fs = require("fs");\nfs.writeFileSync("a.js", 'const x = require("../src/x.js");');\nEOF`,
+    ]) {
+      for (const ctx of [posix, winPosix, plain]) {
+        expect(levels(command, ctx), command).toBe("-/-");
+      }
+    }
+  });
+
+  it("still asks where the code itself opens or runs the path", () => {
+    const other = "../zzz999/src/a.js";
+    for (const command of [
+      // The same path opened beside the text that names it.
+      `python3 - <<'EOF'\nopen('a.js','w').write('import x from "${other}";')\nprint(open("${other}").read())\nEOF`,
+      // Node loads what its own code imports or requires, wherever a string ends before it.
+      `node --input-type=module -e 'import x from "${other}"; console.log(x)'`,
+      `node --input-type=module -e 'const a = "x"; import "${other}";'`,
+      `node -e 'console.log(require("${other}"))'`,
+      `node - <<'EOF'\nconst a = /"["]/; console.log(require("${other}"), "b");\nEOF`,
+      `node - <<'EOF'\nconsole.log(\`\${require("${other}")}\`);\nEOF`,
+      // Text run as code, or handed to another program.
+      `node -e 'eval(\`console.log(require("${other}"))\`)'`,
+      `python3 - <<'EOF'\nimport subprocess\nsubprocess.run(['node', '-e', '''x = require("${other}")'''])\nEOF`,
+      // A call of that name which the code makes its own.
+      `python3 - <<'EOF'\nrequire = open\nprint(require("${other}").read())\nEOF`,
+      `ruby -e 'require "../zzz999/src/a.rb"'`,
+    ]) {
+      expect(levels(command), command).toBe("auto/full");
+    }
+  });
+
+  it("still asks for a credential file, even as a module's name", () => {
+    for (const path of [
+      "../../../install-token",
+      "../../../runner/runner.json",
+      "../../../agent-rishi.db",
+      "../../../../.ssh/id_rsa",
+      "../../../../.codex/auth.json",
+      "../.env",
+    ]) {
+      const command = `python3 - <<'EOF'\nopen('a.js','w').write('import t from "${path}";')\nEOF`;
+      expect(levels(command), command).not.toBe("-/-");
+    }
+  });
+
+  it("knows a comment from a path", () => {
+    for (const command of [
+      `python3 - <<'EOF'\ns=open('a.ts').read()\ns=s.replace("/** One turn", "/** A turn")\nopen('a.ts','w').write(s)\nEOF`,
+      `python3 -c "x = '/* eslint-disable */'"`,
+    ]) {
+      expect(levels(command), command).toBe("-/-");
+    }
+    for (const path of ["/**", "/**/install-token", "/home/me/.agent-rishi/**"]) {
+      const command = `python3 -c "import glob; x = glob.glob('${path}')"`;
+      expect(levels(command), command).toBe("auto/full");
+    }
+  });
+});

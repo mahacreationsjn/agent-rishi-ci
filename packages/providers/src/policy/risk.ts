@@ -1,6 +1,7 @@
 import { currentGitBranch, upstreamBranch } from "../util/git-head";
 import { agentPermissionsCommand } from "./agent-permissions";
 import { agentRishiCommand, pathsOf } from "./agent-rishi-command";
+import { agentRishiAccess } from "./agent-rishi-home";
 import { asksAtEveryLevel, mostSevere, type RiskAssessment, risky, SAFE } from "./assessment";
 import { listOnlyReads, locationsThrough, ranLists, withFunctions } from "./blocks";
 import { binName, isDiscard, unwrap } from "./command-words";
@@ -48,6 +49,7 @@ import { UNRESOLVED, unresolvedTarget } from "./variables";
 import { judgeOnce, LONGEST_LINE, newWork, overworked, TOO_MUCH } from "./work";
 import { wrapperWrites } from "./wrappers";
 import { gitWrites, linksOf, toolWrites } from "./write-tools";
+import { withoutWrittenImports } from "./written-imports";
 
 export { classifyFetch, classifyGlob, classifyRead, classifyWrite } from "./targets";
 /**
@@ -355,7 +357,12 @@ function classifyActions(
   for (const item of dotnet.reads) found.push(classifyRead(item, ctx));
   // A one-liner's code (`./inline-code`): the rooted paths it names, when it writes or deletes, and
   // every path it names, read as `cat` would read it.
-  for (const text of code.code) {
+  // A module's name in a file the code writes isn't one of them (`./written-imports`).
+  const guarded = (name: string) =>
+    agentRishiAccess(name, here) === "credentials" ||
+    classifyRead(name, { ...here, agentRishiHome: undefined }).risky;
+  for (const given of code.code) {
+    const text = withoutWrittenImports(given, bin, guarded);
     for (const target of inlineCodeWrites(text)) {
       const write = classifyWrite(target, here);
       if (write.risky && (write.action !== "file_change" || asksAtEveryLevel(write))) {
