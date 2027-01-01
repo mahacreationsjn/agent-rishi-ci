@@ -136,8 +136,8 @@ const TEST_OR_PRINT = new RegExp(
   String.raw`(?:\.(?:startsWith|endsWith|startswith|endswith|includes|indexOf)|\b(?:print|puts|console\.\w+))\s*\(\s*(?:[([]\s*)?(?:${PLAIN}\s*(?:,\s*)?)*(?:[)\]]\s*)?\)`,
   "g",
 );
-/** Not a file: a URL, or text with a line break, a pipe or a quote in it. */
-const NOT_A_FILE = /^[a-z][\w+.-]*:\/\/|[\n\r|"<>]/i;
+/** Not a file: a URL, a comment (`/** One turn`), or text with a line break, a pipe or a quote. */
+const NOT_A_FILE = /^[a-z][\w+.-]*:\/\/|^\/\*\*?\s|[\n\r|"<>]/i;
 
 /**
  * The files `code` may read: each string literal that may be a path, absolute or relative, its
