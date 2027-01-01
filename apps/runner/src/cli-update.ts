@@ -1,4 +1,4 @@
-import type { ProviderCliUpdateResult, ProviderId, RunnerCommandOf } from "@agent-rishi/contracts";
+import type { ProviderCliUpdateResult, RunnerCommandOf } from "@agent-rishi/contracts";
 import {
   classifyPostUpdate,
   clearExecutableCache,
@@ -8,12 +8,17 @@ import {
   type ExecuteCliUpdateOptions,
   type ExecuteCliUpdateResult,
   executeCliUpdate,
-  type ProviderRegistry,
   refreshProcessPath,
 } from "@agent-rishi/providers";
 import { hasExternalCliProcess } from "./cli-update-external";
 import type { CliUpdateGate } from "./cli-update-gate";
-import { type CliInspectDeps, inspectOneCli } from "./cli-update-inspect";
+import {
+  type CliInspectDeps,
+  detectAfterExpiry,
+  inspectOneCli,
+  makeExpiredResult,
+  refreshModelsSafely,
+} from "./cli-update-inspect";
 import type { ProcessRow } from "./process/inside";
 
 export { inspectCliProviders } from "./cli-update-inspect";
@@ -32,24 +37,6 @@ export interface CliUpdateDeps extends CliInspectDeps {
   refreshPath?: () => Promise<unknown>;
   /** Override command timeout (tests). */
   commandTimeoutMs?: number;
-}
-
-/** Run `registry.refreshModels` safely, returning whether it succeeded and any error text. */
-async function refreshModelsSafely(
-  registry: ProviderRegistry,
-  providerId: ProviderId,
-): Promise<{ ok: boolean; error: string | null }> {
-  const adapter = registry.get(providerId);
-  if (!adapter?.refreshModels) return { ok: true, error: null };
-  try {
-    await adapter.refreshModels();
-    const verified = adapter.verifiedAt?.();
-    return verified !== undefined
-      ? { ok: true, error: null }
-      : { ok: false, error: "model list could not be verified" };
-  } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
-  }
 }
 
 /**
@@ -100,32 +87,20 @@ export async function updateCliProvider(
       clearSelfUpdateHelpCache();
     });
   const runUpdate = deps.execute ?? executeCliUpdate;
+  const refreshPath = deps.refreshPath ?? refreshProcessPath;
   const maxCommandMs = deps.commandTimeoutMs ?? DEFAULT_CLI_UPDATE_TIMEOUT_MS;
   const remainingTimeoutMs = () => Math.min(maxCommandMs, lock.remainingMs());
-  const expiredResult = (
-    previousVersion: string | null,
-    ownership: { ownership: ProviderCliUpdateResult["ownership"]; reason?: string | null },
-    updateCommand: string | null,
-    detail: string,
-  ): ProviderCliUpdateResult => ({
-    providerId,
-    outcome: "failed",
-    previousVersion,
-    version: previousVersion,
-    ownership: ownership.ownership,
-    ownershipReason: ownership.reason ?? null,
-    updateCommand,
-    verified: false,
-    authOk: null,
-    modelsOk: null,
-    message: `${spec.displayName} ${detail}.`,
-    error: "time limit exceeded",
-  });
 
   try {
     const [previousStatus] = await deps.registry.detect([providerId]);
     const previousVersion = previousStatus?.version ?? null;
     const { inspect, exe, ownership } = await inspectOneCli(spec, previousStatus, deps);
+    const expiredResult = makeExpiredResult(
+      providerId,
+      spec.displayName,
+      previousVersion,
+      ownership,
+    );
 
     if (!inspect.installed || !exe) {
       return {
@@ -185,8 +160,6 @@ export async function updateCliProvider(
 
     if (!lock.isCurrent() || remainingTimeoutMs() <= 0) {
       return expiredResult(
-        previousVersion,
-        ownership,
         ownership.updateCommand,
         "update exceeded its time limit before starting",
       );
@@ -203,16 +176,18 @@ export async function updateCliProvider(
 
     if (!lock.isCurrent()) {
       deps.log?.(`cli-update: ignoring late completion for ${providerId} (lock expired)`);
-      return expiredResult(
-        previousVersion,
-        ownership,
-        ownership.updateCommand,
-        "update exceeded its time limit",
+      const afterExpiry = await detectAfterExpiry(
+        deps.registry,
+        providerId,
+        clearCaches,
+        refreshPath,
+        deps.log,
       );
+      return expiredResult(ownership.updateCommand, "update exceeded its time limit", afterExpiry);
     }
 
     clearCaches();
-    await (deps.refreshPath ?? refreshProcessPath)().catch(() => undefined);
+    await refreshPath().catch(() => undefined);
 
     if (!execResult.ok) {
       const [afterFail] = await deps.registry.detect([providerId]);
@@ -240,20 +215,18 @@ export async function updateCliProvider(
     if (!lock.isCurrent()) {
       deps.log?.(`cli-update: lock expired after re-detect for ${providerId}`);
       return expiredResult(
-        previousVersion,
-        ownership,
         execResult.command || ownership.updateCommand,
         "update exceeded its time limit while checking the new version",
+        nextStatus,
       );
     }
     const models = await refreshModelsSafely(deps.registry, providerId);
     if (!lock.isCurrent()) {
       deps.log?.(`cli-update: lock expired after model refresh for ${providerId}`);
       return expiredResult(
-        previousVersion,
-        ownership,
         execResult.command || ownership.updateCommand,
         "update exceeded its time limit while refreshing models",
+        nextStatus,
       );
     }
     const verified = classifyPostUpdate({
@@ -316,10 +289,9 @@ export async function updateCliProvider(
       const rollbackTimeoutMs = remainingTimeoutMs();
       if (!lock.isCurrent() || rollbackTimeoutMs <= 0) {
         return expiredResult(
-          previousVersion,
-          ownership,
           execResult.command || ownership.updateCommand,
           "update exceeded its time limit before rolling back",
+          nextStatus,
         );
       }
       const rollback = await runUpdate({
@@ -333,11 +305,17 @@ export async function updateCliProvider(
         deps.log?.(
           `cli-update: ignoring late rollback completion for ${providerId} (lock expired)`,
         );
+        const afterExpiry = await detectAfterExpiry(
+          deps.registry,
+          providerId,
+          clearCaches,
+          refreshPath,
+          deps.log,
+        );
         return expiredResult(
-          previousVersion,
-          ownership,
           rollback.command || ownership.updateCommand,
           "rollback exceeded its time limit",
+          afterExpiry,
         );
       }
       clearCaches();

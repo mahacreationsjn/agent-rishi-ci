@@ -1,4 +1,9 @@
-import type { ProviderCliInspectResult, ProviderId, ProviderStatus } from "@agent-rishi/contracts";
+import type {
+  ProviderCliInspectResult,
+  ProviderCliUpdateResult,
+  ProviderId,
+  ProviderStatus,
+} from "@agent-rishi/contracts";
 import {
   type CliOwnershipResult,
   type CliUpdateSpec,
@@ -134,4 +139,70 @@ export async function inspectCliProviders(
     items.push(inspect);
   }
   return items;
+}
+
+/** Run `registry.refreshModels` safely, returning whether it succeeded and any error text. */
+export async function refreshModelsSafely(
+  registry: ProviderRegistry,
+  providerId: ProviderId,
+): Promise<{ ok: boolean; error: string | null }> {
+  const adapter = registry.get(providerId);
+  if (!adapter?.refreshModels) return { ok: true, error: null };
+  try {
+    await adapter.refreshModels();
+    const verified = adapter.verifiedAt?.();
+    return verified !== undefined
+      ? { ok: true, error: null }
+      : { ok: false, error: "model list could not be verified" };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** Best-effort cache clear, PATH refresh, and re-detect after an expired update/rollback. */
+export async function detectAfterExpiry(
+  registry: ProviderRegistry,
+  providerId: ProviderId,
+  clearCaches: () => void,
+  refreshPath: () => Promise<unknown>,
+  log?: (message: string) => void,
+): Promise<ProviderStatus | undefined> {
+  clearCaches();
+  await refreshPath().catch(() => undefined);
+  try {
+    const [status] = await registry.detect([providerId]);
+    return status;
+  } catch (error) {
+    log?.(
+      `cli-update: post-expiry detect failed for ${providerId}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return undefined;
+  }
+}
+
+/** Build a failed `provider.update` result factory for when the gate deadline expires. */
+export function makeExpiredResult(
+  providerId: ProviderId,
+  displayName: string,
+  previousVersion: string | null,
+  ownership: { ownership: ProviderCliUpdateResult["ownership"]; reason?: string | null },
+) {
+  return (
+    updateCommand: string | null,
+    detail: string,
+    detected?: ProviderStatus,
+  ): ProviderCliUpdateResult => ({
+    providerId,
+    outcome: "failed",
+    previousVersion,
+    version: detected?.version ?? previousVersion,
+    ownership: ownership.ownership,
+    ownershipReason: ownership.reason ?? null,
+    updateCommand,
+    verified: false,
+    authOk: detected?.loggedIn ?? null,
+    modelsOk: null,
+    message: `${displayName} ${detail}.`,
+    error: "time limit exceeded",
+  });
 }

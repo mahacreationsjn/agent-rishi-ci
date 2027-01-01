@@ -4,6 +4,7 @@ import type {
   ProviderCliInspectResult,
   ProviderCliUpdateResult,
   ProviderId,
+  ProviderStatus,
   RemoteCliVersion,
 } from "@agent-rishi/contracts";
 import {
@@ -16,6 +17,7 @@ import type { CliUpdatePersistedState } from "./store";
 
 const REMOTE_DETECT_TIMEOUT_MS = 20_000;
 const INSPECT_TIMEOUT_MS = 30_000;
+const ERROR_DETECT_TIMEOUT_MS = 15_000;
 
 export interface EntryRuntime {
   installed: boolean;
@@ -202,4 +204,28 @@ export async function collectRemoteCliVersions(
     }),
   );
   return out;
+}
+
+/**
+ * Best-effort bounded re-detect after `provider.update` rejects (e.g. request timeout),
+ * with `refreshModels: false` so it does not refresh model lists or wait on the update gate.
+ */
+export async function detectCliAfterError(
+  runner: RunnerPort,
+  providerId: ProviderId,
+  onError?: (message: string) => void,
+): Promise<ProviderStatus | undefined> {
+  if (!runner.isConnected()) return undefined;
+  try {
+    const result = await runner.request(
+      { name: "provider.detect", providerId, refreshModels: false },
+      ERROR_DETECT_TIMEOUT_MS,
+    );
+    return result.statuses.find((s) => s.providerId === providerId);
+  } catch (error) {
+    onError?.(
+      `cli-updates: post-error detect failed for ${providerId}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return undefined;
+  }
 }
