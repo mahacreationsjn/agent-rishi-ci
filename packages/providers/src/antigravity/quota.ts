@@ -8,9 +8,10 @@ import type { AcpLastMessage, AcpTurnOutcome } from "../acp/errors";
  * Because ACP carries no separate error or system-notice flag for this message, detection rests
  * on three structural checks:
  * 1. It is the very last thing emitted in the turn (no tool call, reasoning or text after it).
- * 2. The final `agent_message_chunk` itself, trimmed, matches the exact CLI sentence.
+ * 2. The final non-empty line of the assistant message (whether emitted in one chunk or streamed
+ *    across several) matches the exact CLI sentence.
  * 3. When earlier assistant text precedes it in the same message (a partial answer cut off by
- *    the limit), the notice starts after a newline and is not inside a code fence or after a
+ *    the limit), the notice starts on its own line and is not inside a code fence or after a
  *    quote/intro marker (`:`, `>`, `"`, `'`, `` ` ``, `“`, `‘`).
  */
 const QUOTA_NOTICE =
@@ -45,15 +46,15 @@ export function agyQuotaOutcome(
   last: AcpLastMessage,
   now = Date.now(),
 ): AcpTurnOutcome | undefined {
-  const notice = last.lastChunk.trim();
+  const text = last.text.trimEnd();
+  const newline = text.lastIndexOf("\n");
+  const notice = (newline === -1 ? text : text.slice(newline + 1)).trim();
   const match = QUOTA_NOTICE.exec(notice);
   if (!match) return undefined;
 
-  const prefixEnd = last.text.length - last.lastChunk.length;
-  const prefix = prefixEnd > 0 ? last.text.slice(0, prefixEnd) : "";
+  const prefix = newline === -1 ? "" : text.slice(0, newline + 1);
   if (prefix.trim() !== "") {
-    const hasNewline = /\n[ \t]*$/.test(prefix) || /^[ \t]*\n/.test(last.lastChunk);
-    if (!hasNewline || inCodeFence(prefix) || INTRO_OR_QUOTE.test(prefix.trimEnd())) {
+    if (inCodeFence(prefix) || INTRO_OR_QUOTE.test(prefix.trimEnd())) {
       return undefined;
     }
   }
