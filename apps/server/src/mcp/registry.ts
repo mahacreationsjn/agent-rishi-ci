@@ -244,10 +244,31 @@ function valueAt(args: unknown, path: readonly PropertyKey[]): unknown {
 
 const count = (n: number) => n.toLocaleString("en-US");
 
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * The text argument holding `<parameter name="<missing>">` (with or without a namespace
+ * prefix), when a model accidentally let one argument swallow the next.
+ */
+function argumentSwallowing(args: unknown, missing: string): string | undefined {
+  if (args === null || typeof args !== "object" || Array.isArray(args)) return undefined;
+  let pattern: RegExp | undefined;
+  for (const [key, value] of Object.entries(args)) {
+    if (key === missing || typeof value !== "string") continue;
+    if (!value.includes("parameter") || !value.includes(missing)) continue;
+    pattern ??= new RegExp(
+      `<(?:[A-Za-z_][\\w.-]*:)?parameter\\s+name\\s*=\\s*(["'])${escapeRegExp(missing)}\\1\\s*>`,
+    );
+    if (pattern.test(value)) return key;
+  }
+  return undefined;
+}
+
 /**
  * What a model needs to fix a rejected call: each problem with the field it is in (an over-long
- * string with its length and the limit), and that it may call again. Agents told to call a
- * tool once must not read a validation error as the end of it.
+ * string with its length and the limit, or a missing argument swallowed into another text
+ * argument), and that it may call again. Agents told to call a tool once must not read a
+ * validation error as the end of it.
  */
 export function invalidInputMessage(name: string, error: z.ZodError, args: unknown): string {
   const problems = error.issues.map((issue) => {
@@ -255,6 +276,12 @@ export function invalidInputMessage(name: string, error: z.ZodError, args: unkno
     const value = valueAt(args, issue.path);
     if (issue.code === "too_big" && issue.origin === "string" && typeof value === "string") {
       return `- ${at} is ${count(value.length)} characters; the limit is ${count(Number(issue.maximum))}. Shorten it.`;
+    }
+    if (issue.path.length === 1 && typeof issue.path[0] === "string" && value === undefined) {
+      const holder = argumentSwallowing(args, issue.path[0]);
+      if (holder !== undefined) {
+        return `- ${at} is missing because its text ended up inside ${holder}; end ${holder} before it and send ${at} as its own argument.`;
+      }
     }
     return `- ${at}: ${issue.message}`;
   });
