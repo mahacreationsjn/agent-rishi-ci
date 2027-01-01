@@ -1,8 +1,6 @@
-import { startAgent } from "../acp/process";
+import { listAcpModels, probeAcp } from "../acp/probe";
 import type { AcpInitializeResult, AcpSessionSetup } from "../acp/protocol";
-import { AcpRpcError, METHOD_NOT_FOUND } from "../acp/rpc";
 import type { ResolvedCommand } from "../util/exec";
-import { scratchFolder } from "../util/scratch-folder";
 
 /**
  * The arguments that start Antigravity CLI's ACP server. `--process-per-session` is required:
@@ -28,31 +26,11 @@ export async function probeAgy(
   exe: ResolvedCommand,
   opts: { timeoutMs?: number } = {},
 ): Promise<AgyProbe> {
-  let stderr = "";
-  try {
-    const started = await startAgent(
-      exe,
-      {
-        onNotification: () => {},
-        onRequest: async () => {
-          throw new AcpRpcError(METHOD_NOT_FOUND, "not supported");
-        },
-        onExit: (_code, tail) => {
-          stderr = tail;
-        },
-      },
-      {
-        args: AGY_ACP_ARGS,
-        label: "Antigravity CLI",
-        cwd: scratchFolder(),
-        timeoutMs: opts.timeoutMs ?? 20_000,
-      },
-    );
-    await started.rpc.close();
-    return { acp: true, info: started.info };
-  } catch (error) {
-    return { acp: false, error: failure(error, stderr) };
-  }
+  return probeAcp(exe, {
+    args: AGY_ACP_ARGS,
+    label: "Antigravity CLI",
+    timeoutMs: opts.timeoutMs,
+  });
 }
 
 /** What a short-lived `agy acp` session reported about the account's models. */
@@ -75,64 +53,9 @@ export async function listAgyModels(
   exe: ResolvedCommand,
   opts: { cliDir?: string; timeoutMs?: number } = {},
 ): Promise<AgyModelListing> {
-  const timeoutMs = opts.timeoutMs ?? 30_000;
-  const cwd = scratchFolder();
-  let stderr = "";
-  let started: Awaited<ReturnType<typeof startAgent>> | undefined;
-  try {
-    started = await startAgent(
-      exe,
-      {
-        onNotification: () => {},
-        onRequest: async () => {
-          throw new AcpRpcError(METHOD_NOT_FOUND, "not supported");
-        },
-        onExit: (_code, tail) => {
-          stderr = tail;
-        },
-      },
-      {
-        args: [...AGY_ACP_ARGS, ...(opts.cliDir ? ["--cli_dir_name", opts.cliDir] : [])],
-        label: "Antigravity CLI",
-        cwd,
-        timeoutMs,
-      },
-    );
-    const { rpc, info } = started;
-    const setup = await withTimeout(
-      rpc.request<AcpSessionSetup>("session/new", { cwd, mcpServers: [] }),
-      timeoutMs,
-    );
-    if (setup?.sessionId && info.agentCapabilities?.sessionCapabilities?.close) {
-      await withTimeout(rpc.request("session/close", { sessionId: setup.sessionId }), 5_000).catch(
-        () => undefined,
-      );
-    }
-    return { info, setup: setup ?? {} };
-  } catch (error) {
-    return { ...(started ? { info: started.info } : {}), error: failure(error, stderr) };
-  } finally {
-    await started?.rpc.close();
-  }
-}
-
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(new Error(`Antigravity CLI did not answer within ${ms / 1000}s`)),
-      ms,
-    );
-    timer.unref?.();
+  return listAcpModels(exe, {
+    args: [...AGY_ACP_ARGS, ...(opts.cliDir ? ["--cli_dir_name", opts.cliDir] : [])],
+    label: "Antigravity CLI",
+    timeoutMs: opts.timeoutMs,
   });
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
-}
-
-/** An error and the last lines the CLI printed, short enough for a status line. */
-function failure(error: unknown, stderr: string): string {
-  const message = error instanceof Error ? error.message : String(error);
-  return [message, stderr.trim().split(/\r?\n/).slice(-3).join(" ")]
-    .filter(Boolean)
-    .join(": ")
-    .slice(0, 400);
 }
