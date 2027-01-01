@@ -40,6 +40,8 @@ export function walkLooseRefs(commonDir: string, subpath: string, out: RefEntry[
         stack.push(full);
         continue;
       }
+      // Git creates transient *.lock files beside refs during updates; they are not refs.
+      if (name.endsWith(".lock")) continue;
       const ref = relative(commonDir, full).replaceAll("\\", "/");
       if (st.size === 0) {
         out.push({ ref, file: full, oid: null, reason: "empty", detail: "ref file is 0 bytes" });

@@ -240,4 +240,107 @@ describe("repo health check and repair", () => {
     const localConfig = sh(repo, "config", "--local", "--list");
     expect(localConfig).not.toContain("core.fsync");
   });
+
+  it("ignores stale .lock files in user and Agent Rishi ref namespaces without touching them", async () => {
+    const { clone, home } = clonedBehind();
+    const clean = await checkRepoHealth(
+      {
+        name: "git.checkHealth",
+        repoPath: clone,
+        repair: false,
+        quarantineDir: join(home, "quarantine", "git-refs"),
+        fetchAfterRepair: false,
+      },
+      home,
+    );
+
+    const lockFiles = [
+      { path: join(clone, ".git", "refs", "heads", "main.lock"), content: "" },
+      { path: join(clone, ".git", "refs", "tags", "v1.lock"), content: "partial" },
+      { path: join(clone, ".git", "refs", "remotes", "origin", "main.lock"), content: "" },
+      {
+        path: join(clone, ".git", "refs", "agent-rishi", "checkpoints", "s1", "0.lock"),
+        content: "",
+      },
+      {
+        path: join(clone, ".git", "refs", "agent-rishi", "checkpoints", "s1", "1.lock"),
+        content: "dead",
+      },
+    ];
+    for (const { path, content } of lockFiles) {
+      mkdirSync(join(path, ".."), { recursive: true });
+      writeFileSync(path, content);
+    }
+
+    const before = snapshotOutsideOwnRefs(clone);
+    for (const repair of [false, true]) {
+      const report = await checkRepoHealth(
+        {
+          name: "git.checkHealth",
+          repoPath: clone,
+          repair,
+          quarantineDir: join(home, "quarantine", "git-refs"),
+          fetchAfterRepair: repair,
+        },
+        home,
+      );
+
+      expect({
+        ok: report.ok,
+        checkedRefs: report.checkedRefs,
+        damagedOwnRefs: report.damagedOwnRefs,
+        damagedUserItems: report.damagedUserItems,
+        fetchAfterRepair: report.fetchAfterRepair,
+      }).toEqual({
+        ok: true,
+        checkedRefs: clean.checkedRefs,
+        damagedOwnRefs: [],
+        damagedUserItems: [],
+        fetchAfterRepair: "not_run",
+      });
+      for (const { path, content } of lockFiles) {
+        expect(existsSync(path)).toBe(true);
+        expect(readFileSync(path, "utf8")).toBe(content);
+      }
+      expect(snapshotOutsideOwnRefs(clone)).toEqual(before);
+    }
+  });
+
+  it("still reports real damaged refs alongside stale .lock files", async () => {
+    const { clone, home } = clonedBehind();
+    const userLock = join(clone, ".git", "refs", "heads", "main.lock");
+    const ownLock = join(clone, ".git", "refs", "agent-rishi", "checkpoints", "s1", "0.lock");
+    const badBranch = join(clone, ".git", "refs", "heads", "broken-branch");
+    const badOwnRef = join(clone, ".git", "refs", "agent-rishi", "checkpoints", "s1", "11");
+    mkdirSync(join(ownLock, ".."), { recursive: true });
+    writeFileSync(userLock, "");
+    writeFileSync(ownLock, "partial");
+    writeFileSync(badBranch, "");
+    writeFileSync(badOwnRef, "");
+
+    const report = await checkRepoHealth(
+      {
+        name: "git.checkHealth",
+        repoPath: clone,
+        repair: true,
+        quarantineDir: join(home, "quarantine", "git-refs"),
+        fetchAfterRepair: false,
+      },
+      home,
+    );
+
+    expect(report.ok).toBe(false);
+    expect(
+      report.damagedUserItems.map((i) => ({ kind: i.kind, name: i.name, reason: i.reason })),
+    ).toEqual([{ kind: "branch", name: "refs/heads/broken-branch", reason: "empty" }]);
+    expect(report.damagedOwnRefs.map((r) => ({ ref: r.ref, reason: r.reason }))).toEqual([
+      { ref: "refs/agent-rishi/checkpoints/s1/11", reason: "empty" },
+    ]);
+    expect(report.damagedOwnRefs[0]?.movedTo).toBeTruthy();
+    expect(existsSync(badOwnRef)).toBe(false);
+    expect(existsSync(userLock)).toBe(true);
+    expect(readFileSync(userLock, "utf8")).toBe("");
+    expect(existsSync(ownLock)).toBe(true);
+    expect(readFileSync(ownLock, "utf8")).toBe("partial");
+  });
 });
