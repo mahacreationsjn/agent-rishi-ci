@@ -785,7 +785,7 @@ F10b must cover, so nothing is left behind:
   - The `connection` dimension keys a row `connection:<id>` or `sign-in:<cli>`, labelled by the connection's name ("Removed connection" once it is gone) or "Claude sign-in"; an unknown one is `unknown`. Reports can be narrowed to one (`UsageQuery.connection`), and the CSV has a `connection_id` column.
 - Spend by role was already there; by team comes with F11, which needs a team run recorded on the ledger rows of every session it runs.
 - **Known limits:**
-  - Prices have no effective dates (`asOf` says when a row was checked, and lookup ignores it): a price applies to every turn, before its change too. Gemini 4 Carbon and Argon turns before 2026-12-01 are estimated at the higher new rates. Gemini 3.8 and 3.6 Flash rise on 2027-01-01, and the table needs that change then.
+  - A price change that a provider announced ahead is in the table with its day (`LATER` in `prices.ts`), and a turn is priced at the rate of its own day: Gemini 3.8 and 3.6 Flash rise on 2027-01-01. Other changes have no dates (`asOf` only says when a row was checked), so Gemini 4 Carbon and Argon turns before 2026-12-01 are estimated at the higher new rates.
   - Longer prompts' rates aren't modelled: GPT-6.2 past 272k tokens and Haiku 5.5 past 100k are estimated at the shorter rate, so such turns are estimated low. Charges other than tokens (Google's cache storage, grounding) aren't estimated.
   - An alias is priced as the model it stands for today, so a turn from when `opus` meant an older model is estimated at today's rates.
   - An id that only starts with an alias (`opus-thinking`) isn't one: it counts as unpriced, and shows as such, until a price is added for it.

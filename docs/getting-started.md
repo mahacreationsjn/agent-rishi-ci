@@ -8,7 +8,7 @@ From `agent-rishi` to your first agent session in a couple of minutes, without t
 |---|---|---|
 | Node.js 24 or newer | `node --version` | Only to run from the source; the desktop app has its own. Agent Rishi refuses to start on older versions |
 | git | `git --version` | Set `user.name` and `user.email`: `git config --global user.name "Your Name"` |
-| Claude Code, Codex CLI, OpenCode 2.2+, the Cursor CLI and/or Gemini CLI 0.68+ | `claude --version`, `codex --version`, `opencode --version`, `agent --version`, `gemini --version` | At least one, **signed in** (`claude auth login`, `codex login`, `opencode auth login`, `agent login`, or `gemini` and its sign-in prompt; OpenCode's own free models work without an account) |
+| Claude Code, Codex CLI, OpenCode 2.2+, the Cursor CLI, Gemini CLI 0.68+ and/or Antigravity CLI 1.5.12+ | `claude --version`, `codex --version`, `opencode --version`, `agent --version`, `gemini --version`, `agy --version` | At least one, **signed in** (`claude auth login`, `codex login`, `opencode auth login`, `agent login`, `gemini` and its sign-in prompt, or `agy acp --login`; OpenCode's own free models work without an account) |
 | GitHub CLI *(optional)* | `gh auth status` | Needed for issues, PRs, evidence, triage and the factory |
 | Edge or Chrome *(optional)* | | For the browser panel and the agents' browser tools |
 
@@ -60,9 +60,9 @@ The agent rows show the same detection that starts sessions, at one of three lev
 - **Browser:** an installed Edge or Chrome.
 - **Node.js:** version 24 or newer.
 
-Anything that passes is never asked about. Anything missing gets one fix: the install command, or a **Sign in** button that runs the tool's own login (`claude auth login`, `codex login`, `opencode auth login`, `agent login`, `gemini`, `gh auth login`) in a terminal right on the page, so the provider's normal browser login handles it. **Sign in** runs the exact copy Agent Rishi found, by its full path.
+Anything that passes is never asked about. Anything missing gets one fix: the install command, or a **Sign in** button that runs the tool's own login (`claude auth login`, `codex login`, `opencode auth login`, `agent login`, `gemini`, `agy acp --login`, `gh auth login`) in a terminal right on the page, so the provider's normal browser login handles it. **Sign in** runs the exact copy Agent Rishi found, by its full path.
 
-Agent Rishi looks for Claude Code, Codex, OpenCode, the Cursor CLI, Gemini CLI and the GitHub CLI on your PATH, then in their installers' own folders, such as `~/.local/bin`, where the native Claude Code installer puts `claude` even when that folder isn't on your PATH. A copy that doesn't run (for example an npm shim left behind after its package was removed) is skipped and shown as **installed but broken**, with its path; see [Troubleshooting](troubleshooting.md#claude-code-codex-or-opencode-is-installed-but-broken). **Re-check** also picks up PATH changes you made after starting Agent Rishi.
+Agent Rishi looks for Claude Code, Codex, OpenCode, the Cursor CLI, Gemini CLI, Antigravity CLI and the GitHub CLI on your PATH, then in their installers' own folders, such as `~/.local/bin`, where the native Claude Code installer puts `claude` even when that folder isn't on your PATH. A copy that doesn't run (for example an npm shim left behind after its package was removed) is skipped and shown as **installed but broken**, with its path; see [Troubleshooting](troubleshooting.md#claude-code-codex-or-opencode-is-installed-but-broken). **Re-check** also picks up PATH changes you made after starting Agent Rishi.
 
 ![The first-run setup checklist](images/setup.png)
 

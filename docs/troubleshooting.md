@@ -99,6 +99,7 @@ codex login
 opencode auth login
 agent login
 gemini
+agy acp --login
 gh auth login
 ```
 
