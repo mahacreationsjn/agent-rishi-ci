@@ -154,7 +154,7 @@ The factory's reviewer can be asked to prove each rule instead of judging the wh
 
 ### Results
 
-Not measured yet. The cases and the switch are in place; nobody has run the comparison, and no runner for it exists beyond the cases file. `REVIEW_PROOF` stays off until it is run.
+Not measured yet. The cases and the switch are in place; nobody has run the comparison, and no runner for it exists beyond the cases file. The owner decided on 2027-01-01 not to run it now, so `REVIEW_PROOF` stays off.
 
 ## The machine
 

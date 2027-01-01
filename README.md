@@ -67,6 +67,7 @@ Run as many sessions as you like, side by side, with different agents on differe
 - **No duplicate work.** If you start something that's already running, Agent Rishi asks whether to wait, skip, join or start anyway.
 - **They remember what you tell them.** Say "remember that…" once, and the orchestrator and the project managers know it from then on. "Forget that" works too.
 - **Hand off between providers.** When one agent hits its usage limit, carry on in another with the same code and a summary of the work so far.
+- **Always the newest model, if you like.** Turn on **Newest** for a role and it follows its provider's newest model. Where that could cost you money, such as on an API key, it asks first.
 
 ![Asking the orchestrator what's going on across projects](docs/images/orchestrator.png)
 
@@ -87,6 +88,7 @@ Every pull request comes with its test results, and screenshots when the look of
 A dark factory doesn't wait for you to file issues. You write down your vision for the app, and a scout regularly reviews the app against it. It files issues for what's missing or broken, and the factory builds them. You set the direction and the limits, then step away.
 
 - **Watch it work.** The Factory view shows every agent at its station as work moves from intake to merge, as a board or as a 3D factory floor.
+- **It keeps going.** When a builder or a reviewer reaches its provider's usage limit, the work moves to another provider you allow, with everything done so far, or waits when the reset is near. When CI fails, the builder is told which test failed and why.
 - **Stay in control.** Set how many agents run at once and a daily budget. Mark the areas agents must never touch. The factory pauses itself after repeated failures, and one click stops everything.
 - **It learns.** Reviewers note the rules of your codebase, so later agents get them right the first time.
 
@@ -114,7 +116,9 @@ Mix and match freely. Each session picks its own agent and model, and the factor
 - **Every change, visible.** See exactly what each turn changed, comment on lines and send your comments back to the agent, then commit and push from Agent Rishi.
 - **GitHub, built in.** Agents open pull requests that link the issue and include their evidence: screenshots and test output. Review and merge without leaving Agent Rishi.
 - **Automations.** Switch on background jobs per project, like a security audit, dependency updates, a UI review or issue triage. They run on a schedule or when something happens. Write your own in a few lines of Markdown. Everything is off until you turn it on.
-- **Know what it costs.** A usage report shows tokens and cost across providers, models and projects, with daily charts, budgets and alerts. Subscription logins show what the same work would cost on the API.
+- **Agents that stay up to date.** Agent Rishi checks your coding agents for new versions once a day and tells you, or updates them by itself while nothing uses them, if you choose that.
+- **Your project folder stays current.** If you turn it on, the default branch in your own folder moves forward after each merge. A folder with changes of yours in it is left alone.
+- **Know what it costs.** A usage report shows tokens and cost across providers, models and projects, small side jobs included, with daily charts, budgets and alerts. Subscription logins show what the same work would cost on the API.
 - **Your agents' setup, in one editor.** Edit memory files (`CLAUDE.md`, `AGENTS.md`), skills, subagents, MCP servers and hooks for each provider. Changes go into the provider's own files, so they work in the terminal too.
 - **Images for any agent.** Every agent can generate images, whatever its provider. A Claude agent building a landing page can make its own hero image.
 - **Talk instead of type.** Dictate with push-to-talk, and have an agent's reply read aloud when it's done.
@@ -132,6 +136,7 @@ Mix and match freely. Each session picks its own agent and model, and the factor
 - **Private.** Agent Rishi runs on your computer. Your code and conversations stay there. No account, no cloud service, no tracking.
 - **Locked to your machine.** Only your own computer can reach Agent Rishi, and every request needs a secret key unique to your install. Phone access is opt-in and password protected.
 - **Risky actions ask first.** By default agents can edit and run ordinary commands in their own copy of the code. Anything risky comes to your inbox for approval first: changing files outside the project, force-pushing, deleting branches, installing software globally, or touching secrets.
+- **Made for bad days.** Each turn's saved point is written safely to disk. After a power cut Agent Rishi checks your repositories, sets its own damaged files aside and tells you about yours without touching them.
 - **No stored logins.** Agent Rishi uses your agents' and GitHub's own sign-ins and never stores them. API keys and secrets you add yourself are encrypted in the Vault, and the key to the Vault is in your operating system's keychain.
 
 Full details: [Security](docs/security.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
@@ -188,7 +193,7 @@ A checkout updates from git: `git pull`, `pnpm install` and `pnpm build`, then r
 No. Agent Rishi uses your agents' own logins, including Claude, ChatGPT, Cursor and Google subscriptions. API keys are only an optional extra for some image and voice features. Check your provider's terms for how your plan may be used.
 
 **Where does my data go?**
-Nowhere. It stays on your computer, in `~/.agent-rishi/` (Solo: `~/.agent-rishi-solo/`, Enterprise: `~/.agent-rishi-enterprise/`). The only network traffic is your agents talking to their providers, GitHub (if you use it), any optional services you turn on, and the desktop app asking GitHub Releases for new versions, which you can turn off.
+Nowhere. It stays on your computer, in `~/.agent-rishi/` (Solo: `~/.agent-rishi-solo/`, Enterprise: `~/.agent-rishi-enterprise/`). The only network traffic is your agents talking to their providers, GitHub (if you use it), any optional services you turn on, the desktop app asking GitHub Releases for new versions, and a daily look at the npm registry for new versions of your coding agents. You can turn both checks off.
 
 **Is there telemetry?**
 No. Agent Rishi sends no usage data anywhere.
@@ -197,7 +202,7 @@ No. Agent Rishi sends no usage data anywhere.
 Yes. Sessions, the workbench and automations all work on local folders. Issues, pull requests and the factories need GitHub.
 
 **Will it mess up my code?**
-No. Agents work in their own copies of your project on their own branches. Your own checkout and branch are never touched.
+No. Agents work in their own copies of your project on their own branches. Your own checkout and branch are never touched, unless you turn on the setting that keeps its default branch up to date. That only ever moves a clean folder forward.
 
 **What if I close the terminal?**
 Agents in the middle of a task keep going. Run `agent-rishi` again and it picks up where it left off. `agent-rishi stop` stops everything.

@@ -33,6 +33,8 @@ Inside the data directory:
   agent-config/         hooks you switched off on the Agents page (until you enable them)
   logs/runner.log       runner output
   deps/                 Claude Code support, installed on demand
+  cli-updates.json      what the agent CLI update check found last
+  quarantine/           damaged checkpoint refs set aside after an unclean stop (never deleted)
   app/<version>/        Agent Rishi versions installed by one-click updates
   app/current.json      which installed version `agent-rishi` starts
 ```

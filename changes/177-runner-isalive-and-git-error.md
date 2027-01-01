@@ -2,4 +2,4 @@
 section: fixed
 ---
 
-- **Ignore non-process PIDs in `isAlive` and report git stdout/signal on failure.** `isAlive(pid)` now returns `false` for `0`, negative, and non-integer PIDs instead of probing the caller's process group with `process.kill(0, 0)`. Failed `git` commands now include scrubbed stdout (when stderr is empty) or the terminating signal instead of saying only `no output`.
+- **A failed git command says what went wrong.** When git fails without an error message, Agent Rishi now shows its other output (with secrets removed) or the signal that ended it, instead of only "no output". Checking whether a process still runs also no longer mistakes an invalid process number for a running one.

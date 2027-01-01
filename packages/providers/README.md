@@ -9,6 +9,7 @@ Provider adapters behind one normalized interface (`ProviderAdapter` / `Provider
 | `opencode` | A private `opencode serve --stdio` per session, v2 HTTP API + SSE events | Tested with OpenCode 2.2.7 (minimum 2.2.0); route types in `src/opencode/protocol.ts` |
 | `cursor` | The Cursor CLI's ACP server (`agent acp`), one per session, through the generic ACP client in `src/acp/` | Agent Client Protocol version 1, typed by hand in `src/acp/protocol.ts`; Cursor's extensions in `src/cursor/extensions.ts` |
 | `gemini` | Gemini CLI's ACP server (`gemini --acp`), one per session, through the same generic ACP client | Minimum 0.68.0 (tested against its 0.68 ACP server); its vendor fields and plan approval in `src/gemini/extensions.ts` |
+| `antigravity` | Antigravity CLI's ACP server (`agy acp`), one process per session, through the same generic ACP client | Minimum 1.5.12; runs with a settings copy of its own (`src/antigravity/settings.ts`), and its plan approval is in `src/antigravity/extensions.ts` |
 | `fake` | Scripted, deterministic | Demos and tests |
 | `replay` | Plays back recorded fixtures | Contract tests; never spawns a CLI |
 
@@ -38,7 +39,7 @@ The SDK is not redistributed in the published `agent-rishi` package. `loadClaude
 
 ## Autonomy mapping (§11.2)
 
-| Level | Claude | Codex | OpenCode / Cursor / Gemini CLI |
+| Level | Claude | Codex | OpenCode / Cursor / Gemini CLI / Antigravity CLI |
 |---|---|---|---|
 | supervised | `default` + PreToolUse hook forces every edit/command to ask | `untrusted`, workspace-write sandbox | every edit and command goes to the user |
 | auto | `acceptEdits` + hook asks only when the classifier flags a call | `on-request`, workspace-write, network off | only calls the classifier flags go to the user |

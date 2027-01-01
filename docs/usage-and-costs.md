@@ -30,7 +30,7 @@ The billing mode comes from how each CLI reports its login: API keys and console
 
 ### The price table
 
-Agent Rishi bundles list prices for current Claude, OpenAI and Gemini models and Sarvam's own two models, taken from the providers' pricing pages (each row says when it was checked). Open **Prices** on the Usage page to see them and to add or override a model's price; your entries win over the bundled table. Turns whose model has no price and no reported cost are counted as **unpriced**, so a missing price never hides spend silently.
+Agent Rishi bundles list prices for current Claude, OpenAI and Gemini models and Sarvam's own two models, taken from the providers' pricing pages (each row says when it was checked). Sarvam called its prices introductory through the end of 2026; on 1 January 2027 its page still listed them, so check it if your Sarvam bill matters. Open **Prices** on the Usage page to see them and to add or override a model's price; your entries win over the bundled table. Turns whose model has no price and no reported cost are counted as **unpriced**, so a missing price never hides spend silently.
 
 A Claude Code alias (`fable`, `opus`, `sonnet`, `haiku`) is reported and priced as the model it stands for now (`opus` is Opus 5.5), so a session started on the alias and one started on the full id add up in one row.
 
@@ -40,7 +40,7 @@ Sarvam also serves open-weight models (DeepSeek, GLM, Kimi and others). Other pr
 
 Cursor bills through your Cursor plan and reports no prices, so its turns show the token counts and context use the CLI reports (when it reports them) and count as **unpriced**. Add a price under provider `cursor` if you want an estimate, or if a budget with Stop on should let them run.
 
-Gemini CLI and Antigravity CLI report each turn's tokens but no cost. Their Gemini models are priced from Google's standard rates (Gemini 4 Carbon and Argon at the rates from 1 December 2026); Antigravity CLI's Claude models (`claude-opus-4-6-thinking`) are priced as Claude's. Other models count as **unpriced** until you add a price under provider `gemini` or `antigravity`.
+Gemini CLI and Antigravity CLI report each turn's tokens but no cost. Their Gemini models are priced from Google's standard rates (Gemini 4 Carbon and Argon at the rates from 1 December 2026, and Gemini 3.8 and 3.6 Flash turns from 1 January 2027 on at the higher rates that start that day); Antigravity CLI's Claude models (`claude-opus-4-6-thinking`) are priced as Claude's. Other models count as **unpriced** until you add a price under provider `gemini` or `antigravity`.
 
 ## Reports
 
