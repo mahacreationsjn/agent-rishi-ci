@@ -83,14 +83,61 @@ async function runPrompt(msg) {
   cancel = () => {
     cancelled = true;
   };
-  let end = { stopReason: "end_turn" };
+  let end = {
+    stopReason: "end_turn",
+    _meta: {
+      modelId: "grok-4.7",
+      totalTokens: 120,
+      inputTokens: 100,
+      outputTokens: 20,
+      cachedReadTokens: 0,
+      reasoningTokens: 0,
+      usage: {
+        inputTokens: 100,
+        outputTokens: 20,
+        totalTokens: 120,
+        cachedReadTokens: 0,
+        cacheCreationTokens: 0,
+        reasoningTokens: 0,
+        modelCalls: 1,
+        numTurns: 1,
+        modelUsage: {
+          "grok-4.7": {
+            inputTokens: 100,
+            outputTokens: 20,
+            totalTokens: 120,
+            cachedReadTokens: 0,
+            cacheCreationTokens: 0,
+            reasoningTokens: 0,
+            modelCalls: 1,
+            apiDurationMs: 0,
+          },
+        },
+      },
+    },
+  };
   for (const step of turn) {
     if (cancelled) break;
     if (step.update) send({ method: "session/update", params: { sessionId: session, update: step.update } });
     else if (step.request) await ask(step.request, step.params ?? {});
-    else if (step.stopReason) end = { stopReason: step.stopReason, ...(step._meta ? { _meta: step._meta } : {}) };
+    else if (step.stopReason) {
+      end = {
+        stopReason: step.stopReason,
+        ...(step.usage !== undefined ? { usage: step.usage } : {}),
+        ...(step._meta ? { _meta: step._meta } : {}),
+      };
+    }
   }
-  send({ id: msg.id, result: cancelled ? { stopReason: "cancelled" } : end });
+  send({
+    id: msg.id,
+    result: cancelled
+      ? {
+          stopReason: "cancelled",
+          ...(end.usage !== undefined ? { usage: end.usage } : {}),
+          ...(end._meta ? { _meta: end._meta } : {}),
+        }
+      : end,
+  });
 }
 
 createInterface({ input: process.stdin }).on("line", (line) => {

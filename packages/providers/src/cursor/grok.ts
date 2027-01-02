@@ -14,7 +14,7 @@ import {
 import { LOGIN_FILE_NAMES } from "../policy/login-names";
 import { isInside, type PathContext, samePath } from "../policy/paths";
 import { providerLoginFolders } from "../policy/provider-logins";
-import { str } from "../util/text";
+import { count as int, str } from "../util/text";
 import { cursorAllowListNotice } from "./allow-list";
 import { cursorLoginMessage } from "./detect";
 
@@ -78,12 +78,38 @@ export function grokToolFacts(call: AcpToolCall): AcpToolFacts | undefined {
 }
 
 /**
+ * Extract token counts from Grok Build's `session/prompt` result (`_meta.usage`), where
+ * `inputTokens` includes cached tokens and two fields use Grok Build's own names:
+ * `cacheCreationTokens` (`cachedWriteTokens`) and `reasoningTokens` (`thoughtTokens`).
+ * Negative, missing, or non-numeric counts are left out.
+ */
+export function grokPromptUsage(result: AcpPromptResult): AcpPromptResult["usage"] | undefined {
+  const raw = result._meta?.usage;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const record = raw as Record<string, unknown>;
+  const inputTokens = int(record.inputTokens);
+  const outputTokens = int(record.outputTokens);
+  const cachedReadTokens = int(record.cachedReadTokens);
+  const cachedWriteTokens = int(record.cacheCreationTokens);
+  const thoughtTokens = int(record.reasoningTokens);
+  const usage: NonNullable<AcpPromptResult["usage"]> = {
+    ...(inputTokens !== undefined ? { inputTokens } : {}),
+    ...(outputTokens !== undefined ? { outputTokens } : {}),
+    ...(cachedReadTokens !== undefined ? { cachedReadTokens } : {}),
+    ...(cachedWriteTokens !== undefined ? { cachedWriteTokens } : {}),
+    ...(thoughtTokens !== undefined ? { thoughtTokens } : {}),
+  };
+  return Object.keys(usage).length ? usage : undefined;
+}
+
+/**
  * Grok Build ACP extensions. Unconfirmed `_x.ai/*` question, plan, todo and subagent extensions
  * are intentionally left out until their protocol schemas are documented. `saysWhose: false`
  * keeps unknown `other`-kind tools refused under `ownToolsOnly` unless identified as Agent Rishi's.
  */
 export const grokExtensions: AcpExtensions = {
   toolCall: grokToolFacts,
+  promptUsage: grokPromptUsage,
   saysWhose: false,
 };
 

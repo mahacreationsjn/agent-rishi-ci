@@ -1,4 +1,5 @@
 import type { UserInput } from "@agent-rishi/contracts";
+import type { AcpExtensions } from "./extensions";
 import type { AcpPromptResult } from "./protocol";
 import { AcpRpcError } from "./rpc";
 
@@ -100,10 +101,14 @@ export class AcpPromptChain {
     }
   }
 
-  /** Every prompt's usage, added up. */
-  usage(): AcpPromptResult["usage"] {
+  /** Every prompt's usage, added up; falls back to `extensions.promptUsage` when `usage` is absent. */
+  usage(extensions?: Pick<AcpExtensions, "promptUsage">): AcpPromptResult["usage"] {
     let usage: AcpPromptResult["usage"];
-    for (const p of this.prompts) usage = addUsage(usage, p.result?.usage);
+    for (const p of this.prompts) {
+      const reported =
+        p.result?.usage ?? (p.result ? extensions?.promptUsage?.(p.result) : undefined);
+      usage = addUsage(usage, reported);
+    }
     return usage;
   }
 
