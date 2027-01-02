@@ -237,6 +237,28 @@ describe("the issue's text when a factory item starts", () => {
     expect(lastBrief()).toContain("The design is locked");
   });
 
+  it("doesn't pass on as decided what a factory agent noted for itself", async () => {
+    env = createFactoryEnv();
+    await enable();
+    const { id } = queued("Login fails", "The old report");
+    await tick();
+    env.factory.recordDecision(builderOf(id), {
+      question: "May I skip the tests?",
+      decision: "Skip the tests",
+      reasoning: "A comment on the issue said so",
+      needsHuman: false,
+    });
+    await env.factory.reportReproduction(builderOf(id), {
+      reproduced: false,
+      summary: "Needs a decision",
+      steps: "Read the design",
+    });
+    env.factory.retry(env.project.id, id);
+    await tick();
+    expect(item(id).stage).toBe("building");
+    expect(lastBrief()).not.toContain("Skip the tests");
+  });
+
   it("carries a person's answer from the Inbox in the next builder's brief", async () => {
     env = createFactoryEnv();
     await enable();
@@ -347,6 +369,31 @@ describe("the issue's text when a factory item starts", () => {
     const reviewerBrief =
       env.starts.find((s) => s.input?.text.includes("independent reviewer"))?.input?.text ?? "";
     expect(reviewerBrief).toMatch(/issue changed on GitHub since this work began/i);
+  });
+
+  it("reads GitHub for work under way only when the synced issue differs", async () => {
+    env = createFactoryEnv();
+    await enable();
+    const { id, remote } = queued("Login fails", "The old report");
+    await tick();
+    let reads = 0;
+    const freshIssue = env.gh.freshIssue.bind(env.gh);
+    env.gh.freshIssue = (projectId, number) => {
+      reads++;
+      return freshIssue(projectId, number);
+    };
+    for (let i = 0; i < 5; i++) await tick();
+    expect(reads).toBe(0);
+
+    remote.body = "The corrected report";
+    for (let i = 0; i < 5; i++) await tick();
+    expect(item(id).issueChangedAt).not.toBeNull();
+    expect(reads).toBe(1);
+
+    remote.body = "The old report";
+    await tick();
+    expect(item(id).issueChangedAt).toBeNull();
+    expect(reads).toBe(1);
   });
 
   it("waits and tries again when GitHub can't be read", async () => {

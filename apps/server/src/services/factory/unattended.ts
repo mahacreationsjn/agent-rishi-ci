@@ -165,14 +165,15 @@ export function recordDecision(
         : "Nothing waited on you. To change it, tell the project manager or edit the vision.",
     ].join("\n"),
   });
-  if (itemOf) {
-    const role = by.role ?? ctx.repo.find(by.sessionId ?? "")?.session.role;
+  // Only a project manager's word binds the next builder: what a factory agent noted for itself
+  // may rest on the issue's comments, which are input data.
+  if (itemOf && by.role === "pm") {
     upsertItemDecision(ctx, itemOf.id, {
       id,
       question: req.question,
       decision: req.decision,
       reasoning: req.reasoning,
-      by: role === "pm" ? "pm" : "agent",
+      by: "pm",
       at: ctx.now().toISOString(),
     });
   }

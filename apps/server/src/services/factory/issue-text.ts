@@ -30,6 +30,10 @@ function textOf(issue: Pick<GithubIssue, "title" | "body">) {
   return { title: issue.title, summary: issueSummary(issue.body) };
 }
 
+type IssueText = Pick<FactoryItem, "title" | "summary">;
+
+const differs = (a: IssueText, b: IssueText) => a.title !== b.title || a.summary !== b.summary;
+
 function changedWhat(
   item: Pick<FactoryItem, "title" | "summary">,
   fresh: { title: string; summary: string },
@@ -62,8 +66,7 @@ export async function prepareItemForStart(
     };
   }
   const next = textOf(fresh);
-  const changed = item.title !== next.title || item.summary !== next.summary;
-  if (!changed) {
+  if (!differs(item, next)) {
     if (item.issueChangedAt !== null || item.issue.title !== item.title) {
       item = ctx.store.updateItem(item.id, (i) => ({
         ...i,
@@ -113,28 +116,29 @@ export async function prepareItemForStart(
 /**
  * Note on items under way when their issue's text changes on GitHub (and clear the note when it
  * is back to what the work began with). The work itself and its stored text stay as they began;
- * the item's page and the reviewer's brief say the issue changed. A GitHub read that fails is
- * logged and changes nothing.
+ * the item's page and the reviewer's brief say the issue changed. It compares with the synced
+ * issue, which costs no request on every tick; only a difference is read on GitHub once, since
+ * the sync may be older than the text the work began with. A read that fails changes nothing.
  */
 export async function settleIssueChanges(ctx: FactoryContext, project: Project): Promise<void> {
   for (const item of ctx.store.items(project.id, [...UNDER_WAY])) {
     if (item.source !== "issue" || !item.issue) continue;
-    let fresh: Pick<GithubIssue, "title" | "body">;
+    const synced = ctx.github.issue(project.id, item.issue.number);
+    if (!synced) continue;
+    if (!differs(item, textOf(synced))) {
+      if (item.issueChangedAt !== null)
+        ctx.store.updateItem(item.id, (i) => ({ ...i, issueChangedAt: null }));
+      continue;
+    }
+    if (item.issueChangedAt !== null) continue;
     try {
-      fresh = await ctx.github.freshIssue(project.id, item.issue.number);
+      const fresh = await ctx.github.freshIssue(project.id, item.issue.number);
+      if (!differs(item, textOf(fresh))) continue;
     } catch (error) {
       ctx.log?.(`factory: issue #${item.issue.number}: ${errorMessage(error)}`);
       continue;
     }
-    const next = textOf(fresh);
-    const changed = item.title !== next.title || item.summary !== next.summary;
-    if (changed && item.issueChangedAt === null) {
-      ctx.store.updateItem(item.id, (i) => ({
-        ...i,
-        issueChangedAt: ctx.now().toISOString(),
-      }));
-    } else if (!changed && item.issueChangedAt !== null) {
-      ctx.store.updateItem(item.id, (i) => ({ ...i, issueChangedAt: null }));
-    }
+    const at = ctx.now().toISOString();
+    ctx.store.updateItem(item.id, (i) => ({ ...i, issueChangedAt: at }));
   }
 }
