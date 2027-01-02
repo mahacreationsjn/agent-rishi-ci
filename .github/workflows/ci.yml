@@ -1,10 +1,12 @@
 name: CI
 
-# Two jobs run side by side for code changes:
-# - Linux ("Build, test and install"): typecheck, lint, the fast test suites, a build, and the
-#   published package installed and started the way a user would.
-# - Windows ("Every check on Windows"): the same checks through `node scripts/verify.mjs
-#   --keep-going`, in public repositories where Actions minutes are free.
+# These run side by side for code changes:
+# - "Build and install on Linux": typecheck, lint, a build, and the published package installed
+#   and started the way a user would.
+# - "Tests on Linux": the fast test suites, split over several machines (`--shard`). Every test
+#   file runs in exactly one part.
+# - "Build and install on Windows" and "Tests on Windows": the same checks there, in public
+#   repositories where Actions minutes are free.
 # That is the bar for every pull request and push to main: the code builds, the core logic holds,
 # and the app installs and runs.
 #
@@ -62,10 +64,10 @@ jobs:
           fi
 
   check:
-    name: Build, test and install
+    name: Build and install on Linux
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    # About 4 minutes: fail a hang in minutes instead of waiting for GitHub.
+    # About 2 minutes: fail a hang in minutes instead of waiting for GitHub.
     timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
@@ -78,7 +80,6 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm lint
-      - run: pnpm test
       - run: pnpm build
       - name: Self-update against a local fake registry
         run: pnpm exec vitest run apps/cli/test/self-update.integration.test.ts
@@ -142,11 +143,32 @@ jobs:
           agent-rishi stop --home "$AGENT_RISHI_HOME" || true
           cat server.log
 
+  # Changing the number of parts: change the list and the number after the slash.
+  tests:
+    name: Tests on Linux (${{ matrix.part }}/2)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test --shard=${{ matrix.part }}/2
+
   windows:
-    name: Every check on Windows
+    name: Build and install on Windows
     needs: changes
     if: ${{ !github.event.repository.private && needs.changes.outputs.code == 'true' }}
-    timeout-minutes: 60
+    timeout-minutes: 30
     runs-on: windows-latest
     steps:
       - run: git config --global core.longpaths true
@@ -156,33 +178,60 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-      - run: node scripts/verify.mjs --keep-going
+      - run: node scripts/verify.mjs --keep-going --skip test
 
-  # The one check to require in branch protection: green when both checks passed, or were skipped
+  windows-tests:
+    name: Tests on Windows (${{ matrix.part }}/4)
+    needs: changes
+    if: ${{ !github.event.repository.private && needs.changes.outputs.code == 'true' }}
+    timeout-minutes: 30
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - run: git config --global core.longpaths true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test --shard=${{ matrix.part }}/4
+
+  # The one check to require in branch protection: green when every job passed, or were skipped
   # only for an allowed reason (documentation-only change, or private repository for Windows).
   result:
     name: CI result
-    needs: [changes, check, windows]
+    needs: [changes, check, tests, windows, windows-tests]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Both checks passed or were skipped for an allowed reason
+      - name: Every job passed or was skipped for an allowed reason
         shell: bash
         env:
           CHANGES: ${{ needs.changes.result }}
           CODE: ${{ needs.changes.outputs.code }}
           CHECK: ${{ needs.check.result }}
+          TESTS: ${{ needs.tests.result }}
           WINDOWS: ${{ needs.windows.result }}
+          WINDOWS_TESTS: ${{ needs.windows-tests.result }}
           PRIVATE: ${{ github.event.repository.private }}
         run: |
-          echo "changes: $CHANGES (code: $CODE, private: $PRIVATE), check: $CHECK, windows: $WINDOWS"
+          echo "changes: $CHANGES (code: $CODE, private: $PRIVATE), check: $CHECK, tests: $TESTS, windows: $WINDOWS, windows tests: $WINDOWS_TESTS"
           if [ "$CHANGES" != "success" ]; then
             echo "::error::Change detection did not succeed"; exit 1
           fi
-          if [ "$CHECK" != "success" ] && ! { [ "$CHECK" = "skipped" ] && [ "$CODE" = "false" ]; }; then
-            echo "::error::The Linux check did not pass ($CHECK)"; exit 1
-          fi
-          if [ "$WINDOWS" != "success" ] && ! { [ "$WINDOWS" = "skipped" ] && { [ "$CODE" = "false" ] || [ "$PRIVATE" = "true" ]; }; }; then
-            echo "::error::The Windows check did not pass ($WINDOWS)"; exit 1
-          fi
+          for job in "$CHECK" "$TESTS"; do
+            if [ "$job" != "success" ] && ! { [ "$job" = "skipped" ] && [ "$CODE" = "false" ]; }; then
+              echo "::error::A Linux check did not pass ($job)"; exit 1
+            fi
+          done
+          for job in "$WINDOWS" "$WINDOWS_TESTS"; do
+            if [ "$job" != "success" ] && ! { [ "$job" = "skipped" ] && { [ "$CODE" = "false" ] || [ "$PRIVATE" = "true" ]; }; }; then
+              echo "::error::A Windows check did not pass ($job)"; exit 1
+            fi
+          done

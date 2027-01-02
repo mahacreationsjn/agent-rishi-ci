@@ -96,7 +96,9 @@ function runResultScript(resultLines, winJobId, scenario) {
     "needs.changes.result": scenario.changes ?? "success",
     "needs.changes.outputs.code": String(scenario.code ?? "true"),
     "needs.check.result": scenario.check ?? "success",
+    "needs.tests.result": scenario.tests ?? scenario.check ?? "success",
     [`needs.${winJobId}.result`]: scenario.windows ?? "success",
+    "needs.windows-tests.result": scenario.windowsTests ?? scenario.windows ?? "success",
     "github.event.repository.private": String(scenario.private ?? false),
   };
   const stepEnv = { ...process.env };
@@ -134,8 +136,8 @@ describe("CI workflow Windows checks", () => {
   it("runs a parallel Windows check job on public repositories for code changes", () => {
     const win = findWindowsJob(jobs);
     expect(win, "ci.yml must define a windows-latest job").toBeDefined();
-    expect(getScalar(win.lines, "name")).toBe("Every check on Windows");
-    expect(getScalar(win.lines, "timeout-minutes")).toBe("60");
+    expect(getScalar(win.lines, "name")).toBe("Build and install on Windows");
+    expect(getScalar(win.lines, "timeout-minutes")).toBe("30");
     // Beside `check`, not after it.
     expect(getNeeds(win.lines)).toEqual(["changes"]);
 
@@ -146,7 +148,7 @@ describe("CI workflow Windows checks", () => {
 
     const body = win.lines.join("\n");
     expect(body).toContain("git config --global core.longpaths true");
-    expect(body).toContain("node scripts/verify.mjs --keep-going");
+    expect(body).toContain("node scripts/verify.mjs --keep-going --skip test");
 
     // Uses the exact same pinned actions as `check`.
     const checkBody = jobs.get("check").join("\n");
@@ -157,12 +159,31 @@ describe("CI workflow Windows checks", () => {
     expect(yaml).toMatch(/^permissions:\r?\n {2}contents: read\s*$/m);
   });
 
-  it("requires both Linux and Windows checks in the CI result job", () => {
+  it.each([
+    ["tests", "ubuntu-latest"],
+    ["windows-tests", "windows-latest"],
+  ])("runs every part of the tests in %s, whatever another part does", (id, machine) => {
+    const lines = jobs.get(id);
+    const body = lines.join("\n");
+    expect(getScalar(lines, "runs-on")).toBe(machine);
+    expect(getNeeds(lines)).toEqual(["changes"]);
+    const parts = JSON.parse(/^ {8}part: (\[.*\])$/m.exec(body)[1]);
+    const count = Number(/pnpm test --shard=\$\{\{ matrix\.part \}\}\/(\d+)$/m.exec(body)[1]);
+    // A part missing from the list would leave its test files out without anyone noticing.
+    expect(parts).toEqual(Array.from({ length: count }, (_, i) => i + 1));
+    expect(getScalar(lines, "name")).toContain(`/${count})`);
+    expect(body).toContain("fail-fast: false");
+    // The same condition as the other job of that system.
+    const other = jobs.get(id === "tests" ? "check" : "windows");
+    expect(getScalar(lines, "if")).toBe(getScalar(other, "if"));
+  });
+
+  it("requires every job in the CI result job", () => {
     const win = findWindowsJob(jobs);
     expect(win, "ci.yml must define a windows-latest job").toBeDefined();
     const resultLines = jobs.get("result");
     expect(getScalar(resultLines, "name")).toBe("CI result");
-    expect(getNeeds(resultLines)).toEqual(["changes", "check", win.id]);
+    expect(getNeeds(resultLines)).toEqual(["changes", "check", "tests", win.id, "windows-tests"]);
   });
 
   it.each([
@@ -241,6 +262,21 @@ describe("CI workflow Windows checks", () => {
         windows: "success",
         private: false,
       },
+      pass: false,
+    },
+    {
+      label: "a part of the Linux tests failed",
+      scenario: { code: "true", tests: "failure", private: false },
+      pass: false,
+    },
+    {
+      label: "a part of the Windows tests failed",
+      scenario: { code: "true", windowsTests: "failure", private: false },
+      pass: false,
+    },
+    {
+      label: "the Windows tests were skipped in a public repository",
+      scenario: { code: "true", windowsTests: "skipped", private: false },
       pass: false,
     },
     {
