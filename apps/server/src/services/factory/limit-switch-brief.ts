@@ -13,11 +13,14 @@ export function buildTakeoverBrief(opts: {
   toName: string;
   reason: string;
   queued: readonly FactoryQueuedSwitchMessage[];
+  model?: string | null;
+  free?: boolean;
 }): string {
-  const { item, source, fromName, toName, reason, queued } = opts;
+  const { item, source, fromName, toName, reason, queued, model, free } = opts;
   const pr = item.pr ?? source.pr;
+  const targetLabel = free && model ? `${toName} (${model}, free)` : toName;
   const lines: string[] = [
-    `You are taking over an in-progress factory build ("${item.title}") from ${fromName} on ${toName} because ${reason}.`,
+    `You are taking over an in-progress factory build ("${item.title}") from ${fromName} on ${targetLabel} because ${reason}.`,
     source.branch
       ? `You are running in the exact same worktree (\`${source.worktreePath ?? source.cwd}\`) on branch \`${source.branch}\`. All uncommitted changes, untracked files, and ignored files from ${fromName} are already here in place.`
       : `You are running in the exact same worktree (\`${source.worktreePath ?? source.cwd}\`). All uncommitted changes, untracked files, and ignored files from ${fromName} are already here in place.`,

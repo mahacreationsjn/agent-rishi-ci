@@ -343,6 +343,7 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
       review: w.mergedAt ? demoReview(itemId) : null,
       seenCommenters: [],
       pendingSwitch: null,
+      pendingReviewerSwitch: null,
       lessonsNote: itemId === DROPPED_LESSONS.itemId ? DROPPED_LESSONS.note : null,
       // Merged: the first follow-up is filed already, the other waits for "File issue".
       spotCheck: spotCheckOf(s, itemId),
@@ -637,7 +638,6 @@ const DROPPED_LESSONS = {
   note: "Its lesson wasn't kept: @drive-by (on #55) commented without the project's trust, and a lesson reaches every later brief",
 };
 
-/** A merged demo item's verdict. */
 function demoReview(itemId: string): ReviewVerdict {
   if (itemId !== DROPPED_LESSONS.itemId) return MOCK_APPROVAL;
   return { ...MOCK_APPROVAL, lessons: [DROPPED_LESSONS.lesson] };

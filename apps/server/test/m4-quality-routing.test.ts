@@ -70,6 +70,7 @@ function makeItem(patch: Partial<FactoryItem> = {}): FactoryItem {
     triageRequestedAt: null,
     nudges: {},
     pendingSwitch: null,
+    pendingReviewerSwitch: null,
     largeChange: null,
     sessionsArchivedAt: null,
     earlierSessionIds: [],
