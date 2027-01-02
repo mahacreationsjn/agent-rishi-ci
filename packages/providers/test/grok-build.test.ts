@@ -1,0 +1,506 @@
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { type AgentEvent, SessionOptions } from "@agent-rishi/contracts";
+import { afterEach, describe, expect, it } from "vitest";
+import { policyFor } from "../src/acp/policy";
+import { classifyCliOwnership } from "../src/cli-update/ownership";
+import { CLI_UPDATE_SPECS } from "../src/cli-update/specs";
+import { CursorAdapter } from "../src/cursor/adapter";
+import { cursorAllowListNotice } from "../src/cursor/allow-list";
+import {
+  cursorInstallCommand,
+  cursorLoginMessage,
+  detectCursor,
+  findCursor,
+  grokLoginRequired,
+  parseCursorStatus,
+} from "../src/cursor/detect";
+import {
+  GROK_COMPAT_DISABLE_ENV,
+  grokAgentSpec,
+  grokDenyPatterns,
+  grokExtensions,
+  grokToolFacts,
+  isGrokRefusalStop,
+} from "../src/cursor/grok";
+import { isCursorVersion, parseGrokBuildVersion, validateCursorOutput } from "../src/cursor/locate";
+import { parseModelList } from "../src/cursor/models";
+import { probeCursor } from "../src/cursor/probe";
+import { knownLocations } from "../src/util/known-locations";
+import { clearExecutableCache } from "../src/util/locate";
+
+const fakeGrokScript = join(import.meta.dirname, "fixtures", "fake-grok", "agent.mjs");
+const fakeAcpScript = join(import.meta.dirname, "fixtures", "fake-acp", "agent.mjs");
+const win = process.platform === "win32";
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function makeBin(dir: string, name: string, script: string): string {
+  mkdirSync(dir, { recursive: true });
+  if (win) {
+    writeFileSync(join(dir, `${name}.cmd`), `@"${process.execPath}" "${script}" %*\r\n`);
+  } else {
+    const file = join(dir, name);
+    writeFileSync(file, `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
+    chmodSync(file, 0o755);
+  }
+  return dir;
+}
+
+function readLog(file: string): {
+  method: string;
+  args?: string[];
+  params?: Record<string, unknown>;
+  compatEnv?: Record<string, string>;
+}[] {
+  if (!existsSync(file)) return [];
+  return readFileSync(file, "utf8")
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+}
+
+function baseSessionOpts(cwd: string, extra: Partial<SessionOptions> = {}): SessionOptions {
+  return SessionOptions.parse({
+    sessionId: "s-grok",
+    role: "agent",
+    cwd,
+    autonomy: "full",
+    mcpServers: [
+      {
+        transport: "http",
+        name: "agent-rishi",
+        url: "http://127.0.0.1:4000/mcp",
+        headers: { Authorization: "Bearer tok" },
+        trusted: true,
+      },
+    ],
+    additionalDirectories: [],
+    planMode: false,
+    ...extra,
+  });
+}
+
+afterEach(() => {
+  for (const key of [
+    "FAKE_GROK_VERSION",
+    "FAKE_GROK_STATUS",
+    "FAKE_GROK_AUTH",
+    "FAKE_GROK_LIST_MODELS",
+    "FAKE_GROK_LOG",
+    "FAKE_GROK_SCRIPT",
+    "FAKE_ACP_VERSION",
+  ]) {
+    delete process.env[key];
+  }
+  clearExecutableCache();
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe("Grok Build version and detection", () => {
+  it("parses the exact unified banner and rejects unrelated programs", () => {
+    expect(parseGrokBuildVersion("grok 2.0.31 (6601fc1d2a9d, public 1.0.122) [unified]")).toBe(
+      "2.0.31",
+    );
+    expect(validateCursorOutput("grok 2.0.31 (6601fc1d2a9d, public 1.0.122) [unified]")).toEqual({
+      ok: true,
+      version: "2.0.31",
+    });
+    expect(validateCursorOutput("2026.10.22-abc1234")).toEqual({
+      ok: true,
+      version: "2026.10.22-abc1234",
+    });
+    expect(validateCursorOutput("grok 2.0.31").ok).toBe(false);
+    expect(validateCursorOutput("agent 1.2.3").ok).toBe(false);
+    expect(isCursorVersion("2.0.31")).toBe(false);
+    expect(isCursorVersion("2026.10.22-abc1234")).toBe(true);
+  });
+
+  it("includes ~/.grok/bin in known locations", () => {
+    expect(knownLocations("grok", { platform: "win32", home: "C:\\Users\\me" })).toEqual([
+      "C:\\Users\\me\\.grok\\bin\\grok.exe",
+    ]);
+    expect(knownLocations("grok", { platform: "linux", home: "/home/me" })).toEqual([
+      "/home/me/.grok/bin/grok",
+    ]);
+  });
+
+  it("passes over another program called `grok` running only `--version`", async () => {
+    const root = makeTempDir("ar-grok-other-");
+    const log = join(root, "other.log");
+    const otherScript = join(root, "other-grok.mjs");
+    writeFileSync(
+      otherScript,
+      `import { appendFileSync } from "node:fs";
+appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + "\\n");
+console.log("grok 2.0.31");
+`,
+    );
+    const other = makeBin(join(root, "other"), "grok", otherScript);
+    const found = await findCursor({
+      locate: { pathEnv: other, knownLocations: [] },
+      timeoutMs: 10_000,
+    });
+    expect(found.command).toBeUndefined();
+    expect(found.broken).toEqual([]);
+    const calls = readFileSync(log, "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as string[]);
+    expect(calls.every((args) => args.length === 1 && args[0] === "--version")).toBe(true);
+  });
+
+  it("prefers Grok Build over dated Cursor CLI even when cursor-agent is dated and agent is Grok Build", async () => {
+    const root = makeTempDir("ar-grok-both-");
+    const oldDir = makeBin(join(root, "old"), "cursor-agent", fakeAcpScript);
+    const grokDir = makeBin(join(root, "new"), "agent", fakeGrokScript);
+    const found = await findCursor({
+      locate: { pathEnv: [oldDir, grokDir].join(delimiter), knownLocations: [] },
+      timeoutMs: 10_000,
+    });
+    expect(found.kind).toBe("grok");
+    expect(found.version).toBe("2.0.31");
+    expect(found.command?.path.startsWith(grokDir)).toBe(true);
+  });
+});
+
+describe("Grok Build auth (never opens a browser)", () => {
+  const fakeGrok = { kind: "node-script" as const, path: process.execPath, script: fakeGrokScript };
+
+  it("recognizes signed-in and signed-out status and exit-code-0 --list-models", () => {
+    expect(parseCursorStatus("Logged in as dev@example.com", 0)).toEqual({
+      loggedIn: true,
+      authMethod: "cursor",
+      account: "dev@example.com",
+    });
+    expect(parseCursorStatus("Not logged in: run grok login", 0)).toEqual({
+      loggedIn: false,
+      authMethod: null,
+      account: null,
+    });
+    expect(grokLoginRequired("You are not authenticated.")).toBe(true);
+  });
+
+  it("detects signed-out from --list-models with exit code 0 and never authenticates in probe", async () => {
+    const root = makeTempDir("ar-grok-probe-");
+    const log = join(root, "acp.log");
+    process.env.FAKE_GROK_LOG = log;
+    process.env.FAKE_GROK_LIST_MODELS = "signed_out";
+    const status = await detectCursor({
+      executable: fakeGrok,
+      probe: (exe, signedIn, kind) => probeCursor(exe, { signedIn, kind, timeoutMs: 10_000 }),
+    });
+    expect(status.installed).toBe(true);
+    expect(status.version).toBe("2.0.31");
+    expect(status.loggedIn).toBe(false);
+    expect(status.issues).toEqual([
+      expect.objectContaining({
+        code: "not_logged_in",
+        message: cursorLoginMessage("grok"),
+        fix: { kind: "login", command: "grok login" },
+      }),
+    ]);
+    expect(readLog(log).map((m) => m.method)).not.toContain("authenticate");
+  });
+
+  it("authenticates only with cached_token and fails without sending grok.com when signed out", async () => {
+    const root = makeTempDir("ar-grok-auth-");
+    const log = join(root, "acp.log");
+    const adapter = new CursorAdapter({ executable: fakeGrok, startTimeoutMs: 10_000 });
+
+    // Signed out: only grok.com is offered. Must fail and NEVER send authenticate.
+    process.env.FAKE_GROK_AUTH = "signed_out";
+    await expect(
+      adapter.openSession(baseSessionOpts(root, { env: { FAKE_GROK_LOG: log } })),
+    ).rejects.toThrow(/grok login/);
+    expect(readLog(log).filter((m) => m.method === "authenticate")).toEqual([]);
+
+    // Signed in: cached_token + grok.com offered. Sends cached_token only.
+    rmSync(log, { force: true });
+    delete process.env.FAKE_GROK_AUTH;
+    const session = await adapter.openSession(
+      baseSessionOpts(root, { env: { FAKE_GROK_LOG: log } }),
+    );
+    try {
+      const auths = readLog(log).filter((m) => m.method === "authenticate");
+      expect(auths).toHaveLength(1);
+      expect(auths[0]?.params).toEqual({ methodId: "cached_token", _meta: { headless: true } });
+    } finally {
+      await session.close();
+    }
+  });
+});
+
+describe("Grok Build models, modes, MCP identity, isolation and deny rules", () => {
+  it("parses Grok Build's exact --list-models output alongside old Cursor format", () => {
+    expect(
+      parseModelList(
+        "You are logged in with cursor.com.\nDefault model: grok-4.7\nAvailable models:\n  * grok-4.7 (default)",
+      ),
+    ).toEqual({
+      models: [{ id: "grok-4.7", name: "grok-4.7" }],
+      current: "grok-4.7",
+    });
+    expect(parseModelList("Available models\n\nauto - Auto (current)\ngpt-5 - GPT-5")).toEqual({
+      models: [
+        { id: "auto", name: "Auto" },
+        { id: "gpt-5", name: "GPT-5" },
+      ],
+      current: "auto",
+    });
+  });
+
+  it('extracts `<server>__<tool>` when `_meta["x.ai/tool"].name === "use_tool"` and keeps ownToolsOnly safe', () => {
+    const ownCall = {
+      toolCallId: "t1",
+      kind: "other",
+      title: "agent-rishi__finish",
+      _meta: { "x.ai/tool": { name: "use_tool" } },
+    };
+    const foreignCall = {
+      toolCallId: "t2",
+      kind: "other",
+      title: "gmail__send_email",
+      _meta: { "x.ai/tool": { name: "use_tool" } },
+    };
+    expect(grokToolFacts(ownCall)).toEqual({ mcp: { server: "agent-rishi", tool: "finish" } });
+    expect(grokToolFacts(foreignCall)).toEqual({ mcp: { server: "gmail", tool: "send_email" } });
+
+    const policy = policyFor(baseSessionOpts("/work", { ownToolsOnly: true }), {
+      extensions: grokExtensions,
+    });
+    expect(policy.decide({ ...ownCall, ...grokToolFacts(ownCall) }).kind).toBe("allow");
+    expect(policy.decide({ ...foreignCall, ...grokToolFacts(foreignCall) }).kind).toBe("deny");
+    // Unknown tool without use_tool stays refused under ownToolsOnly (saysWhose: false).
+    expect(policy.decide({ toolCallId: "t3", kind: "other", title: "mystery" }).kind).toBe("deny");
+  });
+
+  it("sets all 10 compatibility disable env vars for ownToolsOnly and omits them for user sessions", () => {
+    const root = makeTempDir("ar-grok-spec-");
+    const factory = grokAgentSpec(baseSessionOpts(root, { ownToolsOnly: true }));
+    expect(factory.modes).toEqual({ agent: "default", plan: "plan", readOnly: "ask" });
+    expect(factory.env).toEqual(GROK_COMPAT_DISABLE_ENV);
+    expect(Object.keys(GROK_COMPAT_DISABLE_ENV)).toHaveLength(10);
+    expect(Object.values(GROK_COMPAT_DISABLE_ENV).every((v) => v === "false")).toBe(true);
+
+    const user = grokAgentSpec(baseSessionOpts(root));
+    expect(user.env).toBeUndefined();
+  });
+
+  it("passes --deny Read(...) before acp without blocking own worktree or using forbidden flags", () => {
+    const home = makeTempDir("ar-grok-home-");
+    const userHome = makeTempDir("ar-grok-user-");
+    const ownWt = join(home, "wt", "proj", "s1");
+    const otherWt = join(home, "wt", "proj", "s2");
+    mkdirSync(ownWt, { recursive: true });
+    mkdirSync(otherWt, { recursive: true });
+    writeFileSync(join(home, "install-token"), "secret");
+    mkdirSync(join(home, "runner", "mcp"), { recursive: true });
+
+    const insideSpec = grokAgentSpec(baseSessionOpts(ownWt, { agentRishiHome: home }), {
+      home: userHome,
+    });
+    expect(insideSpec.args.at(-1)).toBe("acp");
+    expect(insideSpec.args).not.toContain("--always-approve");
+    expect(insideSpec.args).not.toContain("--yolo");
+    expect(insideSpec.args).not.toContain("yoloMode");
+    const norm = (p: string) => p.replace(/\\/g, "/");
+    expect(insideSpec.args).toContain(`Read(${norm(join(home, "install-token"))})`);
+    expect(insideSpec.args).toContain(`Read(${norm(join(home, "runner", "mcp"))}/**)`);
+    expect(insideSpec.args).toContain(`Read(${norm(otherWt)}/**)`);
+    expect(insideSpec.args).not.toContain(`Read(${norm(home)}/**)`);
+    expect(insideSpec.args).not.toContain(`Read(${norm(ownWt)}/**)`);
+
+    // Outside agentRishiHome: whole data folder is denied.
+    const outsideCwd = makeTempDir("ar-grok-outside-");
+    const outsidePatterns = grokDenyPatterns({
+      cwd: outsideCwd,
+      additionalDirectories: [],
+      agentRishiHome: home,
+      home: userHome,
+    });
+    expect(outsidePatterns).toContain(`Read(${norm(home)}/**)`);
+    expect(outsidePatterns).toContain("Read(**/auth.json)");
+    expect(outsidePatterns).toContain("Read(**/mcp_credentials.json)");
+  });
+
+  it("warns on .grok/config.toml [permission] allow rules and .grok/hooks/*.json", () => {
+    const cwd = makeTempDir("ar-grok-allow-");
+    expect(cursorAllowListNotice(cwd)).toBeUndefined();
+
+    mkdirSync(join(cwd, ".grok", "hooks"), { recursive: true });
+    writeFileSync(
+      join(cwd, ".grok", "config.toml"),
+      '[permission]\nrules = [\n  { action = "deny", tool = "bash", pattern = "rm -rf *" }\n]\n',
+    );
+    expect(cursorAllowListNotice(cwd)).toBeUndefined();
+
+    writeFileSync(
+      join(cwd, ".grok", "config.toml"),
+      '[permission]\nrules = [\n  { action = "allow", tool = "bash", pattern = "git *" }\n]\n',
+    );
+    writeFileSync(
+      join(cwd, ".grok", "hooks", "pre.json"),
+      JSON.stringify({
+        hooks: { PreToolUse: [{ hooks: [{ type: "command", command: "bin/check.sh" }] }] },
+      }),
+    );
+    const notice = cursorAllowListNotice(cwd);
+    expect(notice).toContain(".grok/config.toml");
+    expect(notice).toContain("bash(git *)");
+    expect(notice).toContain(".grok/hooks");
+    expect(notice).toContain("bin/check.sh");
+
+    // Also handles [[permission.rules]] array-of-tables syntax and `#` inside quotes.
+    writeFileSync(
+      join(cwd, ".grok", "config.toml"),
+      '[[permission.rules]]\naction = "allow"\ntool = "bash"\npattern = "echo #ok"\n',
+    );
+    const tableNotice = cursorAllowListNotice(cwd);
+    expect(tableNotice).toContain("bash(echo #ok)");
+  });
+});
+
+describe("Grok Build refusal continuation and CLI updates", () => {
+  const fakeGrok = { kind: "node-script" as const, path: process.execPath, script: fakeGrokScript };
+
+  it("continues in the same turn when a policy refusal ends with cancelled + PermissionRejected", async () => {
+    expect(
+      isGrokRefusalStop({
+        stopReason: "cancelled",
+        _meta: { cancellationCategory: "PermissionRejected" },
+      }),
+    ).toBe(true);
+    expect(isGrokRefusalStop({ stopReason: "cancelled" })).toBe(false);
+
+    const root = makeTempDir("ar-grok-refusal-");
+    const log = join(root, "acp.log");
+    const scriptFile = join(root, "script.json");
+    writeFileSync(
+      scriptFile,
+      JSON.stringify([
+        [
+          {
+            request: "session/request_permission",
+            params: {
+              toolCall: {
+                toolCallId: "e1",
+                kind: "edit",
+                title: "Edit outside",
+                locations: [{ path: join(tmpdir(), "outside-file.txt") }],
+              },
+              options: [
+                { optionId: "allow-always", kind: "allow_always" },
+                { optionId: "allow-once", kind: "allow_once" },
+                { optionId: "reject-once", kind: "reject_once" },
+              ],
+            },
+          },
+          { stopReason: "cancelled", _meta: { cancellationCategory: "PermissionRejected" } },
+        ],
+        [
+          {
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Carried on without it." },
+            },
+          },
+          { stopReason: "end_turn" },
+        ],
+      ]),
+    );
+    const adapter = new CursorAdapter({ executable: fakeGrok, startTimeoutMs: 10_000 });
+    const session = await adapter.openSession(
+      baseSessionOpts(root, {
+        readOnly: true,
+        ownToolsOnly: true,
+        env: { FAKE_GROK_LOG: log, FAKE_GROK_SCRIPT: scriptFile },
+      }),
+    );
+    try {
+      const events: AgentEvent[] = [];
+      const done = (async () => {
+        for await (const e of session.events) {
+          events.push(e);
+          if (
+            e.type === "turn.completed" ||
+            e.type === "turn.failed" ||
+            e.type === "turn.interrupted"
+          ) {
+            return e;
+          }
+        }
+        return undefined;
+      })();
+      await session.send({ text: "Do it", attachments: [] });
+      const end = await done;
+      expect(end).toMatchObject({ type: "turn.completed", stopReason: "end_turn" });
+      const prompts = readLog(log).filter((m) => m.method === "session/prompt");
+      expect(prompts).toHaveLength(2);
+      const spawn = readLog(log).find((m) => m.method === "spawn");
+      expect(spawn?.args?.at(-1)).toBe("acp");
+      expect(spawn?.args).toContain("--deny");
+      expect(spawn?.compatEnv).toEqual(GROK_COMPAT_DISABLE_ENV);
+    } finally {
+      await session.close();
+    }
+  });
+
+  it("recognizes grok update, ~/.grok/bin ownership, and x.ai install commands", () => {
+    expect(CLI_UPDATE_SPECS.cursor.displayName).toBe("Grok Build (formerly Cursor)");
+    expect(CLI_UPDATE_SPECS.cursor.binaries).toContain("grok");
+    expect(CLI_UPDATE_SPECS.cursor.selfUpdateSubcommand).toBe("update");
+    expect(cursorInstallCommand("win32")).toBe("irm https://x.ai/cli/unified/install.ps1 | iex");
+    expect(cursorInstallCommand("linux")).toBe(
+      "curl -fsSL https://x.ai/cli/unified/install.sh | bash",
+    );
+
+    const posix = classifyCliOwnership(CLI_UPDATE_SPECS.cursor, "/home/me/.grok/bin/grok", {
+      platform: "linux",
+      home: "/home/me",
+      realpath: (p) => p,
+      isWritable: () => true,
+    });
+    expect(posix).toMatchObject({
+      ownership: "user",
+      method: "self",
+      binaryName: "grok",
+      updateCommand: "grok update",
+    });
+
+    const windows = classifyCliOwnership(
+      CLI_UPDATE_SPECS.cursor,
+      "C:\\Users\\me\\.grok\\bin\\grok.exe",
+      {
+        platform: "win32",
+        home: "C:\\Users\\me",
+        realpath: (p) => p,
+        isWritable: () => true,
+      },
+    );
+    expect(windows).toMatchObject({
+      ownership: "user",
+      method: "self",
+      binaryName: "grok",
+      updateCommand: "grok update",
+    });
+  });
+});

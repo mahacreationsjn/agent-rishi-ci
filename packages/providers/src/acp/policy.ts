@@ -70,7 +70,7 @@ export function policyFor(
 ): AcpPolicy {
   const shell = spec ? (spec.shell?.() ?? knownShell({ ...process.env, ...opts.env })) : undefined;
   // It says which server an MCP call goes to (Gemini CLI, Antigravity CLI).
-  const saysWhose = Boolean(spec?.extensions?.toolCall);
+  const saysWhose = spec?.extensions?.saysWhose ?? Boolean(spec?.extensions?.toolCall);
   return new AcpPolicy(
     opts.autonomy,
     {

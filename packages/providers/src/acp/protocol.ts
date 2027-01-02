@@ -97,6 +97,8 @@ export interface AcpPromptResult {
     cachedWriteTokens?: number;
     totalTokens?: number;
   } | null;
+  /** Vendor metadata on the prompt result (e.g. `cancellationCategory`). */
+  _meta?: Record<string, unknown> | null;
 }
 
 /** What a tool call does; drives how it is shown and how its permission is judged. */

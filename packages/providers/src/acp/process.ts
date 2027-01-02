@@ -11,6 +11,12 @@ export interface StartAgentOptions {
   label: string;
   /** Authentication method to run after `initialize` when the agent offers it. */
   authMethod?: string;
+  /** Optional `_meta` sent with `authenticate` for `authMethod`. */
+  authMeta?: Record<string, unknown>;
+  /** Fail the handshake when `authMethod` is not offered by the agent. */
+  requireAuthMethod?: boolean;
+  /** Error message thrown when `requireAuthMethod` is true and `authMethod` is absent. */
+  authMissingMessage?: string;
   /**
    * Started with the agent and awaited before `authenticate`: an error message stops the
    * handshake there (the agent never gets the chance to open a browser login).
@@ -96,10 +102,24 @@ export async function startAgent(
         );
       }
       await Promise.race([rpc.request("authenticate", { methodId, _meta: meta }), timeout]);
-    } else if (opts.authMethod && methods.some((m) => m?.id === opts.authMethod)) {
-      const refused = guard ? await Promise.race([guard, timeout]) : undefined;
-      if (refused) throw new AcpRpcError(-32001, refused);
-      await Promise.race([rpc.request("authenticate", { methodId: opts.authMethod }), timeout]);
+    } else if (opts.authMethod) {
+      if (methods.some((m) => m?.id === opts.authMethod)) {
+        const refused = guard ? await Promise.race([guard, timeout]) : undefined;
+        if (refused) throw new AcpRpcError(-32001, refused);
+        await Promise.race([
+          rpc.request("authenticate", {
+            methodId: opts.authMethod,
+            ...(opts.authMeta ? { _meta: opts.authMeta } : {}),
+          }),
+          timeout,
+        ]);
+      } else if (opts.requireAuthMethod) {
+        throw new AcpRpcError(
+          -32001,
+          opts.authMissingMessage ??
+            `${opts.label} does not offer ${opts.authMethod} sign-in; sign in and try again.`,
+        );
+      }
     }
     return { rpc, info: info ?? {} };
   } catch (error) {

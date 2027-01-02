@@ -42,21 +42,36 @@ export function cursorModelInfos(models: readonly AcpModel[]): ModelInfo[] {
 }
 
 /**
- * The model list the CLI prints (`agent --list-models`): one model per line as
- * `<id> - <name>`, the selected one marked `(current)` or `(default)`. Headings and blank
- * lines are skipped.
+ * The model list the CLI prints (`grok --list-models` or `agent --list-models`):
+ * - Old Cursor format: `<id> - <name>`, the selected one marked `(current)` or `(default)`.
+ * - Grok Build format: `Default model: <id>` and bullet lines `  * <id> (default)`.
+ * Headings, status lines and blank lines are skipped.
  */
 export function parseModelList(text: string): { models: AcpModel[]; current?: string } {
   const models: AcpModel[] = [];
   let current: string | undefined;
+  const marked = /\s*\((current|default|selected)\)\s*$/i;
   for (const raw of text.split(/\r?\n/)) {
     // biome-ignore lint/suspicious/noControlCharactersInRegex: strips ANSI colour codes.
     const line = raw.replace(/\x1b\[[0-9;]*m/g, "").trim();
-    const m = /^(?:[-*•]\s*)?([A-Za-z0-9][\w.:/-]*)\s+[-–—]\s+(.+?)\s*$/.exec(line);
-    if (!m?.[1] || !m[2]) continue;
-    const marked = /\s*\((current|default|selected)\)\s*$/i;
-    if (marked.test(m[2])) current = m[1];
-    models.push({ id: m[1], name: m[2].replace(marked, "").trim() });
+    if (!line) continue;
+    const defaultLine = /^default model:\s*([A-Za-z0-9][\w.:/-]*)\s*$/i.exec(line);
+    if (defaultLine?.[1]) {
+      current ??= defaultLine[1];
+      continue;
+    }
+    const dash = /^(?:[-*•]\s*)?([A-Za-z0-9][\w.:/-]*)\s+[-–—]\s+(.+?)\s*$/.exec(line);
+    if (dash?.[1] && dash[2]) {
+      if (marked.test(dash[2])) current = dash[1];
+      models.push({ id: dash[1], name: dash[2].replace(marked, "").trim() });
+      continue;
+    }
+    const bullet =
+      /^[-*•]\s+([A-Za-z0-9][\w.:/-]*)(?:\s*\((current|default|selected)\))?\s*$/i.exec(line);
+    if (bullet?.[1]) {
+      if (bullet[2]) current = bullet[1];
+      models.push({ id: bullet[1], name: bullet[1] });
+    }
   }
   return { models, ...(current ? { current } : {}) };
 }

@@ -70,8 +70,8 @@ export const CLI_UPDATE_SPECS = {
   },
   cursor: {
     providerId: "cursor",
-    displayName: "Cursor",
-    binaries: ["cursor-agent", "agent"],
+    displayName: "Grok Build (formerly Cursor)",
+    binaries: ["grok", "cursor-agent", "agent"],
     npmPackage: null,
     selfUpdateSubcommand: "update",
     brewFormula: null,

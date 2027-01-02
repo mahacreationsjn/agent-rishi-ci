@@ -83,7 +83,7 @@ Where Agent Rishi looks, in order:
    - Claude Code: `~/.local/bin/claude` (`%USERPROFILE%\.local\bin\claude.exe` on Windows), then `~/.claude/local/claude`.
    - Codex: `~/.local/bin/codex`, then `~/.codex/packages/standalone/current` (or under `CODEX_HOME`).
    - OpenCode: `~/.opencode/bin/opencode` (`%USERPROFILE%\.opencode\bin\opencode.exe` on Windows), where its install script puts it; `/opt/homebrew/bin/opencode` and `/usr/local/bin/opencode` on macOS.
-   - Cursor CLI: `cursor-agent`, or an `agent` whose version is Cursor's (`2026.10.22-…`): `~/.local/bin/agent`, and `%LOCALAPPDATA%\cursor-agent\agent.cmd` on Windows.
+   - Grok Build (formerly Cursor): `grok` (`~/.grok/bin/grok`, or `grok.exe` on Windows), `cursor-agent`, or an `agent` whose `--version` is Grok Build's (`grok 2.0.31 (...) [unified]`) or old Cursor's dated build (`2026.10.22-…`): `~/.local/bin/agent`, and `%LOCALAPPDATA%\cursor-agent\agent.cmd` on Windows. When both are installed, Grok Build is preferred.
    - Gemini CLI: npm's global folder (on your PATH); `/opt/homebrew/bin/gemini` and `/usr/local/bin/gemini` on macOS.
    - GitHub CLI: `C:\Program Files\GitHub CLI\gh.exe` on Windows; `/opt/homebrew/bin/gh` and `/usr/local/bin/gh` on macOS.
 
@@ -97,7 +97,7 @@ Use **Sign in** on the setup checklist, or run the CLI's own login in a terminal
 claude auth login
 codex login
 opencode auth login
-agent login
+grok login
 gemini
 agy acp --login
 gh auth login
@@ -153,11 +153,11 @@ To see only your own chats:
 
 Don't delete Agent Rishi's chats (with Backspace or Delete in `agent ls`, or from Cursor's folders on disk). Agent Rishi resumes a Cursor session by loading its chat, for example after a restart or when it brings an archived session back. Once the chat is gone, the session says *"Could not resume Cursor session … started a new one"* and the agent starts over without its earlier turns. Agent Rishi's own transcript of the session is kept.
 
-### The Cursor CLI asks for `agent update`
+### Grok Build (formerly Cursor) asks for `grok update` or `agent update`
 
-Agent Rishi drives the Cursor CLI through its ACP server (`agent acp`), which older builds don't have. Run `agent update` (or reinstall with `curl https://cursor.com/install -fsS | bash`, or `irm 'https://cursor.com/install?win32=true' | iex` on Windows), then press **Re-check**. Another program named `agent` on your PATH isn't Cursor's: Agent Rishi only uses an `agent` whose `--version` is a Cursor build, and prefers `cursor-agent` when both are installed.
+Agent Rishi drives Grok Build through its ACP server (`grok acp`) and older dated Cursor CLI builds through `agent acp`. Run `grok update` (or reinstall with `curl -fsSL https://x.ai/cli/unified/install.sh | bash`, or `irm https://x.ai/cli/unified/install.ps1 | iex` on Windows; for an older dated Cursor build, run `agent update`), then press **Re-check**. Another program named `grok` or `agent` on your PATH is passed over: Agent Rishi accepts only Grok Build's unified `--version` banner or a dated Cursor build, and prefers Grok Build when both are installed.
 
-Cursor's own permission settings (`~/.cursor/cli-config.json`, a project's `.cursor/cli.json`) apply before Agent Rishi's: what they allow runs without asking, so Agent Rishi can only judge what Cursor asks about. Keep their allowlists short if you rely on Agent Rishi's levels. A session whose worktree has `permissions.allow` rules in `.cursor/cli.json` names them in a warning in its first turn, and an agent that tries to change either file asks you first (except Codex, whose writes inside its sandbox Agent Rishi doesn't see; see [Agents' own allow-lists](security.md#agents-own-allow-lists)).
+Grok Build and Cursor's own permission settings (`.grok/config.toml` `[permission]` allow rules, `.grok/hooks/*.json`, `~/.cursor/cli-config.json`, a project's `.cursor/cli.json`, and `.cursor/hooks.json`) apply before Agent Rishi's: what they allow runs without asking, so Agent Rishi can only judge what the CLI asks about. Keep their allowlists short if you rely on Agent Rishi's levels. A session whose worktree has rules or hooks in any of those files names them in a warning in its first turn, and an agent that tries to change them asks you first (except Codex, whose writes inside its sandbox Agent Rishi doesn't see; see [Agents' own allow-lists](security.md#agents-own-allow-lists)). Note that Grok Build was tested against real 2.0.31 behaviour on Windows (free `cursor.com` account); longer real work has not been tested yet.
 
 ### "This worktree has Gemini CLI settings that run tools without asking"
 

@@ -40,16 +40,26 @@ export function agentStartOptions(
     );
   }
   const guard = credentials ? undefined : spec.authGuard;
+  const env = opts.env || spec.env ? { ...opts.env, ...spec.env } : undefined;
   return {
     args: spec.args,
     label: spec.label,
-    ...(credentials ? { credentials } : spec.authMethod ? { authMethod: spec.authMethod } : {}),
+    ...(credentials
+      ? { credentials }
+      : spec.authMethod
+        ? {
+            authMethod: spec.authMethod,
+            ...(spec.authMeta ? { authMeta: spec.authMeta } : {}),
+            ...(spec.requireAuthMethod ? { requireAuthMethod: true } : {}),
+            ...(spec.authMissingMessage ? { authMissingMessage: spec.authMissingMessage } : {}),
+          }
+        : {}),
     ...(guard ? { authGuard: () => guard(executable) } : {}),
     ...(spec.extensions?.clientCapabilities
       ? { clientCapabilities: spec.extensions.clientCapabilities }
       : {}),
     cwd: opts.cwd,
-    ...(opts.env ? { env: opts.env } : {}),
+    ...(env ? { env } : {}),
     ...(startTimeoutMs ? { timeoutMs: startTimeoutMs } : {}),
   };
 }

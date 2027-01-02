@@ -14,7 +14,7 @@ const LABELS: Record<SetupToolId, string> = {
   claude: "Claude Code",
   codex: "Codex",
   opencode: "OpenCode",
-  cursor: "Cursor",
+  cursor: "Grok Build (formerly Cursor)",
   gemini: "Gemini CLI",
   antigravity: "Antigravity CLI",
   gh: "GitHub CLI",
@@ -40,7 +40,7 @@ export function installFix(id: SetupToolId, platform: NodeJS.Platform): SetupCom
       return {
         kind: "install",
         command: cursorInstallCommand(platform),
-        url: "https://cursor.com/docs/cli/installation",
+        url: "https://docs.grok.com/build/overview",
       };
     case "gemini":
       return { kind: "install", command: GEMINI_INSTALL_COMMAND, url: "https://geminicli.com" };

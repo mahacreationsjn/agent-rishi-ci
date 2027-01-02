@@ -9,6 +9,7 @@ import type {
   AcpInitializeResult,
   AcpPermissionRequest,
   AcpPermissionResult,
+  AcpPromptResult,
   AcpSessionSetup,
   AcpToolCall,
 } from "./protocol";
@@ -115,6 +116,12 @@ export interface AcpExtensions {
    */
   mcpName?(name: string): string;
   /**
+   * Whether the agent reports the MCP server of every MCP call (`AcpToolState.mcp`). Defaults to
+   * `Boolean(toolCall)`. Set `false` when `toolCall` only handles a subset of calls, so unknown
+   * tools remain refused under `ownToolsOnly`.
+   */
+  saysWhose?: boolean;
+  /**
    * Extra `clientCapabilities` fields to advertise in `initialize` (vendor `_meta` flags), e.g.
    * the `subagents` opt-in that makes the agent run subagents as child sessions.
    */
@@ -132,6 +139,14 @@ export interface AcpAgentSpec {
    * Without one, Agent Rishi never authenticates: the agent uses the login it already has.
    */
   authMethod?: string;
+  /** Optional `_meta` sent with `authenticate` for `authMethod`. */
+  authMeta?: Record<string, unknown>;
+  /** Fail `initialize` handshake when `authMethod` is not offered by the agent. */
+  requireAuthMethod?: boolean;
+  /** Error message thrown when `requireAuthMethod` is true and `authMethod` is absent. */
+  authMissingMessage?: string;
+  /** Extra environment variables forced for this agent session. */
+  env?: Record<string, string>;
   /**
    * Checked before `authenticate` (while `initialize` runs): an error message when the
    * agent's login can't be used, so the session fails as "sign in again" instead of the agent
@@ -174,6 +189,12 @@ export interface AcpAgentSpec {
    * agent carries on without that call (`FollowUps`).
    */
   endsOnRefusal?: boolean;
+  /**
+   * True when a prompt result represents a permission refusal stop (even if `stopReason` is not
+   * `"end_turn"`, e.g. `"cancelled"` with `_meta.cancellationCategory: "PermissionRejected"`), so
+   * `endsOnRefusal` still sends its follow-up when the user did not stop the turn.
+   */
+  isRefusalStop?: (result: AcpPromptResult) => boolean;
   /**
    * The warning for the agent's own allow-list in the worktree, if it has one with rules: what
    * they list runs without the agent asking, so Agent Rishi never sees it (§11.2). Read each time

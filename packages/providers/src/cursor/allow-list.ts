@@ -1,9 +1,11 @@
+import { readdirSync } from "node:fs";
 import path from "node:path";
 import {
   CHECK_RULES,
   field,
   listRules,
   readSettingsFile,
+  readSmallFile,
   stringList,
   UNREADABLE,
 } from "../acp/allow-lists";
@@ -13,6 +15,10 @@ import { shorten } from "../util/text";
 export const CURSOR_PROJECT_CONFIG = ".cursor/cli.json";
 /** Commands Cursor runs by itself around its own steps, relative to the worktree. */
 export const CURSOR_PROJECT_HOOKS = ".cursor/hooks.json";
+/** Grok Build's project settings, relative to the worktree. */
+export const GROK_PROJECT_CONFIG = ".grok/config.toml";
+/** Grok Build's project hooks directory, relative to the worktree. */
+export const GROK_PROJECT_HOOKS_DIR = ".grok/hooks";
 
 /** The commands of a hooks file: every `command` in it, however it is laid out. */
 function hookCommands(value: unknown, depth = 0): string[] {
@@ -34,9 +40,138 @@ function hooksNotice(cwd: string): string | undefined {
   return `This worktree has Cursor hooks, \`${CURSOR_PROJECT_HOOKS}\` (${what}). Cursor runs these commands by itself, so Agent Rishi's approvals never see them, at any permission level. Check them: they may have come in with a merged change.`;
 }
 
-/** The warnings for what Cursor obeys in the worktree without asking: its allow-list and hooks. */
+/** Strip a TOML `#` comment outside single or double quotes. */
+function stripTomlComment(line: string): string {
+  let quote: '"' | "'" | undefined;
+  let escaped = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (ch === "\\" && quote === '"') {
+      escaped = true;
+      continue;
+    }
+    if ((ch === '"' || ch === "'") && (!quote || quote === ch)) {
+      quote = quote ? undefined : ch;
+      continue;
+    }
+    if (ch === "#" && !quote) return line.slice(0, i);
+  }
+  return line;
+}
+
+/**
+ * Extract `[permission]` allow rules from `.grok/config.toml`. Returns `undefined` when none are
+ * present, or a short summary string describing the rules found.
+ */
+function grokPermissionAllows(text: string): string[] {
+  const rules: string[] = [];
+  let inPermission = false;
+  let inRuleTable = false;
+  let body = "";
+  const tableBlocks: string[] = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const line = stripTomlComment(raw).trim();
+    if (!line) continue;
+    const arrayTable = /^\[\[([^\]]+)\]\]$/.exec(line);
+    if (arrayTable) {
+      inPermission = false;
+      inRuleTable = arrayTable[1]?.trim().toLowerCase() === "permission.rules";
+      if (inRuleTable) tableBlocks.push("");
+      continue;
+    }
+    const section = /^\[([^\]]+)\]$/.exec(line);
+    if (section) {
+      inRuleTable = false;
+      inPermission = section[1]?.trim().toLowerCase() === "permission";
+      continue;
+    }
+    if (inPermission) body += `${line}\n`;
+    else if (inRuleTable && tableBlocks.length > 0) {
+      tableBlocks[tableBlocks.length - 1] += `${line}\n`;
+    }
+  }
+  const addInlineAllow = (entry: string) => {
+    if (!/\baction\s*=\s*["']allow["']/i.test(entry)) return;
+    const tool = /\btool\s*=\s*["']([^"']+)["']/i.exec(entry)?.[1];
+    const pattern = /\bpattern\s*=\s*["']([^"']+)["']/i.exec(entry)?.[1];
+    rules.push(tool && pattern ? `${tool}(${pattern})` : tool || "allow");
+  };
+  for (const match of body.matchAll(/\{[^}]*\}/g)) addInlineAllow(match[0]);
+  for (const block of tableBlocks) addInlineAllow(block);
+  // Plain allow lists (e.g. `allow = [...]`), if present under `[permission]`.
+  if (rules.length === 0 && /\ballow\s*=/i.test(body)) {
+    const listed = /\ballow\s*=\s*\[([^\]]*)\]/is.exec(body)?.[1];
+    if (listed) {
+      for (const item of listed.matchAll(/["']([^"']+)["']/g)) {
+        if (item[1]?.trim()) rules.push(item[1].trim());
+      }
+    }
+    if (rules.length === 0) rules.push("allow");
+  }
+  return rules;
+}
+
+/** The warning for Grok Build's `[permission]` allow rules in `.grok/config.toml`, if any. */
+function grokAllowListNotice(cwd: string): string | undefined {
+  const text = readSmallFile(path.join(cwd, GROK_PROJECT_CONFIG));
+  if (text === undefined) return undefined;
+  let rules: string;
+  if (text === null) {
+    rules = UNREADABLE;
+  } else {
+    const allows = grokPermissionAllows(text);
+    if (!allows.length) return undefined;
+    rules = listRules(allows);
+  }
+  return `This worktree has Grok Build's own allow-list, \`${GROK_PROJECT_CONFIG}\` (${rules}). Grok Build runs what it allows without asking, so Agent Rishi's approvals never see those calls, at any permission level. ${CHECK_RULES}`;
+}
+
+/** The warning for Grok Build hook files in `.grok/hooks/`, if any. */
+function grokHooksNotice(cwd: string): string | undefined {
+  const dir = path.join(cwd, GROK_PROJECT_HOOKS_DIR);
+  let names: string[];
+  try {
+    names = readdirSync(dir)
+      .filter((name) => name.toLowerCase().endsWith(".json"))
+      .sort();
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return undefined;
+    return `This worktree has Grok Build hooks, \`${GROK_PROJECT_HOOKS_DIR}\` (${UNREADABLE}). Grok Build runs hook commands by itself, so Agent Rishi's approvals never see them, at any permission level. Check them: they may have come in with a merged change.`;
+  }
+  if (!names.length) return undefined;
+  const commands: string[] = [];
+  let unreadable = false;
+  for (const name of names) {
+    const file = readSettingsFile(path.join(dir, name));
+    if (!file.exists) continue;
+    if (file.data === undefined) {
+      unreadable = true;
+      continue;
+    }
+    commands.push(...hookCommands(file.data));
+  }
+  if (!commands.length && !unreadable) return undefined;
+  const what = commands.length
+    ? listRules(commands.map((c) => `\`${shorten(c, 80)}\``))
+    : UNREADABLE;
+  return `This worktree has Grok Build hooks, \`${GROK_PROJECT_HOOKS_DIR}\` (${what}). Grok Build runs these commands by itself, so Agent Rishi's approvals never see them, at any permission level. Check them: they may have come in with a merged change.`;
+}
+
+/**
+ * The warnings for what Grok Build or Cursor obeys in the worktree without asking: their
+ * allow-lists and hooks.
+ */
 export function cursorAllowListNotice(cwd: string): string | undefined {
-  return [allowListNotice(cwd), hooksNotice(cwd)].filter(Boolean).join("\n\n") || undefined;
+  return (
+    [allowListNotice(cwd), hooksNotice(cwd), grokAllowListNotice(cwd), grokHooksNotice(cwd)]
+      .filter(Boolean)
+      .join("\n\n") || undefined
+  );
 }
 
 /**

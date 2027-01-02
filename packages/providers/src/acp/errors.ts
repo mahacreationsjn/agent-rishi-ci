@@ -146,6 +146,7 @@ export async function settleAcpTurn<TResult extends { stopReason?: string }>(dep
   pushFollowUp: (text: string) => void;
   lastMessage: () => AcpLastMessage | undefined;
   endOutcome?: (last: AcpLastMessage) => AcpTurnOutcome | undefined;
+  isRefusalStop?: (result: TResult) => boolean;
 }): Promise<{ result?: TResult; outcome: AcpTurnOutcome } | undefined> {
   let result: TResult | undefined;
   let ended: AcpTurnOutcome | undefined;
@@ -155,8 +156,9 @@ export async function settleAcpTurn<TResult extends { stopReason?: string }>(dep
     ended = deps.interrupted()
       ? undefined
       : endOutcomeFor(result?.stopReason, deps.lastMessage(), deps.endOutcome);
-    if (deps.interrupted() || result?.stopReason !== "end_turn" || ended) break;
-    if (deps.holding() && deps.flush()) continue;
+    const refusalStop = Boolean(result && deps.isRefusalStop?.(result));
+    if (deps.interrupted() || (result?.stopReason !== "end_turn" && !refusalStop) || ended) break;
+    if (!refusalStop && deps.holding() && deps.flush()) continue;
     const follow = deps.nextFollowUp();
     if (!follow) break;
     deps.pushFollowUp(follow);

@@ -153,9 +153,11 @@ function isKnownStandaloneInstall(
       );
       break;
     case "cursor":
-      // Official installer (cursor.com/install?win32=true, cursor.com/install):
-      // %LOCALAPPDATA%\cursor-agent on Windows, ~/.local/bin and ~/.local/share/cursor-agent elsewhere.
+      // Grok Build unified installer (x.ai/cli/unified): ~/.grok/bin on all platforms.
+      // Old Cursor installer (cursor.com/install): %LOCALAPPDATA%\cursor-agent on Windows,
+      // ~/.local/bin and ~/.local/share/cursor-agent elsewhere.
       candidates.push(
+        { dir: p.join(home, ".grok", "bin"), label: "Grok Build installer" },
         ...(win
           ? [{ dir: p.join(localAppData, "cursor-agent"), label: "Cursor CLI installer" }]
           : [
@@ -184,6 +186,7 @@ function binaryNameFor(spec: CliUpdateSpec, executablePath: string, win: boolean
     .basename(executablePath)
     .replace(/\.(exe|cmd|bat|ps1|js|mjs|cjs)$/i, "");
   if (spec.providerId === "cursor") {
+    if (base === "grok") return "grok";
     return base === "cursor-agent" ? "cursor-agent" : "agent";
   }
   return spec.binaries[0] ?? base;
