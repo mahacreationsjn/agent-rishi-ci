@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type RunningServer, startServer } from "../src";
 import { startSession } from "../src/mcp/tools/pm/sessions";
 import { whyWaiting } from "../src/mcp/tools/pm/status";
+import { hasAuthHeader } from "./support/connection-env";
 import { removeTree } from "./support/remove-tree";
 
 const TOKEN = "a".repeat(64);
@@ -63,8 +64,12 @@ describe("Why is this waiting? single view & grouped outage auto-resume", () => 
       checkSetupOnStart: false,
       userHome: join(home, "user"),
       connections: {
-        fetch: (async (url: string | URL | Request) => {
+        fetch: (async (url: string | URL | Request, init?: RequestInit) => {
           const target = String(url);
+          // Like the real one: no model list without a key, so a list proves the key.
+          if (!hasAuthHeader(new Headers(init?.headers))) {
+            return new Response("{}", { status: 401 });
+          }
           if (target.endsWith("/models")) {
             return new Response(JSON.stringify({ data: [{ id: "sarvam-105b" }] }), {
               status: 200,
