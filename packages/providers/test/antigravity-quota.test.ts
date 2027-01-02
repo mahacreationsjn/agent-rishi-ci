@@ -179,6 +179,51 @@ describe("parseAgyResetDurationMs and agyQuotaOutcome", () => {
       agyQuotaOutcome({ text: `> ${NOTICE_HMS}`, lastChunk: `> ${NOTICE_HMS}` }, NOW),
     ).toBeUndefined();
   });
+
+  it("detects the notice when it is split across chunks and still rejects quotes and fences", () => {
+    const first = "⚠ Individual quota reached. ";
+    const tail = "Please upgrade your subscription to increase your limits. Resets in 1h36m58s.";
+    expect(agyQuotaOutcome({ text: `${first}${tail}`, lastChunk: tail }, NOW)).toEqual({
+      type: "failed",
+      code: "usage_limit",
+      kind: "usage_limit",
+      retryable: true,
+      message: NOTICE_HMS,
+      retryAt: "2026-12-31T11:36:58.000Z",
+    });
+
+    // Trailing newline after a split notice.
+    expect(agyQuotaOutcome({ text: `${first}${tail}\n`, lastChunk: "\n" }, NOW)).toMatchObject({
+      type: "failed",
+      kind: "usage_limit",
+      message: NOTICE_HMS,
+    });
+
+    // After partial output on a preceding paragraph.
+    expect(
+      agyQuotaOutcome({ text: `I edited src/app.ts.\n\n${first}${tail}`, lastChunk: tail }, NOW),
+    ).toMatchObject({
+      type: "failed",
+      kind: "usage_limit",
+      message: NOTICE_HMS,
+      retryAt: "2026-12-31T11:36:58.000Z",
+    });
+
+    // Split inside a fenced code block.
+    expect(
+      agyQuotaOutcome({ text: `Here it is:\n\`\`\`\n${first}${tail}`, lastChunk: tail }, NOW),
+    ).toBeUndefined();
+    // Split after an intro colon.
+    expect(
+      agyQuotaOutcome({ text: `The CLI prints:\n${first}${tail}`, lastChunk: tail }, NOW),
+    ).toBeUndefined();
+    // Split mid-line after prose.
+    expect(
+      agyQuotaOutcome({ text: `The CLI says ${first}${tail}`, lastChunk: tail }, NOW),
+    ).toBeUndefined();
+    // Split in a Markdown blockquote.
+    expect(agyQuotaOutcome({ text: `> ${first}${tail}`, lastChunk: tail }, NOW)).toBeUndefined();
+  });
 });
 
 describe("Antigravity CLI quota notice over ACP", () => {
@@ -228,6 +273,32 @@ describe("Antigravity CLI quota notice over ACP", () => {
     expect(events.at(-1)).toMatchObject({ type: "turn.failed", error: { kind: "usage_limit" } });
   });
 
+  it("detects the notice when streamed across multiple chunks", async () => {
+    const before = Date.now();
+    const { events } = await runTurn([
+      chunk("Individual quota reached. "),
+      chunk("Please upgrade your subscription to increase your limits. Resets in 1h36m58s."),
+      { stopReason: "end_turn" },
+    ]);
+    const after = Date.now();
+    const end = events.at(-1);
+    expect(end).toMatchObject({
+      type: "turn.failed",
+      error: {
+        code: "usage_limit",
+        kind: "usage_limit",
+        retryable: true,
+        message:
+          "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h36m58s.",
+      },
+    });
+    if (end?.type !== "turn.failed") throw new Error("expected turn.failed");
+    const retryMs = Date.parse(end.error.retryAt ?? "");
+    const expected = (3600 + 36 * 60 + 58) * 1000;
+    expect(retryMs).toBeGreaterThanOrEqual(before + expected - 1000);
+    expect(retryMs).toBeLessThanOrEqual(after + expected + 1000);
+  });
+
   it("detects the notice after tool calls", async () => {
     const { events } = await runTurn([
       chunk("Checking files."),
@@ -255,11 +326,18 @@ describe("Antigravity CLI quota notice over ACP", () => {
   });
 
   it("does not trigger when the agent quotes the notice in prose, code or a file", async () => {
+    const head = "⚠ Individual quota reached. ";
+    const tail = "Please upgrade your subscription to increase your limits. Resets in 1h36m58s.";
     const quoted = [
       [chunk(`When out of quota, agy prints:\n> ${NOTICE_HMS}`)],
       [chunk(`The error message is \`${NOTICE_HMS}\`.`)],
       [chunk("```\n"), chunk(NOTICE_HMS), chunk("\n```")],
+      [chunk("```\n"), chunk(head), chunk(tail), chunk("\n```")],
+      [chunk("```\n"), chunk(head), chunk(tail)],
       [chunk("I saw:\n"), chunk(NOTICE_HMS)],
+      [chunk("The CLI prints:\n"), chunk(head), chunk(tail)],
+      [chunk("The CLI says "), chunk(head), chunk(tail)],
+      [chunk("> "), chunk(head), chunk(tail)],
       [chunk(NOTICE_HMS), chunk("\nThat is the notice the CLI emits.")],
       [
         {
