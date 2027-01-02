@@ -109,6 +109,16 @@ function Body({ projectId, card }: { projectId: string; card: ViewCard }) {
           {card.activity}
         </p>
       )}
+      {item.issueChangedAt && (
+        <p
+          className="rounded-lg border border-status-waiting/30 bg-status-waiting/[0.06] px-3 py-2 text-2xs"
+          data-testid="issue-changed"
+        >
+          The issue changed on GitHub since this work began ({ago(item.issueChangedAt)}). The
+          builder and its spec still use the earlier text; retry or rebuild the item to start on the
+          new text.
+        </p>
+      )}
       {card.need && (
         <NeedActions
           card={card}

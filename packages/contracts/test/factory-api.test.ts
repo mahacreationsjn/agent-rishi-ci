@@ -92,6 +92,8 @@ const item: FactoryItem = {
   failureKind: null,
   rebuiltFrom: null,
   note: null,
+  issueChangedAt: null,
+  decisions: [],
   mergeSha: null,
   mergePath: null,
   revertOf: null,
@@ -162,6 +164,21 @@ describe("factory API contracts (§10.1)", () => {
       rebuiltFrom: { number: 4, url: "https://github.com/acme/app/pull/4", state: "closed" },
     };
     expect(FactoryItem.parse(JSON.parse(JSON.stringify(rebuilt)))).toEqual(rebuilt);
+    const decided = {
+      ...item,
+      issueChangedAt: ts,
+      decisions: [
+        {
+          id: "inbox:factory-decision:1",
+          question: "Keep the design?",
+          decision: "Keep it",
+          reasoning: null,
+          by: "pm" as const,
+          at: ts,
+        },
+      ],
+    };
+    expect(FactoryItem.parse(JSON.parse(JSON.stringify(decided)))).toEqual(decided);
     expect(FactoryItem.safeParse({ ...item, failureKind: "flaky" }).success).toBe(false);
     const loop = FactoryLoop.parse({
       projectId: "p1",
@@ -586,6 +603,9 @@ describe("factory API contracts (§10.1)", () => {
     });
     expect(decision.needsHuman).toBe(false);
     expect(FactoryDecisionRequest.parse(JSON.parse(JSON.stringify(decision)))).toEqual(decision);
+    const forItem = FactoryDecisionRequest.parse({ ...decision, itemId: "i1" });
+    expect(forItem.itemId).toBe("i1");
+    expect(FactoryDecisionRequest.parse(JSON.parse(JSON.stringify(forItem)))).toEqual(forItem);
     expect(FactoryDecisionRequest.safeParse({ ...decision, reasoning: "" }).success).toBe(false);
     // Digests stored before decisions existed still parse.
     const digest = FactoryDigest.parse({

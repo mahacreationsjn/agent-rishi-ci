@@ -38,6 +38,8 @@ export interface FakePr extends FactoryPr {
  */
 export class FakeFactoryGithub implements FactoryGithub {
   issues: GithubIssue[] = [];
+  /** Issues a test item names without opening them on GitHub: what `freshIssue` reads. */
+  private readonly itemIssues = new Map<string, GithubIssue>();
   prs = new Map<number, FakePr>();
   /**
    * Comments on issues and PRs (one numbering, as on GitHub). Without an `author` it is
@@ -170,8 +172,28 @@ export class FakeFactoryGithub implements FactoryGithub {
     return issue;
   }
 
+  /** Remember the issue an item created without `openIssue` refers to, for `freshIssue`. */
+  registerItemIssue(issue: GithubIssue): void {
+    const key = `${issue.projectId}:${issue.number}`;
+    if (!this.issues.some((i) => i.projectId === issue.projectId && i.number === issue.number)) {
+      this.itemIssues.set(key, issue);
+    }
+  }
+
+  /** A test changed the item's stored text directly: keep its stand-in issue in step. */
+  updateItemIssue(
+    projectId: string,
+    number: number,
+    patch: { title?: string; body?: string },
+  ): void {
+    const issue = this.itemIssues.get(`${projectId}:${number}`);
+    if (!issue) return;
+    if (patch.title !== undefined) issue.title = patch.title;
+    if (patch.body !== undefined) issue.body = patch.body;
+  }
+
   async freshIssue(projectId: string, number: number) {
-    const found = this.issue(projectId, number);
+    const found = this.issue(projectId, number) ?? this.itemIssues.get(`${projectId}:${number}`);
     if (!found) throw new Error(`no issue #${number}`);
     return found;
   }

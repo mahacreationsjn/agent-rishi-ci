@@ -17,6 +17,7 @@ import { fileDueFollowUps } from "./follow-ups";
 import { pruneHeldFollowups } from "./held-followups";
 import { settleHolds } from "./hold";
 import { classifyPending, intakeFailedChecks, intakeIssues } from "./intake";
+import { settleIssueChanges } from "./issue-text";
 import { enforceItemBudgets } from "./item-budget";
 import { settleLateStarts } from "./late-start";
 import { advanceOwned } from "./owned";
@@ -134,6 +135,11 @@ async function tick(
   // A revert whose agent couldn't start starts again, ahead of all other work, also while the
   // regression pauses the loop (`revert-start.ts`).
   loop = await startQueuedReverts(ctx, project, loop);
+  // Issues edited while their work is under way are noted on the item and the reviewer's brief
+  // (`issue-text.ts`); the work itself is not changed in the middle.
+  await settleIssueChanges(ctx, project).catch((error: unknown) =>
+    ctx.log?.(`factory: issue text check: ${errorMessage(error)}`),
+  );
   // Items already in flight move on even while paused (merges stay blocked, reverts excepted).
   // Watch merges first, then builds, then verification, so a PR found while building is
   // verified in the same step and a fresh merge is watched from the next one. Then the merge

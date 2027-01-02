@@ -838,7 +838,8 @@ export class FactoryService {
 
   /** `factory_record_decision`: a decision an unattended agent made instead of asking. */
   recordDecision(session: Session, req: FactoryDecisionRequest) {
-    return recordDecision(this.ctx, { projectId: session.projectId, sessionId: session.id }, req);
+    const by = { projectId: session.projectId, sessionId: session.id, role: session.role };
+    return recordDecision(this.ctx, by, req);
   }
 
   /** True when nobody answers this session's questions (dark factory PM or factory agent). */

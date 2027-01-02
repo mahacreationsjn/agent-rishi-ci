@@ -14,6 +14,7 @@ import {
 import {
   Classification,
   DiscoveryArea,
+  FactoryItemDecision,
   Investigation,
   PipelineStep,
   ScoutState,
@@ -310,6 +311,17 @@ export const FactoryItem = z.object({
   rebuiltFrom: GitHubPrRef.nullable().default(null),
   /** Last thing the loop noted about it (waiting on a conflict, merge budget, ...). */
   note: z.string().nullable(),
+  /**
+   * When the issue's title or body was found changed on GitHub while the work was under way:
+   * the builder keeps working on the text it started with, and the item page and reviewer say so.
+   * Cleared when the work starts on the new text. Null when no change was seen.
+   */
+  issueChangedAt: Timestamp.nullable().default(null),
+  /**
+   * Questions settled for this item (by a person in the Inbox or by a recorded decision), so the
+   * next builder's brief carries what was decided for it. Newest last.
+   */
+  decisions: z.array(FactoryItemDecision).default([]),
   mergeSha: z.string().nullable(),
   /**
    * How the merge queue merged it (see `MergePath`); null until the factory merges it, and for
@@ -639,25 +651,6 @@ export const FactoryDigest = z.object({
   createdAt: Timestamp,
 });
 export type FactoryDigest = z.infer<typeof FactoryDigest>;
-
-/**
- * `factory_record_decision` (§10.1): in a dark factory nobody is watching, so a factory agent
- * that would have asked the user decides from the vision instead and records the call here.
- * It reaches the user's inbox and the daily digest so they can review or override it later;
- * nothing waits on it. `needsHuman` flags the few calls that are the user's to make
- * (protected areas, a missing or self-contradicting vision, anything irreversible outside the
- * code) without stopping the loop.
- */
-export const FactoryDecisionRequest = z.object({
-  /** What the agent would have asked. */
-  question: z.string().min(1).max(2_000),
-  /** What it decided. */
-  decision: z.string().min(1).max(2_000),
-  /** Why, grounded in the vision. */
-  reasoning: z.string().min(1).max(4_000),
-  needsHuman: z.boolean().default(false),
-});
-export type FactoryDecisionRequest = z.infer<typeof FactoryDecisionRequest>;
 
 // ---------------------------------------------------------------- HTTP shapes
 

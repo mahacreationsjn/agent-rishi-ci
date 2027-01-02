@@ -434,8 +434,8 @@ export function createFactoryEnv(
     on: () => settings.get().memory.inConversations,
     inWork: () => settings.get().memory.inAgentWork,
   });
-  const build = () =>
-    new FactoryService({
+  const build = () => {
+    const service = new FactoryService({
       db: db.db,
       memory: env.memory,
       store,
@@ -485,6 +485,55 @@ export function createFactoryEnv(
       },
       options: { autoTick: false, now: () => env.now(), ciGraceMs: 60_000, settleMs: 0 },
     });
+    // Items a test creates directly with an issue ref get that issue for `freshIssue`, as if the
+    // test had opened it on GitHub with the item's stored text.
+    const createItem = service.data.createItem.bind(service.data);
+    service.data.createItem = (draft) => {
+      const created = createItem(draft);
+      if (created.source === "issue" && created.issue) {
+        const existing = gh.issue(created.projectId, created.issue.number);
+        if (existing) {
+          // A test opened the issue without a body, then created the item with stored text.
+          if (existing.body == null) existing.body = created.summary;
+        } else {
+          gh.registerItemIssue({
+            projectId: created.projectId,
+            number: created.issue.number,
+            title: created.title,
+            state: "open",
+            url: created.issue.url,
+            labels: [],
+            author: created.author,
+            body: created.summary,
+            comments: 0,
+            createdAt: created.createdAt,
+            updatedAt: created.updatedAt,
+            closedAt: null,
+            sessionIds: [],
+          });
+        }
+      }
+      return created;
+    };
+    const updateItem = service.data.updateItem.bind(service.data);
+    service.data.updateItem = (id, change, opts) => {
+      const before = service.data.item(id);
+      const updated = updateItem(id, change, opts);
+      if (
+        before &&
+        updated.source === "issue" &&
+        updated.issue &&
+        (updated.title !== before.title || updated.summary !== before.summary)
+      ) {
+        gh.updateItemIssue(updated.projectId, updated.issue.number, {
+          title: updated.title,
+          body: updated.summary,
+        });
+      }
+      return updated;
+    };
+    return service;
+  };
   env.factory = build();
   env.restart = () => {
     env.factory.stop();

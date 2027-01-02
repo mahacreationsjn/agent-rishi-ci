@@ -37,6 +37,7 @@ export * from "./execution-targets";
 export * from "./factory";
 export * from "./factory-api";
 export * from "./factory-cost";
+export * from "./factory-decision";
 export * from "./factory-follow-ups";
 export * from "./factory-hold";
 export * from "./factory-lessons";
