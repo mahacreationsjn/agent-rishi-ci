@@ -39,6 +39,7 @@ import { reviewHead } from "./review-head";
 import { pickReviewer, type ReviewerChoice, type ReviewerWait } from "./reviewer-choice";
 import { isBusy } from "./session-state";
 import { claimSlot, reviewTier } from "./slots";
+import { testIntegrityBrief } from "./test-integrity";
 import { mayAutoMerge } from "./trust";
 
 /**
@@ -210,7 +211,7 @@ export async function ensureReviewer(
     }
     const result = await ctx.sessions.message(
       item.reviewerSessionId,
-      await reReviewMessage(ctx, item),
+      await reReviewMessage(ctx, item, testIntegrityBrief(pr.testPatches)),
       `${item.id}:rereview`,
     );
     if (result.heldBy?.length || result.awaitingFactoryAdmission) {
@@ -274,7 +275,9 @@ async function requestRecheck(
   const why = recheckWhy(cause, oldHead, pr.headSha);
   const commits = cause === "commits";
   const job = commits ? "re-review them" : "re-check the resolution";
-  const prompt = (fresh: boolean) => recheckPrompt(item, oldHead, newHead, base, fresh, cause);
+  const findings = testIntegrityBrief(pr.testPatches);
+  const prompt = (fresh: boolean) =>
+    recheckPrompt(item, oldHead, newHead, base, fresh, cause, findings);
   const reviewer = item.reviewerSessionId
     ? ctx.repo.find(item.reviewerSessionId)?.session
     : undefined;

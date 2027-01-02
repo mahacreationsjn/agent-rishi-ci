@@ -6,6 +6,7 @@ import type { FactoryPr } from "./github-port";
 import { REVIEW_PROOF, reReviewPrompt } from "./prompts";
 import { assessRisk, riskBlock } from "./review-risk";
 import { formatStaticQualitySection } from "./static-quality";
+import { testIntegrityBrief } from "./test-integrity";
 import { trustedLogins } from "./trust";
 import { unrelatedCiBlock } from "./unrelated-ci";
 
@@ -120,15 +121,19 @@ export function openCommentsBlock(open: readonly PrComment[]): string {
 }
 
 /** The message asking a reviewer to look again at a revision: with proof, with new comments too. */
-export async function reReviewMessage(ctx: FactoryContext, item: FactoryItem): Promise<string> {
+export async function reReviewMessage(
+  ctx: FactoryContext,
+  item: FactoryItem,
+  testIntegrity = "",
+): Promise<string> {
   const ci = unrelatedCiBlock(item);
   if (!REVIEW_PROOF) {
-    const base = reReviewPrompt(item);
+    const base = reReviewPrompt(item, "", false, testIntegrity);
     return ci ? `${base}\n\n${ci}` : base;
   }
   const comments = await prComments(ctx, item);
   const blockText = [comments ? commentsBlock(comments) : "", ci].filter(Boolean).join("\n\n");
-  return reReviewPrompt(item, blockText, true);
+  return reReviewPrompt(item, blockText, true, testIntegrity);
 }
 
 /** The reviewer's block on people's comments for a new brief; empty off proof or when unread. */
@@ -148,13 +153,20 @@ export async function reviseCommentsBlock(ctx: FactoryContext, item: FactoryItem
   return comments ? openCommentsBlock(openComments(item, comments)) : "";
 }
 
-/** The pre-review blocks of a brief: the static quality report and, with proof, the risk decided. */
+/**
+ * The pre-review blocks of a brief: the static quality report, with proof the risk decided, and
+ * the test-integrity findings only the reviewer can settle.
+ */
 export function preReviewBlocks(
   item: Pick<FactoryItem, "title" | "acceptanceCriteria" | "investigation">,
-  pr: Pick<FactoryPr, "qualityPatches" | "files">,
+  pr: Pick<FactoryPr, "qualityPatches" | "files" | "testPatches">,
   proof: boolean,
 ): string {
-  return [formatStaticQualitySection(pr), proof ? riskBlock(assessRisk(item, pr.files)) : ""]
+  return [
+    formatStaticQualitySection(pr),
+    proof ? riskBlock(assessRisk(item, pr.files)) : "",
+    testIntegrityBrief(pr.testPatches),
+  ]
     .filter((b) => b !== "")
     .join("\n");
 }

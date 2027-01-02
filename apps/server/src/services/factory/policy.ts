@@ -195,6 +195,22 @@ export function changedPaths(pr: {
   return [...new Set([...pr.files, ...(pr.renamedFrom ?? [])])];
 }
 
+/**
+ * Whether a PR is documentation only, so the docs pipeline may merge it without the
+ * independent review: GitHub listed every file, and each one, old paths of renames included,
+ * is documentation (`isDocFile`). A manifest, lock file, workflow, test or deleted file of any
+ * other kind means it is reviewed like any other PR.
+ */
+export function docsOnly(pr: {
+  files: readonly string[];
+  renamedFrom?: readonly string[];
+  changedFiles?: number;
+}): boolean {
+  const all = changedPaths(pr);
+  if (all.length === 0 || (pr.changedFiles ?? 0) > pr.files.length) return false;
+  return all.every(isDocFile);
+}
+
 export interface ProtectedHits {
   /**
    * `why` is set for the files that are always protected: Agent Rishi's own (`ALWAYS_PROTECTED_GLOB`)
