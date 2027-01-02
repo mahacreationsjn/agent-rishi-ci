@@ -1,6 +1,5 @@
 import {
   DRAIN_PER_PROJECT,
-  DRAIN_UNAVAILABLE,
   type FactoryAdmitRequest,
   type FactoryAllowLargeChangeRequest,
   type FactoryAnalysisReport,
@@ -27,6 +26,7 @@ import {
   type FactorySpotCheckRequest,
   type FactorySpotCheckResponse,
   type FactoryStatus,
+  type FactoryUnrelatedCiReport,
   isFactoryMode,
   type KillSwitchMode,
   type KillSwitchResponse,
@@ -42,7 +42,7 @@ import {
 import type { Db } from "../../db/client";
 import type { EventStore } from "../../events/store";
 import type { SettingsStore } from "../../settings-store";
-import { badRequest, conflict, errorMessage, notFound } from "../errors";
+import { badRequest, errorMessage, notFound } from "../errors";
 import type { Exec } from "../exec";
 import type { InboxService } from "../inbox-service";
 import type { NoticeDraft } from "../orchestration/notices";
@@ -56,7 +56,7 @@ import { type FactoryContext, wait } from "./context";
 import { assertCanEnter, haltProject, restingState } from "./controls";
 import * as decisions from "./decisions";
 import { writeDigest } from "./digest";
-import { advanceDrain, drainInboxId, drainStatus, startDrain } from "./drain";
+import { advanceDrain, assertDrainAvailable, drainInboxId, drainStatus, startDrain } from "./drain";
 import { fileFollowUp } from "./follow-ups";
 import { dismissFollowUp } from "./follow-ups-held";
 import type { FactoryGithub } from "./github-port";
@@ -94,6 +94,7 @@ import { assertRunning, isStopped } from "./stopped";
 import { recordStop } from "./stops";
 import { FactoryStore } from "./store";
 import { recordDecision, unattendedSession } from "./unattended";
+import { reportUnrelatedCi } from "./unrelated-ci";
 import { readVision, saveVision } from "./vision";
 
 export interface FactoryOptions {
@@ -697,6 +698,13 @@ export class FactoryService {
     return res;
   }
 
+  /** `factory_report_unrelated_ci`: one CI rerun for the head, without counting the round. */
+  reportUnrelatedCi(session: Session, report: FactoryUnrelatedCiReport) {
+    const res = reportUnrelatedCi(this.ctx, session, report);
+    if (session.projectId) this.soon(session.projectId);
+    return res;
+  }
+
   /** `factory_plan_round`: the scout's review areas for this round; the next tick starts them. */
   async planRound(session: Session, req: FactoryPlanRoundRequest) {
     const projectId = session.projectId ?? "";
@@ -868,26 +876,14 @@ export class FactoryService {
   /**
    * Begin a drain, or change the time limit of the one running. With nothing in flight the loop
    * stops at once. A kill switch that is on already has nothing left to drain (it stays on).
-   * Outside the factory modes, or while the global kill switch is on, there is nothing a drain
-   * could do: 409 `drain_unavailable`, with the reason.
+   * Otherwise a 409 when no drain is possible (`assertDrainAvailable`).
    */
   private async drain(
     projectId: string,
     limitMin: number | null | undefined,
   ): Promise<KillSwitchResponse> {
     const project = this.deps.projects.get(projectId);
-    if (!isFactoryMode(project.autonomyMode)) {
-      throw conflict(
-        "Only the software and dark factory finish their current work before stopping",
-        DRAIN_UNAVAILABLE,
-      );
-    }
-    if (this.deps.settings.get().factory.killSwitch) {
-      throw conflict(
-        "The global kill switch is on: every factory is stopped already",
-        DRAIN_UNAVAILABLE,
-      );
-    }
+    assertDrainAvailable(project, this.deps.settings.get().factory.killSwitch);
     if (project.killSwitch) {
       return { on: true, stoppedSessions: [], notStopped: [], draining: false, inFlight: 0 };
     }

@@ -8,7 +8,12 @@ import {
 import { z } from "zod";
 import { type AnyServerTool, defineTool } from "../../define";
 import { assertMayAdmit, assertMayRetry, assertUserAsked } from "../pm/issue-trust";
-import { factoryReportReproduction, factorySubmitAnalysis, factorySubmitReview } from "./builder";
+import {
+  factoryReportReproduction,
+  factoryReportUnrelatedCi,
+  factorySubmitAnalysis,
+  factorySubmitReview,
+} from "./builder";
 import { factoryHoldIssue, factoryReleaseIssue } from "./hold";
 import { factoryFileIssue, factoryPlanRound, factoryReportFindings } from "./scout";
 import { asTool, forSession, inFactoryProject } from "./shared";
@@ -188,6 +193,7 @@ export const factoryRecordDecision = defineTool({
 export const factoryTools: AnyServerTool[] = [
   factoryReportReproduction,
   factorySubmitAnalysis,
+  factoryReportUnrelatedCi,
   factorySubmitReview,
   factoryPlanRound,
   factoryReportFindings,

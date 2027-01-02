@@ -36,6 +36,7 @@ import { checkRevert, isExactRevert } from "./revert";
 import { ensureReviewer, reviewerStalled } from "./reviewer";
 import { endStopped, stoppedOnPurpose } from "./stops";
 import { mayAutoMerge } from "./trust";
+import { advanceUnrelatedCi, formatFlakeWithReason } from "./unrelated-ci";
 
 /** Evidence found per item and head commit (only what was found; misses are looked up again). */
 const evidenceCache = new Map<string, PrEvidence>();
@@ -116,13 +117,19 @@ export async function advanceVerifying(
   // queue, update-branch, the merge) and stops before one that would (`item-budget.ts`).
   const beforeAgentTurn = (current: FactoryItem) =>
     stopBeforeAgentTurn(ctx, project, loop, current);
+  // Unrelated-CI rerun state machine (`unrelated-ci.ts`): triggers `rerun-failed-jobs` once
+  // per head (persisting `requesting` before the API call), or falls back to `ci-kick.ts`.
+  const unrelated = await advanceUnrelatedCi(ctx, project, loop, item, pr);
+  item = unrelated.item;
   // CI that never started is started again (by its agent, or an integrator that takes the PR
   // over when the author's session is gone); its clock waits until that happened.
   if (item.nudges[CI_KICK_NUDGE]) {
     const stopped = await beforeAgentTurn(item);
     if (stopped) return stopped;
   }
-  const kicking = await kickCi(ctx, project, loop, item, pr);
+  const kicking = await kickCi(ctx, project, loop, item, pr, {
+    allowFailureKick: unrelated.fallbackKick,
+  });
   item = ctx.store.item(item.id) ?? item;
   // The PR merged or closed since it was read (`prGone`): the item is finished already.
   if (item.stage !== "verifying") return loop;
@@ -172,6 +179,7 @@ export async function advanceVerifying(
     relatedTests,
     ciTimedOut: !kicking && now.getTime() - Date.parse(head.since) > ctx.ciGraceMs,
     ciPendingKick: kicking,
+    ciRerunPending: unrelated.pendingRerun,
     ciInherited,
     limits: project.factoryLimits,
     tuning: loop.tuning,
@@ -197,8 +205,19 @@ export async function advanceVerifying(
       !notAuthorFixable(ciCheck)
     ) {
       nextFlaky = { [headSha]: flakyFailureSummary(pr.failedChecks, pr.failedCheckDetails) };
+    } else if (headSha && pr.checks === "success" && unrelated.flakyReason) {
+      // The unrelated-CI rerun just passed: record the flake once, with the builder's reason.
+      const baseFlake =
+        previousFlake ?? i.unrelatedCiReruns?.[headSha]?.firstFailureSummary ?? "CI check";
+      const flakeText = formatFlakeWithReason(baseFlake, unrelated.flakyReason);
+      nextFlaky = { [headSha]: flakeText };
+      flakyNote = `CI passed on a rerun of ${headSha.slice(0, 7)}; failed only once (recorded as flaky): ${flakeText}`;
     } else if (headSha && pr.checks === "success" && previousFlake) {
-      flakyNote = `CI passed on a new run of ${headSha.slice(0, 7)}; failed only once (possible flake): ${previousFlake}`;
+      // A flake recorded from an unrelated-CI rerun stays on the head; its note was set already.
+      if (i.unrelatedCiReruns?.[headSha]?.status === "passed")
+        nextFlaky = { [headSha]: previousFlake };
+      else
+        flakyNote = `CI passed on a new run of ${headSha.slice(0, 7)}; failed only once (possible flake): ${previousFlake}`;
     } else if (headSha && previousFlake) {
       nextFlaky = { [headSha]: previousFlake };
     }
@@ -248,6 +267,8 @@ export async function advanceVerifying(
       current,
       conflicting ? baseBranchOf(project) : null,
       pr.failedCheckDetails ?? [],
+      pr.headSha,
+      pr.failedChecks,
     );
   }
   if (outcome === "pending") {

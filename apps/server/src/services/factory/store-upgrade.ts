@@ -21,6 +21,8 @@ export const ITEM_DEFAULTS = {
   pendingSwitch: null,
   pendingReviewerSwitch: null,
   ciFlakyFailures: {},
+  ciRevise: null,
+  unrelatedCiReruns: {},
   seenCommenters: [],
   largeChange: null,
   sessionsArchivedAt: null,

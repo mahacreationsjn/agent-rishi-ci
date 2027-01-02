@@ -53,10 +53,7 @@ export interface CheckInputs {
   auditConfigured: boolean;
   /** One is wanted, and there is no worktree to run it in. */
   auditImpossible?: boolean;
-  /**
-   * Server-driven related tests check (`related-tests.ts`). Omitted/null when inactive (setting
-   * off or no supported runner detected), keeping existing checks unchanged.
-   */
+  /** The related tests check (`related-tests.ts`); null when off or without a supported runner. */
   relatedTests?: { state: MergeCheckState; detail: string | null } | null;
   /**
    * True once CI had its time to start on this head commit (measured from when the factory
@@ -65,6 +62,8 @@ export interface CheckInputs {
   ciTimedOut: boolean;
   /** True while a kick request (for CI that never started or was cancelled) is still pending. */
   ciPendingKick?: boolean;
+  /** True while an unrelated-CI rerun is in flight (keeps `ci` pending, never passes it). */
+  ciRerunPending?: boolean;
   /**
    * The PR's red CI fails only checks that fail on the default branch too (`inherited-ci.ts`):
    * the `ci` check waits with this detail instead of failing. Absent or null: judged as usual.
@@ -237,6 +236,7 @@ export function evaluateChecks(i: CheckInputs): { checks: MergeCheck[]; outcome:
     requireCi: i.tuning.requireCi,
     ciTimedOut: i.ciTimedOut,
     ciPendingKick: i.ciPendingKick,
+    ciRerunPending: i.ciRerunPending,
     ciInherited: i.ciInherited,
     neverStartedDetail: ciNeverStarted,
   });

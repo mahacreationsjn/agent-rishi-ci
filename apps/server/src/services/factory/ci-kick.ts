@@ -44,6 +44,7 @@ export async function kickCi(
   loop: FactoryLoop,
   item: FactoryItem,
   pr: FactoryPr,
+  opts?: { allowFailureKick?: boolean },
 ): Promise<boolean> {
   const kicked = pr.headSha ? item.nudges[`${KICKED}${pr.headSha}`] : undefined;
   if (!item.nudges[KICK] && !kicked) return false;
@@ -59,7 +60,8 @@ export async function kickCi(
   }
   if (!item.nudges[KICK]) return Boolean(kicked && agent && isBusy(agent));
   const canRerun =
-    (pr.rerunChecks?.length ?? 0) > 0 && (pr.pendingChecks ?? 0) === 0 && pr.checks !== "failure";
+    opts?.allowFailureKick === true ||
+    ((pr.rerunChecks?.length ?? 0) > 0 && (pr.pendingChecks ?? 0) === 0 && pr.checks !== "failure");
   if ((pr.checks !== "none" && !canRerun) || pr.mergeable === "conflicting" || !pr.headSha) {
     // CI started meanwhile, or a rebase (which makes a new head) comes first.
     ctx.store.updateItem(item.id, (i) => {
@@ -69,7 +71,11 @@ export async function kickCi(
     return false;
   }
   const sha = pr.headSha;
-  const why = canRerun ? "CI did not fail" : "CI never started";
+  const why = opts?.allowFailureKick
+    ? "CI failure reported as unrelated (no Actions job can be rerun)"
+    : canRerun
+      ? "CI did not fail"
+      : "CI never started";
   try {
     if ((await ctx.github.behindBy(project.id, pr.ref.number, sha)) > 0) {
       await ctx.github.updateBranch(project.id, pr.ref.number, sha);

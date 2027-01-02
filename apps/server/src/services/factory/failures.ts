@@ -10,11 +10,12 @@ import { failItem, markStuck } from "./outcomes";
 import { prGone } from "./pr-gone";
 import { fixPrompt, tooLargePrompt } from "./prompts";
 import { MERGE_QUEUED } from "./queue";
-import { repairSlot } from "./rebase";
+import { repairSlot, trackedHead } from "./rebase";
 import { formatRelatedTestsPromptBlock, relatedTestsInfo } from "./related-tests";
 import { reviseRoundsAllowed } from "./rereview";
 import { revertBlocked } from "./revert-blocked";
 import { reviseCommentsBlock } from "./review-comments";
+import { compactCiFailures, summarizeCiFailures } from "./unrelated-ci";
 
 /**
  * Failed merge checks (§10.1, Review and revise): a revise round when one is allowed, the
@@ -66,6 +67,10 @@ export async function handleFailure(
   conflictsWith: string | null = null,
   /** Structured CI failure details (job, failing tests, redacted log excerpts). */
   ciFailures: readonly CiFailureInfo[] = [],
+  /** Head commit SHA being judged, when known. */
+  headSha: string | null = null,
+  /** Failed check names from the PR (used when log details are absent). */
+  failedCiNames: readonly string[] = [],
 ): Promise<FactoryLoop> {
   // A PR that merged or closed since the step read it needs no revise round, and isn't failed.
   if (prGone(ctx, item)) return loop;
@@ -117,19 +122,34 @@ export async function handleFailure(
       );
       return loop;
     }
+    const sha = headSha ?? trackedHead(item) ?? "";
+    const existingRerun = sha ? item.unrelatedCiReruns?.[sha] : undefined;
+    const ciOnly = Boolean(ciRed) && failed.every((c) => c.name === "ci");
+    const canReportUnrelated = Boolean(ciOnly && sha && !existingRerun);
+    const previousUnrelatedFailure =
+      existingRerun?.status === "failed_again"
+        ? {
+            firstFailureSummary: existingRerun.firstFailureSummary,
+            failingTest: existingRerun.failingTest,
+            localCheck: existingRerun.localCheck,
+            reason: existingRerun.reason,
+          }
+        : null;
+    const refusedReason =
+      existingRerun?.status === "refused"
+        ? (existingRerun.refusedReason ?? "request refused")
+        : null;
     const relatedBlock = failed.some((c) => c.name === "related_tests")
       ? formatRelatedTestsPromptBlock(relatedInfo)
       : "";
     const result = await ctx.sessions.message(
       builder.id,
-      fixPrompt(
-        item,
-        failed,
-        conflictsWith,
-        ciFailures,
-        await reviseCommentsBlock(ctx, item),
-        relatedBlock,
-      ),
+      fixPrompt(item, failed, conflictsWith, ciFailures, await reviseCommentsBlock(ctx, item), {
+        canReportUnrelated,
+        previousUnrelatedFailure,
+        refusedReason,
+        relatedTestsBlock: relatedBlock,
+      }),
       `${item.id}:fix:${item.attempts + 1}`,
     );
     if (result.heldBy?.length || result.awaitingFactoryAdmission) {
@@ -137,17 +157,35 @@ export async function handleFailure(
       return loop;
     }
     const at = ctx.now().toISOString();
+    const ciSummary = ciRed ? summarizeCiFailures(failedCiNames, ciFailures) : "";
+    const compact = ciRed ? compactCiFailures(ciFailures) : [];
+    const noteSuffix = refusedReason ? ` (rerun refused: ${refusedReason})` : "";
     ctx.store.updateItem(item.id, (i) => {
       const { ready: _ready, [MERGE_QUEUED]: _queued, ...nudges } = i.nudges;
+      const nextRound = i.attempts + 1;
+      const ciRevise =
+        ciRed && sha
+          ? {
+              headSha: sha,
+              round: nextRound,
+              ciOnly,
+              failureSummary: ciSummary,
+              failures: compact,
+              priorReview: ciOnly && i.review?.verdict === "approve" ? i.review : null,
+              startedAt: at,
+              unchangedHeadPromptedAt: null,
+            }
+          : null;
       return {
         ...i,
         stage: "building",
-        attempts: i.attempts + 1,
+        attempts: nextRound,
         review: null,
-        note: `Revise round ${i.attempts + 1}: ${failed.map((c) => c.name).join(", ")}`,
+        ciRevise,
+        note: `Revise round ${nextRound}: ${failed.map((c) => c.name).join(", ")}${noteSuffix}`,
         nudges: {
           ...nudges,
-          [`fix_${i.attempts + 1}`]: at,
+          [`fix_${nextRound}`]: at,
           ...(i.reviewerSessionId ? { rereview_pending: at } : {}),
         },
       };

@@ -109,9 +109,27 @@ export class FakeFactoryGithub implements FactoryGithub {
   ciAfterUpdate: ChecksState = "pending";
   /** What `actionsAvailable` answers. */
   actions: boolean | null = true;
+  /** Repo slug returned by `repoSlug`. */
+  slug: { owner: string; repo: string } | null = { owner: "acme", repo: "app" };
+  /** Workflow run IDs passed to `rerunFailedJobs`, in order. */
+  rerunRequests: number[] = [];
+  /** Optional error thrown by `rerunFailedJobs` (e.g. 403 no permission, 404 too old). */
+  rerunError: Error | null = null;
+  /** Optional hook called when `rerunFailedJobs` runs (to simulate crash/restart mid-POST). */
+  onRerunFailedJobs?: (runId: number) => Promise<void> | void;
   /** Issue authors' relation to the repository by issue number (default `none`). */
   associations = new Map<number, GithubAuthorAssociation>();
   private next = 100;
+
+  repoSlug(_projectId: string): { owner: string; repo: string } | null {
+    return this.slug;
+  }
+
+  async rerunFailedJobs(_projectId: string, runId: number): Promise<void> {
+    this.rerunRequests.push(runId);
+    await this.onRerunFailedJobs?.(runId);
+    if (this.rerunError) throw this.rerunError;
+  }
 
   async viewerLogin(): Promise<string | null> {
     return this.viewer;

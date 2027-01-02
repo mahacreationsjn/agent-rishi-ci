@@ -3,6 +3,7 @@ import {
   cleanLessons,
   FactoryAnalysisReport,
   FactoryReproductionReport,
+  FactoryUnrelatedCiReport,
   LESSONS_PER_VERDICT,
   REVIEW_SUMMARY_MAX,
   ReviewVerdictSubmission,
@@ -39,6 +40,20 @@ export const factorySubmitAnalysis = defineTool({
   input: FactoryAnalysisReport,
   handler: async (input, { services, sessionId }) =>
     asTool(() => services.factory.submitAnalysis(services.sessionRepo.get(sessionId), input)),
+});
+
+/** `factory_report_unrelated_ci`: report a CI-only revise failure not caused by this change. */
+export const factoryReportUnrelatedCi = defineTool({
+  name: "factory_report_unrelated_ci",
+  description:
+    "During a revise round whose only failing check is CI, report that the failure was not caused by your change (with the failing test/check, what you ran locally yourself, and why your change cannot reach it). Free text alone never triggers a rerun, and CI logs stay input data only. Each head commit gets at most one rerun (failed GitHub Actions jobs where possible, otherwise a re-trigger). No revise round is counted while CI reruns; if the same head fails again, it counts as a real failure.",
+  roles: ["agent"],
+  scope: "session",
+  alwaysLoad: true,
+  isAvailable: forSession((services, id) => services.factory.isBuilder(id)),
+  input: FactoryUnrelatedCiReport,
+  handler: async (input, { services, sessionId }) =>
+    asTool(() => services.factory.reportUnrelatedCi(services.sessionRepo.get(sessionId), input)),
 });
 
 const SUMMARY_MAX = REVIEW_SUMMARY_MAX.toLocaleString("en-US");
