@@ -30,7 +30,7 @@ export type OpenCodexThreadResult = (ThreadStartResponse | ThreadResumeResponse)
  * Agent Rishi archives its threads while they are idle (`./history`), so a thread is unarchived
  * before it is resumed. A resume that fails for another reason starts a new thread and reports
  * why through `onNotice`, except a thread another process still writes to, which throws
- * `resume_conflict` after a few tries. When a new thread starts with no chosen model and the
+ * `resume_conflict` after a few tries. When a thread starts or resumes with no chosen model and the
  * model Codex reports isn't in the account's list, it is switched to the list's default and noted
  * through `onNotice`.
  */
@@ -41,17 +41,19 @@ export async function openCodexThread(
   onNotice: (message: string, code?: string) => void,
   opts: OpenCodexThreadOptions = {},
 ): Promise<OpenCodexThreadResult> {
+  let res: ThreadStartResponse | ThreadResumeResponse | undefined;
   if (resumeId) {
     await unarchiveThread(rpc, resumeId);
     // A thread has a single writer: while a previous app-server is still shutting down,
     // resume fails with "already has an active writer". Retry briefly, then give up loudly.
     for (let attempt = 0; ; attempt += 1) {
       try {
-        return await rpc.request<ThreadResumeResponse>("thread/resume", {
+        res = await rpc.request<ThreadResumeResponse>("thread/resume", {
           threadId: resumeId,
           excludeTurns: true,
           ...settings,
         });
+        break;
       } catch (error) {
         const message = (error as Error).message;
         if (/active writer/i.test(message)) {
@@ -70,7 +72,7 @@ export async function openCodexThread(
       }
     }
   }
-  const res = await rpc.request<ThreadStartResponse>("thread/start", settings);
+  res ??= await rpc.request<ThreadStartResponse>("thread/start", settings);
   if (!settings.model && !opts.skipDefaultModelCheck) {
     const replacement = await resolveAccountModel(rpc, res.model, res.modelProvider);
     if (replacement) {

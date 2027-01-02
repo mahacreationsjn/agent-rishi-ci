@@ -28,7 +28,7 @@
 // account that doesn't have it does; every other turn then answers "via <model>". A thread started
 // without a model runs on "gpt-configured".
 // FAKE_CODEX_CONFIG_MODEL=<model> and FAKE_CODEX_CONFIG_PROVIDER=<provider> set the effective
-// model and provider reported by `thread/start` and `config/read`.
+// model and provider reported by `thread/start`, `thread/resume`, and `config/read`.
 // FAKE_CODEX_SANDBOX=<type> reports that sandbox (`readOnly`, `workspaceWrite`) in every
 // thread/start and thread/resume answer, as Codex does for a thread it keeps loaded.
 // FAKE_CODEX_THREADS names a JSON file of the threads in the Codex home (`{ id, preview }`):
@@ -200,11 +200,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       });
     case "thread/resume":
       if (isArchived(msg, msg.params?.threadId)) return;
+      threadModel = msg.params?.model ?? process.env.FAKE_CODEX_CONFIG_MODEL ?? "gpt-configured";
       return send({
         id: msg.id,
         result: {
           thread: { id: "thread-1" },
           ...opened,
+          model: threadModel,
           modelProvider: process.env.FAKE_CODEX_CONFIG_PROVIDER ?? "openai",
         },
       });
