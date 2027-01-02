@@ -144,6 +144,12 @@ describe("the factory loop with auto-merge on", () => {
     });
     await env.setStatus(builder, "idle");
     await tick();
+    // Wait for review before escalating (never merges).
+    expect(item(created.id).stage).toBe("verifying");
+    expect(env.gh.merges).toEqual([]);
+    review(created.id);
+    await tick();
+    await tick();
     expect(env.gh.merges).toEqual([]);
     expect(item(created.id).stage).toBe("escalated");
     expect(item(created.id).reason).toContain("docs/VISION.md");

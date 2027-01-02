@@ -131,19 +131,26 @@ describe("restarting CI", () => {
 });
 
 describe("a protected-area escalation", () => {
-  it("is recorded as stuck", async () => {
+  it("waits for CI and review, then is recorded as stuck", async () => {
     env = createFactoryEnv();
     await enable();
     const created = backlogItem();
     await tick();
     const builder = item(created.id).builderSessionId as string;
-    env.gh.openPr({
+    const pr = env.gh.openPr({
       sessionId: builder,
       title: "Add a counter",
       files: ["src/auth/login.ts", "test/login.test.ts"],
       checks: "pending",
     });
     await env.setStatus(builder, "idle");
+    await tick();
+    expect(item(created.id).stage).toBe("verifying");
+    expect(env.inbox.find(`inbox:factory-escalated:${created.id}`)).toBeUndefined();
+    pr.checks = "success";
+    await tick();
+    expect(item(created.id).stage).toBe("verifying");
+    review(created.id);
     await tick();
     expect(item(created.id)).toMatchObject({ stage: "escalated", failureKind: "stuck" });
   });

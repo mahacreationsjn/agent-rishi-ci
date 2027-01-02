@@ -237,6 +237,77 @@ export function protectedHits(input: {
   return { paths, topics };
 }
 
+/**
+ * Files that change what judges pull requests: CI workflows/actions and common CI configs,
+ * Agent Rishi's own project checks / vision, and the factory's check, review, approval and
+ * merge-gate modules. Matched case-insensitively on normalized paths.
+ */
+const JUDGMENT_GLOBS = [
+  ".github/workflows/**",
+  ".github/actions/**",
+  "**/.gitlab-ci.yml",
+  ".circleci/**",
+  "**/Jenkinsfile",
+  ".buildkite/**",
+  "**/.agent-rishi/project.json",
+  "**/.agent-rishi/vision.md",
+];
+
+const FACTORY_JUDGMENT_DIR = "apps/server/src/services/factory/";
+const FACTORY_JUDGMENT_FILES = new Set([
+  "approval.ts",
+  "audit.ts",
+  "checks.ts",
+  "ci-kick.ts",
+  "ci-log-excerpt.ts",
+  "ci-logs.ts",
+  "failures.ts",
+  "fast-merge.ts",
+  "globs.ts",
+  "inherited-ci.ts",
+  "outcomes.ts",
+  "policy.ts",
+  "prompts-review-proof.ts",
+  "queue-pass.ts",
+  "queue.ts",
+  "recheck.ts",
+  "record-review.ts",
+  "rereview.ts",
+  "review-comments.ts",
+  "review-environment.ts",
+  "review-head.ts",
+  "review-proof.ts",
+  "review-read.ts",
+  "review-risk.ts",
+  "reviewer-choice.ts",
+  "reviewer.ts",
+  "scope-check.ts",
+  "size.ts",
+  "trust.ts",
+  "verify.ts",
+  "vision.ts",
+]);
+
+/** Paths among `files` that change what judges pull requests (CI, review/check code, vision). */
+export function judgmentFiles(files: readonly string[], visionPath?: string): string[] {
+  const globs = visionPath ? [...JUDGMENT_GLOBS, normalizePath(visionPath)] : JUDGMENT_GLOBS;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const file of files) {
+    const normalized = normalizePath(file);
+    const lower = normalized.toLowerCase();
+    if (seen.has(lower)) continue;
+    const isFactoryJudge =
+      lower.startsWith(FACTORY_JUDGMENT_DIR) &&
+      FACTORY_JUDGMENT_FILES.has(lower.slice(FACTORY_JUDGMENT_DIR.length));
+    if (isFactoryJudge || matchingGlobs(normalized, globs).length > 0) {
+      seen.add(lower);
+      out.push(file);
+    }
+  }
+  return out;
+}
+
 /** A work key slug from a title: `factory:add-dark-mode`. */
 export function slugify(title: string): string {
   const slug = title

@@ -364,7 +364,11 @@ Recognised sections: **Goals**, **Target users** (or Users, Audience), **Princip
 
 ### Protected areas
 
-Anything here **always comes to you**: a pull request that touches it is escalated (**Needs you**) and never merged automatically.
+Anything here **always comes to you**: a pull request that touches it is never merged automatically. It still goes through the same steps as any other pull request first: CI on its head, the independent review, and any revise rounds within `maxFixAttempts`. Only once every other check has passed (or been skipped — for example CI with `requireCi` off and no CI configured, or review on a docs-only change) does it become escalated (**Needs you**). While CI or the review is still running, the item's note says what it waits for and the Inbox has no "needs you" item for it.
+
+- **What the question says.** The escalation names the CI commit that passed (or that CI was skipped with `requireCi` off), the review's verdict and reviewer (or skipped for docs-only), and the protected paths it touches. If the pull request changes what judges pull requests (CI workflows/actions, `.agent-rishi/project.json` or the vision file, or the factory's check, review, and merge-gate modules), that fact appears in the very first line.
+- **When checks fail.** Red CI or a request for changes goes back to the builder within `maxFixAttempts` without asking it to undo the protected-area edits. When revise rounds run out, the item fails as needing help (with why, and noting that it also touches protected areas) instead of asking you to merge it.
+- **When the head moves after the question.** If someone pushes new commits, updates the branch, or an integrator opens a replacement pull request after the item was escalated (or marked ready to merge with auto-merge off or an untrusted author), the question is withdrawn until the new head is green again, and the item, inbox entry, and pull request say so. Escalated items that existed before this update stay as they are unless their head moves.
 
 - **Paths:** anything in backticks is a glob (`` `**/auth/**` ``, `` `LICENSE` ``), with `*`, `**`, `?`, `[a-z]` and `{a,b}`. A folder covers all that is in it, with or without `/**` (`src/payments`). Bare entries that look like paths (contain `/` or `*`, or look like a file name) are treated as globs too.
 - **Several in one bullet** are fine, with commas between them, and so are a note after a colon (`Payments: card handling`) and `###` subheadings.
@@ -391,7 +395,7 @@ Every check must pass before a pull request is ready to merge. Results are recor
 
 | Check | Passes when |
 |---|---|
-| **Protected areas** | No changed path is under `.agent-rishi/`, is a license file, or matches a protected glob, the vision file or a deploy file, and no protected topic is mentioned. A pull request with more files than GitHub lists (3,000), or into another branch than the default one, fails too. Paths match whatever their case (`.AGENT_RISHI/` counts as `.agent-rishi/`), and a renamed or copied file counts under its old path as well as its new one. A failure escalates the PR to you |
+| **Protected areas** | No changed path is under `.agent-rishi/`, is a license file, or matches a protected glob, the vision file or a deploy file, and no protected topic is mentioned. A pull request with more files than GitHub lists (3,000), or into another branch than the default one, fails too. Paths match whatever their case (`.AGENT_RISHI/` counts as `.agent-rishi/`), and a renamed or copied file counts under its old path as well as its new one. A failure escalates the PR to you **after** every other check passes (or is skipped); red CI or requested changes still go through revise rounds first, and a new head withdraws the question until it is green again |
 | **Size** | The change is within **Largest change** (`maxChangedLines`, default 5,000 added + deleted lines) and **Most files changed** (`maxChangedFiles`, no limit by default). The lockfiles of package managers and generated or vendored files (such as drizzle-kit's migration snapshots) don't count, but a folder such as `build` inside `src` does, and files left out that aren't lockfiles may have at most four times the limit. The PM can allow a bigger change that can't be split |
 | **CI** | All checks and commit statuses on the exact head commit are green (a pending, missing, or older-commit status never counts as green). While the PR has merge conflicts it waits for them to be rebased away (GitHub runs no CI on a conflicting PR). No checks on the head commit wait 10 minutes from when that head appeared, then count as "CI never started" (see [below](#failures-outside-the-work)), unless `requireCi` is off. Cancelled runs, jobs that timed out before starting, and runner `error` statuses are not code failures: the factory asks for a new run at most twice before handing it to you. When a new run on the same commit passes after a failure, the item notes which test failed only once |
 | **Review** | The independent reviewer approves against the issue, the spec and the vision. Skipped for docs-only changes in the docs pipeline |
@@ -480,7 +484,7 @@ This also covers a builder that finished without a pull request because there wa
 
 Three things go to your inbox and to the project manager, because the factory can't settle them by itself:
 - an item whose PR still conflicts after its one rebuild;
-- a protected area;
+- a protected area (asked only once CI, the review, and the other checks have passed);
 - CI that can never run: GitHub Actions turned off, or no active workflow. Turn them on and retry the item, or turn off **Require CI**.
 
 In a dark factory each one arrives as a [recorded decision](#nobody-waits-on-you-in-a-dark-factory) flagged for you, so the daily digest lists it. Nothing waits silently on a PR.

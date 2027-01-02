@@ -85,10 +85,14 @@ describe("closing the PRs a newer one replaced", () => {
         sessionId: builder,
         title: "Add a counter",
         files,
-        checks: "pending",
+        checks: stage === "escalated" ? "success" : "pending",
       });
       await env.setStatus(builder, "idle");
       await tick();
+      if (stage === "escalated") {
+        review(created.id);
+        await tick();
+      }
       if (stage === "failed") failed(created.id);
       const id = created.id;
       expect(item(id).stage).toBe(stage);
@@ -106,9 +110,10 @@ describe("closing the PRs a newer one replaced", () => {
       const next = env.gh.openPr({ sessionId: integrator, title: "Add a counter", files });
       await env.setStatus(integrator, "idle");
       await tick();
-      // A failed item's new PR, green and past its last review, is re-reviewed by itself (#259).
+      // Both failed and escalated items go back to verifying for the replacement PR's new head
+      // (a failed item is re-reviewed; an escalated item's merge question is withdrawn until green).
       expect(item(id)).toMatchObject({
-        stage: stage === "failed" ? "verifying" : stage,
+        stage: "verifying",
         pr: { number: next.ref.number },
       });
       expect(item(id).nudges.rebase_1).toBeUndefined();
@@ -120,7 +125,7 @@ describe("closing the PRs a newer one replaced", () => {
         },
       ]);
       if (stage === "escalated") {
-        expect(env.inbox.find(`inbox:factory-escalated:${id}`)?.pr?.number).toBe(next.ref.number);
+        expect(env.inbox.find(`inbox:factory-escalated:${id}`)?.status).toBe("resolved");
       }
       // Still a person's to merge, or not before a fresh review.
       expect(env.gh.merges).toEqual([]);

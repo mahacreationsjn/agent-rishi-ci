@@ -238,21 +238,29 @@ describe("factory loop state machine (§10.1)", () => {
     expect(item(it1.id).stage).toBe("watching");
   });
 
-  it("escalates protected paths to the inbox and never merges them", async () => {
+  it("escalates protected paths to the inbox only after CI and review pass, and never merges them", async () => {
     env = createFactoryEnv();
     enable();
     const it1 = backlogItem();
     const verifying = await toVerifying(it1, ["src/auth/login.ts", "test/login.test.ts"]);
-    expect(verifying.stage).toBe("escalated");
-    expect(verifying.reason).toMatch(/protected areas/);
-    expect(verifying.reviewerSessionId).toBeNull();
+    expect(verifying.stage).toBe("verifying");
+    expect(verifying.reviewerSessionId).toBeTruthy();
+    expect(verifying.note).toMatch(/Waiting for .* before asking a person to merge/);
+    expect(env.inbox.find(`inbox:factory-escalated:${it1.id}`)).toBeUndefined();
+    review(verifying);
+    await tick();
+    const escalated = item(it1.id);
+    expect(escalated.stage).toBe("escalated");
+    expect(escalated.reason).toMatch(/protected areas/);
     expect(env.gh.merges).toHaveLength(0);
     const inboxItem = env.inbox.find(`inbox:factory-escalated:${it1.id}`);
     expect(inboxItem).toMatchObject({ kind: "pr_review", status: "open" });
+    expect(inboxItem?.body).toMatch(/CI passed on /);
+    expect(inboxItem?.body).toMatch(/Review: approve by /);
     // Escalation is not a failure.
     expect(env.factory.data.loopOrNew(env.project.id).consecutiveFailures).toBe(0);
     // Once a person merges it on GitHub, it is done.
-    const pr = env.gh.prs.get(verifying.pr?.number ?? 0);
+    const pr = env.gh.prs.get(escalated.pr?.number ?? 0);
     if (pr) pr.ref = { ...pr.ref, state: "merged" };
     await tick();
     expect(item(it1.id)).toMatchObject({ stage: "merged", note: "Merged on GitHub" });

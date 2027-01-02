@@ -5,6 +5,7 @@ import { DID_NOT_FAIL } from "./ci-logs";
 import { type FactoryContext, factoryNotice } from "./context";
 import type { CiFailureInfo } from "./github-port-types";
 import { stopBeforeAgentTurn } from "./item-budget";
+import { readyInboxId } from "./merge";
 import { failItem, markStuck } from "./outcomes";
 import { prGone } from "./pr-gone";
 import { fixPrompt, tooLargePrompt } from "./prompts";
@@ -67,7 +68,9 @@ export async function handleFailure(
 ): Promise<FactoryLoop> {
   // A PR that merged or closed since the step read it needs no revise round, and isn't failed.
   if (prGone(ctx, item)) return loop;
-  const failed = failedChecks(item.checks);
+  const failed = failedChecks(item.checks).filter((c) => !c.escalate);
+  const escalations = item.checks.filter((c) => c.escalate);
+  if (failed.length === 0) return loop;
   // CI red on a revert too: the default branch can't be fixed by merging it (`revert-blocked.ts`).
   const ciRed = failed.find((c) => c.name === "ci" && !notAuthorFixable(c));
   if (item.source === "revert" && ciRed) {
@@ -131,19 +134,31 @@ export async function handleFailure(
     return loop;
   }
   if (failed.length > 0 && failed.every(notAuthorFixable)) return ciNeverStarted(ctx, loop, item);
-  const reason =
-    failed.map((c) => `${c.name}: ${c.detail ?? "failed"}`).join("; ") || "Merge checks failed";
+  const failedReason = failed.map((c) => `${c.name}: ${c.detail ?? "failed"}`).join("; ");
+  const protectedNote =
+    escalations.length > 0
+      ? ` (also ${escalations.map((c) => c.detail ?? c.name).join("; ")}, so a person would merge it once fixed)`
+      : "";
+  const reason = failedReason ? `${failedReason}${protectedNote}` : "Merge checks failed";
   if (item.source === "revert") {
     const why = `its merge checks failed (${reason})`;
     return revertBlocked(ctx, project, loop, item, why);
   }
+  const openReady = ctx.inbox.find(readyInboxId(item.id));
+  if (openReady?.status === "open") {
+    ctx.inbox.close(openReady, "resolved", { note: "Checks failed; needs help instead of merge" });
+  }
   const next = failItem(ctx, loop, item, reason);
   if (item.pr) {
+    const extra =
+      escalations.length > 0
+        ? `\n\nThis PR also requires a person to merge once fixed (${escalations.map((c) => c.detail ?? c.name).join("; ")}).`
+        : "";
     await ctx.github
       .comment(
         project.id,
         item.pr.number,
-        `The Agent Rishi factory's checks failed, so this PR is left for a human:\n\n${failed.map((c) => `- **${c.name}**: ${c.detail ?? "failed"}`).join("\n")}\n\nThe factory keeps it free of merge conflicts until it is merged or closed.`,
+        `The Agent Rishi factory's checks failed, so this PR is left for a human:\n\n${failed.map((c) => `- **${c.name}**: ${c.detail ?? "failed"}`).join("\n")}${extra}\n\nThe factory keeps it free of merge conflicts until it is merged or closed.`,
       )
       .catch((error: unknown) => ctx.log?.(`factory: comment: ${errorMessage(error)}`));
   }
@@ -203,7 +218,7 @@ async function tooLarge(
   loop: FactoryLoop,
   item: FactoryItem,
 ): Promise<FactoryLoop> {
-  const failed = failedChecks(item.checks);
+  const failed = failedChecks(item.checks).filter((c) => !c.escalate);
   const size = failed.find((c) => c.name === "size");
   const reason = failed.map((c) => `${c.name}: ${c.detail ?? "failed"}`).join("; ");
   const next = failItem(ctx, loop, item, reason, { countsAsFailure: false, notify: false });

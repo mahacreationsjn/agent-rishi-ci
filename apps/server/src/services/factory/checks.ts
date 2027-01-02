@@ -364,12 +364,13 @@ export function evaluateChecks(i: CheckInputs): { checks: MergeCheck[]; outcome:
     const c = out.get(n);
     return c ? [c] : [];
   });
-  const outcome: ChecksOutcome = checks.some((c) => c.escalate)
-    ? "escalate"
-    : checks.some((c) => c.state === "fail")
-      ? "fail"
-      : checks.some((c) => c.state === "pending")
-        ? "pending"
+  const nonEscalate = checks.filter((c) => !c.escalate);
+  const outcome: ChecksOutcome = nonEscalate.some((c) => c.state === "fail")
+    ? "fail"
+    : nonEscalate.some((c) => c.state === "pending")
+      ? "pending"
+      : checks.some((c) => c.escalate)
+        ? "escalate"
         : "pass";
   return { checks, outcome };
 }
