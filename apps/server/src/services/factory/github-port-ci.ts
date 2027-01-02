@@ -58,6 +58,25 @@ export function clearJobLogCache(): void {
   defaultJobCache.clear();
 }
 
+/**
+ * Re-run all failed jobs and their dependent jobs in a GitHub Actions workflow run
+ * (`POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs`).
+ */
+export async function rerunFailedJobs(
+  github: GithubService,
+  projectId: string,
+  runId: number,
+): Promise<void> {
+  const { owner, repo } = github.githubRepo(projectId);
+  await github.client.run((o) =>
+    o.request("POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs", {
+      owner,
+      repo,
+      run_id: runId,
+    }),
+  );
+}
+
 interface JobInfo {
   id: number;
   name: string;

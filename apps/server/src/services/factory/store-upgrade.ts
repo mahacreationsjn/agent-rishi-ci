@@ -20,6 +20,8 @@ export const ITEM_DEFAULTS = {
   nudges: {},
   pendingSwitch: null,
   ciFlakyFailures: {},
+  ciRevise: null,
+  unrelatedCiReruns: {},
   seenCommenters: [],
   largeChange: null,
   sessionsArchivedAt: null,

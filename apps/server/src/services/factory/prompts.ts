@@ -34,6 +34,7 @@ import {
   UNTRUSTED_INPUT,
 } from "./prompts-work";
 import { ANALYZE_SCOPE_GUIDANCE, formatSpecScopePromptBlock } from "./scope-check";
+import { ciFixPromptLines, type FixPromptOptions, unrelatedCiBlock } from "./unrelated-ci-format";
 
 export { lateReviewPrompt, REBASE_WHY, rebasePrompt, tooLargePrompt } from "./prompts-followups";
 export * from "./prompts-shell";
@@ -361,6 +362,7 @@ export function reviewerPrompt(
     criteriaList(item.acceptanceCriteria),
     item.investigation?.details ? `\n${block("spec", item.investigation.details.trim())}` : "",
     formatSpecScopePromptBlock(item.investigation),
+    unrelatedCiBlock(item),
     staticQuality,
     read,
     untrustedCommentsLine(lessons.untrusted),
@@ -380,12 +382,13 @@ export function fixPrompt(
   ciFailures: readonly CiFailureInfo[] = [],
   /** Comments of trusted people the review left open (`openCommentsBlock`). */
   openComments = "",
+  opts: FixPromptOptions = {},
 ): string {
-  const ciLogs = formatCiFailurePromptBlock(ciFailures);
   return [
     `**Revise**: the checks for your pull request${item.pr ? ` #${item.pr.number}` : ""} failed:`,
     ...failed.map((c) => `- ${c.name}: ${c.detail ?? "failed"}`),
-    ciLogs,
+    ...ciFixPromptLines(opts),
+    formatCiFailurePromptBlock(ciFailures),
     item.review && item.review.verdict !== "approve" ? `Reviewer: ${item.review.summary}` : "",
     openComments,
     conflictsWith

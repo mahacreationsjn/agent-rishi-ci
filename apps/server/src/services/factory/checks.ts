@@ -60,6 +60,8 @@ export interface CheckInputs {
   ciTimedOut: boolean;
   /** True while a kick request (for CI that never started or was cancelled) is still pending. */
   ciPendingKick?: boolean;
+  /** True while an unrelated-CI rerun is in flight (keeps `ci` pending, never passes it). */
+  ciRerunPending?: boolean;
   /**
    * The PR's red CI fails only checks that fail on the default branch too (`inherited-ci.ts`):
    * the `ci` check waits with this detail instead of failing. Absent or null: judged as usual.
@@ -231,6 +233,7 @@ export function evaluateChecks(i: CheckInputs): { checks: MergeCheck[]; outcome:
     requireCi: i.tuning.requireCi,
     ciTimedOut: i.ciTimedOut,
     ciPendingKick: i.ciPendingKick,
+    ciRerunPending: i.ciRerunPending,
     ciInherited: i.ciInherited,
     neverStartedDetail: ciNeverStarted,
   });

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { GitHubIssueRef, GitHubPrRef, Id, ProviderId, Timestamp } from "./common";
 import { AutonomyMode, FactoryLimits, FactoryLoopState, MergePath } from "./factory";
+import { ciReviseContextSchema, UnrelatedCiRerun } from "./factory-ci";
 import { FactoryItemCost } from "./factory-cost";
 import { DigestFollowUps, FactoryFollowUp, ReviewFollowUps } from "./factory-follow-ups";
 import { FactoryHeldIssue, FactoryHold, FactoryStop } from "./factory-hold";
@@ -320,6 +321,10 @@ export const FactoryItem = z.object({
   pendingSwitch: FactoryPendingSwitch.nullable().default(null),
   /** Failing CI test or check names per head commit, kept so a passing re-run can note flakes. */
   ciFlakyFailures: z.record(z.string(), z.string()).optional(),
+  /** Active revise round context when a real CI failure started the round (`factory-ci.ts`). */
+  ciRevise: ciReviseContextSchema(ReviewVerdict).nullable().optional(),
+  /** Persisted once-per-head unrelated-CI rerun state (`factory-ci.ts`). */
+  unrelatedCiReruns: z.record(z.string(), UnrelatedCiRerun).optional(),
   /**
    * Why the PM let this item go over the size limit (an initial scaffold, a stack migration:
    * work that can't be split). The size check then passes; every other check still applies.

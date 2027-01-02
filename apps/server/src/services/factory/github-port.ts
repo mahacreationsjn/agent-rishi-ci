@@ -21,7 +21,7 @@ import { EVIDENCE_HEADING } from "../github/evidence";
 import type { GithubService } from "../github/github-service";
 import { authorAssociation } from "../github/graphql";
 import { confirmedAssociation } from "../github/write-access";
-import { readCheckFailures } from "./github-port-ci";
+import { readCheckFailures, rerunFailedJobs } from "./github-port-ci";
 import * as commentOps from "./github-port-comments";
 import * as prOps from "./github-port-prs";
 import * as revertOps from "./github-port-revert";
@@ -102,6 +102,13 @@ export interface FactoryGithub {
    * GitHub doesn't say.
    */
   actionsAvailable(projectId: string): Promise<boolean | null>;
+  /**
+   * Owner and repo name of the project's GitHub repository, or null when unavailable.
+   * Used to restrict Actions reruns to the project's own repository.
+   */
+  repoSlug?(projectId: string): { owner: string; repo: string } | null;
+  /** Re-run failed jobs (and their dependents) of a GitHub Actions workflow run. */
+  rerunFailedJobs(projectId: string, runId: number): Promise<void>;
   /**
    * Open a PR reverting a squash merge when it is still the head of the default branch;
    * null when main moved on (the loop then asks an agent to write the revert).
@@ -367,6 +374,19 @@ export class GithubFactoryPort implements FactoryGithub {
 
   actionsAvailable(projectId: string): Promise<boolean | null> {
     return prOps.actionsAvailable(this.github, projectId);
+  }
+
+  repoSlug(projectId: string): { owner: string; repo: string } | null {
+    try {
+      const { owner, repo } = this.github.githubRepo(projectId);
+      return { owner, repo };
+    } catch {
+      return null;
+    }
+  }
+
+  rerunFailedJobs(projectId: string, runId: number): Promise<void> {
+    return rerunFailedJobs(this.github, projectId, runId);
   }
 
   async shareVision(projectId: string, path: string, contents: string) {
