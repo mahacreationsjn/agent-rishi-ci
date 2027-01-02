@@ -42,7 +42,6 @@ const delay = <T>(value: T, ms = 120): Promise<T> =>
 const now = () => new Date().toISOString();
 
 const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
-
 /** The analysis of the mock's feature whose spec waits for approval. */
 const DEMO_ANALYSIS: Omit<Investigation, "at"> = {
   kind: "analysis",
@@ -372,6 +371,7 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
       failureKind: w.failureKind,
       stop: null,
       rebuiltFrom: null,
+      ...{ issueChangedAt: null, decisions: [] },
       mergeSha: null,
       mergePath: w.mergedAt ? "fast" : null,
       revertOf: null,

@@ -9,8 +9,9 @@ import {
   type RespondRequest,
   type Session,
 } from "@agent-rishi/contracts";
-import { badRequest, conflict, errorMessage } from "../errors";
+import { badRequest, conflict, errorMessage, notFound } from "../errors";
 import { type FactoryContext, raiseInbox } from "./context";
+import { itemForSession, upsertItemDecision } from "./item-decisions";
 import { isFactorySession } from "./sessions";
 
 /**
@@ -113,12 +114,19 @@ const MAX_OPEN_DECISIONS = 20;
  */
 export function recordDecision(
   ctx: FactoryContext,
-  by: { projectId: string | null; sessionId: string | null },
+  by: { projectId: string | null; sessionId: string | null; role?: Session["role"] | null },
   req: Omit<FactoryDecisionRequest, "needsHuman"> & { needsHuman?: boolean },
 ): { inboxItemId: string; message: string } {
   if (!by.projectId) {
     throw badRequest("Only a project's sessions record factory decisions", "no_project");
   }
+  const item = req.itemId
+    ? ctx.store.item(req.itemId)
+    : itemForSession(ctx, by.projectId, by.sessionId);
+  if (req.itemId && (!item || item.projectId !== by.projectId)) {
+    throw notFound(`No factory item ${req.itemId}`, "item_not_found");
+  }
+  const itemOf = item && item.projectId === by.projectId ? item : undefined;
   // The same question asked again refreshes its item, and a session has only so many open.
   const asked = createHash("sha256")
     .update(JSON.stringify([by.projectId, by.sessionId, oneLine(req.question, 500).toLowerCase()]))
@@ -142,6 +150,8 @@ export function recordDecision(
     priority: req.needsHuman ? "high" : "low",
     projectId: by.projectId,
     sessionId: by.sessionId,
+    issue: itemOf?.issue ?? null,
+    pr: itemOf?.pr ?? null,
     title: `${req.needsHuman ? "Factory needs you" : "Factory decided"}: ${oneLine(req.question, 120)}`,
     body: [
       `**Question:** ${req.question}`,
@@ -155,6 +165,18 @@ export function recordDecision(
         : "Nothing waited on you. To change it, tell the project manager or edit the vision.",
     ].join("\n"),
   });
+  // Only a project manager's word binds the next builder: what a factory agent noted for itself
+  // may rest on the issue's comments, which are input data.
+  if (itemOf && by.role === "pm") {
+    upsertItemDecision(ctx, itemOf.id, {
+      id,
+      question: req.question,
+      decision: req.decision,
+      reasoning: req.reasoning,
+      by: "pm",
+      at: ctx.now().toISOString(),
+    });
+  }
   return {
     inboxItemId: id,
     message: req.needsHuman

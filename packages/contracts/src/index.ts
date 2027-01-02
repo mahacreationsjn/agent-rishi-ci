@@ -38,6 +38,7 @@ export * from "./factory";
 export * from "./factory-api";
 export * from "./factory-ci";
 export * from "./factory-cost";
+export * from "./factory-decision";
 export * from "./factory-follow-ups";
 export * from "./factory-hold";
 export * from "./factory-kill-switch";

@@ -5,6 +5,7 @@ import { closedIssueOf } from "./closed-issues";
 import { type FactoryContext, visionOf } from "./context";
 import { resolveBuilderWanted } from "./cost-routing";
 import { itemHeld } from "./hold";
+import { prepareItemForStart } from "./issue-text";
 import { briefLessons } from "./lessons";
 import { openPrFiles, scheduleOrder } from "./overlap";
 import { mayBuild, queueOrder } from "./policy";
@@ -116,6 +117,14 @@ export async function startBuilder(
   }
   const { provider, model } = choice;
   try {
+    const ready = await prepareItemForStart(ctx, project.id, item);
+    if (!ready.start) {
+      if (ready.note) {
+        ctx.store.updateItem(item.id, (i) => ({ ...i, note: ready.note }));
+      }
+      return false;
+    }
+    item = ready.item;
     const lessons = await briefLessons(ctx, item, "builder");
     const res = await ctx.sessions.startBuilder(
       item,
@@ -144,7 +153,7 @@ export async function startBuilder(
       stage: "building",
       builderSessionId: res.sessionId,
       builderProvider: session?.provider ?? (provider === "auto" ? null : provider),
-      note: null,
+      note: ready.note,
     }));
     return true;
   } catch (error) {

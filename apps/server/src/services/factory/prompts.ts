@@ -16,6 +16,7 @@ import {
   officialDocsGuidance,
   reviewOfficialDocsGuidance,
 } from "./prompts-docs";
+import { issueChangedNote, taskLines } from "./prompts-item";
 import { PROVE_AGAIN, PROVE_EACH_RULE } from "./prompts-review-proof";
 import {
   type CommandEnv,
@@ -113,16 +114,6 @@ function criteriaList(criteria: readonly string[]): string {
   return criteria.length > 0
     ? criteria.map((c, i) => `${i + 1}. ${c}`).join("\n")
     : "(none given: derive them from the issue)";
-}
-
-function issueLine(item: FactoryItem): string {
-  return item.issue
-    ? `GitHub issue #${item.issue.number} (${item.issue.url}): **${item.title}**`
-    : `**${item.title}**`;
-}
-
-function issueBlock(item: FactoryItem): string {
-  return block("issue", item.summary.trim() || item.title);
 }
 
 /** The rules every builder works by. */
@@ -278,8 +269,7 @@ export function builderPrompt(
     ...(learned ? ["", learned] : []),
     ...(lessons.memory ? ["", lessons.memory] : []),
     "",
-    `Task: ${issueLine(item)}`,
-    issueBlock(item),
+    ...taskLines(item),
     ...(old
       ? [
           "",
@@ -333,6 +323,7 @@ export function reviewerPrompt(
     ? `You are in the author's worktree, on the PR branch. Read the change locally and offline: \`git diff ${localBase}...HEAD\`, \`git log --oneline ${localBase}..HEAD\`, and the code around it; run the tests. Do not use the network for git or GitHub (no \`gh\`, no fetch); installing the project's dependencies is fine. Do not modify tracked files, commit or push.`
     : `Read the change (for example \`gh pr diff ${item.pr?.number ?? ""}\` and \`gh pr view ${item.pr?.number ?? ""}\`; \`gh pr checks ${item.pr?.number ?? ""}\` shows CI on its head), and the code around it. Do not modify tracked files, commit, push or comment on GitHub.`;
   const type = item.type ?? "feature";
+  const issueChanged = issueChangedNote(item);
   return [
     `You are the independent reviewer of a pull request (${type} pipeline). Another agent wrote it. ${autoMerge ? "Agent Rishi merges it automatically only if you approve and every other merge check passes." : "If you approve and every merge check passes, it goes to a person to merge."}`,
     "",
@@ -355,6 +346,7 @@ export function reviewerPrompt(
     "",
     `Target: pull request ${pr}: **${item.title}**`,
     note ? `Note: ${note}` : "",
+    issueChanged,
     "Acceptance criteria:",
     criteriaList(item.acceptanceCriteria),
     item.investigation?.details ? `\n${block("spec", item.investigation.details.trim())}` : "",

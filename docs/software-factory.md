@@ -41,6 +41,15 @@ Issue ─► Identify type ┼─ Feature:  Analyze ───► Implement ─�
 
 Every pull request carries its **test results** (a `## Test results` section in the description, or the raw output attached with `attach_evidence`) and, when UI files changed, **screenshots**. Both are merge checks.
 
+### When the issue changes
+
+The issue's text is read again from GitHub whenever an item's work starts: its first start from the queue, a retry and a rebuild. Its title and body follow the issue, and the item's note says when they changed. If GitHub can't be read then, the item waits and is tried again instead of starting on the old text.
+
+- **A changed text means a new analysis.** When the text differs from the one the item's reproduction, analysis or spec was made from, the investigation and spec are made again, and a spec a person approved waits for approval again. An unchanged issue keeps its analysis.
+- **Decisions go along.** When a project manager or a person settled an item's question, through `factory_record_decision` with the item's `itemId` or by answering the item's question in the inbox, the next builder's brief carries the question and the answer in `<decisions>` as what was decided for this item. What a factory agent recorded for itself, and comments on the issue, aren't copied in as decisions.
+- **Trust stays as it is.** An issue from an untrusted author never changes what was let in: when its text changed since, the item goes back to ignored and waits for you to let it in again (as letting one in always checks the text it was read with).
+- **Work under way isn't changed.** A text that changes while a builder works doesn't reach it in the middle. The item's page and the reviewer's brief say that the issue changed since the work began; a retry or rebuild starts on the new text.
+
 ### Checking official documentation
 
 When work depends on the behaviour, version, limits, or price of something outside the repository (a library, API, CLI, price, or version), the **Analyze**, **Reproduce**, **Create fix**, and **Implement** briefs tell builders to verify it for the version in use before writing code. When the answer is already in the repository, agents look nothing up (most work needs no search), and **Docs** items keep their existing code-only check with no extra external search step.
@@ -299,7 +308,7 @@ Filing every review follow-up the moment its PR merges would let follow-ups outg
 In a dark factory, the project's PM and the factory's own sessions (the scout, its area reviewers, builders, reviewers) never stop to ask you something. A question, through Agent Rishi's `ask_user` or the agent's own question tool, gets an immediate answer instead: decide from the vision and carry on. An **approval** (a risky action under its permission level) is **denied** at once, never approved, with the same guidance.
 
 - **The vision wins over the current code.** Work that brings the code in line with the vision comes first.
-- **Decisions are recorded.** Each judgement call goes through `factory_record_decision` to your inbox as a low-priority **Factory decided** message and into the daily digest. The same question asked again updates its message, and one session has at most 20 of them open.
+- **Decisions are recorded.** Each judgement call goes through `factory_record_decision` to your inbox as a low-priority **Factory decided** message and into the daily digest. The same question asked again updates its message, and one session has at most 20 of them open. When the decision is about a work item, giving its `itemId` carries the question and the decision into the next builder's brief as what was decided for that item.
 - **Flagged decisions:** a protected area, a missing or self-contradicting vision, or anything irreversible outside the code is flagged as **Factory needs you**, at high priority, without stopping the rest.
 - **Quiet by default.** The factory's own activity (its decisions, the PRs it reviews and merges, its sessions' failures, the digest) lands in the inbox without a toast. Flagged decisions, PRs a person has to merge, a paused loop and a regression still notify you. Turn **Factory activity** on under **Settings → Notifications** to see everything (see [the inbox](orchestration.md#the-inbox)).
 

@@ -27,6 +27,20 @@ import { SpecScopeFields } from "./spec-scope";
 
 export { Classification, ClassifiedBy, Confidence, InvestigationOutcome, WorkTrust, WorkType };
 
+/** A question an item had, and what was decided or answered for it. */
+export const FactoryItemDecision = z.object({
+  /** The inbox item it came from: the same decision is kept once. */
+  id: z.string().min(1),
+  question: z.string(),
+  /** What was decided or answered. */
+  decision: z.string(),
+  /** Why, when one was recorded (`factory_record_decision`). */
+  reasoning: z.string().nullable().default(null),
+  by: z.enum(["user", "pm", "agent"]).default("agent"),
+  at: Timestamp,
+});
+export type FactoryItemDecision = z.infer<typeof FactoryItemDecision>;
+
 /** What the builder found before writing the fix or the feature. */
 export const Investigation = z.object({
   kind: z.enum(["reproduction", "analysis"]),

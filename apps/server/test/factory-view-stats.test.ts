@@ -47,6 +47,8 @@ const base: FactoryItem = {
   failureKind: null,
   rebuiltFrom: null,
   note: null,
+  issueChangedAt: null,
+  decisions: [],
   mergeSha: null,
   mergePath: null,
   revertOf: null,
