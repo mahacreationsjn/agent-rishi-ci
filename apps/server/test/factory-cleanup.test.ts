@@ -129,16 +129,23 @@ describe("archiving finished factory work (§10.1)", () => {
   it("keeps escalated work's sessions until a person merges or closes the PR", async () => {
     env = createFactoryEnv();
     enable();
-    const escalated = await toVerifying(backlogItem(), {
+    const verifying = await toVerifying(backlogItem(), {
       files: ["src/auth/login.ts", "test/login.test.ts"],
     });
+    expect(verifying.stage).toBe("verifying");
+    const reviewer = verifying.reviewerSessionId as string;
+    expect(reviewer).toBeTruthy();
+    env.factory.submitReview(session(reviewer), ReviewVerdict.parse(APPROVE));
+    await env.setStatus(reviewer, "idle");
+    await tick();
+    const escalated = item(verifying.id);
     expect(escalated.stage).toBe("escalated");
     await tick();
     expect(env.archived).toEqual([]);
     setPr(escalated.pr?.number, "closed");
     await tick();
     expect(item(escalated.id).stage).toBe("rejected");
-    expect(env.archived).toEqual([escalated.builderSessionId]);
+    expect(env.archived).toEqual([reviewer, escalated.builderSessionId]);
   });
 
   it("keeps a size-failed item's builder while the PM may still allow it", async () => {

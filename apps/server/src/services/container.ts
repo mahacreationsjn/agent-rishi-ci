@@ -736,6 +736,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     memory: orchestration.memory,
     exec,
     runCheck: checksLoop.runCheck,
+    relatedTests: checksLoop.relatedTests,
     worktreeAt: worktreeReader({ runner: opts.runner, runners }),
     github: factoryGithub,
     complete: (job, system, prompt, projectId) => utility.complete(job, system, prompt, projectId),

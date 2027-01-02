@@ -19,6 +19,7 @@ import { checksMessage, failingChecks, loopSkipReason } from "./checks";
 import { checkCardEvent } from "./continuations";
 import type { SessionRepo } from "./repo";
 import { type RunCheckDeps, runCheck } from "./run-check";
+import { relatedTestsRunner } from "./run-related-tests";
 
 export interface ChecksLoopDeps extends RunCheckDeps {
   db: Db;
@@ -84,6 +85,14 @@ export class ChecksLoop {
   /** Run one check of a session; also how the factory runs a builder's (`factory/audit.ts`). */
   readonly runCheck = (session: Session, check: ProjectCheck) =>
     runCheck(this.deps, session, check);
+
+  /** Discover and run related tests for a session (`factory/related-tests.ts`). */
+  readonly relatedTests = {
+    discover: (session: Session, changedFiles: string[], timeoutMs: number) =>
+      relatedTestsRunner(this.deps).discover(session, changedFiles, timeoutMs),
+    run: (session: Session, runner: "vitest" | "jest", files: string[], timeoutMs: number) =>
+      relatedTestsRunner(this.deps).run(session, runner, files, timeoutMs),
+  };
 
   /** Whether checks are running for the session now. */
   isRunning(sessionId: string): boolean {

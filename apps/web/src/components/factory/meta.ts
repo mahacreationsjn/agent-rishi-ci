@@ -296,6 +296,7 @@ export const CHECK_LABEL: Record<MergeCheckName, string> = {
   ci: "CI",
   tests: "Tests",
   test_results: "Test results",
+  related_tests: "Related tests",
   review: "Review",
   security: "Security",
   ui_evidence: "Screenshots",
@@ -307,6 +308,8 @@ export const CHECK_HELP: Record<MergeCheckName, string> = {
   ci: "The PR's checks passed on GitHub.",
   tests: "Tests changed with the code, or the change needs none.",
   test_results: "The PR reports its test results (a Test results section or attached output).",
+  related_tests:
+    "Tests that depend on the changed files passed on the PR's head commit (Vitest or Jest).",
   review: "An independent reviewer session approved it (docs-only changes skip it).",
   security: "The audit command and the reviewer found no concerns.",
   ui_evidence: "UI changes have screenshots attached.",

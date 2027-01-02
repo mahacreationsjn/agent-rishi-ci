@@ -306,7 +306,7 @@ export async function advanceSpec(
     const result = await ctx.sessions.startTurn(
       builder.id,
       approved
-        ? implementStep(item, ctx.sessions.docsAccess?.(builder.provider))
+        ? implementStep(item, ctx.sessions.docsAccess?.(builder.provider), loop.tuning.relatedTests)
         : specRevisionStep(item),
     );
     if (result.status === "held") {

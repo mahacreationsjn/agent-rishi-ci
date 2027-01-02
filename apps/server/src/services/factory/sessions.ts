@@ -296,6 +296,8 @@ export class FactorySessions {
     model: string | null = null,
     /** The project's lessons for its brief (`lessons.ts`). */
     lessons: BriefLessons = NO_LESSONS,
+    /** Whether the factory runs related tests on the PR commit. */
+    relatedTests = true,
   ): Promise<StartSessionResponse> {
     const step = item.type ? ` (${item.type})` : "";
     return this.start({
@@ -306,7 +308,14 @@ export class FactorySessions {
       workKey: item.workKey,
       title: item.title.slice(0, 200),
       issue: item.issue ?? undefined,
-      input: sessionState.builderInput(this.deps.runner, item, vision, provider, lessons),
+      input: sessionState.builderInput(
+        this.deps.runner,
+        item,
+        vision,
+        provider,
+        lessons,
+        relatedTests,
+      ),
     });
   }
 

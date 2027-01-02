@@ -7,6 +7,7 @@ import {
 import { CommandError } from "../errors";
 import { cwdMissing } from "../git/exec";
 import type { ProcessSupervisor } from "../process/supervisor";
+import { discoverRelatedTests, runRelatedTests } from "./related-tests";
 
 /**
  * A session's project checks (§9 Project checks), run one at a time per session at the
@@ -27,16 +28,10 @@ export class CheckRunner {
   ) {}
 
   async run(cmd: RunnerCommandOf<"check.run">): Promise<RunnerCommandResult<"check.run">> {
-    if (!existsSync(cmd.cwd)) throw cwdMissing(cmd.cwd);
-    if (this.running.has(cmd.sessionId)) {
-      throw new CommandError("check_running", "A check is already running for this session");
-    }
-    const abort = new AbortController();
-    this.running.set(cmd.sessionId, abort);
-    const started = Date.now();
-    let output = "";
-    let total = 0;
-    try {
+    return this.withSlot(cmd.sessionId, cmd.cwd, async (signal) => {
+      const started = Date.now();
+      let output = "";
+      let total = 0;
       const result = await this.supervisor.runShell(cmd.command, {
         cwd: cmd.cwd,
         timeoutMs: cmd.timeoutMs,
@@ -46,7 +41,7 @@ export class CheckRunner {
         ...(cmd.sandbox
           ? { sandbox: { ...cmd.sandbox, cwd: cmd.cwd, agentRishiHome: this.home } }
           : {}),
-        signal: abort.signal,
+        signal,
         // A server or watcher a check leaves behind goes with it, and can't hold up its end.
         endTree: true,
         onOutput: (chunk) => {
@@ -64,8 +59,42 @@ export class CheckRunner {
         output: total > output.length ? `…${output}` : output,
         truncated: total > output.length,
       };
+    });
+  }
+
+  /** Discover tests depending on changed files using the same per-session slot and cancel signal. */
+  async discoverRelated(
+    cmd: RunnerCommandOf<"tests.related.discover">,
+  ): Promise<RunnerCommandResult<"tests.related.discover">> {
+    return this.withSlot(cmd.sessionId, cmd.cwd, (signal) =>
+      discoverRelatedTests(this.supervisor, cmd, { env: this.env, home: this.home, signal }),
+    );
+  }
+
+  /** Run discovered related tests using the same per-session slot and cancel signal. */
+  async runRelated(
+    cmd: RunnerCommandOf<"tests.related.run">,
+  ): Promise<RunnerCommandResult<"tests.related.run">> {
+    return this.withSlot(cmd.sessionId, cmd.cwd, (signal) =>
+      runRelatedTests(this.supervisor, cmd, { env: this.env, home: this.home, signal }),
+    );
+  }
+
+  private async withSlot<T>(
+    sessionId: string,
+    cwd: string,
+    fn: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T> {
+    if (!existsSync(cwd)) throw cwdMissing(cwd);
+    if (this.running.has(sessionId)) {
+      throw new CommandError("check_running", "A check is already running for this session");
+    }
+    const abort = new AbortController();
+    this.running.set(sessionId, abort);
+    try {
+      return await fn(abort.signal);
     } finally {
-      if (this.running.get(cmd.sessionId) === abort) this.running.delete(cmd.sessionId);
+      if (this.running.get(sessionId) === abort) this.running.delete(sessionId);
     }
   }
 

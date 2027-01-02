@@ -31,6 +31,7 @@ import {
 } from "./rebase";
 import { adoptAgentPr } from "./rebuild";
 import { recheckCause } from "./recheck";
+import { relatedTestsOf } from "./related-tests";
 import { checkRevert, isExactRevert } from "./revert";
 import { ensureReviewer, reviewerStalled } from "./reviewer";
 import { endStopped, stoppedOnPurpose } from "./stops";
@@ -145,6 +146,7 @@ export async function advanceVerifying(
   const builder = item.builderSessionId ? ctx.repo.find(item.builderSessionId)?.session : undefined;
   const headKey = `${item.id}:${pr.headSha ?? ""}`;
   const audit = await auditOf(ctx, item, pr, loop.tuning, builder);
+  const relatedTests = await relatedTestsOf(ctx, project, item, pr, loop.tuning, builder);
   const evidence = await gatherEvidence(ctx, project, item, pr, headKey);
   // An exact revert's automated check stands in for the agent review (`revert.ts`).
   const checked = await checkRevert(ctx, project, item, pr);
@@ -174,6 +176,7 @@ export async function advanceVerifying(
     audit: audit.result,
     auditConfigured: audit.configured,
     auditImpossible: audit.noWorktree ?? false,
+    relatedTests,
     ciTimedOut: !kicking && now.getTime() - Date.parse(head.since) > ctx.ciGraceMs,
     ciPendingKick: kicking,
     ciRerunPending: unrelated.pendingRerun,
@@ -228,7 +231,34 @@ export async function advanceVerifying(
     };
   });
 
-  if (outcome === "escalate") return escalate(ctx, loop, current, checks);
+  const withdrewReady = outcome !== "pass" && Boolean(current.nudges.ready);
+  if (withdrewReady) {
+    const withdrawNote =
+      outcome === "pending"
+        ? `Merge request withdrawn: checking ${pr.headSha ? pr.headSha.slice(0, 7) : "the new head"} again until CI and review pass`
+        : "Merge request withdrawn: checks no longer pass on the current head";
+    current = ctx.store.updateItem(item.id, (i) => {
+      const { ready: _ready, ready_checked: _checked, ...nudges } = i.nudges;
+      return {
+        ...i,
+        nudges,
+        note: i.note?.includes("failed only once") ? i.note : withdrawNote,
+      };
+    });
+    const decision = ctx.inbox.find(readyInboxId(item.id));
+    if (decision?.status === "open") {
+      ctx.inbox.close(decision, "resolved", { note: withdrawNote });
+    }
+    await ctx.github
+      .comment(
+        project.id,
+        pr.ref.number,
+        `Withdrew the earlier Agent Rishi ready-to-merge notice: ${withdrawNote}.`,
+      )
+      .catch((error: unknown) => ctx.log?.(`factory: comment: ${errorMessage(error)}`));
+  }
+
+  if (outcome === "escalate") return escalate(ctx, loop, current, checks, pr);
   if (outcome === "fail") {
     return handleFailure(
       ctx,
@@ -242,6 +272,30 @@ export async function advanceVerifying(
     );
   }
   if (outcome === "pending") {
+    const hasEscalate = checks.some((c) => c.escalate);
+    const hasProtected = checks.some((c) => c.name === "protected_paths" && c.escalate);
+    const waitingOn = hasEscalate
+      ? [
+          ...new Set(
+            checks
+              .filter((c) => !c.escalate && c.state === "pending")
+              .map((c) => (c.name === "ci" ? "CI" : c.name.replace(/_/g, " "))),
+          ),
+        ].join(", ")
+      : "";
+    const whyEscalate = hasProtected ? "protected areas" : "needs a person";
+    const escalateWaitNote = hasEscalate
+      ? `Waiting for ${waitingOn} before asking a person to merge (${whyEscalate})`
+      : null;
+    const setEscalateWaitNote = () => {
+      if (!escalateWaitNote || withdrewReady) return;
+      const latest = ctx.store.item(current.id) ?? current;
+      if (latest.note?.includes("failed only once")) return;
+      if (latest.note && !latest.note.includes("before asking a person to merge (")) return;
+      if (latest.note !== escalateWaitNote) {
+        current = ctx.store.updateItem(current.id, (i) => ({ ...i, note: escalateWaitNote }));
+      }
+    };
     // Merge conflicts (another merge came first): the PR's agent rebases, then CI runs again.
     // A review in progress still counts; a new one waits for the rebased head.
     if (conflicting) {
@@ -257,13 +311,17 @@ export async function advanceVerifying(
       );
     }
     const review = checks.find((c) => c.name === "review")?.state;
-    if (review === "skipped") return loop;
+    if (review === "skipped") {
+      setEscalateWaitNote();
+      return loop;
+    }
     // An approval that covers this head waits on CI alone; any other review takes an agent's turn.
     if (review !== "pass") {
       const stopped = await beforeAgentTurn(current);
       if (stopped) return stopped;
     }
     current = await ensureReviewer(ctx, project, loop, current, vision.text, pr);
+    setEscalateWaitNote();
     return reviewerStalled(ctx, project, loop, current);
   }
 

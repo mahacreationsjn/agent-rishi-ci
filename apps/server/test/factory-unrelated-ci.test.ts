@@ -426,6 +426,33 @@ describe("unrelated CI failures (#224)", () => {
     expect(env.gh.rerunRequests).toEqual([]);
   });
 
+  it("doesn't wait for ever when CI never starts on the fallback's new head", async () => {
+    env = createFactoryEnv({ limits: { maxConcurrentSessions: 4 } });
+    enable();
+    const created = backlogItem("Kick without CI", 2250);
+    await tick();
+    const builder = item(created.id).builderSessionId as string;
+    const pr = openFailingPr(builder, { check: "ci/buildkite", url: null });
+    await env.setStatus(builder, "idle");
+    await tick();
+    await tick();
+    env.factory.reportUnrelatedCi(env.repo.get(builder), REPORT);
+    await env.setStatus(builder, "idle");
+    await tick();
+
+    Object.assign(pr, { headSha: "head-kick-3", checks: "none", failedChecks: [] });
+    pr.failedCheckDetails = [];
+    await env.setStatus(builder, "idle");
+    await tick();
+    expect(item(created.id).checks.find((c) => c.name === "ci")?.state).toBe("pending");
+
+    // From here it is judged as any head whose CI never started.
+    env.clock.offsetMs += 2 * 60_000;
+    await tick();
+    expect(item(created.id).checks.find((c) => c.name === "ci")).toMatchObject({ state: "fail" });
+    expect(item(created.id).failureKind).toBe("infrastructure");
+  });
+
   it("refuses refund when non-CI checks also failed in the revise round", async () => {
     env = createFactoryEnv({ limits: { maxConcurrentSessions: 4 } });
     enable();

@@ -19,6 +19,7 @@ export const ITEM_DEFAULTS = {
   specApproval: null,
   nudges: {},
   pendingSwitch: null,
+  pendingReviewerSwitch: null,
   ciFlakyFailures: {},
   ciRevise: null,
   unrelatedCiReruns: {},

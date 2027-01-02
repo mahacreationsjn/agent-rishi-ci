@@ -29,8 +29,11 @@ import {
   BUILD_GUIDANCE,
   COMPREHENSION_FIRST,
   FOREGROUND_COMMANDS,
+  PR_STEPS,
+  RELATED_TESTS_NOTE,
   REVIEW_GUIDANCE,
   REVIEW_PROOF,
+  TESTS_NOTE,
   UNTRUSTED_INPUT,
 } from "./prompts-work";
 import { ANALYZE_SCOPE_GUIDANCE, formatSpecScopePromptBlock } from "./scope-check";
@@ -53,10 +56,6 @@ const PIPELINE: Record<WorkType, string> = {
   feature: "**Feature**: Analyze → Implement → Review → Merge",
   docs: "**Docs**: Implement docs change → Merge",
 };
-
-/** Without it, a pull request that has weaker tests doesn't merge (`analyzeTestIntegrity`). */
-export const TESTS_NOTE =
-  "If the change removes a test file, leaves one with fewer assertions or skips tests under a condition, and that is right, name each such file in `tests.note` and say why; otherwise request changes.";
 
 export function visionBlock(vision: string): string {
   return block("vision", vision.trim() || "(no vision file)");
@@ -126,15 +125,6 @@ function issueBlock(item: FactoryItem): string {
   return block("issue", item.summary.trim() || item.title);
 }
 
-/** What every builder does once the change is written. */
-const PR_STEPS = [
-  "- Run the project's tests and linters until they pass. A check that fails because of the environment you run in, not your change, stays failed: say which and why under `## Test results`. Never change git's settings, the repository's configuration or Agent Rishi's variables to get past one.",
-  "- Commit, then open the pull request with `create_pull_request` (it links the issue with `Fixes #N`). Its body must include a `## Test results` section: the commands you ran and what passed.",
-  "- Attach the raw test output with `attach_evidence` (`testOutput`).",
-  "- If you changed anything visible in a UI, start the dev server, take browser screenshots of the change and attach them with `attach_evidence` (`files`).",
-  "- Call `finish` with the outcome, a summary, the tests you ran and the changed files.",
-];
-
 /** The rules every builder works by. */
 export const workRules = (guided: boolean, commandEnv?: CommandEnv | null): string[] => {
   const network = sandboxNetworkNote(commandEnv);
@@ -149,8 +139,7 @@ export const workRules = (guided: boolean, commandEnv?: CommandEnv | null): stri
   ];
 };
 
-/** Step 2 of a bug: the fix, after the reproduction. */
-export function fixStep(item: FactoryItem, docsAccess?: DocsAccess | null): string {
+export function fixStep(item: FactoryItem, docsAccess?: DocsAccess | null, related = true): string {
   const test = item.investigation?.testPath ? ` (\`${item.investigation.testPath}\`)` : "";
   return [
     `**Create fix** (step 2 of the bug pipeline): make the reproduction${test} pass with the smallest correct change, and keep it as a regression test.`,
@@ -165,13 +154,17 @@ export function fixStep(item: FactoryItem, docsAccess?: DocsAccess | null): stri
     officialDocsGuidance("build", docsAccess),
     "",
     ...PR_STEPS,
+    ...(related ? [RELATED_TESTS_NOTE] : []),
     "- In `## Test results`, show the reproduction failing before your fix and passing after it.",
     "An independent reviewer checks the fix next. If it asks for changes, they come back to you.",
   ].join("\n");
 }
 
-/** Step 2 of a feature: the implementation, after the analysis. */
-export function implementStep(item: FactoryItem, docsAccess?: DocsAccess | null): string {
+export function implementStep(
+  item: FactoryItem,
+  docsAccess?: DocsAccess | null,
+  related = true,
+): string {
   const spec = item.investigation?.details;
   const scope = formatSpecScopePromptBlock(item.investigation);
   return [
@@ -186,6 +179,7 @@ export function implementStep(item: FactoryItem, docsAccess?: DocsAccess | null)
     "",
     "- Add or update tests that prove every criterion, and update the docs the feature changes.",
     ...PR_STEPS,
+    ...(related ? [RELATED_TESTS_NOTE] : []),
     "An independent reviewer checks the feature next. If it asks for changes, they come back to you.",
   ]
     .filter((l) => l !== "")
@@ -236,14 +230,16 @@ function analyzeStep(item: FactoryItem, guided: boolean, docsAccess?: DocsAccess
   ].join("\n");
 }
 
-/**
- * A feature's step: Analyze, or the changes a person asked for to its spec; Implement once the
- * spec stands; nothing while the spec waits for a person's approval (`spec-approval.ts`).
- */
-function featureStep(item: FactoryItem, guided: boolean, docsAccess?: DocsAccess | null): string {
+/** A feature's step: Analyze (or a spec's changes), Implement, or wait (`spec-approval.ts`). */
+function featureStep(
+  item: FactoryItem,
+  guided: boolean,
+  docsAccess?: DocsAccess | null,
+  related = true,
+): string {
   if (item.specApproval?.state === "pending") return SPEC_PENDING_STEP;
   return item.investigation && !specFeedback(item)
-    ? implementStep(item, docsAccess)
+    ? implementStep(item, docsAccess, related)
     : analyzeStep(item, guided, docsAccess);
 }
 
@@ -258,17 +254,18 @@ export function builderPrompt(
   guided = COMPREHENSION_FIRST,
   docsAccess?: DocsAccess | null,
   commandEnv?: CommandEnv | null,
+  relatedTests = true,
 ): string {
   const type = item.type ?? "feature";
   // Items accepted before the pipelines existed have no type: build them to their criteria.
   const step = !item.type
-    ? implementStep(item, docsAccess)
+    ? implementStep(item, docsAccess, relatedTests)
     : type === "bug"
       ? item.investigation
-        ? fixStep(item, docsAccess)
+        ? fixStep(item, docsAccess, relatedTests)
         : reproduceStep(docsAccess)
       : type === "feature"
-        ? featureStep(item, guided, docsAccess)
+        ? featureStep(item, guided, docsAccess, relatedTests)
         : docsStep(item);
   const old = item.rebuiltFrom;
   const learned = lessonsBlock(lessons.lessons);
@@ -388,6 +385,7 @@ export function fixPrompt(
     `**Revise**: the checks for your pull request${item.pr ? ` #${item.pr.number}` : ""} failed:`,
     ...failed.map((c) => `- ${c.name}: ${c.detail ?? "failed"}`),
     ...ciFixPromptLines(opts),
+    opts.relatedTestsBlock ?? "",
     formatCiFailurePromptBlock(ciFailures),
     item.review && item.review.verdict !== "approve" ? `Reviewer: ${item.review.summary}` : "",
     openComments,

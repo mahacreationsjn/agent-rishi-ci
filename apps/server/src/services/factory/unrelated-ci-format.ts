@@ -20,6 +20,8 @@ export interface FixPromptOptions {
   unchangedHead?: string | null;
   /** Set when GitHub refused the unrelated-CI rerun for this head. */
   refusedReason?: string | null;
+  /** Related test files and failing names when `related_tests` failed (`formatRelatedTestsPromptBlock`). */
+  relatedTestsBlock?: string;
 }
 
 /** Optional lines added to `fixPrompt` for unrelated-CI reruns, refusals, or unchanged heads. */

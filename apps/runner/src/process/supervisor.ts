@@ -52,6 +52,15 @@ export interface RunShellResult {
   cancelled?: boolean;
 }
 
+export interface RunCommandOptions extends RunShellOptions {
+  /** Optional text written to stdin (then closed). */
+  stdin?: string;
+  /** Separate stdout listener (falls back to `onOutput`). */
+  onStdout?: (chunk: string) => void;
+  /** Separate stderr listener (falls back to `onOutput`). */
+  onStderr?: (chunk: string) => void;
+}
+
 /**
  * Tracks every child process the runner starts so they can be killed as whole process
  * trees: on stop, when their worktree is removed, and on runner shutdown. On POSIX,
@@ -100,19 +109,48 @@ export class ProcessSupervisor {
    * `signal` kill the whole tree, also once the shell has exited.
    */
   runShell(command: string, opts: RunShellOptions): Promise<RunShellResult> {
+    const [file, args] = opts.sandbox
+      ? sandboxedCommand("/bin/sh", ["-c", command], opts.sandbox)
+      : [command, []];
+    return this.execTracked(file, args, !opts.sandbox, {
+      ...opts,
+      label: opts.label ?? command,
+    });
+  }
+
+  /**
+   * Run an executable directly with an argv array (no shell), sharing `runShell`'s tracking,
+   * timeout, abort, `endTree`, and sandbox guarantees. Safe for untrusted file paths and
+   * large inputs passed via `stdin`.
+   */
+  runCommand(file: string, args: string[], opts: RunCommandOptions): Promise<RunShellResult> {
+    const [cmd, cmdArgs] = opts.sandbox ? sandboxedCommand(file, args, opts.sandbox) : [file, args];
+    return this.execTracked(cmd, cmdArgs, false, {
+      ...opts,
+      label: opts.label ?? `${file} ${args[0] ?? ""}`.trim(),
+    });
+  }
+
+  private execTracked(
+    file: string,
+    args: string[],
+    shell: boolean,
+    opts: RunCommandOptions,
+  ): Promise<RunShellResult> {
     return new Promise((resolveResult) => {
-      // Tells what the shell started from what an earlier process with its pid did.
+      // Tells what the child started from what an earlier process with its pid did.
       const life: ProcessLife = { startedAt: Date.now() };
-      const [file, args] = opts.sandbox
-        ? sandboxedCommand("/bin/sh", ["-c", command], opts.sandbox)
-        : [command, []];
       const child = this.spawn(file, args, {
         cwd: opts.cwd,
-        shell: !opts.sandbox,
+        shell,
         env: { ...childEnv(), ...opts.env },
-        stdio: ["ignore", "pipe", "pipe"],
-        label: opts.label ?? command,
+        stdio: [opts.stdin !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
+        label: opts.label ?? file,
       });
+      if (opts.stdin !== undefined && child.stdin) {
+        child.stdin.on("error", () => undefined);
+        child.stdin.end(opts.stdin, "utf8");
+      }
       let timedOut = false;
       let cancelled = false;
       let exited = false;
@@ -142,7 +180,7 @@ export class ProcessSupervisor {
           ms,
         );
       };
-      // The shell, what runs under it, and what lost its parent there (`killTreeAndOrphans`).
+      // The process, what runs under it, and what lost its parent there (`killTreeAndOrphans`).
       const endTree = () =>
         child.pid === undefined
           ? Promise.resolve()
@@ -163,11 +201,12 @@ export class ProcessSupervisor {
       };
       if (opts.signal?.aborted) onAbort();
       else opts.signal?.addEventListener("abort", onAbort, { once: true });
-      const onData = (data: Buffer) => opts.onOutput?.(data.toString("utf8"));
-      child.stdout?.on("data", onData);
-      child.stderr?.on("data", onData);
+      const outHandler = opts.onStdout ?? opts.onOutput;
+      const errHandler = opts.onStderr ?? opts.onOutput;
+      if (outHandler) child.stdout?.on("data", (data: Buffer) => outHandler(data.toString("utf8")));
+      if (errHandler) child.stderr?.on("data", (data: Buffer) => errHandler(data.toString("utf8")));
       child.once("error", (error) => {
-        opts.onOutput?.(`${error.message}\n`);
+        (opts.onStderr ?? opts.onOutput)?.(`${error.message}\n`);
         settle();
       });
       child.once("exit", (code) => {

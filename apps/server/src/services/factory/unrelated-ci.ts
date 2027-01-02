@@ -294,7 +294,9 @@ export async function advanceUnrelatedCi(
       );
       return { item: updated, pendingRerun: false, fallbackKick: false, flakyReason: null };
     }
-    return { item, pendingRerun: true, fallbackKick: isFallbackKick, flakyReason: null };
+    // No CI on the re-trigger's new head: it gets the time any head has to start (`ciTimedOut`).
+    const pendingRerun = !entry.fallbackFromHead;
+    return { item, pendingRerun, fallbackKick: isFallbackKick && pendingRerun, flakyReason: null };
   }
   return { item, pendingRerun: false, fallbackKick: false, flakyReason: null };
 }

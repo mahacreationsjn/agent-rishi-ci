@@ -98,6 +98,7 @@ const item: FactoryItem = {
   triageRequestedAt: ts,
   nudges: { verifying: ts },
   pendingSwitch: null,
+  pendingReviewerSwitch: null,
   largeChange: null,
   sessionsArchivedAt: null,
   earlierSessionIds: [],
@@ -646,6 +647,39 @@ describe("factory API contracts (§10.1)", () => {
       lastTickAt: null,
     });
     expect(status.tuning.requireCi).toBe(true);
+    // Related tests default on with a 200-file limit and round-trip with MergeCheckName.
+    expect(status.tuning.relatedTests).toBe(true);
+    expect(status.tuning.relatedTestsLimit).toBe(200);
+    const rtTuning = FactoryTuning.parse({ relatedTests: false, relatedTestsLimit: 50 });
+    expect(FactoryTuning.parse(JSON.parse(JSON.stringify(rtTuning)))).toEqual(rtTuning);
+    expect(FactoryTuning.safeParse({ relatedTestsLimit: 0 }).success).toBe(false);
+    expect(FactoryTuningPatch.parse({ relatedTests: false })).toEqual({ relatedTests: false });
+    expect(FactoryTuningPatch.parse({ relatedTests: false })).not.toHaveProperty(
+      "relatedTestsLimit",
+    );
+    const rtStatus = FactoryStatus.parse({
+      ...status,
+      mergeChecks: [
+        {
+          itemId: "i1",
+          prNumber: 4,
+          title: "Add a counter",
+          checks: [
+            {
+              name: "related_tests",
+              state: "skipped",
+              detail: "201 related test files: left to CI",
+              escalate: false,
+              at: ts,
+            },
+          ],
+          reviewerProvider: "codex",
+          reviewerNote: null,
+          verdict: null,
+        },
+      ],
+    });
+    expect(rtStatus.mergeChecks[0]?.checks[0]?.name).toBe("related_tests");
     // A status from before drains reads as not draining; a draining one round-trips.
     expect(status.drain).toBeNull();
     const draining = FactoryStatus.parse({

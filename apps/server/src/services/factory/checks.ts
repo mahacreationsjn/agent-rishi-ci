@@ -53,6 +53,8 @@ export interface CheckInputs {
   auditConfigured: boolean;
   /** One is wanted, and there is no worktree to run it in. */
   auditImpossible?: boolean;
+  /** The related tests check (`related-tests.ts`); null when off or without a supported runner. */
+  relatedTests?: { state: MergeCheckState; detail: string | null } | null;
   /**
    * True once CI had its time to start on this head commit (measured from when the factory
    * first saw the head); before that "no checks" counts as not reported yet.
@@ -96,6 +98,7 @@ const ORDER: MergeCheckName[] = [
   "review",
   "tests",
   "test_results",
+  "related_tests",
   "security",
   "ui_evidence",
 ];
@@ -316,6 +319,10 @@ export function evaluateChecks(i: CheckInputs): { checks: MergeCheck[]; outcome:
       "No test results: add a `## Test results` section to the PR or attach the test output with attach_evidence",
     );
 
+  if (i.relatedTests) {
+    set("related_tests", i.relatedTests.state, i.relatedTests.detail);
+  }
+
   const concerns = i.review?.security.concerns ?? [];
   if (i.auditImpossible)
     set(
@@ -367,12 +374,13 @@ export function evaluateChecks(i: CheckInputs): { checks: MergeCheck[]; outcome:
     const c = out.get(n);
     return c ? [c] : [];
   });
-  const outcome: ChecksOutcome = checks.some((c) => c.escalate)
-    ? "escalate"
-    : checks.some((c) => c.state === "fail")
-      ? "fail"
-      : checks.some((c) => c.state === "pending")
-        ? "pending"
+  const nonEscalate = checks.filter((c) => !c.escalate);
+  const outcome: ChecksOutcome = nonEscalate.some((c) => c.state === "fail")
+    ? "fail"
+    : nonEscalate.some((c) => c.state === "pending")
+      ? "pending"
+      : checks.some((c) => c.escalate)
+        ? "escalate"
         : "pass";
   return { checks, outcome };
 }

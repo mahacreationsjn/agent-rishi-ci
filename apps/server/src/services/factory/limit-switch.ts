@@ -13,12 +13,13 @@ import { type Unavailable, unavailableText } from "./availability";
 import type { FactoryContext } from "./context";
 import { buildTakeoverBrief } from "./limit-switch-brief";
 import {
-  eligibleSwitchProviders,
+  eligibleSwitchTargets,
   raiseSwitchInbox,
   shouldWaitForReset,
   switchCount,
   switchNote,
   switchSkipUntil,
+  verifySwitchTarget,
   withSwitchMarks,
 } from "./limit-switch-rules";
 import { FACTORY_STARTER } from "./starter";
@@ -26,16 +27,20 @@ import { FACTORY_STARTER } from "./starter";
 export {
   billingAllowed,
   eligibleSwitchProviders,
+  eligibleSwitchTargets,
   MAX_LIMIT_SWITCHES,
   raiseSwitchInbox,
+  resolveSwitchTargetModel,
   SWITCH_PREFIX,
   SWITCH_SKIP_PREFIX,
+  type SwitchTarget,
   shouldWaitForReset,
   skippedBySwitch,
   switchCount,
   switchInboxId,
   switchNote,
   switchSkipUntil,
+  verifySwitchTarget,
   withSwitchMarks,
 } from "./limit-switch-rules";
 
@@ -66,13 +71,14 @@ function completePendingSwitch(
   const fromName = ctx.sessions.displayName(pending.fromProvider);
   const toName = ctx.sessions.displayName(newSession.provider);
   const until = skipUntil ?? switchSkipUntil(null, ctx.now());
+  const target = { model: pending.toModel, free: pending.toModelFree };
   const updated = ctx.store.updateItem(item.id, (i) => ({
     ...i,
     builderSessionId: newSession.id,
     builderProvider: newSession.provider,
     earlierSessionIds: [...new Set([...i.earlierSessionIds, pending.fromSessionId])],
     pendingSwitch: null,
-    note: switchNote("builder", fromName, toName, pending.reason),
+    note: switchNote("builder", fromName, toName, pending.reason, target),
     nudges: withSwitchMarks(i.nudges, pending.switchNumber, pending.fromProvider, until, at),
   }));
   raiseSwitchInbox(
@@ -83,34 +89,78 @@ function completePendingSwitch(
     newSession.provider,
     pending.switchNumber,
     pending.reason,
+    target,
   );
   return updated;
 }
 
-/** Launch replacement builder taking over `old`'s existing worktree and complete transfer. */
-function launchAndComplete(
+/**
+ * Re-check `pending`'s target right before launching, fall back to the next eligible provider
+ * when the target is gone or no longer free, and keep `pendingSwitch` waiting (rather than
+ * failing the stopped old builder) when no eligible target remains.
+ */
+async function launchAndComplete(
   ctx: FactoryContext,
+  project: Project,
+  loop: FactoryLoop,
   item: FactoryItem,
   old: Session,
   pending: FactoryPendingSwitch,
   skipUntil?: string,
-): { switched: boolean; reason: string | null } {
-  const fromName = ctx.sessions.displayName(pending.fromProvider);
-  const toName = ctx.sessions.displayName(pending.toProvider);
+): Promise<{ switched: boolean; reason: string | null }> {
+  let active = pending;
+  const check = await verifySwitchTarget(ctx, project, pending.fromProvider, {
+    provider: pending.toProvider,
+    model: pending.toModel,
+    free: pending.toModelFree,
+  });
+  if (!check.ok) {
+    const { eligible, reason } = await eligibleSwitchTargets(
+      ctx,
+      project,
+      item,
+      pending.fromProvider,
+      {
+        wantedAuto: loop.tuning.builderProvider === "auto",
+        excludeProviders: [pending.toProvider],
+      },
+    );
+    const fallback = eligible[0];
+    if (!fallback) {
+      const waitNote = `Waiting after ${pending.reason}: ${check.reason}${reason ? `; ${reason}` : ""}`;
+      if (item.note !== waitNote) {
+        ctx.store.updateItem(item.id, (i) => ({ ...i, note: waitNote }), { touch: false });
+      }
+      return { switched: false, reason: check.reason };
+    }
+    active = {
+      ...pending,
+      toProvider: fallback.provider,
+      toModel: fallback.model,
+      toModelFree: fallback.free,
+    };
+    ctx.store.updateItem(item.id, (i) => ({ ...i, pendingSwitch: active }));
+  }
+
+  const fromName = ctx.sessions.displayName(active.fromProvider);
+  const toName = ctx.sessions.displayName(active.toProvider);
   const brief = buildTakeoverBrief({
     item,
     source: old,
     fromName,
     toName,
-    reason: pending.reason,
-    queued: pending.queued,
+    reason: active.reason,
+    queued: active.queued,
+    model: active.toModel,
+    free: active.toModelFree,
   });
   let createdSession: Session | undefined;
   try {
     const res = ctx.sessions.sessionService.followups.factoryTakeover(
       old.id,
       {
-        provider: pending.toProvider,
+        provider: active.toProvider,
+        model: active.toModel,
         brief,
         by: { parentSessionId: null, startedBy: FACTORY_STARTER },
         pr: item.pr ?? old.pr,
@@ -128,14 +178,14 @@ function launchAndComplete(
     if (!adopted) {
       throw new Error("Replacement session was not recorded");
     }
-    completePendingSwitch(ctx, ctx.store.item(item.id) ?? item, pending, adopted, skipUntil);
+    completePendingSwitch(ctx, ctx.store.item(item.id) ?? item, active, adopted, skipUntil);
     return { switched: true, reason: null };
   } catch (error) {
     if (createdSession) {
       completePendingSwitch(
         ctx,
         ctx.store.item(item.id) ?? item,
-        pending,
+        active,
         createdSession,
         skipUntil,
       );
@@ -170,11 +220,11 @@ export async function maybeSwitchBuilderOnLimit(
   if (!canTakeOver || !s.worktreePath) {
     return { switched: false, reason: "no local worktree to take over" };
   }
-  const { eligible, reason } = await eligibleSwitchProviders(ctx, project, item, s.provider, {
+  const { eligible, reason } = await eligibleSwitchTargets(ctx, project, item, s.provider, {
     wantedAuto: loop.tuning.builderProvider === "auto",
   });
-  const toProvider = eligible[0];
-  if (!toProvider) return { switched: false, reason };
+  const target = eligible[0];
+  if (!target) return { switched: false, reason };
 
   const fromName = ctx.sessions.displayName(s.provider);
   const switchNumber = switchCount(item) + 1;
@@ -183,7 +233,9 @@ export async function maybeSwitchBuilderOnLimit(
   const pending: FactoryPendingSwitch = {
     fromSessionId: s.id,
     fromProvider: s.provider,
-    toProvider,
+    toProvider: target.provider,
+    toModel: target.model,
+    toModelFree: target.free,
     worktreePath: s.worktreePath,
     branch: s.branch,
     baseBranch: s.baseBranch,
@@ -211,7 +263,15 @@ export async function maybeSwitchBuilderOnLimit(
   const queued = drainFactoryQueued(taken);
   const withQueue: FactoryPendingSwitch = { ...pending, queued };
   ctx.store.updateItem(item.id, (i) => ({ ...i, pendingSwitch: withQueue }));
-  return launchAndComplete(ctx, ctx.store.item(item.id) ?? item, afterStop, withQueue, skipUntil);
+  return launchAndComplete(
+    ctx,
+    project,
+    loop,
+    ctx.store.item(item.id) ?? item,
+    afterStop,
+    withQueue,
+    skipUntil,
+  );
 }
 
 /**
@@ -242,22 +302,6 @@ export async function recoverPendingSwitch(
     ctx.store.updateItem(item.id, (i) => ({ ...i, pendingSwitch: null }));
     return null;
   }
-  const { eligible, reason } = await eligibleSwitchProviders(
-    ctx,
-    project,
-    item,
-    pending.fromProvider,
-    { wantedAuto: loop.tuning.builderProvider === "auto" },
-  );
-  const target = eligible.includes(pending.toProvider) ? pending.toProvider : eligible[0];
-  if (!target) {
-    ctx.store.updateItem(item.id, (i) => ({
-      ...i,
-      pendingSwitch: null,
-      note: `Waiting after ${pending.reason}: ${reason ?? "no eligible provider available"}`,
-    }));
-    return loop;
-  }
-  launchAndComplete(ctx, item, old, { ...pending, toProvider: target });
+  await launchAndComplete(ctx, project, loop, item, old, pending);
   return loop;
 }

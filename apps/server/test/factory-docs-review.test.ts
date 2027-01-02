@@ -101,11 +101,18 @@ describe("the docs pipeline with auto-merge on", () => {
 
   // Issue #405: licensing goes to a person, like `.agent-rishi/`, whatever the vision lists.
   it.each(["LICENSE.md", "LICENSE", "LICENSE.txt", "COPYING", "NOTICE", "packages/x/LICENSE.md"])(
-    "escalates a change to %s and never merges it",
+    "escalates a change to %s after review and never merges it",
     async (file) => {
       const id = await build(["docs/guide.md", file]);
       expect(env.gh.merges).toEqual([]);
       expect(reviewCheck(id)?.state).not.toBe("skipped");
+      // Waits for the review before asking a person to merge.
+      expect(item(id).stage).toBe("verifying");
+      expect(item(id).reviewerSessionId).toBeTruthy();
+      review(id);
+      await tick();
+      await tick();
+      expect(env.gh.merges).toEqual([]);
       expect(item(id).stage).toBe("escalated");
       expect(item(id).reason).toMatch(/protected areas/);
       expect(item(id).reason).toContain(`${file} (the project's license terms)`);

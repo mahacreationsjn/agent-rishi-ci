@@ -293,6 +293,21 @@ describe("runner protocol", () => {
       { name: "pty.attach", ptyId: "p1" },
       { name: "ports.list", probe: [5173] },
       {
+        name: "tests.related.discover",
+        sessionId: "s1",
+        cwd: "/repo",
+        changedFiles: ["packages/contracts/src/checks.ts"],
+        timeoutMs: 120_000,
+      },
+      {
+        name: "tests.related.run",
+        sessionId: "s1",
+        cwd: "/repo",
+        runner: "vitest",
+        files: ["apps/server/test/checks.test.ts"],
+        timeoutMs: 600_000,
+      },
+      {
         name: "mcp.test",
         spec: { type: "stdio", command: "npx", args: ["-y", "x"], env: { A: "1" } },
         cwd: "/repo",
@@ -327,6 +342,23 @@ describe("runner protocol", () => {
       toolCount: 0,
       morePages: false,
       tools: [],
+    });
+    roundTrip(RunnerCommandResults["tests.related.discover"], {
+      runner: "vitest",
+      files: ["apps/server/test/checks.test.ts"],
+      total: 1,
+      truncated: false,
+      timedOut: false,
+      cancelled: false,
+      durationMs: 42,
+    });
+    roundTrip(RunnerCommandResults["tests.related.run"], {
+      exitCode: 0,
+      timedOut: false,
+      cancelled: false,
+      durationMs: 100,
+      output: "1 passed",
+      truncated: false,
     });
     expect(
       RunnerCommand.safeParse({
