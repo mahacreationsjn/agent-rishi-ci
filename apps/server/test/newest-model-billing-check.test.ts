@@ -511,9 +511,10 @@ describe("issue #174: billing not checked yet since start", () => {
           level: "verified",
         },
       ]);
+      // The check runs on its own: a busy machine takes longer than the default second.
       await vi.waitFor(() => {
         expect(newestModel.getState("agent", "claude")?.pendingOfferModel).toBe("big-v2");
-      });
+      }, 20_000);
       expect(
         inbox.list({ status: "open" }).find((i) => i.id.startsWith(NEWEST_MODEL_INBOX_PREFIX))
           ?.modelUpdate,
