@@ -114,6 +114,17 @@ export const ProviderCapabilities = z.object({
    * available, or work from the installed package). Absent: unknown or unverified.
    */
   webFetch: z.boolean().optional(),
+  /**
+   * The shell syntax the provider's primary command tool runs on this runner (`posix`,
+   * `powershell` or `cmd`). Absent when unknown or when it varies per command.
+   */
+  shell: z.enum(["posix", "powershell", "cmd"]).optional(),
+  /**
+   * Under `auto`, the provider's shell sandbox starts without network access, so commands that
+   * need the network must ask for it with the command (Agent Rishi's policy still decides).
+   * False or absent: shell commands run with normal network access or no per-command escalation.
+   */
+  sandboxNoNetwork: z.boolean().optional(),
 });
 export type ProviderCapabilities = z.infer<typeof ProviderCapabilities>;
 

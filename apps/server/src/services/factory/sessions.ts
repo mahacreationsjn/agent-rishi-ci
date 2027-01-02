@@ -21,16 +21,10 @@ import type {
   ProviderRunnable,
   Unavailable,
 } from "./availability";
-import {
-  type BriefLessons,
-  builderPrompt,
-  type DocsAccess,
-  docsAccessOf,
-  NO_LESSONS,
-  reviewerPrompt,
-} from "./prompts";
+import { type BriefLessons, type DocsAccess, docsAccessOf, NO_LESSONS } from "./prompts";
 import { revertPrompt } from "./prompts-revert";
-import { brief, on, reviewWorkspace } from "./session-state";
+import type { CommandEnv } from "./prompts-shell";
+import * as sessionState from "./session-state";
 import { SessionStopper } from "./session-stopper";
 import { FACTORY_STARTER, isFactorySession } from "./starter";
 
@@ -194,6 +188,11 @@ export class FactorySessions {
     return docsAccessOf(this.deps.runner.providers().find((p) => p.id === id)?.capabilities);
   }
 
+  /** Shell and sandbox-network facts for `provider` on the connected runner, or null when unknown. */
+  commandEnv(id: string): CommandEnv | null {
+    return sessionState.runnerCommandEnv(this.deps.runner, id);
+  }
+
   /** Detect providers again in the background when the last detection is old (never waits). */
   refreshAvailability(): void {
     this.deps.availability.refresh();
@@ -256,12 +255,12 @@ export class FactorySessions {
     return this.start(
       {
         projectId,
-        ...on(agent),
+        ...sessionState.on(agent),
         purpose: "Factory scout: review the app against the vision and file the work",
         workKey: SCOUT_WORK_KEY,
         scope: { area: "factory-scout" },
         title: "Factory scout",
-        input: brief(text),
+        input: sessionState.brief(text),
       },
       attach,
     );
@@ -279,12 +278,12 @@ export class FactorySessions {
     return this.start(
       {
         projectId,
-        ...on(agent),
+        ...sessionState.on(agent),
         purpose: `Factory area reviewer: review ${name}`,
         workKey: `${LENS_WORK_KEY_PREFIX}${area}`,
         scope: { area: `factory-lens-${area}` },
         title: `Factory area reviewer: ${name}`,
-        input: brief(text),
+        input: sessionState.brief(text),
       },
       attach,
     );
@@ -307,7 +306,7 @@ export class FactorySessions {
       workKey: item.workKey,
       title: item.title.slice(0, 200),
       issue: item.issue ?? undefined,
-      input: brief(builderPrompt(item, vision, lessons, undefined, this.docsAccess(provider))),
+      input: sessionState.builderInput(this.deps.runner, item, vision, provider, lessons),
     });
   }
 
@@ -331,7 +330,7 @@ export class FactorySessions {
     attach?: (session: Session) => void,
     staticQuality = "",
   ): Promise<StartSessionResponse> {
-    const { workspace, localBase } = reviewWorkspace(this.deps.repo, item, pr);
+    const { workspace, localBase } = sessionState.reviewWorkspace(this.deps.repo, item, pr);
     return this.start(
       {
         projectId: item.projectId,
@@ -342,20 +341,15 @@ export class FactorySessions {
         title: `Review: ${item.title}`.slice(0, 200),
         issue: item.issue ?? undefined,
         workspace,
-        input: brief(
-          text ??
-            reviewerPrompt(
-              item,
-              vision,
+        input: text
+          ? sessionState.brief(text)
+          : sessionState.reviewerInput(this.deps.runner, item, vision, reviewer.provider, {
               note,
               localBase,
               autoMerge,
               lessons,
               staticQuality,
-              undefined,
-              this.docsAccess(reviewer.provider),
-            ),
-        ),
+            }),
       },
       attach,
     );
@@ -377,7 +371,7 @@ export class FactorySessions {
     return this.start(
       {
         projectId: item.projectId,
-        ...on(agent),
+        ...sessionState.on(agent),
         purpose: `Factory integration: resolve the conflicts of #${pr.number}`,
         workKey: `factory:integrate:${pr.number}`,
         title: `Integrate #${pr.number}: ${item.title}`.slice(0, 200),
@@ -388,7 +382,7 @@ export class FactorySessions {
           baseRef: `origin/${pr.headBranch}`,
           fetch: true,
         },
-        input: brief(text),
+        input: sessionState.brief(text),
       },
       attach,
     );
@@ -407,11 +401,11 @@ export class FactorySessions {
     return this.start(
       {
         projectId,
-        ...on(agent),
+        ...sessionState.on(agent),
         purpose: `Factory: revert #${merge.prNumber} after a CI regression`,
         workKey: `factory:revert:${merge.sha.slice(0, 7)}`,
         title: `Revert #${merge.prNumber}`,
-        input: brief(revertPrompt(merge)),
+        input: sessionState.brief(revertPrompt(merge)),
       },
       attach,
     );
@@ -432,7 +426,7 @@ export class FactorySessions {
     return this.deps.sessions.send(
       sessionId,
       {
-        input: { ...brief(text), ...(intent ? { factoryIntent: intent } : {}) },
+        input: { ...sessionState.brief(text), ...(intent ? { factoryIntent: intent } : {}) },
         whenBusy: "queue",
       },
       "factory",
@@ -512,7 +506,7 @@ export class FactorySessions {
       this.assertRunning(sessionId);
       const res = await this.deps.sessions.send(
         sessionId,
-        { input: brief(text), whenBusy: "reject" },
+        { input: sessionState.brief(text), whenBusy: "reject" },
         "factory",
       );
       if (res.status !== "sent") throw new Error(`The message was ${res.status}, not sent`);

@@ -54,6 +54,8 @@ export interface RunnerPort {
   osSandbox?(): boolean;
   /** Whether it takes a connection's model limits (`RunnerCapabilities.modelLimits`). */
   modelLimits?(): boolean;
+  /** `process.platform` on the connected runner's machine, when reported in `welcome`. */
+  platform?(): string | undefined;
 }
 
 /** Where a runner other than the home runner runs, as it reported in `welcome`. */
@@ -216,6 +218,7 @@ export function runnerPort(
     toolKinds: () => get()?.capabilities?.toolKinds === true,
     osSandbox: () => get()?.capabilities?.osSandbox === true,
     modelLimits: () => get()?.capabilities?.modelLimits === true,
+    platform: () => get()?.hostInfo?.platform ?? remote?.().platform,
     waitForConnection: async (timeoutMs) => {
       const client = get();
       if (!client) return false;

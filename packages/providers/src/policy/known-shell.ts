@@ -11,7 +11,7 @@ const POSIX = new Set(["sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "busyb
 export function knownShell(
   env: Readonly<Record<string, string | undefined>> = process.env,
   platform: NodeJS.Platform = process.platform,
-): ShellDialect | undefined {
+): "posix" | undefined {
   if (platform === "win32") return undefined;
   return !env.SHELL || POSIX.has(path.posix.basename(env.SHELL)) ? "posix" : undefined;
 }

@@ -17,13 +17,18 @@ import {
   reviewOfficialDocsGuidance,
 } from "./prompts-docs";
 import { PROVE_AGAIN, PROVE_EACH_RULE } from "./prompts-review-proof";
+import {
+  type CommandEnv,
+  ciIsAuthoritative,
+  nonInteractiveCommands,
+  sandboxNetworkNote,
+} from "./prompts-shell";
 import { SPEC_PENDING_STEP, specFeedback, specResumeStep } from "./prompts-spec";
 import {
   ANALYZE_GUIDANCE,
   BUILD_GUIDANCE,
   COMPREHENSION_FIRST,
   FOREGROUND_COMMANDS,
-  NON_INTERACTIVE_COMMANDS,
   REVIEW_GUIDANCE,
   REVIEW_PROOF,
   UNTRUSTED_INPUT,
@@ -31,6 +36,7 @@ import {
 import { ANALYZE_SCOPE_GUIDANCE, formatSpecScopePromptBlock } from "./scope-check";
 
 export { lateReviewPrompt, REBASE_WHY, rebasePrompt, tooLargePrompt } from "./prompts-followups";
+export * from "./prompts-shell";
 export * from "./prompts-work";
 export { type DocsAccess, docsAccessOf };
 
@@ -129,14 +135,18 @@ const PR_STEPS = [
 ];
 
 /** The rules every builder works by. */
-export const workRules = (guided: boolean): string[] => [
-  "Rules: work only in this worktree, keep the change small and focused, stay out of protected areas (Agent Rishi's own `.agent-rishi/` folder is always one: a change there never merges by itself), and never deploy or release anything. Don't stop to ask the user: make the reasonable call within the issue and the vision and say what you assumed in the pull request. If you truly cannot go on, call `finish` with outcome `blocked`.",
-  FOREGROUND_COMMANDS,
-  NON_INTERACTIVE_COMMANDS,
-  UNTRUSTED_INPUT,
-  AGENT_RISHI_HOME_RULE,
-  ...(guided ? [BUILD_GUIDANCE] : []),
-];
+export const workRules = (guided: boolean, commandEnv?: CommandEnv | null): string[] => {
+  const network = sandboxNetworkNote(commandEnv);
+  return [
+    "Rules: work only in this worktree, keep the change small and focused, stay out of protected areas (Agent Rishi's own `.agent-rishi/` folder is always one: a change there never merges by itself), and never deploy or release anything. Don't stop to ask the user: make the reasonable call within the issue and the vision and say what you assumed in the pull request. If you truly cannot go on, call `finish` with outcome `blocked`.",
+    FOREGROUND_COMMANDS,
+    nonInteractiveCommands(commandEnv),
+    ...(network ? [network] : []),
+    UNTRUSTED_INPUT,
+    AGENT_RISHI_HOME_RULE,
+    ...(guided ? [BUILD_GUIDANCE] : []),
+  ];
+};
 
 /** Step 2 of a bug: the fix, after the reproduction. */
 export function fixStep(item: FactoryItem, docsAccess?: DocsAccess | null): string {
@@ -246,6 +256,7 @@ export function builderPrompt(
   lessons: BriefLessons = NO_LESSONS,
   guided = COMPREHENSION_FIRST,
   docsAccess?: DocsAccess | null,
+  commandEnv?: CommandEnv | null,
 ): string {
   const type = item.type ?? "feature";
   // Items accepted before the pipelines existed have no type: build them to their criteria.
@@ -280,7 +291,7 @@ export function builderPrompt(
     "",
     step,
     "",
-    ...workRules(guided && type !== "docs"),
+    ...workRules(guided && type !== "docs", commandEnv),
     ...(lessons.askLearned ? [LEARNED_ASK] : []),
     ...(strangers ? [strangers] : []),
   ].join("\n");
@@ -292,21 +303,6 @@ const REVIEW_FOCUS: Record<WorkType, string> = {
     "Does it implement the spec and every acceptance criterion? Is the public API sensible and backward compatible? Are the docs updated?",
   docs: "Is every command, path, option and API it mentions correct for the code as written? Anything it changes besides documentation (config, manifests, lock files, workflows, tests, code) needs a reason in the issue: review it like any other change.",
 };
-
-/** How a reviewer repairs a broken install before testing (pnpm projects, non-interactive). */
-export const REINSTALL =
-  "`CI=true pnpm install --frozen-lockfile --config.confirm-modules-purge=false`";
-
-/**
- * The reviewer's rules for testing (#206): CI on the PR's head is the authority for the full
- * suite, and the reviewer's own environment is never a reason to request changes.
- */
-export const CI_IS_AUTHORITATIVE = [
-  "CI on the pull request's head is the authority for the full test suite: it runs the suite on a clean machine, and green CI there means the suite passes, also for an acceptance criterion that asks for it.",
-  `A broken local environment (missing or corrupted dependencies, a module that won't load, timeouts under load) is an environment problem, not a defect of the pull request. Before testing, reinstall the dependencies cleanly and non-interactively (for pnpm: ${REINSTALL}) rather than giving up, then run what you can (typecheck, lint, the focused tests).`,
-  "Never request changes only because local verification couldn't run: approve when the code is right and CI is green, and say in the summary which local checks couldn't run and why. `request_changes` needs a cause in the pull request: a defect, a criterion not met, or red CI. If your environment is the only thing in your way, set `blockers: \"environment\"`, and the factory gives you the CI result instead of sending it to the author.",
-  "Red CI whose failing checks also fail on the default branch (CI there is red too) isn't caused by the pull request, so it is no cause on its own: the factory holds the merge until the default branch is green and runs the pull request's CI again.",
-].join("\n");
 
 /** One verdict per review, but a call rejected for invalid input never counts as it. */
 const SUBMIT_REVIEW_RETRY =
@@ -332,6 +328,7 @@ export function reviewerPrompt(
   guided = COMPREHENSION_FIRST,
   docsAccess?: DocsAccess | null,
   proof = REVIEW_PROOF,
+  commandEnv?: CommandEnv | null,
 ): string {
   const pr = item.pr ? `#${item.pr.number} (${item.pr.url})` : "the pull request";
   const read = localBase
@@ -342,12 +339,12 @@ export function reviewerPrompt(
     `You are the independent reviewer of a pull request (${type} pipeline). Another agent wrote it. ${autoMerge ? "Agent Rishi merges it automatically only if you approve and every other merge check passes." : "If you approve and every merge check passes, it goes to a person to merge."}`,
     "",
     FOREGROUND_COMMANDS,
-    NON_INTERACTIVE_COMMANDS,
+    nonInteractiveCommands(commandEnv),
     `Judge: ${REVIEW_FOCUS[type]} Does it fit the vision and stay out of its out-of-scope list and protected areas? Are there tests that prove the behaviour (or are none needed)? Any security problems (injection, secrets, unsafe input, risky dependencies)?`,
     guided && type !== "docs" ? REVIEW_GUIDANCE : "",
     type !== "docs" ? reviewOfficialDocsGuidance(docsAccess) : "",
     TESTS_NOTE,
-    CI_IS_AUTHORITATIVE,
+    ciIsAuthoritative(commandEnv),
     UNTRUSTED_INPUT,
     AGENT_RISHI_HOME_RULE,
     BLOCKING_VS_FOLLOW_UPS,

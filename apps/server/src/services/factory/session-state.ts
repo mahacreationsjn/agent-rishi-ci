@@ -6,8 +6,17 @@ import {
   type StartSessionRequestInit,
   type UserInput,
 } from "@agent-rishi/contracts";
+import type { RunnerPort } from "../runner-port";
 import type { SessionRepo } from "../sessions/repo";
 import type { AgentChoice } from "./agent-choice";
+import {
+  type BriefLessons,
+  builderPrompt,
+  type CommandEnv,
+  commandEnvOf,
+  docsAccessOf,
+  reviewerPrompt,
+} from "./prompts";
 
 /** Whether a session is busy with a turn (or about to start one). */
 export function isBusy(s: Session): boolean {
@@ -63,3 +72,64 @@ export const on = (agent: AgentChoice): Pick<StartSessionRequestInit, "provider"
   provider: agent.provider,
   ...(agent.model ? { model: agent.model } : {}),
 });
+
+/** Shell and sandbox-network facts for `provider` on the connected runner, or null when unknown. */
+export function runnerCommandEnv(runner: RunnerPort, id: string): CommandEnv | null {
+  return commandEnvOf(
+    runner.providers().find((p) => p.id === id)?.capabilities,
+    runner.platform?.(),
+  );
+}
+
+/** Build a factory builder's brief with the provider's docs and shell capabilities. */
+export function builderInput(
+  runner: RunnerPort,
+  item: FactoryItem,
+  vision: string,
+  provider: string,
+  lessons: BriefLessons,
+): UserInput {
+  const caps = runner.providers().find((p) => p.id === provider)?.capabilities;
+  return brief(
+    builderPrompt(
+      item,
+      vision,
+      lessons,
+      undefined,
+      docsAccessOf(caps),
+      commandEnvOf(caps, runner.platform?.()),
+    ),
+  );
+}
+
+/** Build a factory reviewer's brief with the provider's docs and shell capabilities. */
+export function reviewerInput(
+  runner: RunnerPort,
+  item: FactoryItem,
+  vision: string,
+  provider: string,
+  opts: {
+    note: string | null;
+    localBase: string | null;
+    autoMerge: boolean;
+    lessons: BriefLessons;
+    staticQuality: string;
+  },
+): UserInput {
+  const caps = runner.providers().find((p) => p.id === provider)?.capabilities;
+  return brief(
+    reviewerPrompt(
+      item,
+      vision,
+      opts.note,
+      opts.localBase,
+      opts.autoMerge,
+      opts.lessons,
+      opts.staticQuality,
+      undefined,
+      docsAccessOf(caps),
+      undefined,
+      commandEnvOf(caps, runner.platform?.()),
+    ),
+  );
+}

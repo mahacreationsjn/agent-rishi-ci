@@ -296,7 +296,10 @@ async function resumeBuilder(
     nudges: freshNudges(i.nudges, at),
   }));
   try {
-    const result = await ctx.sessions.startTurn(builder.id, continuePrompt(item));
+    const result = await ctx.sessions.startTurn(
+      builder.id,
+      continuePrompt(item, ctx.sessions.commandEnv?.(builder.provider)),
+    );
     if (result.status === "held") {
       ctx.slots.releaseWake(item.projectId, builder.id);
       ctx.store.updateItem(
