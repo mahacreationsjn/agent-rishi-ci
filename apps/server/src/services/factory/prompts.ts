@@ -16,7 +16,8 @@ import {
   officialDocsGuidance,
   reviewOfficialDocsGuidance,
 } from "./prompts-docs";
-import { PROVE_AGAIN, PROVE_EACH_RULE } from "./prompts-review-proof";
+import { SUBMIT_REVIEW_RETRY } from "./prompts-rereview";
+import { PROVE_EACH_RULE } from "./prompts-review-proof";
 import {
   type CommandEnv,
   ciIsAuthoritative,
@@ -40,6 +41,7 @@ import { ANALYZE_SCOPE_GUIDANCE, formatSpecScopePromptBlock } from "./scope-chec
 import { ciFixPromptLines, type FixPromptOptions, unrelatedCiBlock } from "./unrelated-ci-format";
 
 export { lateReviewPrompt, REBASE_WHY, rebasePrompt, tooLargePrompt } from "./prompts-followups";
+export { reReviewPrompt } from "./prompts-rereview";
 export * from "./prompts-shell";
 export * from "./prompts-work";
 export { type DocsAccess, docsAccessOf };
@@ -302,10 +304,6 @@ const REVIEW_FOCUS: Record<WorkType, string> = {
   docs: "Is every command, path, option and API it mentions correct for the code as written? Anything it changes besides documentation (config, manifests, lock files, workflows, tests, code) needs a reason in the issue: review it like any other change.",
 };
 
-/** One verdict per review, but a call rejected for invalid input never counts as it. */
-const SUBMIT_REVIEW_RETRY =
-  "If the call is rejected for invalid input, nothing was recorded: fix what the error names and call it again. Once a verdict is recorded, don't submit another.";
-
 /**
  * What blocks the merge and what can wait (#339): security concerns block it, follow-ups never
  * do (they are tracked as issues once it merges and never go back to the author).
@@ -397,12 +395,6 @@ export function fixPrompt(
   ]
     .filter((l) => l !== "")
     .join("\n");
-}
-
-/** Ask a reviewer to look again after a revision. */
-export function reReviewPrompt(item: FactoryItem, comments = "", proof = false): string {
-  const more = proof ? `\n${PROVE_AGAIN}${comments ? `\n${comments}` : ""}` : "";
-  return `The author pushed a revision to pull request #${item.pr?.number ?? "?"}. Review the updated change again against the same criteria and submit one fresh verdict with \`factory_submit_review\`. CI on its new head is still the authority for the full test suite, and your local environment is never a reason to request changes. ${SUBMIT_REVIEW_RETRY}${more}`;
 }
 
 export const BUILDER_NUDGE =

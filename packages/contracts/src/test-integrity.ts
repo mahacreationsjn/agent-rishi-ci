@@ -187,6 +187,11 @@ const EXPLAINED: readonly TestIntegrityFindingKind[] = [
   "test_removed",
 ];
 
+/** Whether a reviewer's note about the file can settle a finding of this kind. */
+export function reviewerMaySettle(kind: TestIntegrityFindingKind): boolean {
+  return EXPLAINED.includes(kind);
+}
+
 const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
 /**

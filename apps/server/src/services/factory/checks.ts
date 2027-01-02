@@ -1,20 +1,19 @@
-import {
-  analyzeTestIntegrity,
-  type FactoryLimits,
-  type FactoryTuning,
-  type Investigation,
-  type MergeCheck,
-  type MergeCheckName,
-  type MergeCheckState,
-  type ProtectedAreas,
-  type ReviewVerdict,
-  type WorkType,
+import type {
+  FactoryLimits,
+  FactoryTuning,
+  Investigation,
+  MergeCheck,
+  MergeCheckName,
+  MergeCheckState,
+  ProtectedAreas,
+  ReviewVerdict,
+  WorkType,
 } from "@agent-rishi/contracts";
 import { DID_NOT_FAIL, evaluateCiCheck, NEVER_STARTED } from "./ci-logs";
 import type { FactoryPr } from "./github-port";
 import {
   changedPaths,
-  isDocFile,
+  docsOnly,
   isNonCodeFile,
   isTestFile,
   isUiFile,
@@ -23,6 +22,9 @@ import {
 import { type RecheckCause, recheckWhy } from "./recheck";
 import { evaluatePrScopeDeviation } from "./scope-check";
 import { changeSize, overSizeLimit, sizeLimitText } from "./size";
+import { docsNeedsReviewer, judgeTestIntegrity, reviewCoversHead } from "./test-integrity";
+
+export { docsOnly };
 
 /** Everything the merge checks look at for one pull request. */
 export interface CheckInputs {
@@ -102,7 +104,6 @@ const ORDER: MergeCheckName[] = [
   "security",
   "ui_evidence",
 ];
-
 /** A `## Test results` section in the PR description. */
 const TEST_RESULTS_HEADING = /^#{1,6}\s*test results\b/im;
 
@@ -144,18 +145,6 @@ export function notAuthorFixable(check: MergeCheck): boolean {
  */
 export function codeFiles(files: readonly string[]): string[] {
   return files.filter((f) => !isTestFile(f) && !isNonCodeFile(f));
-}
-
-/**
- * Whether a PR is documentation only, so the docs pipeline may merge it without the
- * independent review: GitHub listed every file, and each one, old paths of renames included,
- * is documentation (`isDocFile`). A manifest, lock file, workflow, test or deleted file of any
- * other kind means it is reviewed like any other PR.
- */
-export function docsOnly(pr: Pick<FactoryPr, "files" | "renamedFrom" | "changedFiles">): boolean {
-  const all = changedPaths(pr);
-  if (all.length === 0 || (pr.changedFiles ?? 0) > pr.files.length) return false;
-  return all.every(isDocFile);
 }
 
 /** Why what a PR touches can't be told, so a person decides; null when it can. */
@@ -245,10 +234,13 @@ export function evaluateChecks(i: CheckInputs): { checks: MergeCheck[]; outcome:
   // Code and UI count under a rename's old path too: moving code into docs/ removes the code.
   const paths = changedPaths(i.pr);
   const code = codeFiles(paths);
+  const tests = files.filter(isTestFile);
+  const patches = i.pr.testPatches ?? [];
   // The docs pipeline has no agent review (Implement docs change -> Merge), as long as the
   // change really is documentation only; config, manifests, lock files, workflows, tests and
-  // code are reviewed like any other change.
-  const reviewed = !(i.type === "docs" && docsOnly(i.pr));
+  // code are reviewed like any other change. A finding only the reviewer can settle gets a
+  // reviewer too, so a docs-only change never waits for ever on a check no one can settle.
+  const reviewed = !(i.type === "docs" && docsOnly(i.pr) && !docsNeedsReviewer(patches));
   if (!reviewed)
     set("review", "skipped", "Docs-only change: the docs pipeline has no agent review");
   else if (!i.review)
@@ -264,8 +256,19 @@ export function evaluateChecks(i: CheckInputs): { checks: MergeCheck[]; outcome:
   else if (i.review.verdict === "approve") set("review", "pass", i.review.summary);
   else set("review", "fail", `${i.review.verdict}: ${i.review.summary}`);
 
-  const tests = files.filter(isTestFile);
-  const integrity = analyzeTestIntegrity(i.pr.testPatches ?? [], i.review?.tests.note);
+  const covered = reviewCoversHead({
+    review: i.review,
+    approvedHead: i.approvedHead,
+    recheck: i.recheck,
+    headSha: i.pr.headSha,
+  });
+  const judged = judgeTestIntegrity({
+    patches,
+    note: i.review?.tests.note,
+    covered,
+    revert: Boolean(i.revert),
+    hasReview: Boolean(i.review),
+  });
   if (i.exactRevert) set("tests", "pass", "An exact revert: the tests are as they were before");
   else if (i.pr.diffUnread && tests.length > 0)
     set(
@@ -273,8 +276,7 @@ export function evaluateChecks(i: CheckInputs): { checks: MergeCheck[]; outcome:
       "pending",
       "GitHub didn't give the pull request's diff, so its tests weren't checked. Trying again",
     );
-  else if (!integrity.clean)
-    set("tests", i.revert && !i.review ? "pending" : "fail", integrity.summary);
+  else if (judged) set("tests", judged.state, judged.detail);
   else if (code.length === 0) set("tests", "pass", "No code changed");
   else if (!i.review)
     set(
