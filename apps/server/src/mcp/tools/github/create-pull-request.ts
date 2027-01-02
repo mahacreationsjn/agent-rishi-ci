@@ -49,6 +49,7 @@ export const createPullRequestTool = defineTool({
     // A factory builder whose spec waits for a person's approval builds nothing yet.
     services.factory.assertMayOpenPr(sessionId);
     const result = await services.github.createPullRequest(sessionId, input);
+    services.factory.kickRelatedDiscovery(sessionId, result.number);
     const verb = result.created ? "Opened" : "Updated";
     const commit = result.commit ? ` Committed ${result.commit.slice(0, 7)} first.` : "";
     return `${verb} pull request #${result.number} (${result.state}) from ${result.branch} into ${result.base}: ${result.url}.${commit} Attach evidence with attach_evidence.`;

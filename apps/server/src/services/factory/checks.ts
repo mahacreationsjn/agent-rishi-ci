@@ -54,6 +54,11 @@ export interface CheckInputs {
   /** One is wanted, and there is no worktree to run it in. */
   auditImpossible?: boolean;
   /**
+   * Server-driven related tests check (`related-tests.ts`). Omitted/null when inactive (setting
+   * off or no supported runner detected), keeping existing checks unchanged.
+   */
+  relatedTests?: { state: MergeCheckState; detail: string | null } | null;
+  /**
    * True once CI had its time to start on this head commit (measured from when the factory
    * first saw the head); before that "no checks" counts as not reported yet.
    */
@@ -94,6 +99,7 @@ const ORDER: MergeCheckName[] = [
   "review",
   "tests",
   "test_results",
+  "related_tests",
   "security",
   "ui_evidence",
 ];
@@ -312,6 +318,10 @@ export function evaluateChecks(i: CheckInputs): { checks: MergeCheck[]; outcome:
       "fail",
       "No test results: add a `## Test results` section to the PR or attach the test output with attach_evidence",
     );
+
+  if (i.relatedTests) {
+    set("related_tests", i.relatedTests.state, i.relatedTests.detail);
+  }
 
   const concerns = i.review?.security.concerns ?? [];
   if (i.auditImpossible)

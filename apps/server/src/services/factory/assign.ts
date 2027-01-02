@@ -117,7 +117,14 @@ export async function startBuilder(
   const { provider, model } = choice;
   try {
     const lessons = await briefLessons(ctx, item, "builder");
-    const res = await ctx.sessions.startBuilder(item, vision, provider, model, lessons);
+    const res = await ctx.sessions.startBuilder(
+      item,
+      vision,
+      provider,
+      model,
+      lessons,
+      loop.tuning.relatedTests,
+    );
     if (res.status === "conflict") {
       const other = res.existing.map((w) => w.workKey).join(", ");
       ctx.store.updateItem(item.id, (i) => ({

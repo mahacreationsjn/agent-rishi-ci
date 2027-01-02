@@ -83,6 +83,8 @@ export interface FactoryEnv {
   /** Project checks the factory ran, and how each ends (passed unless a test says otherwise). */
   checked: Array<{ sessionId: string; command: string }>;
   onCheck: (command: string) => Promise<Partial<CheckResult>>;
+  /** Optional scripted related-test discovery/run hooks (`related-tests.ts`). */
+  relatedTests?: FactoryEnv["factory"]["ctx"]["relatedTests"];
   /** What an agent's worktree holds, when it isn't exactly its pull request. */
   worktree?: { head?: string; changed?: string[] };
   notices: NoticeDraft[];
@@ -461,6 +463,7 @@ export function createFactoryEnv(
         env.checked.push({ sessionId: session.id, command });
         return { command, status: "passed", exitCode: 0, ...(await env.onCheck(command)) };
       },
+      relatedTests: env.relatedTests,
       // Its worktree holds what its pull request does, unless the test says otherwise.
       worktreeAt: async (session) => {
         const pr = [...gh.prs.values()].find((p) => p.sessionId === session.id);

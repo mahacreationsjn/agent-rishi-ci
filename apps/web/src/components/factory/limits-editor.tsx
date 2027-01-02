@@ -25,6 +25,7 @@ export type TuningDraft = AgentsDraft &
     | "maxChangedFiles"
     | "auditCommand"
     | "projectChecks"
+    | "relatedTests"
     | "maxFixAttempts"
     | "watchTimeoutMin"
     | "maxOpenPrs"
@@ -42,6 +43,7 @@ export function tuningDraft(t: FactoryTuning): TuningDraft {
     maxChangedFiles: t.maxChangedFiles,
     auditCommand: t.auditCommand,
     projectChecks: t.projectChecks,
+    relatedTests: t.relatedTests,
     maxFixAttempts: t.maxFixAttempts,
     watchTimeoutMin: t.watchTimeoutMin,
     learnFromReviews: t.learnFromReviews,
@@ -80,15 +82,13 @@ export function parseLogins(text: string): string[] {
 const SELECT =
   "h-9 w-full rounded-md border border-border bg-background px-2.5 text-[13px] disabled:opacity-60";
 
-/** What each merge policy does with a queued pull request that is behind the default branch. */
 const MERGE_POLICY_HELP: Record<MergePolicy, string> = {
-  fast: "A pull request behind the default branch merges on its own green CI as long as GitHub reports no conflict. It is re-tested first only when it and the new commits both changed dependency files or both changed migrations, or while the default branch is red.",
-  strict:
-    "A pull request behind the default branch is always brought up to date and waits for CI to pass again before it merges, one pull request at a time.",
+  fast: "Merges on green CI unless conflicting; re-tests only for overlapping dependency or migration changes, or red main CI.",
+  strict: "Always brought up to date and re-tested on CI before merging, one PR at a time.",
 };
 
 const MERGE_POLICY_HINT =
-  "Re-testing every pull request after each merge costs a full CI run per merge, so pull requests wait minutes instead of seconds. Fast skips it: GitHub reports conflicts, CI on the default branch is still watched after every merge, and a merge that breaks it is reverted.";
+  "Re-testing every PR costs a full CI run per merge. Fast skips it when there are no conflicts; main CI is watched after every merge and regressions are reverted.";
 
 /** True when the limits carry the daily budget factory modes require. */
 export function hasBudget(limits: FactoryLimits): boolean {
@@ -388,6 +388,12 @@ export function LimitsEditor({
             help="The checks in .agent-rishi/project.json must also pass, in the builder's worktree, before a merge. A failure goes back to the builder."
             checked={tuning.projectChecks}
             onChange={(projectChecks) => onTuningChange({ ...tuning, projectChecks })}
+          />
+          <SwitchRow
+            label="Run related tests"
+            help="Runs Vitest/Jest tests depending on changed files on the PR's head commit. Past 200 files or 2 min, CI decides when configured."
+            checked={tuning.relatedTests}
+            onChange={(relatedTests) => onTuningChange({ ...tuning, relatedTests })}
           />
           <Field
             label="Audit command"
