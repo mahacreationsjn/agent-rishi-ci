@@ -143,6 +143,11 @@ export function createFactoryEnv(
      * midnight. A test that already fakes `Date` (`vi.useFakeTimers`) keeps its own clock.
      */
     startAt?: Date;
+    /**
+     * Sessions here run no tools, so a reviewer counts as having read the change unless this is
+     * false: then what the test stored of its session decides (`review-read.ts`).
+     */
+    reviewersRead?: boolean;
   } = {},
 ): FactoryEnv {
   // Before anything is stamped: the project, its events and every session run on this clock.
@@ -151,6 +156,10 @@ export function createFactoryEnv(
   const db = openDatabase(join(dir, "agent-rishi.db"));
   const store = new EventStore(db.db);
   const repo = new SessionRepo(db.db, store);
+  if (opts.reviewersRead !== false) {
+    const stats = repo.executionStats.bind(repo);
+    repo.executionStats = (...args) => ({ ...stats(...args), reads: 1 });
+  }
   const inbox = new InboxService(db.db, store, () => async () => {});
   const settings = new SettingsStore(join(dir, "settings.json"));
   const execs: FactoryEnv["execs"] = [];

@@ -29,6 +29,7 @@ import {
 } from "./recheck";
 import { resumeReview } from "./rereview";
 import { environmentBlocked, environmentOnly, withoutStrikes } from "./review-environment";
+import { unreadApproval } from "./review-read";
 import { unrecordedPr } from "./unrecorded-pr";
 
 /**
@@ -315,6 +316,8 @@ function settleVerdict(
   item: FactoryItem,
   verdict: ReviewVerdict,
 ): ReviewOutcome {
+  const unread = unreadApproval(ctx, item, verdict);
+  if (unread) return unread;
   // Only the reviewer's own environment stands behind it: no cause in the PR (#206).
   if (environmentOnly(verdict) && (item.stage === "verifying" || item.stage === "building")) {
     return environmentBlocked(ctx, item);

@@ -1,4 +1,4 @@
-import type { Session, ToolCallItem, Turn } from "@agent-rishi/contracts";
+import { OWN_MCP_SERVER, type Session, type ToolCallItem, type Turn } from "@agent-rishi/contracts";
 import { and, asc, eq, gte, sql } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { items, turns } from "../../db/schema";
@@ -9,8 +9,21 @@ type FileEditCall = Extract<ToolCallItem, { toolKind: "file_edit" }>;
 export interface SessionExecutionStats {
   turns: number;
   toolCalls: number;
+  /** Calls that showed the agent something of the code: see `SHOWS_CODE`. */
+  reads: number;
   elapsedMs: number;
 }
+
+/**
+ * A file read, a search, a command that worked (or whose exit code isn't reported), or a call of a
+ * tool server that isn't Agent Rishi's own.
+ */
+const SHOWS_CODE = sql`${items.status} = 'completed' and (
+  json_extract(${items.data}, '$.toolKind') in ('file_read', 'search')
+  or (json_extract(${items.data}, '$.toolKind') = 'command'
+    and coalesce(json_extract(${items.data}, '$.exitCode'), 0) = 0)
+  or (json_extract(${items.data}, '$.toolKind') = 'mcp'
+    and json_extract(${items.data}, '$.server') <> ${OWN_MCP_SERVER}))`;
 
 /**
  * Counts turns, tool calls, and active execution duration across turns for `sessionId`; with
@@ -38,7 +51,10 @@ export function readSessionExecutionStats(
   }
 
   const toolRow = db
-    .select({ n: sql<number>`count(*)` })
+    .select({
+      n: sql<number>`count(*)`,
+      reads: sql<number>`coalesce(sum(case when ${SHOWS_CODE} then 1 else 0 end), 0)`,
+    })
     .from(items)
     .where(
       and(
@@ -52,6 +68,7 @@ export function readSessionExecutionStats(
   return {
     turns: turnRows.length,
     toolCalls: toolRow?.n ?? 0,
+    reads: toolRow?.reads ?? 0,
     elapsedMs,
   };
 }
