@@ -314,7 +314,7 @@ export class AcpSession implements ProviderSession {
           : {}),
       });
       if (!settled) return;
-      this.mapper.promptUsage(this.prompts.usage());
+      this.mapper.promptUsage(this.prompts.usage(this.config.spec.extensions));
       const limit = stopNotice(settled.result?.stopReason, this.config.spec.label);
       if (limit) this.mapper.notice("warning", limit, String(settled.result?.stopReason));
       this.mapper.endTurn(settled.outcome);

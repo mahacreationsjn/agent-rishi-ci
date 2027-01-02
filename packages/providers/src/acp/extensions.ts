@@ -102,6 +102,12 @@ export interface AcpExtensions {
    */
   toolCall?(call: AcpToolCall): AcpToolFacts | undefined;
   /**
+   * Token counts carried in an agent's vendor fields (`_meta`) on a `session/prompt` result when
+   * the standard `result.usage` is absent. Returned in ACP's `usage` shape; `inputTokens` follows
+   * `AcpAgentSpec.inputExcludesCache`.
+   */
+  promptUsage?(result: AcpPromptResult): AcpPromptResult["usage"] | undefined;
+  /**
    * Answer a permission request the agent's own way (a vendor's plan approval, say). Returns
    * undefined to leave it to Agent Rishi's policy (§11.2).
    */
