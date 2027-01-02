@@ -85,7 +85,7 @@ describe("a connection's key", () => {
   });
 
   it("stops being granted when the address changes, until it is chosen again", async () => {
-    const { fetch, seen } = providerStub(() => models);
+    const { fetch, seen } = providerStub(() => models, { requireKey: true });
     const { service, vault, key, made } = await keyed(fetch);
     const calls = seen.length;
     const moved = await service.update(made.id, { baseUrl: "https://proxy.example.test/v1" });
@@ -100,7 +100,7 @@ describe("a connection's key", () => {
   });
 
   it("goes over plain http only to this computer or a private network", async () => {
-    const { fetch } = providerStub(() => models);
+    const { fetch } = providerStub(() => models, { requireKey: true });
     const { service, vault } = await setup(fetch);
     const key = vault.create({ kind: "api-credential", name: "K", provider: "local", value: KEY });
     await expect(

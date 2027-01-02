@@ -182,16 +182,70 @@ function notAList(url: URL, key: string | null): ModelListError {
 
 const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
 
+/**
+ * Whether a provider's model list requires a key: `required` (HTTP 401 or 403 without one),
+ * `public` (HTTP 200 with a model list without one), or `unknown` (error, timeout, redirect,
+ * or unexpected answer).
+ */
+export type ModelListAuth = "required" | "public" | "unknown";
+
+const isRecord = (v: unknown): v is Json => !!v && typeof v === "object" && !Array.isArray(v);
+
+/**
+ * Ask once for the first page of a provider's model list without a key, so a server that lists
+ * its models to anybody doesn't make an untested key look verified. Goes only to `opts.baseUrl`,
+ * follows no redirects, and carries nothing of any key.
+ */
+export async function modelListNeedsKey(
+  opts: Omit<ListModelsOptions, "key" | "stillAllowed">,
+): Promise<ModelListAuth> {
+  const url =
+    opts.provider === "anthropic"
+      ? modelsUrl(opts.baseUrl, { limit: "1000" })
+      : opts.provider === "gemini"
+        ? modelsUrl(opts.baseUrl, { pageSize: "1000" })
+        : modelsUrl(opts.baseUrl);
+  const headers: Record<string, string> =
+    opts.provider === "anthropic" ? { "anthropic-version": "2023-06-01" } : {};
+  let answer: Awaited<ReturnType<typeof providerRequest>>;
+  try {
+    answer = await providerRequest({
+      url,
+      headers,
+      key: null,
+      fetch: opts.fetch,
+      timeoutMs: opts.timeoutMs ?? 15_000,
+    });
+  } catch {
+    return "unknown";
+  }
+  if (answer.status === 401 || answer.status === 403) return "required";
+  if (answer.text === null) return "unknown";
+  try {
+    const body = JSON.parse(answer.text) as unknown;
+    if (opts.provider === "gemini") {
+      return isRecord(body) && Array.isArray(body.models) ? "public" : "unknown";
+    }
+    if (opts.provider === "anthropic") {
+      return isRecord(body) && Array.isArray(body.data) ? "public" : "unknown";
+    }
+    return Array.isArray(body) || (isRecord(body) && Array.isArray(body.data))
+      ? "public"
+      : "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
 /** `GET /models` with `x-api-key`, paged with `after_id`. */
 async function listAnthropic(opts: ListModelsOptions): Promise<ListedModel[]> {
   const out: ListedModel[] = [];
   let after: string | null = null;
   for (let page = 0; page < MAX_PAGES && out.length < MAX_MODELS; page++) {
     const url = modelsUrl(opts.baseUrl, { limit: "1000", after_id: after });
-    const body = await getJson(opts, url, {
-      "x-api-key": opts.key ?? "",
-      "anthropic-version": "2023-06-01",
-    });
+    const headers: Record<string, string> = { "anthropic-version": "2023-06-01" };
+    if (opts.key) headers["x-api-key"] = opts.key;
+    const body = await getJson(opts, url, headers);
     if (!Array.isArray(body.data)) throw notAList(url, opts.key);
     for (const m of body.data as Json[]) {
       const id = text(m.id);
@@ -209,7 +263,9 @@ async function listGemini(opts: ListModelsOptions): Promise<ListedModel[]> {
   let token: string | null = null;
   for (let page = 0; page < MAX_PAGES && out.length < MAX_MODELS; page++) {
     const url = modelsUrl(opts.baseUrl, { pageSize: "1000", pageToken: token });
-    const body = await getJson(opts, url, { "x-goog-api-key": opts.key ?? "" });
+    const headers: Record<string, string> = {};
+    if (opts.key) headers["x-goog-api-key"] = opts.key;
+    const body = await getJson(opts, url, headers);
     if (!Array.isArray(body.models)) throw notAList(url, opts.key);
     for (const m of body.models as Json[]) {
       const id = text(m.name)?.replace(/^models\//, "");

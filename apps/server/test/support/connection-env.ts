@@ -15,12 +15,32 @@ export interface SeenRequest {
   headers: Record<string, string>;
 }
 
+/** Whether a request carries any provider API key header. */
+export function hasAuthHeader(headers: Headers): boolean {
+  return (
+    headers.has("authorization") ||
+    headers.has("x-api-key") ||
+    headers.has("x-goog-api-key") ||
+    headers.has("api-subscription-key")
+  );
+}
+
 /** A provider stub: answers by URL, and records each request's URL and headers. */
-export function providerStub(answer: (url: URL) => { status?: number; body?: unknown }) {
+export function providerStub(
+  answer: (url: URL) => { status?: number; body?: unknown },
+  opts?: { requireKey?: boolean },
+) {
   const seen: SeenRequest[] = [];
   const fetchStub = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input));
-    seen.push({ url: url.toString(), headers: Object.fromEntries(new Headers(init?.headers)) });
+    const headers = new Headers(init?.headers);
+    seen.push({ url: url.toString(), headers: Object.fromEntries(headers) });
+    if (opts?.requireKey && !hasAuthHeader(headers)) {
+      return new Response(JSON.stringify({}), {
+        status: 401,
+        headers: { "content-type": "application/json" },
+      });
+    }
     const { status = 200, body = {} } = answer(url);
     return new Response(JSON.stringify(body), {
       status,

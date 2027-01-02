@@ -47,7 +47,10 @@ async function setup() {
     allowMemoryKey: true,
   });
   await vault.open();
-  const fetch = (async () => {
+  const fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+    if (!new Headers(init?.headers).has("api-subscription-key")) {
+      return new Response("{}", { status: 401 });
+    }
     asked += 1;
     return new Response(JSON.stringify({ data: answer.data }), { status: answer.status });
   }) as typeof globalThis.fetch;

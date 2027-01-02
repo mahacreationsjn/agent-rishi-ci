@@ -77,6 +77,8 @@ export interface ToolCheckOptions {
 export interface ToolCheckOutcome {
   result: ModelToolCheckResult;
   message: string;
+  /** True when the server refused the key (HTTP 401 or 403). */
+  authRefused?: boolean;
 }
 
 type Json = Record<string, unknown>;
@@ -122,7 +124,11 @@ export async function checkToolUse(opts: ToolCheckOptions): Promise<ToolCheckOut
     };
   }
   if (status === 401 || status === 403) {
-    return { result: "error", message: `${host} refused the key (HTTP ${status})` };
+    return {
+      result: "error",
+      message: `${host} refused the key (HTTP ${status})`,
+      authRefused: true,
+    };
   }
   if (status === 429) {
     return {
