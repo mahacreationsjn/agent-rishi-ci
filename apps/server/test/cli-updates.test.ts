@@ -376,4 +376,83 @@ describe("CliUpdateService", () => {
   it("waits at least as long as the runner's single update + rollback deadline", () => {
     expect(UPDATE_REQUEST_TIMEOUT_MS).toBeGreaterThanOrEqual(DEFAULT_MAX_CLI_UPDATE_MS);
   });
+
+  it("re-detects installed version when provider.update rejects with a timeout", async () => {
+    const home = makeHome();
+    const requests: Array<{ command: unknown; timeoutMs?: number }> = [];
+    const baseRunner = makeRunner({
+      inspect: [makeInspect({ version: "0.160.0" })],
+      update: async () => {
+        throw new Error("runner request timed out");
+      },
+      detect: async () => [makeStatus("codex", "0.162.0")],
+    });
+    const runner: RunnerPort = {
+      ...baseRunner,
+      request: async (command, timeoutMs) => {
+        requests.push({ command, timeoutMs });
+        return baseRunner.request(command, timeoutMs);
+      },
+    };
+    const service = new CliUpdateService({
+      home,
+      mode: () => "notify",
+      runner,
+      registry: "http://127.0.0.1:9999",
+      fetch: registryFetch({ "@openai/codex": "0.162.0" }),
+    });
+
+    await service.checkNow();
+    const result = await service.updateNow("codex");
+    const codex = service.snapshot().entries.find((e) => e.providerId === "codex");
+    const detectReq = requests.find(
+      (r) => (r.command as { name?: string }).name === "provider.detect",
+    );
+
+    expect(detectReq?.command).toEqual({
+      name: "provider.detect",
+      providerId: "codex",
+      refreshModels: false,
+    });
+    expect(detectReq?.timeoutMs).toBeGreaterThan(0);
+    expect(detectReq?.timeoutMs).toBeLessThanOrEqual(30_000);
+    expect(result.outcome).toBe("failed");
+    expect(result.previousVersion).toBe("0.160.0");
+    expect(result.version).toBe("0.162.0");
+    expect(result.authOk).toBe(true);
+    expect(codex?.state).toBe("failed");
+    expect(codex?.currentVersion).toBe("0.162.0");
+    expect(codex?.lastResult).toContain("0.162.0");
+    service.stop();
+  });
+
+  it("keeps the previous version when provider.update times out and re-detect also fails", async () => {
+    const home = makeHome();
+    const service = new CliUpdateService({
+      home,
+      mode: () => "notify",
+      runner: makeRunner({
+        inspect: [makeInspect({ version: "0.160.0" })],
+        update: async () => {
+          throw new Error("runner request timed out");
+        },
+        detect: async () => {
+          throw new Error("runner unreachable");
+        },
+      }),
+      registry: "http://127.0.0.1:9999",
+      fetch: registryFetch({ "@openai/codex": "0.162.0" }),
+    });
+
+    await service.checkNow();
+    const result = await service.updateNow("codex");
+    const codex = service.snapshot().entries.find((e) => e.providerId === "codex");
+
+    expect(result.outcome).toBe("failed");
+    expect(result.previousVersion).toBe("0.160.0");
+    expect(result.version).toBe("0.160.0");
+    expect(codex?.state).toBe("failed");
+    expect(codex?.currentVersion).toBe("0.160.0");
+    service.stop();
+  });
 });

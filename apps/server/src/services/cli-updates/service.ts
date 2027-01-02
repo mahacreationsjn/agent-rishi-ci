@@ -18,6 +18,7 @@ import {
   buildCliUpdateEntry,
   collectRemoteCliVersions,
   defaultEntryRuntime,
+  detectCliAfterError,
   type EntryRuntime,
   inspectLocalClis,
   persistEntryOutcome,
@@ -303,18 +304,39 @@ export class CliUpdateService {
       return result;
     } catch (error) {
       const msg = errorMessage(error);
+      const displayName = cliUpdateSpec(providerId)?.displayName ?? providerId;
+      const previousVersion = rt.currentVersion;
+      const detected = await detectCliAfterError(this.deps.runner, providerId, this.deps.log);
+      if (detected) {
+        rt.installed = detected.installed;
+        if (detected.version !== null || !detected.installed) {
+          rt.currentVersion = detected.version;
+        }
+        rt.executablePath = detected.executablePath;
+      }
+      const version = detected
+        ? detected.version !== null || !detected.installed
+          ? detected.version
+          : previousVersion
+        : previousVersion;
+      const versionNote =
+        detected?.installed && detected.version && detected.version !== previousVersion
+          ? ` (detected ${displayName} ${detected.version} installed)`
+          : detected && !detected.installed
+            ? ` (${displayName} was not found when re-checked)`
+            : "";
       rt.state = "failed";
       rt.error = msg;
-      rt.lastResult = `Could not update ${cliUpdateSpec(providerId)?.displayName ?? providerId}: ${msg}`;
+      rt.lastResult = `Could not update ${displayName}: ${msg}${versionNote}`;
       persistEntryOutcome(this.persisted, providerId, rt);
       return {
         providerId,
         outcome: "failed",
-        previousVersion: rt.currentVersion,
-        version: rt.currentVersion,
+        previousVersion,
+        version,
         ownership: rt.ownership,
         verified: false,
-        authOk: null,
+        authOk: detected?.loggedIn ?? null,
         modelsOk: null,
         message: rt.lastResult,
         error: msg,
