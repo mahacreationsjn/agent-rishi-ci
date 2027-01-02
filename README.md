@@ -103,7 +103,7 @@ Agent Rishi runs the coding agents you already have, with the logins you already
 | [Claude Code](https://docs.claude.com/en/docs/claude-code) | `claude`, signed in with a Claude subscription or an API key |
 | [Codex](https://developers.openai.com/codex/cli) | `codex`, signed in with ChatGPT or an API key |
 | [OpenCode](https://opencode.ai) | `opencode` 2.2+, which can reach many more model providers, including models running on your own machine |
-| [Cursor](https://cursor.com/docs/cli/overview) | The Cursor CLI (`agent`), signed in with your Cursor account |
+| [Grok Build](https://docs.grok.com/build/) (formerly Cursor) | `grok`, signed in with `grok login`, or an older Cursor CLI (`agent`) |
 | [Gemini CLI](https://geminicli.com) | `gemini` 0.68+, signed in with your Google account |
 | [Antigravity CLI](https://antigravity.google/docs/getting-started?tab=cli) | `agy` 1.5.12+, signed in with your Google account |
 
@@ -190,7 +190,7 @@ A checkout updates from git: `git pull`, `pnpm install` and `pnpm build`, then r
 ## FAQ
 
 **Do I need API keys?**
-No. Agent Rishi uses your agents' own logins, including Claude, ChatGPT, Cursor and Google subscriptions. API keys are only an optional extra for some image and voice features. Check your provider's terms for how your plan may be used.
+No. Agent Rishi uses your agents' own logins, including Claude, ChatGPT, Grok Build (formerly Cursor) and Google subscriptions. API keys are only an optional extra for some image and voice features. Check your provider's terms for how your plan may be used.
 
 **Where does my data go?**
 Nowhere. It stays on your computer, in `~/.agent-rishi/` (Solo: `~/.agent-rishi-solo/`, Enterprise: `~/.agent-rishi-enterprise/`). The only network traffic is your agents talking to their providers, GitHub (if you use it), any optional services you turn on, the desktop app asking GitHub Releases for new versions, and a daily look at the npm registry for new versions of your coding agents. You can turn both checks off.

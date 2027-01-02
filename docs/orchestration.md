@@ -1,6 +1,6 @@
 # Orchestration
 
-Agent Rishi runs three kinds of agent: one **orchestrator**, one **project manager (PM)** per project, and any number of **agent sessions**. They're all ordinary agent sessions on Claude Code, Codex, OpenCode, Cursor, Gemini CLI or Antigravity CLI; what differs is their role, system prompt, working directory and tools.
+Agent Rishi runs three kinds of agent: one **orchestrator**, one **project manager (PM)** per project, and any number of **agent sessions**. They're all ordinary agent sessions on Claude Code, Codex, OpenCode, Grok Build (formerly Cursor), Gemini CLI or Antigravity CLI; what differs is their role, system prompt, working directory and tools.
 
 | Role | How many | Works in | Can edit code? | Purpose |
 |---|---|---|---|---|
