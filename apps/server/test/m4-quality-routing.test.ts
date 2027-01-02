@@ -64,6 +64,8 @@ function makeItem(patch: Partial<FactoryItem> = {}): FactoryItem {
     failureKind: null,
     rebuiltFrom: null,
     note: null,
+    issueChangedAt: null,
+    decisions: [],
     mergeSha: null,
     mergePath: null,
     revertOf: null,

@@ -168,6 +168,16 @@ export function FactoryItemPage({ projectId, itemId }: { projectId: string; item
                 {item.reason ?? item.note}
               </div>
             )}
+            {item.issueChangedAt && (
+              <div
+                className="rounded-lg border border-status-waiting/30 bg-status-waiting/[0.06] px-3 py-2 text-2xs"
+                data-testid="issue-changed"
+              >
+                The issue changed on GitHub since this work began ({ago(item.issueChangedAt)}). The
+                builder and its spec still use the earlier text; retry or rebuild the item to start
+                on the new text.
+              </div>
+            )}
             {item.trust !== "trusted" && (
               <div className="flex items-start gap-2 rounded-lg border border-status-waiting/30 bg-status-waiting/[0.06] px-3 py-2 text-2xs">
                 <ShieldAlert className="mt-px size-3.5 shrink-0 text-status-waiting" />

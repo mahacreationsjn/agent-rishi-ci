@@ -37,6 +37,8 @@ export const ITEM_DEFAULTS = {
   spotCheck: null,
   lessonsNote: null,
   stop: null,
+  issueChangedAt: null,
+  decisions: [],
 } satisfies Partial<FactoryItem>;
 
 /** Trust wasn't recorded once: nobody knows then who opened the issue, so a person merges it. */
