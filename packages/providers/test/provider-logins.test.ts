@@ -115,6 +115,8 @@ describe("provider login files: isSecretPath", () => {
       "/x/.gemini/gemini-credentials.json",
       "/x/.local/share/opencode/opencode.db",
       "/x/.local/share/opencode/mcp-auth.json",
+      "/x/.grok/auth.json",
+      "/x/.grok/mcp_credentials.json",
     ]) {
       expect(isSecretPath(p), p).toBe(true);
     }
@@ -123,6 +125,8 @@ describe("provider login files: isSecretPath", () => {
       "~/.claude/settings.json",
       "~/.gemini/settings.json",
       "~/.cursor/cli-config.json",
+      "~/.grok/config.toml",
+      "src/grok/auth.ts",
       "src/locales/en/auth.json",
       "src/cursor/token-list.ts",
       "ansible/inventory/hosts.yml",
@@ -172,6 +176,7 @@ describe("provider login files: reads, copies and archives ask at every level", 
         XDG_DATA_HOME: "/data",
         GH_CONFIG_DIR: "/srv/gh-conf",
         CURSOR_CONFIG_DIR: "/srv/cursor-conf",
+        GROK_HOME: "/srv/grok-home",
       },
     };
     for (const command of [
@@ -182,6 +187,8 @@ describe("provider login files: reads, copies and archives ask at every level", 
       "cat /data/opencode/auth.json",
       "cat /srv/gh-conf/hosts.yml",
       "cat /srv/cursor-conf/credentials.enc",
+      "cat /srv/grok-home/auth.json",
+      "cat $GROK_HOME/mcp_credentials.json",
       // The default locations still count.
       "cat ~/.codex/auth.json",
     ]) {

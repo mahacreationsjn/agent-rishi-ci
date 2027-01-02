@@ -14,6 +14,7 @@
  *   logins from version 2) in its data folder, `opencode`.
  * - Cursor CLI: `auth.json` in a `cursor` config folder, and any credential-like name in
  *   `.cursor` (its file credential store has no documented name).
+ * - Grok Build: `auth.json` and `mcp_credentials.json` in `.grok` (or `GROK_HOME`).
  * - GitHub CLI: `hosts.yml` in `gh` or `GitHub CLI`.
  */
 
@@ -32,20 +33,28 @@ const IN_FOLDER: Record<string, RegExp> = {
   ".codex": /^auth\.json$/,
   opencode: /^(auth\.json|mcp-auth\.json|opencode\.db)/,
   cursor: /^auth\.json$/,
+  ".grok": /^(auth|mcp_credentials)\.json$/,
   gh: /^hosts\.ya?ml$/,
   "github cli": /^hosts\.ya?ml$/,
 };
 
 /**
  * Names that hold a credential in a provider's own folder: any such name in a dot folder
- * (`.claude`, `.codex`, `.gemini`, `.cursor`), and in the provider folders the session's home
- * and environment point at (`./provider-logins`). Generic folder names (`cursor`, `gh`) elsewhere
+ * (`.claude`, `.codex`, `.gemini`, `.cursor`, `.grok`), and in the provider folders the session's
+ * home and environment point at (`./provider-logins`). Generic folder names (`cursor`, `gh`) elsewhere
  * only count with their known login names, so `src/cursor/token-list.ts` stays ordinary.
  */
 export const CREDENTIAL_LIKE = /auth|cred|token|secret|oauth|account|keychain/;
 
 /** Dot folders whose credential-like files are logins, wherever they are. */
-const DOT_FOLDERS = new Set([".claude", ".codex", ".gemini", ".cursor", "antigravity-cli"]);
+const DOT_FOLDERS = new Set([
+  ".claude",
+  ".codex",
+  ".gemini",
+  ".cursor",
+  ".grok",
+  "antigravity-cli",
+]);
 
 /** The known login file names, for wildcards (`cat ~/.codex/*.json` reaches `auth.json`). */
 export const LOGIN_FILE_NAMES = [
@@ -57,6 +66,7 @@ export const LOGIN_FILE_NAMES = [
   "mcp-oauth-tokens.json",
   "antigravity-oauth-token",
   "mcp-auth.json",
+  "mcp_credentials.json",
   "opencode.db",
   "hosts.yml",
 ];
