@@ -1,5 +1,6 @@
 import {
   checksPassed,
+  DRAIN_UNAVAILABLE,
   drainText,
   type FactoryDrain,
   type FactoryDrainStatus,
@@ -7,8 +8,10 @@ import {
   type FactoryItemStage,
   type FactoryLimits,
   type FactoryLoop,
+  isFactoryMode,
   type Project,
 } from "@agent-rishi/contracts";
+import { conflict } from "../errors";
 import { type FactoryContext, factoryNotice, raiseInbox } from "./context";
 import { stoppedLoop, stopWork } from "./controls";
 import { itemHeld } from "./hold";
@@ -125,6 +128,25 @@ export function drainStatus(
     total: itemIds.length,
     deadline: loop.drain.deadline,
   };
+}
+
+/**
+ * Outside the factory modes, or while the global kill switch is on, there is nothing a drain
+ * could do: 409 `drain_unavailable`, with the reason.
+ */
+export function assertDrainAvailable(project: Project, globalKillSwitch: boolean): void {
+  if (!isFactoryMode(project.autonomyMode)) {
+    throw conflict(
+      "Only the software and dark factory finish their current work before stopping",
+      DRAIN_UNAVAILABLE,
+    );
+  }
+  if (globalKillSwitch) {
+    throw conflict(
+      "The global kill switch is on: every factory is stopped already",
+      DRAIN_UNAVAILABLE,
+    );
+  }
 }
 
 /**

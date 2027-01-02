@@ -7,6 +7,7 @@ import { REVIEW_PROOF, reReviewPrompt } from "./prompts";
 import { assessRisk, riskBlock } from "./review-risk";
 import { formatStaticQualitySection } from "./static-quality";
 import { trustedLogins } from "./trust";
+import { unrelatedCiBlock } from "./unrelated-ci";
 
 /**
  * People's comments on a factory pull request, for its reviewer and its builder (§10.1). A
@@ -120,9 +121,14 @@ export function openCommentsBlock(open: readonly PrComment[]): string {
 
 /** The message asking a reviewer to look again at a revision: with proof, with new comments too. */
 export async function reReviewMessage(ctx: FactoryContext, item: FactoryItem): Promise<string> {
-  if (!REVIEW_PROOF) return reReviewPrompt(item);
+  const ci = unrelatedCiBlock(item);
+  if (!REVIEW_PROOF) {
+    const base = reReviewPrompt(item);
+    return ci ? `${base}\n\n${ci}` : base;
+  }
   const comments = await prComments(ctx, item);
-  return reReviewPrompt(item, comments ? commentsBlock(comments) : "", true);
+  const blockText = [comments ? commentsBlock(comments) : "", ci].filter(Boolean).join("\n\n");
+  return reReviewPrompt(item, blockText, true);
 }
 
 /** The reviewer's block on people's comments for a new brief; empty off proof or when unread. */

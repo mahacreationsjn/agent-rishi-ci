@@ -37,6 +37,7 @@ import {
   UNTRUSTED_INPUT,
 } from "./prompts-work";
 import { ANALYZE_SCOPE_GUIDANCE, formatSpecScopePromptBlock } from "./scope-check";
+import { ciFixPromptLines, type FixPromptOptions, unrelatedCiBlock } from "./unrelated-ci-format";
 
 export { lateReviewPrompt, REBASE_WHY, rebasePrompt, tooLargePrompt } from "./prompts-followups";
 export * from "./prompts-shell";
@@ -229,10 +230,7 @@ function analyzeStep(item: FactoryItem, guided: boolean, docsAccess?: DocsAccess
   ].join("\n");
 }
 
-/**
- * A feature's step: Analyze, or the changes a person asked for to its spec; Implement once the
- * spec stands; nothing while the spec waits for a person's approval (`spec-approval.ts`).
- */
+/** A feature's step: Analyze (or a spec's changes), Implement, or wait (`spec-approval.ts`). */
 function featureStep(
   item: FactoryItem,
   guided: boolean,
@@ -361,6 +359,7 @@ export function reviewerPrompt(
     criteriaList(item.acceptanceCriteria),
     item.investigation?.details ? `\n${block("spec", item.investigation.details.trim())}` : "",
     formatSpecScopePromptBlock(item.investigation),
+    unrelatedCiBlock(item),
     staticQuality,
     read,
     untrustedCommentsLine(lessons.untrusted),
@@ -380,15 +379,14 @@ export function fixPrompt(
   ciFailures: readonly CiFailureInfo[] = [],
   /** Comments of trusted people the review left open (`openCommentsBlock`). */
   openComments = "",
-  /** Related test files and failing names block when `related_tests` failed. */
-  relatedTestsBlock = "",
+  opts: FixPromptOptions = {},
 ): string {
-  const ciLogs = formatCiFailurePromptBlock(ciFailures);
   return [
     `**Revise**: the checks for your pull request${item.pr ? ` #${item.pr.number}` : ""} failed:`,
     ...failed.map((c) => `- ${c.name}: ${c.detail ?? "failed"}`),
-    relatedTestsBlock,
-    ciLogs,
+    ...ciFixPromptLines(opts),
+    opts.relatedTestsBlock ?? "",
+    formatCiFailurePromptBlock(ciFailures),
     item.review && item.review.verdict !== "approve" ? `Reviewer: ${item.review.summary}` : "",
     openComments,
     conflictsWith

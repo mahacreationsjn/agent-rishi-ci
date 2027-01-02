@@ -156,7 +156,12 @@ export function flakyFailureSummary(
 
 /** Whether an item note records a CI flake or pending CI restart and should stay when a reviewer starts. */
 export function isCiStatusNote(note: string | null | undefined): boolean {
-  return Boolean(note && /failed only once|^CI (?:did not fail|never started)/.test(note));
+  return Boolean(
+    note &&
+      /failed only once|^CI (?:did not fail|never started|passed on .* (?:before rerun|after rerun)|failure reported as unrelated)|^Waiting for (?:rerun of failed CI|CI rerun)|^Could not rerun failed CI/.test(
+        note,
+      ),
+  );
 }
 
 /** Evaluate the `ci` merge check from the PR's head commit check state. */
@@ -175,10 +180,18 @@ export function evaluateCiCheck(input: {
   requireCi: boolean;
   ciTimedOut: boolean;
   ciPendingKick?: boolean;
+  /** True while an unrelated-CI rerun is in flight (never turns a failure into a pass). */
+  ciRerunPending?: boolean;
   ciInherited?: string | null;
   neverStartedDetail: (headSha: string | null) => string;
 }): { state: "pass" | "pending" | "fail" | "skipped"; detail: string | null } {
   const { pr } = input;
+  if (input.ciRerunPending && pr.checks !== "success") {
+    return {
+      state: "pending",
+      detail: `Waiting for CI rerun on ${pr.headSha?.slice(0, 7) ?? "the head"} (builder reported failure unrelated)`,
+    };
+  }
   const rerun = pr.rerunChecks ?? [];
   const running = (pr.pendingChecks ?? 0) > 0;
   if (pr.mergeable === "conflicting" && pr.checks !== "failure") {

@@ -34,6 +34,7 @@ import { builderOpenPr, holdEarlyPr } from "./spec-early-pr";
 import { REVERTED_AT, revertedAt } from "./stats";
 import { endStopped, stoppedOnPurpose } from "./stops";
 import { awaitTurnRaceResume, BUILDER_FAILED_REASON } from "./turn-race";
+import { handleUnchangedCiHead } from "./unrelated-ci";
 
 /**
  * Building (§10.1): wait for the builder's turn to end with its first step reported (bugs and
@@ -105,11 +106,15 @@ export async function advanceBuilding(
   // Opened while the spec is being revised: it waits for the approval (`spec-early-pr.ts`).
   if (pr && (specHeld(item) || specOwed(ctx, item))) item = await holdEarlyPr(ctx, item, pr);
   else if (pr) {
+    // A CI revise round that left the head as it was (`unrelated-ci.ts`).
+    const held = fixAt ? await handleUnchangedCiHead(ctx, project, loop, item, s, pr, fail) : null;
+    if (held) return held;
     const at = ctx.now().toISOString();
     ctx.store.updateItem(item.id, (i) => ({
       ...i,
       stage: "verifying",
       pr,
+      ciRevise: null,
       note: null,
       nudges: { ...i.nudges, verifying: at },
     }));
