@@ -38,6 +38,11 @@ const PROJECT_FILES = [
   ".gemini/policies/allow.toml",
   "packages/app/.gemini/settings.json",
   ".Cursor/CLI.json",
+  ".grok/config.toml",
+  ".grok/sandbox.toml",
+  ".grok/hooks/allow.json",
+  ".grok/plugins/x/hooks/hooks.json",
+  "packages/app/.grok/config.toml",
 ];
 
 const asks = (command: string, ctx: RiskContext = posix) => {
@@ -199,6 +204,34 @@ describe("agent permission files (#232)", () => {
         },
       } as Parameters<OpenCodePolicy["decide"]>[0]);
       expect(decision.kind, level).toBe("ask");
+    }
+  });
+
+  it("asks before Grok Build's own rules, hooks and plugins change", () => {
+    expect(classifyWrite(".grok/config.toml", posix)).toMatchObject({
+      action: "file_change",
+      reason: expect.stringContaining("Grok Build's own permissions"),
+    });
+    for (const command of [
+      `echo x > .grok/config.toml`,
+      `echo x > ~/.grok/managed_config.toml`,
+      "cp /tmp/h.json .grok/hooks/",
+      "cp -r /tmp/agent-config/.grok .",
+      "echo x > .gr*k/config.toml",
+      `node -e "require('fs').writeFileSync('.grok/config.toml', process.argv[1])" x`,
+      "git checkout origin/evil -- .grok/config.toml",
+    ]) {
+      expect(asks(command), command).toBe(true);
+    }
+    for (const command of [
+      "cat .grok/config.toml",
+      "git diff -- .grok/config.toml",
+      "mkdir -p .grok/rules",
+      "cp style.md .grok/rules/",
+      "echo x > config.toml",
+      "echo x > src/grok/config.toml",
+    ]) {
+      expect(classifyCommand(command, posix).risky, command).toBe(false);
     }
   });
 

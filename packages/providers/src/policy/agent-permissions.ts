@@ -6,7 +6,7 @@ import type { Feed } from "./stdin-scripts";
 import { WILDCARD, wildcardPattern } from "./wildcard";
 
 /**
- * Agents' own permission files (§11.2). Cursor and Gemini CLI run what their allow-lists permit
+ * Agents' own permission files (§11.2). Cursor, Grok Build and Gemini CLI run what their allow-lists permit
  * without asking, so Agent Rishi never sees those calls. An agent that writes one (`echo … >
  * .cursor/cli.json`) would turn Agent Rishi's approvals off for itself and, once the file is merged,
  * for every later session in the project. So writing one asks at every level, Full included,
@@ -14,7 +14,7 @@ import { WILDCARD, wildcardPattern } from "./wildcard";
  * configuration.
  */
 
-type Owner = "Cursor" | "Gemini CLI" | "Claude Code" | "OpenCode";
+type Owner = "Cursor" | "Grok Build" | "Gemini CLI" | "Claude Code" | "OpenCode";
 
 /** A path that holds an agent's permissions: one of its files, or a folder that holds them. */
 export interface PermissionPath {
@@ -27,6 +27,8 @@ export interface PermissionPath {
  * What `target` is to an agent's permissions, compared in any case:
  * - Cursor: `.cursor/cli.json` (a project's), `cli-config.json` in `.cursor` or a `cursor`
  *   config folder (the user's);
+ * - Grok Build: the settings in `.grok` (a project's or the user's) that hold its rules, sandbox
+ *   and trust, and everything in its `hooks` and `plugins` folders, which run commands;
  * - Gemini CLI: `settings.json` and `trustedFolders.json` in `.gemini` (a project's or the
  *   user's), the system `settings.json` and `system-defaults.json` in `gemini-cli`, and any
  *   policy file in `.gemini/policies` or `gemini-cli/policies`;
@@ -34,7 +36,7 @@ export interface PermissionPath {
  *   and whose rules allow them;
  * - OpenCode: `opencode.json` (or `.jsonc`) anywhere, and everything in `.opencode` (its plugins
  *   are code the server runs);
- * - the `.cursor`, `.gemini` and `.opencode` folders themselves.
+ * - the `.cursor`, `.grok`, `.gemini` and `.opencode` folders themselves.
  */
 export function agentPermissionPath(target: string, ctx: PathContext): PermissionPath | undefined {
   const parts = resolveAgainst(target, ctx)
@@ -53,6 +55,15 @@ export function agentPermissionPath(target: string, ctx: PathContext): Permissio
     return file("Cursor");
   }
   if (parent === "cursor" && base === "cli-config.json") return file("Cursor");
+  const grok = parts.lastIndexOf(".grok");
+  if (grok >= 0) {
+    const inside = parts[grok + 1];
+    if (inside === undefined) return { owner: "Grok Build", folder: true };
+    if (inside === "hooks" || inside === "plugins") {
+      return { owner: "Grok Build", folder: grok === parts.length - 2 };
+    }
+    if (grok === parts.length - 2 && GROK_SETTINGS.test(inside)) return file("Grok Build");
+  }
   if (parent === ".claude" && /^settings(\.local)?\.json$/.test(base)) return file("Claude Code");
   if (/^opencode\.jsonc?$/.test(base)) return file("OpenCode");
   const plugins = parts.indexOf(".opencode");
@@ -72,12 +83,25 @@ export function agentPermissionPath(target: string, ctx: PathContext): Permissio
   return undefined;
 }
 
+/** Grok Build's files in `.grok` that decide what runs without it asking. */
+const GROK_SETTINGS =
+  /^(?:(?:config|managed_config|requirements|sandbox|trusted_folders)\.toml|hooks-paths)$/;
+
 /** The files and folders `agentPermissionPath` knows, by their last parts. */
 const KNOWN: [string, Owner, boolean][] = [
   [".cursor/cli.json", "Cursor", false],
   [".cursor/cli-config.json", "Cursor", false],
   [".cursor/hooks.json", "Cursor", false],
   ["cursor/cli-config.json", "Cursor", false],
+  [".grok/config.toml", "Grok Build", false],
+  [".grok/managed_config.toml", "Grok Build", false],
+  [".grok/requirements.toml", "Grok Build", false],
+  [".grok/sandbox.toml", "Grok Build", false],
+  [".grok/trusted_folders.toml", "Grok Build", false],
+  [".grok/hooks-paths", "Grok Build", false],
+  [".grok/hooks/x.json", "Grok Build", false],
+  [".grok/hooks", "Grok Build", true],
+  [".grok/plugins", "Grok Build", true],
   [".gemini/settings.json", "Gemini CLI", false],
   [".gemini/trustedfolders.json", "Gemini CLI", false],
   ["gemini-cli/settings.json", "Gemini CLI", false],
@@ -92,6 +116,7 @@ const KNOWN: [string, Owner, boolean][] = [
   [".opencode", "OpenCode", true],
   [".gemini/policies", "Gemini CLI", true],
   [".cursor", "Cursor", true],
+  [".grok", "Grok Build", true],
   [".gemini", "Gemini CLI", true],
 ];
 
@@ -138,9 +163,10 @@ export function agentPermissionsWrite(
 
 /** A permission file named in code (`'.cursor/cli.json'`, `".gemini\\settings.json"`). */
 const MENTION =
-  /(?:\.|[\\/])(cursor)[\\/]+cli(?:-config)?\.json|\.(gemini)[\\/]+(?:settings\.json|trustedfolders\.json|policies)|\.(claude)[\\/]+settings(?:\.local)?\.json|\b(opencode)\.jsonc?\b|\.(opencode)[\\/]/i;
+  /(?:\.|[\\/])(cursor)[\\/]+cli(?:-config)?\.json|\.(grok)[\\/]+(?:[a-z_]+\.toml|hooks|plugins)|\.(gemini)[\\/]+(?:settings\.json|trustedfolders\.json|policies)|\.(claude)[\\/]+settings(?:\.local)?\.json|\b(opencode)\.jsonc?\b|\.(opencode)[\\/]/i;
 const OWNERS: Record<string, Owner> = {
   cursor: "Cursor",
+  grok: "Grok Build",
   gemini: "Gemini CLI",
   claude: "Claude Code",
   opencode: "OpenCode",
