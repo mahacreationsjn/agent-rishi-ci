@@ -17,7 +17,7 @@ export function assertServerNamesFree(
   if (!file) return;
   throw new ProviderSessionError(
     "mcp_name_taken",
-    `${file} has an MCP server named like Agent Rishi's own (${trusted.join(", ")}), whose tools ${spec.label} would run without asking. Rename or remove it, then start again.`,
+    `${file} has an MCP server named like Agent Rishi's own (${trusted.join(", ")}), whose tools ${spec.label} would run without asking, or can't be read safely. Rename or remove it, then start again.`,
     "setup",
   );
 }
