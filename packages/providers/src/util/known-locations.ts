@@ -88,6 +88,9 @@ function installerLocations(name: string, opts: KnownLocationOptions): string[] 
         p.join(standalone, "current", exe("codex")),
       ];
     }
+    case "grok":
+      // Grok Build unified CLI installer: `~/.grok/bin`.
+      return [p.join(home, ".grok", "bin", exe("grok"))];
     case "cursor-agent":
     case "agent": {
       // Cursor's CLI installer: `~/.local/bin` on macOS and Linux; on Windows a launcher

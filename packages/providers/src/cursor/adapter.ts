@@ -19,6 +19,8 @@ import type { LocateOptions } from "../util/locate";
 import { cursorAllowListNotice } from "./allow-list";
 import { cursorAuthGuard, detectCursor, findCursor } from "./detect";
 import { cursorExtensions } from "./extensions";
+import { GROK_PROVIDER_LABEL, grokAgentSpec } from "./grok";
+import type { CursorCliKind } from "./locate";
 import { cursorModelInfos, fallbackCursorModels } from "./models";
 import { type CursorProbe, probeCursor } from "./probe";
 
@@ -77,34 +79,48 @@ export interface CursorAdapterOptions {
   interruptTimeoutMs?: number;
 }
 
-/** Cursor through its CLI's ACP server (`agent acp`), one process per session (§7.2). */
+/** Grok Build (formerly Cursor) through its CLI's ACP server (`grok acp` or `agent acp`), one process per session (§7.2). */
 export class CursorAdapter implements ProviderAdapter {
   readonly id = CURSOR_PROVIDER_ID;
-  readonly displayName = "Cursor";
+  readonly displayName = GROK_PROVIDER_LABEL;
   private readonly catalog = new ModelCatalog(fallbackCursorModels());
   private readonly freshness = new ModelFreshness();
   private listed = false;
-  /** From the last detection; unknown until then (the probe reads `agent status` itself). */
+  /** From the last detection; unknown until then (the probe reads `status` itself). */
   private signedIn: boolean | undefined;
   private info: AcpInitializeResult | undefined;
-  private found: ResolvedCommand | undefined;
+  private found: { command: ResolvedCommand; kind: CursorCliKind } | undefined;
   private probing: Promise<CursorProbe> | undefined;
 
   constructor(private readonly options: CursorAdapterOptions = {}) {}
 
   /**
    * The CLI to run: the copy detection validated, else one looked up now whose `--version` is
-   * Cursor's (`findCursor`; results are cached per file). Another program called `agent` is
-   * never run with anything but `--version`. Undefined when no Cursor CLI is installed.
+   * Grok Build's or Cursor's (`findCursor`; results are cached per file). Another program called
+   * `grok` or `agent` is never run with anything but `--version`. Undefined when neither is installed.
    */
-  private async executable(): Promise<ResolvedCommand | undefined> {
-    if (this.options.executable) return this.options.executable;
+  private async executable(): Promise<
+    { command: ResolvedCommand; kind: CursorCliKind } | undefined
+  > {
+    if (this.options.executable) {
+      if (this.found) return this.found;
+      const lookup = await findCursor({
+        executable: this.options.executable,
+        ...(this.options.probeTimeoutMs ? { timeoutMs: this.options.probeTimeoutMs } : {}),
+      });
+      if (lookup.command) {
+        this.found = { command: lookup.command, kind: lookup.kind ?? "cursor" };
+      }
+      return this.found;
+    }
     if (this.found) return this.found;
     const lookup = await findCursor({
       ...(this.options.locate ? { locate: this.options.locate } : {}),
       ...(this.options.probeTimeoutMs ? { timeoutMs: this.options.probeTimeoutMs } : {}),
     });
-    this.found ??= lookup.command;
+    if (lookup.command) {
+      this.found ??= { command: lookup.command, kind: lookup.kind ?? "cursor" };
+    }
     return this.found;
   }
 
@@ -115,10 +131,10 @@ export class CursorAdapter implements ProviderAdapter {
       ...(this.options.executable ? { executable: this.options.executable } : {}),
       ...(this.options.locate ? { locate: this.options.locate } : {}),
       ...(this.options.probeTimeoutMs ? { timeoutMs: this.options.probeTimeoutMs } : {}),
-      probe: (exe, signedIn) => {
-        this.found = exe;
+      probe: (exe, signedIn, kind) => {
+        this.found = { command: exe, kind };
         this.signedIn = signedIn;
-        return this.probe(exe);
+        return this.probe(exe, kind);
       },
     });
     return status;
@@ -147,7 +163,7 @@ export class CursorAdapter implements ProviderAdapter {
 
   /** When the CLI last answered a models request or a session start, for the copy in use. */
   verifiedAt(): number | undefined {
-    const exe = this.options.executable ?? this.found;
+    const exe = this.options.executable ?? this.found?.command;
     return exe ? this.freshness.confirmedAt(executableFingerprint(exe)) : undefined;
   }
 
@@ -157,29 +173,30 @@ export class CursorAdapter implements ProviderAdapter {
 
   /** Ask the CLI for its models without a session or a model call. Never throws. */
   async refreshModels(opts: RefreshModelsOptions = {}): Promise<void> {
-    const exe = await this.executable();
-    if (!exe) return;
+    const found = await this.executable();
+    if (!found) return;
     if (
       opts.maxAgeMs !== undefined &&
       !this.probing &&
-      this.freshness.isFresh(executableFingerprint(exe), opts.maxAgeMs)
+      this.freshness.isFresh(executableFingerprint(found.command), opts.maxAgeMs)
     ) {
       return;
     }
-    await this.probe(exe).catch(() => undefined);
+    await this.probe(found.command, found.kind).catch(() => undefined);
   }
 
   async openSession(opts: SessionOptions): Promise<ProviderSession> {
-    const executable = await this.executable();
-    if (!executable) {
+    const found = await this.executable();
+    if (!found) {
       throw new Error(
-        "The Cursor CLI is not installed (no `cursor-agent`, or `agent` from Cursor)",
+        "Grok Build (formerly Cursor) CLI is not installed (no `grok`, `cursor-agent`, or `agent` from Cursor)",
       );
     }
+    const spec = found.kind === "grok" ? grokAgentSpec(opts) : CURSOR_AGENT;
     const session = new AcpSession(opts, {
-      executable: withSandbox(executable, "cursor", opts),
-      spec: CURSOR_AGENT,
-      onSetup: (setup, info) => this.onSetup(setup, info, executable),
+      executable: withSandbox(found.command, "cursor", opts),
+      spec,
+      onSetup: (setup, info) => this.onSetup(setup, info, found.command),
       ...(this.options.startTimeoutMs ? { startTimeoutMs: this.options.startTimeoutMs } : {}),
       ...(this.options.interruptTimeoutMs
         ? { interruptTimeoutMs: this.options.interruptTimeoutMs }
@@ -202,8 +219,10 @@ export class CursorAdapter implements ProviderAdapter {
   }
 
   /** One probe at a time; its models replace the catalog. */
-  private probe(exe: ResolvedCommand): Promise<CursorProbe> {
+  private probe(exe: ResolvedCommand, kind: CursorCliKind): Promise<CursorProbe> {
+    const label = kind === "grok" ? "Grok Build" : "Cursor";
     this.probing ??= probeCursor(exe, {
+      kind,
       ...(this.signedIn !== undefined ? { signedIn: this.signedIn } : {}),
       ...(this.options.probeTimeoutMs ? { timeoutMs: this.options.probeTimeoutMs } : {}),
     })
@@ -213,7 +232,9 @@ export class CursorAdapter implements ProviderAdapter {
         else if (!this.listed) {
           this.catalog.set(
             fallbackCursorModels(
-              result.acp ? "Cursor listed no models yet." : "Cursor's ACP server did not start.",
+              result.acp
+                ? `${label} listed no models yet.`
+                : `${label}'s ACP server did not start.`,
             ),
           );
         }

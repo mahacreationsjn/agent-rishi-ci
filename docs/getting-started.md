@@ -8,13 +8,13 @@ From `agent-rishi` to your first agent session in a couple of minutes, without t
 |---|---|---|
 | Node.js 24 or newer | `node --version` | Only to run from the source; the desktop app has its own. Agent Rishi refuses to start on older versions |
 | git | `git --version` | Set `user.name` and `user.email`: `git config --global user.name "Your Name"` |
-| Claude Code, Codex CLI, OpenCode 2.2+, the Cursor CLI, Gemini CLI 0.68+ and/or Antigravity CLI 1.5.12+ | `claude --version`, `codex --version`, `opencode --version`, `agent --version`, `gemini --version`, `agy --version` | At least one, **signed in** (`claude auth login`, `codex login`, `opencode auth login`, `agent login`, `gemini` and its sign-in prompt, or `agy acp --login`; OpenCode's own free models work without an account) |
+| Claude Code, Codex CLI, OpenCode 2.2+, Grok Build (formerly Cursor), Gemini CLI 0.68+ and/or Antigravity CLI 1.5.12+ | `claude --version`, `codex --version`, `opencode --version`, `grok --version` (or `agent --version`), `gemini --version`, `agy --version` | At least one, **signed in** (`claude auth login`, `codex login`, `opencode auth login`, `grok login` or `agent login`, `gemini` and its sign-in prompt, or `agy acp --login`; OpenCode's own free models work without an account) |
 | GitHub CLI *(optional)* | `gh auth status` | Needed for issues, PRs, evidence, triage and the factory |
 | Edge or Chrome *(optional)* | | For the browser panel and the agents' browser tools |
 
 Agent Rishi uses your installed CLIs and their logins, including claude.ai, ChatGPT, Cursor and Google subscriptions. It never asks for a provider password or stores a provider token.
 
-**Cursor:** Agent Rishi drives your own Cursor CLI with your own login, as it does for the other CLIs, and runs the models your Cursor plan includes. Check your plan's terms for automated or unattended use, such as the software factory, before you point it at Cursor.
+**Grok Build (formerly Cursor):** install it with `curl -fsSL https://x.ai/cli/unified/install.sh | bash` (on Windows, `irm https://x.ai/cli/unified/install.ps1 | iex`) and sign in with `grok login`. Agent Rishi keeps the `cursor` provider id so existing settings and sessions stay intact, prefers Grok Build (`grok`, or `agent` from the unified installer) when installed alongside an older dated Cursor CLI, and never opens a browser login on its own (it authenticates only with `cached_token`). Protocol behaviour was verified on Grok Build 2.0.31 (Windows, free `cursor.com` account); longer real work and unconfirmed `_x.ai/*` extensions (questions, plans, todos, subagents) are not yet tested. Check your plan's terms for automated or unattended use, such as the software factory, before you point it at Grok Build.
 
 **Gemini CLI:** Agent Rishi drives your own Gemini CLI with the login you chose in it (Google, a Gemini API key or Vertex AI), and never changes that choice. Check your plan's terms for automated or unattended use, such as the software factory, before you point it at Gemini CLI.
 
@@ -50,7 +50,7 @@ The first screen checks, in parallel:
 - **Claude Code:** installed version, login and login expiry.
 - **Codex:** installed version and login. A Codex login also makes Codex the default image engine.
 - **OpenCode:** installed version (2.2 or newer) and the providers it's connected to. With none, only OpenCode's free models are available, and the row suggests `opencode auth login`.
-- **Cursor:** the Cursor CLI's version, that it has the ACP server Agent Rishi drives (`agent acp`; older builds need `agent update`), and its login (`agent login`).
+- **Grok Build (formerly Cursor):** its version (`grok` unified CLI or dated old Cursor CLI), that it has the ACP server Agent Rishi drives (`grok acp` or `agent acp`; older builds need `grok update` or `agent update`), and its login (`grok login` or `agent login`).
 - **Gemini CLI:** its version (0.68 or newer) and its login, read from Gemini CLI's own settings and your environment. A Google login kept in your system keychain, or an API key in a `.env` file, can't be confirmed from outside, so it shows as a warning rather than an error.
 - **Antigravity CLI:** its version (1.5.12 or newer) and whether it is signed in (its sign-in file exists, its keyring entry is there, or `GEMINI_API_KEY` is set).
 - **GitHub CLI:** installed and signed in.
@@ -60,9 +60,9 @@ The agent rows show the same detection that starts sessions, at one of three lev
 - **Browser:** an installed Edge or Chrome.
 - **Node.js:** version 24 or newer.
 
-Anything that passes is never asked about. Anything missing gets one fix: the install command, or a **Sign in** button that runs the tool's own login (`claude auth login`, `codex login`, `opencode auth login`, `agent login`, `gemini`, `agy acp --login`, `gh auth login`) in a terminal right on the page, so the provider's normal browser login handles it. **Sign in** runs the exact copy Agent Rishi found, by its full path.
+Anything that passes is never asked about. Anything missing gets one fix: the install command, or a **Sign in** button that runs the tool's own login (`claude auth login`, `codex login`, `opencode auth login`, `grok login`, `gemini`, `agy acp --login`, `gh auth login`) in a terminal right on the page, so the provider's normal browser login handles it. **Sign in** runs the exact copy Agent Rishi found, by its full path.
 
-Agent Rishi looks for Claude Code, Codex, OpenCode, the Cursor CLI, Gemini CLI, Antigravity CLI and the GitHub CLI on your PATH, then in their installers' own folders, such as `~/.local/bin`, where the native Claude Code installer puts `claude` even when that folder isn't on your PATH. A copy that doesn't run (for example an npm shim left behind after its package was removed) is skipped and shown as **installed but broken**, with its path; see [Troubleshooting](troubleshooting.md#claude-code-codex-or-opencode-is-installed-but-broken). **Re-check** also picks up PATH changes you made after starting Agent Rishi.
+Agent Rishi looks for Claude Code, Codex, OpenCode, Grok Build (formerly Cursor), Gemini CLI, Antigravity CLI and the GitHub CLI on your PATH, then in their installers' own folders, such as `~/.local/bin` or `~/.grok/bin`, where the native installers put them even when those folders aren't on your PATH. A copy that doesn't run (for example an npm shim left behind after its package was removed) is skipped and shown as **installed but broken**, with its path; see [Troubleshooting](troubleshooting.md#claude-code-codex-or-opencode-is-installed-but-broken). **Re-check** also picks up PATH changes you made after starting Agent Rishi.
 
 ![The first-run setup checklist](images/setup.png)
 

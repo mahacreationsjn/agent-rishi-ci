@@ -35,7 +35,7 @@ export const LOGIN_COMMANDS = {
   claude: ["claude", "auth", "login"],
   codex: ["codex", "login"],
   opencode: ["opencode", "auth", "login"],
-  cursor: ["agent", "login"],
+  cursor: ["grok", "login"],
   // Gemini CLI has no login command: started on its own, it asks how to sign in.
   gemini: ["gemini"],
   // Antigravity CLI's Google sign-in by pasting a code, then it exits.

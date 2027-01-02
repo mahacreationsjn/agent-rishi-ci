@@ -264,8 +264,8 @@ describe("provider rows: the runner's detection, with its level", () => {
     expect(checks.claude?.broken).toHaveLength(1);
     expect(checks.cursor).toMatchObject({
       state: "missing",
-      message: "Cursor is not installed",
-      fix: { kind: "install", url: "https://cursor.com/docs/cli/installation" },
+      message: "Grok Build (formerly Cursor) is not installed",
+      fix: { kind: "install", url: "https://docs.grok.com/build/overview" },
     });
     expect(checks.gemini).toMatchObject({
       state: "missing",

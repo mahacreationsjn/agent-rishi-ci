@@ -309,6 +309,9 @@ export class AcpSession implements ProviderSession {
         pushFollowUp: (text) => this.prompts.push([{ type: "text", text }]),
         lastMessage: () => this.mapper.lastMessage(),
         ...(this.config.spec.endOutcome ? { endOutcome: this.config.spec.endOutcome } : {}),
+        ...(this.config.spec.isRefusalStop
+          ? { isRefusalStop: this.config.spec.isRefusalStop }
+          : {}),
       });
       if (!settled) return;
       this.mapper.promptUsage(this.prompts.usage());

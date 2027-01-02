@@ -3,11 +3,12 @@ import { startAgent } from "../acp/process";
 import type { AcpInitializeResult } from "../acp/protocol";
 import { AcpRpcError, METHOD_NOT_FOUND } from "../acp/rpc";
 import { type ResolvedCommand, runCommand } from "../util/exec";
-import { cursorLoginRequired, readCursorLogin } from "./detect";
+import { cursorLoginRequired, grokLoginRequired, readCursorLogin } from "./detect";
 import { CURSOR_CLIENT_CAPABILITIES } from "./extensions";
+import type { CursorCliKind } from "./locate";
 import { parseModelList } from "./models";
 
-/** What a short-lived `agent acp` showed. */
+/** What a short-lived ACP server check showed. */
 export interface CursorProbe {
   /** The CLI answered `initialize`: it has the `acp` command. */
   acp: boolean;
@@ -18,29 +19,24 @@ export interface CursorProbe {
   /** What the CLI reported in `initialize` (its capabilities). */
   info?: AcpInitializeResult;
   /**
-   * `agent status` said signed in, but listing models asked for a login: the stored login
-   * can't be used, and an ACP `authenticate` would open the browser.
+   * `status` said signed in, but listing models asked for a login: the stored login can't be
+   * used, and an ACP `authenticate` would open the browser.
    */
   loginRequired?: boolean;
 }
 
 /**
- * Start `agent acp` once and check that it answers `initialize` (which also reports its
- * capabilities), then read the account's models with the CLI's own `--list-models` when
- * `agent status` says it is signed in. No session is opened and no model is called.
- *
- * A probe runs in the background (start-up, re-checks, the factory's availability checks), so
- * it never sends ACP `authenticate`: with `cursor_login`, the CLI opens its browser login
- * whenever its own credential check fails, even while `agent status` says signed in, and a
- * probe that then times out kills the CLI before the login can finish, so the next probe opens
- * it again. A login only starts from the user's own action (Sign in, or a session they start).
+ * Start the ACP server once and check that it answers `initialize` (which also reports its
+ * capabilities), then read the account's models with `--list-models` when `status` says it is
+ * signed in. No session is opened and no model is called, and `authenticate` is never sent.
  * Never throws.
  */
 export async function probeCursor(
   exe: ResolvedCommand,
-  opts: { signedIn?: boolean; timeoutMs?: number },
+  opts: { signedIn?: boolean; timeoutMs?: number; kind?: CursorCliKind },
 ): Promise<CursorProbe> {
   const timeoutMs = opts.timeoutMs ?? 20_000;
+  const kind = opts.kind ?? "cursor";
   const signedIn = opts.signedIn ?? (await readCursorLogin(exe, timeoutMs)).loggedIn === true;
   let stderr = "";
   let started: Awaited<ReturnType<typeof startAgent>> | undefined;
@@ -59,10 +55,10 @@ export async function probeCursor(
       },
       {
         args: ["acp"],
-        label: "Cursor",
-        // No `authMethod`: see above.
-        // As sessions do, so `initialize` reports whether subagents run as child sessions.
-        clientCapabilities: CURSOR_CLIENT_CAPABILITIES,
+        label: kind === "grok" ? "Grok Build (formerly Cursor)" : "Cursor",
+        // No `authMethod`: never trigger a browser login from background probes.
+        // Only old Cursor opts into `_meta.subagents`; Grok Build's schema is unconfirmed.
+        ...(kind === "cursor" ? { clientCapabilities: CURSOR_CLIENT_CAPABILITIES } : {}),
         timeoutMs,
       },
     );
@@ -78,8 +74,12 @@ export async function probeCursor(
   await started?.rpc.close();
   if (signedIn) {
     const run = await runCommand(exe, ["--list-models"], { timeoutMs });
-    if (run.code === 0) Object.assign(result, parseModelList(run.stdout));
-    else if (cursorLoginRequired(run.code, `${run.stdout}\n${run.stderr}`)) {
+    const output = `${run.stdout}\n${run.stderr}`;
+    if (kind === "grok" && grokLoginRequired(output)) {
+      result.loginRequired = true;
+    } else if (run.code === 0) {
+      Object.assign(result, parseModelList(run.stdout));
+    } else if (cursorLoginRequired(run.code, output)) {
       result.loginRequired = true;
     }
   }
