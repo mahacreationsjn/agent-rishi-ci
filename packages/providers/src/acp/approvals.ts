@@ -24,8 +24,13 @@ export interface AcpApprovalDeps {
   trustedServers: readonly string[];
   /** The user approved leaving plan mode; the agent changes its mode itself. */
   planApproved?: () => void;
-  /** The call was refused with nobody pressing Deny: by policy here, or by the server's. */
-  refused?: (reason: string) => unknown;
+  /**
+   * Called when a call was refused by policy, or by the user when `continueOnUserDeny` is set
+   * (`AcpAgentSpec.continueOnUserDeny`).
+   */
+  refused?: (reason: string, by?: "policy" | "user") => unknown;
+  /** Also invoke `refused(..., "user")` when a person denies a single permission request. */
+  continueOnUserDeny?: boolean;
   /** The agent's own answer to this request (`AcpExtensions.permission`), if it has one. */
   own?: (call: AcpToolState) => Promise<AcpPermissionResult> | undefined;
 }
@@ -76,7 +81,7 @@ export async function answerPermission(
       decision: "deny",
       decidedBy: "policy",
     });
-    deps.refused?.(decision.message);
+    deps.refused?.(decision.message, "policy");
     return select(req.options, "reject");
   }
   // Declared while it waits (§7): only the owner's one-time approval is taken, and the card
@@ -93,7 +98,11 @@ export async function answerPermission(
     return select(req.options, "allow");
   }
   if (response.kind === "approval") {
-    if (response.decidedBy === "policy") deps.refused?.(response.message ?? "not approved");
+    if (response.decidedBy === "policy") {
+      deps.refused?.(response.message ?? "not approved", "policy");
+    } else if (deps.continueOnUserDeny) {
+      deps.refused?.(response.message?.trim() || "denied by the user", "user");
+    }
     return select(req.options, "reject");
   }
   return CANCELLED;

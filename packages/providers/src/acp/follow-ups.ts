@@ -11,6 +11,7 @@ export class FollowUps {
   private asked: string | undefined;
   /** Why the running prompt's last call was refused, until the agent says something after it. */
   private reason: string | undefined;
+  private refusedBy: "policy" | "user" | undefined;
   private sent = 0;
 
   /** `on`: whether this agent ends its prompt on a refusal. */
@@ -20,6 +21,7 @@ export class FollowUps {
   beginTurn(): void {
     this.asked = undefined;
     this.reason = undefined;
+    this.refusedBy = undefined;
     this.sent = 0;
   }
 
@@ -27,22 +29,28 @@ export class FollowUps {
     this.asked = text;
   }
 
-  refused(reason: string): void {
+  refused(reason: string, by: "policy" | "user" = "policy"): void {
     this.reason = reason;
+    this.refusedBy = by;
   }
 
   /** The agent wrote on after the refusal: it needs no telling. */
   spoke(): void {
     this.reason = undefined;
+    this.refusedBy = undefined;
   }
 
   /** The prompt ended: the next one to send, if any. */
   next(): string | undefined {
-    const { asked, reason } = this;
-    this.asked = this.reason = undefined;
+    const { asked, reason, refusedBy } = this;
+    this.asked = this.reason = this.refusedBy = undefined;
     if (asked) return asked;
     if (!reason || !this.on() || this.sent >= MAX_FOLLOW_UPS) return undefined;
     this.sent++;
-    return `Agent Rishi refused that call: ${reason.trim().replace(/\.$/, "")}. Nobody stopped you. Don't try the same thing another way: carry on with the task without it, using the tools you do have, and finish with your answer.`;
+    const why = reason.trim().replace(/\.$/, "");
+    if (refusedBy === "user") {
+      return `The user refused that call: ${why}. Don't try the same thing another way: carry on with the rest of the task without it, using the tools you do have, and finish with your answer.`;
+    }
+    return `Agent Rishi refused that call: ${why}. Nobody stopped you. Don't try the same thing another way: carry on with the task without it, using the tools you do have, and finish with your answer.`;
   }
 }

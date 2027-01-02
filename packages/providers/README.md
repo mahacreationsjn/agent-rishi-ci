@@ -21,12 +21,13 @@ Provider adapters behind one normalized interface (`ProviderAdapter` / `Provider
 pnpm --filter @agent-rishi/providers test            # unit + replay contract tests (no live turns)
 pnpm --filter @agent-rishi/providers test:live       # live smoke tests against the installed CLIs (small cost)
 AGENT_RISHI_LIVE=1 pnpm --filter @agent-rishi/providers exec vitest run test/live/opencode.live.test.ts  # OpenCode only
+AGENT_RISHI_LIVE=1 pnpm --filter @agent-rishi/providers exec vitest run test/live/grok.live.test.ts      # Grok Build only (add AGENT_RISHI_LIVE_GROK_LONG=1 for longer work)
 pnpm --filter @agent-rishi/providers record:claude   # re-record test/fixtures/claude-*.json
 pnpm --filter @agent-rishi/providers record:codex    # re-record test/fixtures/codex-*.json
 pnpm --filter @agent-rishi/providers codex:protocol  # regenerate src/codex/protocol from the installed codex
 ```
 
-Fixtures replace the recording cwd with `<CWD>`, the session id with `<SESSION>` and the OS user name with `user`. `AGENT_RISHI_RECORD_MODEL`, `AGENT_RISHI_LIVE_CLAUDE_MODEL`, `AGENT_RISHI_LIVE_CODEX_MODEL` and `AGENT_RISHI_LIVE_OPENCODE_MODEL` override the models (Claude defaults to the `haiku` alias, Codex and OpenCode to the user's configured model).
+Fixtures replace the recording cwd with `<CWD>`, the session id with `<SESSION>` and the OS user name with `user`. `AGENT_RISHI_RECORD_MODEL`, `AGENT_RISHI_LIVE_CLAUDE_MODEL`, `AGENT_RISHI_LIVE_CODEX_MODEL`, `AGENT_RISHI_LIVE_OPENCODE_MODEL` and `AGENT_RISHI_LIVE_GROK_MODEL` override the models (Claude defaults to the `haiku` alias, Codex, OpenCode and Grok Build to the user's configured model).
 
 ## Loading the Claude Agent SDK (`src/claude/sdk/`)
 

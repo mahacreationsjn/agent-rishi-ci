@@ -595,6 +595,7 @@ export class AcpSession implements ProviderSession {
       if (this.interrupted || this.closed) return { outcome: { outcome: "cancelled" } };
       const req = message.params as AcpPermissionRequest;
       const ext = this.config.spec.extensions;
+      const own = ext?.permission?.bind(ext);
       return answerPermission(req, {
         broker: this.broker,
         policy: this.policy,
@@ -603,10 +604,9 @@ export class AcpSession implements ProviderSession {
         mcpServers: this.mcpServers,
         trustedServers: this.trusted,
         planApproved: () => this.endPlanning(),
-        refused: (reason) => mapper === this.mapper && this.followUps.refused(reason),
-        ...(ext?.permission
-          ? { own: (call) => ext.permission?.(req, call, this.host(sessionIdOf(req), mapper)) }
-          : {}),
+        refused: (reason, by) => mapper === this.mapper && this.followUps.refused(reason, by),
+        ...(this.config.spec.continueOnUserDeny ? { continueOnUserDeny: true } : {}),
+        ...(own ? { own: (call) => own(req, call, this.host(sessionIdOf(req), mapper)) } : {}),
       });
     }
     const handled = this.config.spec.extensions?.request?.(

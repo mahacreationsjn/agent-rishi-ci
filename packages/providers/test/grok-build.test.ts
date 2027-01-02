@@ -105,6 +105,7 @@ afterEach(() => {
     "FAKE_GROK_LIST_MODELS",
     "FAKE_GROK_LOG",
     "FAKE_GROK_SCRIPT",
+    "FAKE_GROK_FAIL_LOAD",
     "FAKE_ACP_VERSION",
   ]) {
     delete process.env[key];
@@ -632,6 +633,199 @@ describe("Grok Build refusal continuation and CLI updates", () => {
       expect(spawn?.args?.at(-1)).toBe("acp");
       expect(spawn?.args).toContain("--deny");
       expect(spawn?.compatEnv).toEqual(GROK_COMPAT_DISABLE_ENV);
+    } finally {
+      await session.close();
+    }
+  });
+
+  it("sends a user-refusal follow-up and completes when a person denies a command on supervised", async () => {
+    const root = makeTempDir("ar-grok-user-deny-");
+    const log = join(root, "acp.log");
+    const scriptFile = join(root, "script.json");
+    writeFileSync(
+      scriptFile,
+      JSON.stringify([
+        [
+          {
+            request: "session/request_permission",
+            params: {
+              toolCall: {
+                toolCallId: "cmd-1",
+                kind: "execute",
+                title: "Run denied command",
+                rawInput: { command: "echo denied" },
+              },
+              options: [
+                { optionId: "allow-always", kind: "allow_always" },
+                { optionId: "allow-once", kind: "allow_once" },
+                { optionId: "reject-once", kind: "reject_once" },
+              ],
+            },
+          },
+          {
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "SHOULD NOT RUN" },
+            },
+          },
+        ],
+        [
+          {
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Finished remaining work." },
+            },
+          },
+          { stopReason: "end_turn" },
+        ],
+      ]),
+    );
+    const adapter = new CursorAdapter({ executable: fakeGrok, startTimeoutMs: 10_000 });
+    const session = await adapter.openSession(
+      baseSessionOpts(root, {
+        autonomy: "supervised",
+        env: { FAKE_GROK_LOG: log, FAKE_GROK_SCRIPT: scriptFile },
+      }),
+    );
+    try {
+      const events: AgentEvent[] = [];
+      const approvals: string[] = [];
+      const done = (async () => {
+        for await (const e of session.events) {
+          events.push(e);
+          if (e.type === "item.started" && e.item.kind === "approval_request") {
+            approvals.push(e.item.requestId);
+            await session.respond(e.item.requestId, {
+              kind: "approval",
+              decision: "deny",
+              message: "Skip that command",
+            });
+          }
+          if (
+            e.type === "turn.completed" ||
+            e.type === "turn.failed" ||
+            e.type === "turn.interrupted"
+          ) {
+            return e;
+          }
+        }
+        return undefined;
+      })();
+      await session.send({ text: "Run it and finish", attachments: [] });
+      const end = await done;
+      expect(end).toMatchObject({ type: "turn.completed", stopReason: "end_turn" });
+      expect(approvals).toHaveLength(1);
+      const prompts = readLog(log).filter((m) => m.method === "session/prompt");
+      expect(prompts).toHaveLength(2);
+      const followUp = (prompts[1]?.params?.prompt as { text?: string }[])?.[0]?.text ?? "";
+      expect(followUp).toContain("The user refused that call: Skip that command.");
+      expect(followUp).not.toContain("Nobody stopped you");
+      const text = events
+        .flatMap((e) =>
+          e.type === "item.completed" && e.item.kind === "assistant_message" ? [e.item.text] : [],
+        )
+        .join("\n");
+      expect(text).not.toContain("SHOULD NOT RUN");
+      expect(text).toContain("Finished remaining work.");
+    } finally {
+      await session.close();
+    }
+  });
+
+  it("interrupts with no follow-up when Stop is pressed while waiting for approval", async () => {
+    const root = makeTempDir("ar-grok-stop-wait-");
+    const log = join(root, "acp.log");
+    const scriptFile = join(root, "script.json");
+    writeFileSync(
+      scriptFile,
+      JSON.stringify([
+        [
+          {
+            request: "session/request_permission",
+            params: {
+              toolCall: {
+                toolCallId: "cmd-stop",
+                kind: "execute",
+                title: "Run stopped command",
+                rawInput: { command: "echo stopped" },
+              },
+              options: [
+                { optionId: "allow-once", kind: "allow_once" },
+                { optionId: "reject-once", kind: "reject_once" },
+              ],
+            },
+          },
+          {
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "SHOULD NOT RUN" },
+            },
+          },
+        ],
+      ]),
+    );
+    const adapter = new CursorAdapter({ executable: fakeGrok, startTimeoutMs: 10_000 });
+    const session = await adapter.openSession(
+      baseSessionOpts(root, {
+        autonomy: "supervised",
+        env: { FAKE_GROK_LOG: log, FAKE_GROK_SCRIPT: scriptFile },
+      }),
+    );
+    try {
+      const events: AgentEvent[] = [];
+      let interrupted = false;
+      const done = (async () => {
+        for await (const e of session.events) {
+          events.push(e);
+          if (!interrupted && e.type === "item.started" && e.item.kind === "approval_request") {
+            interrupted = true;
+            await session.interrupt();
+          }
+          if (
+            e.type === "turn.completed" ||
+            e.type === "turn.failed" ||
+            e.type === "turn.interrupted"
+          ) {
+            return e;
+          }
+        }
+        return undefined;
+      })();
+      await session.send({ text: "Run it", attachments: [] });
+      const end = await done;
+      expect(interrupted).toBe(true);
+      expect(end).toMatchObject({ type: "turn.interrupted" });
+      expect(
+        events.some(
+          (e) =>
+            e.type === "item.completed" &&
+            e.item.kind === "approval_request" &&
+            e.item.status === "cancelled",
+        ),
+      ).toBe(true);
+      const prompts = readLog(log).filter((m) => m.method === "session/prompt");
+      expect(prompts).toHaveLength(1);
+      expect(readLog(log).some((m) => m.method === "session/cancel")).toBe(true);
+    } finally {
+      await session.close();
+    }
+  });
+
+  it("resumes an existing session via session/load on fake-grok", async () => {
+    const root = makeTempDir("ar-grok-resume-");
+    const log = join(root, "acp.log");
+    const adapter = new CursorAdapter({ executable: fakeGrok, startTimeoutMs: 10_000 });
+    const session = await adapter.openSession(
+      baseSessionOpts(root, {
+        resumeToken: "grok-saved-42",
+        env: { FAKE_GROK_LOG: log },
+      }),
+    );
+    try {
+      expect(session.resumeToken()).toBe("grok-saved-42");
+      const loads = readLog(log).filter((m) => m.method === "session/load");
+      expect(loads).toHaveLength(1);
+      expect(loads[0]?.params).toMatchObject({ sessionId: "grok-saved-42", cwd: root });
     } finally {
       await session.close();
     }

@@ -108,21 +108,22 @@ Before you push: **`pnpm typecheck && pnpm lint && pnpm test`** must pass. CI ru
 
 ### Live tests (opt in, small real cost)
 
-Live tests use your real Claude Code, Codex and OpenCode logins, so they are skipped unless `AGENT_RISHI_LIVE=1` is set. The `test:live` scripts set it for you:
+Live tests use your real Claude Code, Codex, OpenCode and Grok Build logins, so they are skipped unless `AGENT_RISHI_LIVE=1` is set. The `test:live` scripts set it for you:
 
 ```sh
 pnpm --filter @agent-rishi/providers test:live    # adapter smoke tests against the installed CLIs
 pnpm --filter @agent-rishi/server test:live       # real sessions through server + runner + MCP
 ```
 
-Some suites need an extra switch because they create real GitHub repositories:
+Some suites need an extra switch because they create real GitHub repositories or run longer multi-file work:
 
 ```sh
-AGENT_RISHI_LIVE=1 AGENT_RISHI_LIVE_GITHUB=1  pnpm --filter @agent-rishi/server test:live -- github
-AGENT_RISHI_LIVE=1 AGENT_RISHI_LIVE_FACTORY=1 pnpm --filter @agent-rishi/server test:live -- factory
+AGENT_RISHI_LIVE=1 AGENT_RISHI_LIVE_GITHUB=1    pnpm --filter @agent-rishi/server test:live -- github
+AGENT_RISHI_LIVE=1 AGENT_RISHI_LIVE_FACTORY=1   pnpm --filter @agent-rishi/server test:live -- factory
+AGENT_RISHI_LIVE=1 AGENT_RISHI_LIVE_GROK_LONG=1 pnpm --filter @agent-rishi/providers exec vitest run test/live/grok.live.test.ts
 ```
 
-They create a private `agent-rishi-sandbox-*` / `agent-rishi-factory-sandbox-*` repository and delete it afterwards when your `gh` token has the `delete_repo` scope. `AGENT_RISHI_LIVE_CLAUDE_MODEL` and `AGENT_RISHI_LIVE_CODEX_MODEL` choose the models (Claude defaults to `haiku`).
+They create a private `agent-rishi-sandbox-*` / `agent-rishi-factory-sandbox-*` repository and delete it afterwards when your `gh` token has the `delete_repo` scope. `AGENT_RISHI_LIVE_CLAUDE_MODEL`, `AGENT_RISHI_LIVE_CODEX_MODEL`, `AGENT_RISHI_LIVE_OPENCODE_MODEL` and `AGENT_RISHI_LIVE_GROK_MODEL` choose the models (Claude defaults to `haiku`).
 
 To re-record the Replay fixtures or regenerate the Codex protocol types, see [packages/providers/README.md](packages/providers/README.md).
 

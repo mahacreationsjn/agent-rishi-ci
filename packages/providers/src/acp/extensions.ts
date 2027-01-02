@@ -202,6 +202,12 @@ export interface AcpAgentSpec {
    */
   isRefusalStop?: (result: AcpPromptResult) => boolean;
   /**
+   * When `endsOnRefusal` is true, also send a follow-up prompt after a person refuses a single
+   * permission request (Deny), so the rest of the turn completes. Stop still interrupts with no
+   * follow-up. Off by default so agents that expect Deny to end the turn stay unchanged.
+   */
+  continueOnUserDeny?: boolean;
+  /**
    * The warning for the agent's own allow-list in the worktree, if it has one with rules: what
    * they list runs without the agent asking, so Agent Rishi never sees it (§11.2). Read each time
    * the agent starts, since it reads them then, and shown in the next turn.

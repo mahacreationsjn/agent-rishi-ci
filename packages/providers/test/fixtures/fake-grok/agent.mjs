@@ -56,12 +56,16 @@ const waiting = new Map();
 let nextId = 1;
 let promptIndex = 0;
 let authenticated = false;
-const session = "grok-sess-1";
+let session = "grok-sess-1";
 let cancel = () => {};
 
 const modes = {
   currentModeId: "default",
   availableModes: [{ id: "default" }, { id: "plan" }, { id: "ask" }],
+};
+const models = {
+  currentModelId: "grok-4.7",
+  availableModels: [{ modelId: "grok-4.7", name: "grok-4.7" }],
 };
 
 function ask(method, params) {
@@ -80,6 +84,7 @@ async function runPrompt(msg) {
     { update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Continued." } } },
   ];
   let cancelled = false;
+  let permissionRejected = false;
   cancel = () => {
     cancelled = true;
   };
@@ -116,11 +121,26 @@ async function runPrompt(msg) {
       },
     },
   };
-  for (const step of turn) {
+  for (let i = 0; i < turn.length; i++) {
+    const step = turn[i];
     if (cancelled) break;
-    if (step.update) send({ method: "session/update", params: { sessionId: session, update: step.update } });
-    else if (step.request) await ask(step.request, step.params ?? {});
-    else if (step.stopReason) {
+    if (step.update) {
+      send({ method: "session/update", params: { sessionId: session, update: step.update } });
+    } else if (step.request) {
+      const answer = await ask(step.request, step.params ?? {});
+      if (cancelled) break;
+      if (step.request === "session/request_permission" && isRejected(step.params, answer)) {
+        permissionRejected = true;
+        const trailingStop = turn.slice(i + 1).find((s) => s.stopReason);
+        const stopMeta = trailingStop?._meta ? trailingStop._meta : end._meta;
+        end = {
+          stopReason: "cancelled",
+          ...(trailingStop?.usage !== undefined ? { usage: trailingStop.usage } : {}),
+          _meta: { ...stopMeta, cancellationCategory: "PermissionRejected" },
+        };
+        break;
+      }
+    } else if (step.stopReason) {
       end = {
         stopReason: step.stopReason,
         ...(step.usage !== undefined ? { usage: step.usage } : {}),
@@ -136,8 +156,21 @@ async function runPrompt(msg) {
           ...(end.usage !== undefined ? { usage: end.usage } : {}),
           ...(end._meta ? { _meta: end._meta } : {}),
         }
-      : end,
+      : permissionRejected
+        ? {
+            stopReason: "cancelled",
+            ...(end.usage !== undefined ? { usage: end.usage } : {}),
+            _meta: { ...end._meta, cancellationCategory: "PermissionRejected" },
+          }
+        : end,
   });
+}
+
+function isRejected(params, answer) {
+  const outcome = answer?.outcome;
+  if (outcome?.outcome !== "selected" || typeof outcome.optionId !== "string") return false;
+  const options = Array.isArray(params?.options) ? params.options : [];
+  return options.some((o) => o.optionId === outcome.optionId && o.kind === "reject_once");
 }
 
 createInterface({ input: process.stdin }).on("line", (line) => {
@@ -179,10 +212,25 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         result: {
           sessionId: session,
           modes,
-          models: {
-            currentModelId: "grok-4.7",
-            availableModels: [{ modelId: "grok-4.7", name: "grok-4.7" }],
-          },
+          models,
+        },
+      });
+    case "session/load":
+      if (!authenticated) {
+        return send({ id: msg.id, error: { code: -32000, message: "Authentication required" } });
+      }
+      if (process.env.FAKE_GROK_FAIL_LOAD === "1") {
+        return send({ id: msg.id, error: { code: -32000, message: "Session not found" } });
+      }
+      if (typeof msg.params?.sessionId === "string" && msg.params.sessionId) {
+        session = msg.params.sessionId;
+      }
+      return send({
+        id: msg.id,
+        result: {
+          sessionId: session,
+          modes,
+          models,
         },
       });
     case "session/set_mode":

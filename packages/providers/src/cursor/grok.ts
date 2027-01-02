@@ -245,6 +245,7 @@ export function grokAgentSpec(opts: SessionOptions, extra: { home?: string } = {
     modes: { agent: "default", plan: "plan", readOnly: "ask" },
     endsOnRefusal: true,
     isRefusalStop: isGrokRefusalStop,
+    continueOnUserDeny: true,
     extensions: grokExtensions,
     allowListNotice: cursorAllowListNotice,
     mcpConfigFiles: (cwd) => grokMcpConfigFiles(cwd, opts, extra.home ?? homedir()),
