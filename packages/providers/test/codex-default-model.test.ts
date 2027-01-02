@@ -172,9 +172,114 @@ describe("Codex session default model", () => {
     expect(notices(events)).toEqual([]);
   });
 
-  it("does not replace the model on a resumed thread", async () => {
+  it("falls back to the account default model when thread/resume reports a model not in model/list", async () => {
+    process.env.FAKE_CODEX_REFUSES = "gpt-configured";
     process.env.FAKE_CODEX_MODEL_LIST = "paged";
     const { session, events } = await openSession({ resumeToken: "thread-1" });
+    await session.send({ text: "Hello", attachments: [] });
+    await vi.waitFor(() => expect(ended(events)).toHaveLength(1), WAIT);
+    await session.send({ text: "Again", attachments: [] });
+    await vi.waitFor(() => expect(ended(events)).toHaveLength(2), WAIT);
+
+    expect(ended(events).map((e) => e.type)).toEqual(["turn.completed", "turn.completed"]);
+    expect(calls("thread/resume").map((p) => p.model)).toEqual([undefined, "gpt-sol"]);
+    expect(calls("thread/start")).toEqual([]);
+    expect(calls("turn/start").map((p) => p.model)).toEqual(["gpt-sol", "gpt-sol"]);
+    expect(events.find((e) => e.type === "session.updated")).toMatchObject({
+      type: "session.updated",
+      model: "gpt-sol",
+    });
+    expect(notices(events)).toEqual([
+      expect.objectContaining({
+        level: "warning",
+        code: "model_replaced",
+        message: expect.stringContaining("gpt-configured"),
+      }),
+    ]);
+    expect(notices(events)[0]?.message).toContain("gpt-sol");
+  });
+
+  it("keeps the reported model on a resumed thread when model/list includes it", async () => {
+    process.env.FAKE_CODEX_CONFIG_MODEL = "gpt-luna";
+    process.env.FAKE_CODEX_MODEL_LIST = "paged";
+    const { session, events } = await openSession({ resumeToken: "thread-1" });
+    await session.send({ text: "Hello", attachments: [] });
+    await vi.waitFor(() => expect(ended(events)).toHaveLength(1), WAIT);
+
+    expect(ended(events)[0]).toEqual(expect.objectContaining({ type: "turn.completed" }));
+    expect(calls("thread/resume").map((p) => p.model)).toEqual([undefined]);
+    expect(calls("thread/start")).toEqual([]);
+    expect(calls("turn/start").map((p) => p.model)).toEqual([undefined]);
+    expect(notices(events)).toEqual([]);
+  });
+
+  it("keeps a hidden supported model on a resumed thread", async () => {
+    process.env.FAKE_CODEX_CONFIG_MODEL = "gpt-internal";
+    process.env.FAKE_CODEX_MODEL_LIST = "paged";
+    const { session, events } = await openSession({ resumeToken: "thread-1" });
+    await session.send({ text: "Hello", attachments: [] });
+    await vi.waitFor(() => expect(ended(events)).toHaveLength(1), WAIT);
+
+    expect(ended(events)[0]).toEqual(expect.objectContaining({ type: "turn.completed" }));
+    expect(calls("thread/resume").map((p) => p.model)).toEqual([undefined]);
+    expect(calls("thread/start")).toEqual([]);
+    expect(calls("turn/start").map((p) => p.model)).toEqual([undefined]);
+    expect(notices(events)).toEqual([]);
+  });
+
+  it("keeps the reported model on a resumed thread when model/list cannot be read", async () => {
+    process.env.FAKE_CODEX_MODEL_LIST = "error";
+    const { session, events } = await openSession({ resumeToken: "thread-1" });
+    await session.send({ text: "Hello", attachments: [] });
+    await vi.waitFor(() => expect(ended(events)).toHaveLength(1), WAIT);
+
+    expect(ended(events)[0]).toEqual(expect.objectContaining({ type: "turn.completed" }));
+    expect(calls("thread/resume").map((p) => p.model)).toEqual([undefined]);
+    expect(calls("thread/start")).toEqual([]);
+    expect(calls("turn/start").map((p) => p.model)).toEqual([undefined]);
+    expect(notices(events)).toEqual([]);
+  });
+
+  it("keeps the reported model when thread/resume names another model provider", async () => {
+    process.env.FAKE_CODEX_CONFIG_MODEL = "custom-model";
+    process.env.FAKE_CODEX_CONFIG_PROVIDER = "my-proxy";
+    process.env.FAKE_CODEX_MODEL_LIST = "paged";
+    const { session, events } = await openSession({ resumeToken: "thread-1" });
+    await session.send({ text: "Hello", attachments: [] });
+    await vi.waitFor(() => expect(ended(events)).toHaveLength(1), WAIT);
+
+    expect(ended(events)[0]).toEqual(expect.objectContaining({ type: "turn.completed" }));
+    expect(calls("thread/resume").map((p) => p.model)).toEqual([undefined]);
+    expect(calls("thread/start")).toEqual([]);
+    expect(calls("turn/start").map((p) => p.model)).toEqual([undefined]);
+    expect(pagedModelCheckRan()).toBe(false);
+    expect(notices(events)).toEqual([]);
+  });
+
+  it("never replaces a model chosen by a person on a resumed thread", async () => {
+    process.env.FAKE_CODEX_MODEL_LIST = "paged";
+    const { session, events } = await openSession({ resumeToken: "thread-1", model: "gpt-chosen" });
+    await session.send({ text: "Hello", attachments: [] });
+    await vi.waitFor(() => expect(ended(events)).toHaveLength(1), WAIT);
+
+    expect(calls("thread/resume").map((p) => p.model)).toEqual(["gpt-chosen"]);
+    expect(calls("thread/start")).toEqual([]);
+    expect(calls("turn/start").map((p) => p.model)).toEqual([undefined]);
+    expect(pagedModelCheckRan()).toBe(false);
+    expect(notices(events)).toEqual([]);
+  });
+
+  it("skips the check on a resumed thread with an API-key connection", async () => {
+    process.env.FAKE_CODEX_MODEL_LIST = "paged";
+    const { session, events } = await openSession({
+      resumeToken: "thread-1",
+      apiConnection: {
+        connectionId: "con_1",
+        provider: "openai",
+        baseUrl: "https://api.openai.com/v1",
+        key: "sk-test-0123456789abcdef",
+      },
+    });
     await session.send({ text: "Hello", attachments: [] });
     await vi.waitFor(() => expect(ended(events)).toHaveLength(1), WAIT);
 

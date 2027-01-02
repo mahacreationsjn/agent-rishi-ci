@@ -36,7 +36,7 @@ import { openCodexThread, startTurn } from "./thread-open";
 import { ThreadParking } from "./thread-parking";
 import { PatchPaths, PendingNotices, unsentMessage } from "./turn-events";
 import { TurnStartWatch } from "./turn-start-watch";
-import { turnModel, userExcludes } from "./user-config";
+import { threadModelParam, turnModel, userExcludes } from "./user-config";
 
 /** The permission levels, from the least to the most an agent may do. */
 const LEVELS: readonly AutonomyLevel[] = ["read_only", "supervised", "auto", "full"];
@@ -473,7 +473,7 @@ export class CodexSession implements ProviderSession {
         sandbox,
         config: codexConfigOverrides(opts, undefined, excluded, configured),
         // "Default" is left out; openCodexThread replaces it when the account lacks it.
-        ...(explicitModel(this.opts.model) ? { model: explicitModel(this.opts.model) } : {}),
+        ...threadModelParam(this.nextTurn.model, this.opts.model),
         ...(this.opts.systemPrompt ? { developerInstructions: this.opts.systemPrompt } : {}),
       },
       (message, code) => this.notices.add(message, code),
