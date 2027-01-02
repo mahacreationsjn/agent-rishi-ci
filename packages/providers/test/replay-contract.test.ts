@@ -50,7 +50,10 @@ describe("recorded fixtures", () => {
           );
           expect(rootEnds).toHaveLength(1);
         }
-        expect(fixture.capabilities).toEqual(realCapabilities[fixture.provider]);
+        // The shell depends on the machine a fixture was recorded on, so it isn't compared.
+        const { shell: _real, ...real } = realCapabilities[fixture.provider] ?? {};
+        const { shell: _recorded, ...recorded } = fixture.capabilities;
+        expect(recorded).toEqual(real);
       });
 
       it("replays deterministically through the Replay provider", async () => {

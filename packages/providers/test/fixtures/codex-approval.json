@@ -29,7 +29,8 @@
   "hookRuns": true,
   "systemPrompt": true,
   "webSearch": true,
-  "webFetch": false
+  "webFetch": false,
+  "sandboxNoNetwork": true
  },
  "preamble": [],
  "turns": [
