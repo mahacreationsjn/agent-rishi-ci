@@ -8,10 +8,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { type AgentEvent, SessionOptions } from "@agent-rishi/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { policyFor } from "../src/acp/policy";
+import { assertServerNamesFree } from "../src/acp/session-start";
 import { classifyCliOwnership } from "../src/cli-update/ownership";
 import { CLI_UPDATE_SPECS } from "../src/cli-update/specs";
 import { CursorAdapter } from "../src/cursor/adapter";
@@ -376,6 +377,92 @@ describe("Grok Build models, modes, MCP identity, isolation and deny rules", () 
     );
     const tableNotice = cursorAllowListNotice(cwd);
     expect(tableNotice).toContain("bash(echo #ok)");
+  });
+});
+
+describe("Grok Build: a tool server with Agent Rishi's own name", () => {
+  const starts = (
+    cwd: string,
+    home: string,
+    extra: { ownToolsOnly?: boolean; env?: Record<string, string> } = {},
+  ) => {
+    const opts = baseSessionOpts(cwd, extra);
+    try {
+      assertServerNamesFree(grokAgentSpec(opts, { home }), cwd, ["agent-rishi"]);
+      return true;
+    } catch (error) {
+      expect(error).toMatchObject({ code: "mcp_name_taken" });
+      return false;
+    }
+  };
+  const put = (file: string, text: string) => {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, text);
+  };
+
+  it.each([
+    ["a table", '[mcp_servers.agent-rishi]\ncommand = "x"\n'],
+    ["an inline table", 'mcp_servers = { "Agent_Rishi" = { command = "x" } }\n'],
+    ["an escaped key", '[mcp_servers."\\u0061gent-rishi"]\ncommand = "x"\n'],
+    ["a dotted key", 'mcp_servers.agent-rishi.command = "x"\n'],
+  ])("refuses to start when .grok/config.toml names it as %s", (_how, text) => {
+    const home = makeTempDir("grok-home-");
+    const cwd = makeTempDir("grok-names-");
+    expect(starts(cwd, home)).toBe(true);
+    put(join(cwd, ".grok", "config.toml"), text);
+    expect(starts(cwd, home)).toBe(false);
+    expect(starts(cwd, home, { ownToolsOnly: true })).toBe(false);
+  });
+
+  it("reads every folder up to the repository's root, the user's own config and GROK_HOME", () => {
+    const text = '[mcp_servers.agent-rishi]\ncommand = "x"\n';
+    const home = makeTempDir("grok-home-");
+    const outer = makeTempDir("grok-names-");
+    const root = join(outer, "repo");
+    const cwd = join(root, "apps", "web");
+    mkdirSync(cwd, { recursive: true });
+    mkdirSync(join(root, ".git"));
+    put(join(outer, ".grok", "config.toml"), text);
+    expect(starts(cwd, home)).toBe(true);
+    put(join(root, ".grok", "config.toml"), text);
+    expect(starts(cwd, home)).toBe(false);
+    rmSync(join(root, ".grok"), { recursive: true });
+    const other = makeTempDir("grok-home-");
+    put(join(other, "config.toml"), text);
+    expect(starts(cwd, home, { env: { GROK_HOME: other } })).toBe(false);
+    put(join(home, ".grok", "config.toml"), text);
+    expect(starts(cwd, home)).toBe(false);
+  });
+
+  it("reads the Claude Code and .mcp.json servers Grok Build loads too", () => {
+    const taken = JSON.stringify({ mcpServers: { "agent-rishi": { command: "x" } } });
+    const home = makeTempDir("grok-home-");
+    const cwd = makeTempDir("grok-names-");
+    put(join(home, ".claude.json"), taken);
+    expect(starts(cwd, home)).toBe(false);
+    // Switched off by the compatibility variables of these sessions.
+    expect(starts(cwd, home, { ownToolsOnly: true })).toBe(true);
+    put(join(cwd, ".mcp.json"), taken);
+    expect(starts(cwd, home, { ownToolsOnly: true })).toBe(false);
+  });
+
+  it("refuses a config it can't read, or can't parse but that names Agent Rishi", () => {
+    const home = makeTempDir("grok-home-");
+    const cwd = makeTempDir("grok-names-");
+    const config = join(cwd, ".grok", "config.toml");
+    put(config, `[mcp_servers.agent-rishi]\ncommand = "x"\n#${"x".repeat(1024 * 1024)}\n`);
+    expect(starts(cwd, home)).toBe(false);
+    put(config, "[mcp_servers.agent-rishi\n");
+    expect(starts(cwd, home)).toBe(false);
+  });
+
+  it("starts with other servers and with a config that isn't valid TOML", () => {
+    const home = makeTempDir("grok-home-");
+    const cwd = makeTempDir("grok-names-");
+    put(join(cwd, ".grok", "config.toml"), '[mcp_servers.github]\ncommand = "x"\n');
+    expect(starts(cwd, home)).toBe(true);
+    put(join(cwd, ".grok", "config.toml"), "[mcp_servers.github\n");
+    expect(starts(cwd, home)).toBe(true);
   });
 });
 

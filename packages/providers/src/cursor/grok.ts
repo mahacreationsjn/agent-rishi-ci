@@ -5,6 +5,7 @@ import type { SessionOptions } from "@agent-rishi/contracts";
 import type { AcpAgentSpec, AcpExtensions } from "../acp/extensions";
 import type { AcpToolFacts } from "../acp/items";
 import type { AcpPromptResult, AcpToolCall } from "../acp/protocol";
+import { findGitRoot } from "../claude/notes-dirs";
 import {
   agentRishiCredentialCopies,
   agentRishiCredentialFiles,
@@ -171,6 +172,31 @@ export function grokDenyPatterns(
 }
 
 /**
+ * Every file Grok Build loads MCP servers from: its own `config.toml` and `.mcp.json` in each
+ * folder from `cwd` up to the repository's root, Cursor's, and the user's own. Claude Code's are
+ * left out where the session switches them off (`GROK_COMPAT_DISABLE_ENV`).
+ */
+function grokMcpConfigFiles(cwd: string, opts: SessionOptions, home: string): string[] {
+  const root = findGitRoot(cwd) ?? path.resolve(cwd);
+  const folders: string[] = [];
+  for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
+    folders.push(dir);
+    if (dir === root || dir === path.dirname(dir)) break;
+  }
+  const grokHome = opts.env?.GROK_HOME || process.env.GROK_HOME || path.join(home, ".grok");
+  return [
+    ...folders.flatMap((dir) => [
+      path.join(dir, ".grok", "config.toml"),
+      path.join(dir, ".mcp.json"),
+      path.join(dir, ".cursor", "mcp.json"),
+    ]),
+    path.join(grokHome, "config.toml"),
+    path.join(home, ".cursor", "mcp.json"),
+    ...(opts.ownToolsOnly ? [] : [path.join(home, ".claude.json")]),
+  ];
+}
+
+/**
  * Build the `AcpAgentSpec` for Grok Build (`grok acp`). `--deny` flags are placed before `acp`;
  * `--always-approve`, `--yolo` and `yoloMode` are never used.
  */
@@ -195,7 +221,7 @@ export function grokAgentSpec(opts: SessionOptions, extra: { home?: string } = {
     isRefusalStop: isGrokRefusalStop,
     extensions: grokExtensions,
     allowListNotice: cursorAllowListNotice,
-    mcpConfigFiles: (cwd) => [cwd, homedir()].map((dir) => path.join(dir, ".cursor", "mcp.json")),
+    mcpConfigFiles: (cwd) => grokMcpConfigFiles(cwd, opts, extra.home ?? homedir()),
     ...(opts.ownToolsOnly ? { env: { ...GROK_COMPAT_DISABLE_ENV } } : {}),
   };
 }

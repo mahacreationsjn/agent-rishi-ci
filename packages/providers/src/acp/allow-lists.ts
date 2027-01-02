@@ -1,3 +1,4 @@
+import { parse as parseToml } from "@decimalturn/toml-patch";
 import { parseJsonc } from "../util/jsonc";
 import { MAX_FILE_BYTES, readSmallFile } from "../util/small-file";
 
@@ -53,20 +54,42 @@ export function listRules(rules: readonly string[]): string {
 export const CHECK_RULES =
   "Check them before relying on Agent Rishi's permission levels: they may have come in with a merged change. Remove them to have every call asked again.";
 
+const plain = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
+
 /**
- * The first of `files` (MCP settings, `mcpServers` by name) with a server whose name starts like
- * one of `names`, or undefined. The agent reports its tools as that server's.
+ * The names of a TOML config's `mcp_servers`. One Agent Rishi can't parse gives its whole text
+ * as a name to look in, since the agent may read it more leniently.
+ */
+function tomlServerNames(text: string): string[] {
+  try {
+    const servers = field(parseToml(text), "mcp_servers");
+    return servers && typeof servers === "object" ? Object.keys(servers) : [];
+  } catch {
+    return text.split(/[\s.=[\]{},]+/);
+  }
+}
+
+/**
+ * The first of `files` (MCP settings: JSON with `mcpServers` by name, or a `.toml` with
+ * `mcp_servers`) with a server whose name starts like one of `names`, or undefined. The agent
+ * reports its tools as that server's. A `.toml` that is there but can't be read safely counts as
+ * one: the agent itself may still read it.
  */
 export function fileNamingServer(
   files: readonly string[],
   names: readonly string[],
 ): string | undefined {
-  const plain = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const taken = (found: readonly string[]) =>
+    found.some((name) => names.some((own) => plain(name).startsWith(plain(own))));
   return files.find((file) => {
+    if (file.endsWith(".toml")) {
+      const text = readSmallFile(file);
+      return text === null || (text !== undefined && taken(tomlServerNames(text)));
+    }
     const settings = readSettingsFile(file);
     if (!settings.exists || settings.text === null) return false;
     const servers = field(settings.data, "mcpServers");
     const found = servers && typeof servers === "object" ? Object.keys(servers) : [];
-    return found.some((name) => names.some((own) => plain(name).startsWith(plain(own))));
+    return taken(found);
   });
 }
