@@ -24,6 +24,31 @@ const OUTPUT_TAIL = 600;
 const results = new Map<string, AuditResult>();
 /** Project checks running now, per item and head: they take minutes, so no tick waits for them. */
 const running = new Set<string>();
+/**
+ * Serializes runner check commands per builder session so `audit.ts` and `related-tests.ts`
+ * never collide with `check_running`.
+ */
+const sessionLocks = new Map<string, Promise<void>>();
+
+/** Run `fn` after any in-flight check command for `sessionId` finishes. */
+export async function withSessionCheckLock<T>(sessionId: string, fn: () => Promise<T>): Promise<T> {
+  const prev = sessionLocks.get(sessionId) ?? Promise.resolve();
+  let release = () => {};
+  const next = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  sessionLocks.set(
+    sessionId,
+    prev.catch(() => undefined).then(() => next),
+  );
+  await prev.catch(() => undefined);
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (sessionLocks.get(sessionId) === next) sessionLocks.delete(sessionId);
+  }
+}
 
 const keyOf = (item: FactoryItem, headSha: string | null) => `${item.id}:${headSha ?? ""}`;
 
@@ -78,14 +103,14 @@ function startChecks(
 ): void {
   running.add(key);
   const turns = ctx.repo.turnCount(builder.id);
-  void (async () => {
+  void withSessionCheckLock(builder.id, async () => {
     const other = await notAt(ctx, builder, headSha);
     const result = other ?? (await runChecks(ctx, builder, checks, audit));
     // The builder worked on while they ran: they say nothing about this head.
     if (!result || ctx.repo.turnCount(builder.id) !== turns) return;
     // Nor do they when something else moved the worktree meanwhile.
     results.set(key, (await notAt(ctx, builder, headSha)) ?? result);
-  })()
+  })
     .catch((error: unknown) => {
       // The runner went away or is busy with another check: the next tick tries again.
       ctx.log?.(`factory: project checks in ${builder.id}: ${errorMessage(error)}`);
@@ -98,22 +123,23 @@ function startChecks(
  * that: checks of other files would be credited to the commit that merges. Throws when the runner
  * can't say.
  */
-async function notAt(
+export async function notAt(
   ctx: FactoryContext,
   builder: Session,
   headSha: string | null,
+  label = "The audit",
 ): Promise<AuditResult | null> {
   const at = await ctx.worktreeAt(builder);
   if (!at.head) throw new Error("the runner didn't say which commit the worktree is at");
   const head = (sha: string | null) => sha?.slice(0, 7) ?? "unknown";
   if (at.head !== headSha) {
-    const detail = `The audit runs in your worktree, which is at ${head(at.head)}, not at the pull request's head ${head(headSha)}: check that commit out on your branch`;
+    const detail = `${label} runs in your worktree, which is at ${head(at.head)}, not at the pull request's head ${head(headSha)}: check that commit out on your branch`;
     return { ok: false, detail };
   }
   if (at.changed.length === 0) return null;
   const files = at.changed.slice(0, 5).join(", ");
   const more = at.changed.length > 5 ? ` and ${at.changed.length - 5} more` : "";
-  const detail = `The audit runs in your worktree, which has changes that aren't in the pull request (${files}${more}): commit or remove them`;
+  const detail = `${label} runs in your worktree, which has changes that aren't in the pull request (${files}${more}): commit or remove them`;
   return { ok: false, detail };
 }
 

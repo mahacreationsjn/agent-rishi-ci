@@ -86,9 +86,10 @@ export async function reportReproduction(
     throw badRequest(`This is a ${item.type ?? "untyped"} item, not a bug`, "wrong_pipeline");
   }
   if (item.investigation) {
+    const related = ctx.store.loopOrNew(item.projectId, ctx.now()).tuning.relatedTests;
     return {
       recorded: false,
-      next: `Already recorded. Carry on:\n\n${fixStep(item, ctx.sessions.docsAccess?.(session.provider))}`,
+      next: `Already recorded. Carry on:\n\n${fixStep(item, ctx.sessions.docsAccess?.(session.provider), related)}`,
     };
   }
   if (report.reproduced) {
@@ -159,7 +160,11 @@ export async function reportReproduction(
       "\nNext: Create fix.",
     ].join("\n"),
   );
-  return { recorded: true, next: fixStep(updated, ctx.sessions.docsAccess?.(session.provider)) };
+  const related = ctx.store.loopOrNew(item.projectId, ctx.now()).tuning.relatedTests;
+  return {
+    recorded: true,
+    next: fixStep(updated, ctx.sessions.docsAccess?.(session.provider), related),
+  };
 }
 
 const STOP_REASON: Record<Exclude<FactoryAnalysisReport["decision"], "implement">, string> = {
@@ -183,9 +188,10 @@ export async function submitAnalysis(
   if (item.investigation && !revising) {
     if (specPending(item))
       return { recorded: false, next: `Already recorded. ${SPEC_AWAITS_APPROVAL}` };
+    const related = ctx.store.loopOrNew(item.projectId, ctx.now()).tuning.relatedTests;
     return {
       recorded: false,
-      next: `Already recorded. Carry on:\n\n${implementStep(item, ctx.sessions.docsAccess?.(session.provider))}`,
+      next: `Already recorded. Carry on:\n\n${implementStep(item, ctx.sessions.docsAccess?.(session.provider), related)}`,
     };
   }
   const investigation: Investigation = {
@@ -253,10 +259,11 @@ export async function submitAnalysis(
         : "Next: Implement.",
     ].join("\n"),
   );
+  const related = ctx.store.loopOrNew(item.projectId, ctx.now()).tuning.relatedTests;
   return {
     recorded: true,
     next: gated
       ? SPEC_AWAITS_APPROVAL
-      : implementStep(updated, ctx.sessions.docsAccess?.(session.provider)),
+      : implementStep(updated, ctx.sessions.docsAccess?.(session.provider), related),
   };
 }

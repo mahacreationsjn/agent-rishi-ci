@@ -88,6 +88,7 @@ export function builderInput(
   vision: string,
   provider: string,
   lessons: BriefLessons,
+  relatedTests = true,
 ): UserInput {
   const caps = runner.providers().find((p) => p.id === provider)?.capabilities;
   return brief(
@@ -98,6 +99,7 @@ export function builderInput(
       undefined,
       docsAccessOf(caps),
       commandEnvOf(caps, runner.platform?.()),
+      relatedTests,
     ),
   );
 }

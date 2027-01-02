@@ -10,6 +10,7 @@ import { prGone } from "./pr-gone";
 import { fixPrompt, tooLargePrompt } from "./prompts";
 import { MERGE_QUEUED } from "./queue";
 import { repairSlot } from "./rebase";
+import { formatRelatedTestsPromptBlock, relatedTestsInfo } from "./related-tests";
 import { reviseRoundsAllowed } from "./rereview";
 import { revertBlocked } from "./revert-blocked";
 import { reviseCommentsBlock } from "./review-comments";
@@ -76,6 +77,16 @@ export async function handleFailure(
   }
   // A revise round can't make work smaller without cutting scope: the PM splits or allows it.
   if (failed.some((c) => c.name === "size")) return tooLarge(ctx, project, loop, item);
+  const relatedInfo = relatedTestsInfo(item);
+  // A related-tests failure caused only by the local environment (no CI) isn't the PR's fault.
+  const onlyRelatedEnv =
+    failed.length > 0 &&
+    relatedInfo.envError &&
+    failed.every((c) => c.name === "related_tests" || notAuthorFixable(c));
+  if (onlyRelatedEnv) {
+    const detail = failed.find((c) => c.name === "related_tests")?.detail ?? "environment error";
+    return failItem(ctx, loop, item, `related_tests: ${detail}`, { kind: "infrastructure" });
+  }
   const builder = item.builderSessionId ? ctx.repo.find(item.builderSessionId)?.session : undefined;
   const fixable =
     failed.some((c) => !notAuthorFixable(c)) &&
@@ -103,9 +114,19 @@ export async function handleFailure(
       );
       return loop;
     }
+    const relatedBlock = failed.some((c) => c.name === "related_tests")
+      ? formatRelatedTestsPromptBlock(relatedInfo)
+      : "";
     const result = await ctx.sessions.message(
       builder.id,
-      fixPrompt(item, failed, conflictsWith, ciFailures, await reviseCommentsBlock(ctx, item)),
+      fixPrompt(
+        item,
+        failed,
+        conflictsWith,
+        ciFailures,
+        await reviseCommentsBlock(ctx, item),
+        relatedBlock,
+      ),
       `${item.id}:fix:${item.attempts + 1}`,
     );
     if (result.heldBy?.length || result.awaitingFactoryAdmission) {

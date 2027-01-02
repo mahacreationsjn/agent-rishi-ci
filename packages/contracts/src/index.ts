@@ -43,6 +43,7 @@ export * from "./factory-lessons";
 export * from "./factory-needs-you";
 export * from "./factory-pipeline";
 export * from "./factory-prs";
+export * from "./factory-related-tests";
 export * from "./factory-retry";
 export * from "./factory-review-proof";
 export * from "./factory-scorecard";

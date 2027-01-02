@@ -232,6 +232,12 @@ async function runCommand(core: RunnerCore, command: RunnerCommand): Promise<Any
       return core.checks.run(command);
     case "check.cancel":
       return { cancelled: core.checks.cancel(command.sessionId) };
+    case "tests.related.discover":
+      assertSandbox(command.sandbox);
+      return core.checks.discoverRelated(command);
+    case "tests.related.run":
+      assertSandbox(command.sandbox);
+      return core.checks.runRelated(command);
 
     case "git.checkpoint": {
       const cp = await createCheckpoint(command.cwd, command.sessionId, command.index);

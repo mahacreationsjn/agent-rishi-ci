@@ -31,6 +31,7 @@ import {
 } from "./rebase";
 import { adoptAgentPr } from "./rebuild";
 import { recheckCause } from "./recheck";
+import { relatedTestsOf } from "./related-tests";
 import { checkRevert, isExactRevert } from "./revert";
 import { ensureReviewer, reviewerStalled } from "./reviewer";
 import { endStopped, stoppedOnPurpose } from "./stops";
@@ -138,6 +139,7 @@ export async function advanceVerifying(
   const builder = item.builderSessionId ? ctx.repo.find(item.builderSessionId)?.session : undefined;
   const headKey = `${item.id}:${pr.headSha ?? ""}`;
   const audit = await auditOf(ctx, item, pr, loop.tuning, builder);
+  const relatedTests = await relatedTestsOf(ctx, project, item, pr, loop.tuning, builder);
   const evidence = await gatherEvidence(ctx, project, item, pr, headKey);
   // An exact revert's automated check stands in for the agent review (`revert.ts`).
   const checked = await checkRevert(ctx, project, item, pr);
@@ -167,6 +169,7 @@ export async function advanceVerifying(
     audit: audit.result,
     auditConfigured: audit.configured,
     auditImpossible: audit.noWorktree ?? false,
+    relatedTests,
     ciTimedOut: !kicking && now.getTime() - Date.parse(head.since) > ctx.ciGraceMs,
     ciPendingKick: kicking,
     ciInherited,

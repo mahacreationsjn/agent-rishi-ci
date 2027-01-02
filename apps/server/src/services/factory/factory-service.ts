@@ -52,7 +52,7 @@ import type { SessionRepo } from "../sessions/repo";
 import type { SessionService } from "../sessions/session-service";
 import { ProviderAvailability, type ProviderRunnable } from "./availability";
 import { SessionArchiver } from "./cleanup";
-import type { FactoryContext } from "./context";
+import { type FactoryContext, wait } from "./context";
 import { assertCanEnter, haltProject, restingState } from "./controls";
 import * as decisions from "./decisions";
 import { writeDigest } from "./digest";
@@ -73,6 +73,7 @@ import { localDay } from "./policy";
 import { assertNoMergedPr } from "./pr-gone";
 import { ProviderBackoffStore } from "./provider-backoffs";
 import { recordReview } from "./record-review";
+import { kickRelatedDiscovery } from "./related-tests";
 import { revertsOnResume } from "./revert";
 import { assertReviewedHead } from "./review-head";
 import { buildScorecard } from "./scorecard";
@@ -121,6 +122,7 @@ export interface FactoryServiceDeps {
   memory?: FactoryContext["memory"];
   exec: Exec;
   runCheck: FactoryContext["runCheck"];
+  relatedTests?: FactoryContext["relatedTests"];
   worktreeAt: FactoryContext["worktreeAt"];
   github: FactoryGithub;
   /** The utility model, for the "Identify type" step (keywords decide without it). */
@@ -129,12 +131,6 @@ export interface FactoryServiceDeps {
   archiveSession: (sessionId: string) => Promise<unknown>;
   options?: FactoryOptions;
   log?: (message: string) => void;
-}
-
-/** Resolve after `ms` (at once for 0); the timer never keeps the process alive. */
-function wait(ms: number): Promise<void> {
-  if (ms <= 0) return Promise.resolve();
-  return new Promise((resolve) => void setTimeout(resolve, ms).unref?.());
 }
 
 /**
@@ -191,6 +187,7 @@ export class FactoryService {
       memory: deps.memory,
       exec: deps.exec,
       runCheck: deps.runCheck,
+      relatedTests: deps.relatedTests,
       worktreeAt: deps.worktreeAt,
       complete: deps.complete ?? (async () => null),
       archiveSessions: (ids) => this.archiver.push(ids),
@@ -783,6 +780,9 @@ export class FactoryService {
     assertSpecAllowsPr(this.ctx, s);
     assertNoMergedPr(this.ctx, s);
   }
+
+  kickRelatedDiscovery = (sessionId: string, prNumber: number): void =>
+    kickRelatedDiscovery(this.ctx, sessionId, prNumber);
 
   /** Whether a person approves the specs of the project's features. */
   approvesSpecs(projectId: string): boolean {

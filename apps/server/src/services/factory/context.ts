@@ -21,6 +21,7 @@ import type { ChatMemory } from "../memory/chat-memory";
 import type { NoticeDraft } from "../orchestration/notices";
 import type { ProjectService } from "../projects/project-service";
 import type { SessionRepo } from "../sessions/repo";
+import type { RelatedTestsPort } from "../sessions/run-related-tests";
 import type { RateLimitReading } from "./availability";
 import type { FactoryGithub } from "./github-port";
 import type { LedgerTurn } from "./item-cost";
@@ -59,6 +60,8 @@ export interface FactoryContext {
   exec: Exec;
   /** Run one of a session's project checks in its worktree (§9); throws when it can't run. */
   runCheck: (session: Session, check: ProjectCheck) => Promise<CheckResult>;
+  /** Discover and run related tests in a session's worktree (Vitest or Jest). */
+  relatedTests?: RelatedTestsPort;
   /** What is checked out in a session's worktree, and what differs from it; throws when unknown. */
   worktreeAt: (session: Session) => Promise<{ head: string | null; changed: string[] }>;
   /** One call to the utility model (the "Identify type" step); null when none answered. */
@@ -98,6 +101,12 @@ export interface FactoryContext {
    */
   ciGraceMs: number;
   log?: (message: string) => void;
+}
+
+/** Resolve after `ms` (at once for 0); the timer never keeps the process alive. */
+export function wait(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => void setTimeout(resolve, ms).unref?.());
 }
 
 /** The branch factory PRs target. */

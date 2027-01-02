@@ -25,6 +25,7 @@ import { OneShotResult } from "../small-jobs";
 import { BrowserCommandResults, BrowserCommands } from "./browser";
 import { BrowserFormCommandResults, BrowserFormCommands } from "./browser-forms";
 import { CheckpointIndex, DiffFileStat, RecordedCheckpoint } from "./checkpoint";
+import { RelatedTestsCommandResults, RelatedTestsCommands } from "./related-tests";
 import { RepoHealthCommandResults, RepoHealthCommands } from "./repo-health";
 import { GitCredential, WorkspaceFsCommandResults, WorkspaceFsCommands } from "./workspace-fs";
 import { SETUP_TAIL_LIMIT, WorkspacePrepareResult } from "./workspace-prepare";
@@ -330,6 +331,7 @@ export const RunnerCommand = z.discriminatedUnion("name", [
   }),
   /** Kill the session's running check, if any (`cancelled` says whether one ran). */
   z.object({ name: z.literal("check.cancel"), sessionId: Id }),
+  ...RelatedTestsCommands,
   /** Snapshot the worktree into `refs/agent-rishi/checkpoints/<session>/<n>` (§9). */
   z.object({
     name: z.literal("git.checkpoint"),
@@ -494,6 +496,7 @@ export const RunnerCommandResults = {
     truncated: z.boolean(),
   }),
   "check.cancel": z.object({ cancelled: z.boolean() }),
+  ...RelatedTestsCommandResults,
   "workspace.remove": z.object({
     removed: z.boolean(),
     /** A forced removal deleted uncommitted changes (absent from older runners). */

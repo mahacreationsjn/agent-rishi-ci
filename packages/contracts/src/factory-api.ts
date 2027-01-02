@@ -24,6 +24,7 @@ import {
   WorkType,
 } from "./factory-pipeline";
 import { FactoryFailureKind, FactoryPrEntry } from "./factory-prs";
+import { FACTORY_RELATED_TESTS_TUNING_SHAPE } from "./factory-related-tests";
 import { boundProof, ReviewProofFields } from "./factory-review-proof";
 import {
   DigestSpotChecks,
@@ -82,6 +83,7 @@ export const MergeCheckName = z.enum([
   "ci",
   "tests",
   "test_results",
+  "related_tests",
   "review",
   "security",
   "ui_evidence",
@@ -389,6 +391,7 @@ export const FactoryTuning = z.object({
   auditCommand: z.string().min(1).nullable().default(null),
   /** Also require the project's own checks (§9 Project checks), run in the builder's worktree. */
   projectChecks: z.boolean().default(false),
+  ...FACTORY_RELATED_TESTS_TUNING_SHAPE,
   /** Revise rounds (failed review or merge checks) before an item fails. */
   maxFixAttempts: z.int().nonnegative().default(2),
   /**
