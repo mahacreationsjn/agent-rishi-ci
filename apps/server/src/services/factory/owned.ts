@@ -4,7 +4,8 @@ import type { FactoryContext } from "./context";
 import type { FactoryPr } from "./github-port";
 import { restoreInherited } from "./inherited-ci";
 import { overBudgetNote, overItemBudget } from "./item-budget";
-import { prDecidedOutside } from "./merge";
+import { escalatedInboxId, prDecidedOutside } from "./merge";
+import { escalatedHead, withoutEscalatedHead } from "./outcomes";
 import {
   advanceConflicting,
   baseBranchOf,
@@ -12,6 +13,7 @@ import {
   MAX_REBASE_ASKS,
   prAgent,
   rebaseAsks,
+  trackedHead,
   trackHead,
 } from "./rebase";
 import { adoptAgentPr, rebuildOriginal } from "./rebuild";
@@ -25,6 +27,7 @@ import {
 } from "./rereview";
 import { isBusy } from "./session-state";
 import { endedByStop } from "./stops";
+import { stuckDecisionId } from "./stuck";
 
 /**
  * Ownership (§10.1): the loop owns every PR the factory opened until it merges or closes,
@@ -96,6 +99,46 @@ export async function advanceOwned(
   }
   ctx.prFiles.set(project.id, pr.ref.number, pr.files);
   const at = ctx.now().toISOString();
+  // Capture the head before trackHead overwrites head_<old>, so escalated PRs preserve
+  // head_<old>/diff_<old>/verdict_<old> for settleApproval when moving back to verifying.
+  const prevHead = item.stage === "escalated" ? (escalatedHead(item) ?? trackedHead(item)) : null;
+  if (item.stage === "escalated" && pr.headSha && prevHead && pr.headSha !== prevHead) {
+    const newShort = pr.headSha.slice(0, 7);
+    const oldShort = prevHead.slice(0, 7);
+    const withdrawNote = `Merge request withdrawn: new head ${newShort} (was ${oldShort}); checking CI and review again`;
+    const resolved = pr.mergeable === "mergeable";
+    ctx.store.updateItem(item.id, (i) => ({
+      ...i,
+      pr: pr.ref,
+      stage: "verifying",
+      reason: null,
+      failureKind: null,
+      finishedAt: null,
+      note: withdrawNote,
+      nudges: {
+        ...Object.fromEntries(
+          Object.entries(withoutEscalatedHead(i.nudges)).filter(
+            ([k]) => !(resolved && k.startsWith("rebase_")),
+          ),
+        ),
+        [CHECKED]: at,
+      },
+    }));
+    for (const inboxId of [escalatedInboxId(item.id), stuckDecisionId(item.id)]) {
+      const open = ctx.inbox.find(inboxId);
+      if (open?.status === "open") {
+        ctx.inbox.close(open, "resolved", { note: withdrawNote });
+      }
+    }
+    await ctx.github
+      .comment(
+        project.id,
+        pr.ref.number,
+        `Withdrew the earlier Agent Rishi request to merge because the pull request head changed from \`${oldShort}\` to \`${newShort}\`. A person will be asked again once CI and review pass on the new head.`,
+      )
+      .catch((error: unknown) => ctx.log?.(`factory: comment: ${errorMessage(error)}`));
+    return loop;
+  }
   const current = ctx.store.updateItem(item.id, (i) => ({
     ...i,
     pr: pr.ref,
