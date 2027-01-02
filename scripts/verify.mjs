@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * The CI check, run locally: what `.github/workflows/ci.yml` runs on every pull request, in the
- * same order, on whatever machine you are on (Windows included; no bash needed). Use it before
+ * The CI check, run locally: what `.github/workflows/ci.yml` runs on every pull request (there
+ * the tests are split over several machines), on whatever machine you are on (Windows included; no bash needed). Use it before
  * opening or merging a pull request while hosted CI is unavailable.
  *
  *   node scripts/verify.mjs                 every step
