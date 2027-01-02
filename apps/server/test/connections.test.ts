@@ -14,6 +14,8 @@ import { ensureLocalOwner } from "../src/services/owner";
 import { MemorySecretStore } from "../src/services/secrets";
 import { VaultService } from "../src/services/vault/vault-service";
 
+import { hasAuthHeader } from "./support/connection-env";
+
 const KEY = "sk-ant-test-0123456789abcdef";
 
 interface Seen {
@@ -22,11 +24,21 @@ interface Seen {
 }
 
 /** A provider stub: answers by path, and records each request's URL and headers. */
-function stub(answer: (url: URL) => { status?: number; body?: unknown }) {
+function stub(
+  answer: (url: URL) => { status?: number; body?: unknown },
+  opts?: { requireKey?: boolean },
+) {
   const seen: Seen[] = [];
   const fetchStub = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input));
-    seen.push({ url: url.toString(), headers: Object.fromEntries(new Headers(init?.headers)) });
+    const headers = new Headers(init?.headers);
+    seen.push({ url: url.toString(), headers: Object.fromEntries(headers) });
+    if (opts?.requireKey && !hasAuthHeader(headers)) {
+      return new Response("{}", {
+        status: 401,
+        headers: { "content-type": "application/json" },
+      });
+    }
     const { status = 200, body = {} } = answer(url);
     return new Response(JSON.stringify(body), {
       status,
@@ -166,7 +178,7 @@ describe("connections", () => {
   };
 
   it("is verified once its models list, with its key granted to it alone", async () => {
-    const { fetch } = stub(() => models);
+    const { fetch } = stub(() => models, { requireKey: true });
     const { service, vault, db } = await setup(fetch);
     const key = vault.create({
       kind: "api-credential",
@@ -194,7 +206,7 @@ describe("connections", () => {
   });
 
   it("uses a team key only with a declared item and an exact role, project and destination grant", async () => {
-    const { fetch } = stub(() => models);
+    const { fetch } = stub(() => models, { requireKey: true });
     const { service, vault } = await setup(fetch);
     const key = vault.create({
       kind: "api-credential",
@@ -266,7 +278,7 @@ describe("connections", () => {
   });
 
   it("stops using a key whose grant was removed in the Vault", async () => {
-    const { fetch, seen } = stub(() => models);
+    const { fetch, seen } = stub(() => models, { requireKey: true });
     const { service, vault } = await setup(fetch);
     const key = vault.create({
       kind: "api-credential",
@@ -318,15 +330,18 @@ describe("connections", () => {
 
   it("lists Sarvam AI's models from its V2 API, with its own key header", async () => {
     // The shape Sarvam AI answered with on 2026-11-28 (ids changed).
-    const { fetch, seen } = stub(() => ({
-      body: {
-        object: "list",
-        data: [
-          { id: "sarvam-a", owned_by: "sarvam", access: "standard", created: 0 },
-          { id: "open-b", owned_by: "open-source", access: "provisioned", created: 0 },
-        ],
-      },
-    }));
+    const { fetch, seen } = stub(
+      () => ({
+        body: {
+          object: "list",
+          data: [
+            { id: "sarvam-a", owned_by: "sarvam", access: "standard", created: 0 },
+            { id: "open-b", owned_by: "open-source", access: "provisioned", created: 0 },
+          ],
+        },
+      }),
+      { requireKey: true },
+    );
     const { service, vault } = await setup(fetch);
     const key = vault.create({
       kind: "api-credential",
@@ -348,22 +363,25 @@ describe("connections", () => {
 
   it("keeps what Sarvam AI's list says of a model: its limits, and why it can't run a session", async () => {
     // The fields Sarvam AI's public list had on 2026-12-15 (ids changed).
-    const { fetch } = stub(() => ({
-      body: {
-        data: [
-          {
-            id: "chat-a",
-            type: "chat",
-            supports_tools: true,
-            access: "standard",
-            context_length: 128000,
-            default_parameters: { temperature: 0.5, max_tokens: 16384 },
-          },
-          { id: "judge-b", type: "decision", supports_tools: false, context_length: 65536 },
-          { id: "pro-c", type: "chat", supports_tools: true, access: "provisioned" },
-        ],
-      },
-    }));
+    const { fetch } = stub(
+      () => ({
+        body: {
+          data: [
+            {
+              id: "chat-a",
+              type: "chat",
+              supports_tools: true,
+              access: "standard",
+              context_length: 128000,
+              default_parameters: { temperature: 0.5, max_tokens: 16384 },
+            },
+            { id: "judge-b", type: "decision", supports_tools: false, context_length: 65536 },
+            { id: "pro-c", type: "chat", supports_tools: true, access: "provisioned" },
+          ],
+        },
+      }),
+      { requireKey: true },
+    );
     const { service, vault } = await setup(fetch);
     const key = vault.create({
       kind: "api-credential",

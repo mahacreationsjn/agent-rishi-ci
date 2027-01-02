@@ -29,7 +29,7 @@ describe("starting a session on a connection", () => {
       secrets: "memory",
       checkSetupOnStart: false,
       userHome: join(home, "user"),
-      connections: { fetch: providerStub(() => models).fetch },
+      connections: { fetch: providerStub(() => models, { requireKey: true }).fetch },
     });
     const made = await call("POST", "/projects", {
       source: { type: "local", path: join(home, "work", "app") },
@@ -126,7 +126,7 @@ describe("starting a session on a connection", () => {
 
 describe("a connection session's key", () => {
   it("is read for the session under its connection's grant, and audited with the session", async () => {
-    const env = await connectionEnv(providerStub(() => models).fetch);
+    const env = await connectionEnv(providerStub(() => models, { requireKey: true }).fetch);
     try {
       const item = env.vault.create({
         kind: "api-credential",

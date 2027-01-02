@@ -2417,7 +2417,7 @@ export class SessionService {
     const c = this.deps.connections.get(req.connectionId);
     if (c.level !== "verified") {
       throw badRequest(
-        `${c.name} isn't verified yet. Check it in Settings › Connections.`,
+        `${c.name} isn't verified yet. Check it or one of its models in Settings › Connections.`,
         "connection_not_verified",
       );
     }

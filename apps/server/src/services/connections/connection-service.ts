@@ -24,10 +24,22 @@ import type { Db } from "../../db/client";
 import { connections } from "../../db/schema";
 import { badRequest, errorMessage, notFound, ServiceError } from "../errors";
 import type { VaultService } from "../vault/vault-service";
+import {
+  failedCheckValues,
+  toolCheckValues,
+  unprovedListValues,
+  unsupportedListValues,
+} from "./connection-check";
 import { modelChecks, modelLimits, models, passingCheck } from "./connection-models";
 import { KeyUnavailable } from "./key-unavailable";
 import { asItIs } from "./lost-key";
-import { baseUrlFor, listModels, ModelListError, privateAddress } from "./model-list";
+import {
+  baseUrlFor,
+  listModels,
+  ModelListError,
+  modelListNeedsKey,
+  privateAddress,
+} from "./model-list";
 import { checkToolUse, type ToolCheckOutcome } from "./tool-check";
 
 export interface ConnectionServiceDeps {
@@ -344,7 +356,7 @@ export class ConnectionService {
     const provider = row.provider as ApiProvider;
     if (row.level !== "verified") {
       throw badRequest(
-        `${row.name} isn't verified any more. Check it in Settings › Connections.`,
+        `${row.name} isn't verified. Check it or one of its models in Settings › Connections.`,
         "connection_not_verified",
       );
     }
@@ -483,28 +495,27 @@ export class ConnectionService {
       outcome = { result: "error", message: error.message };
     }
     this.deps.log?.(`connection ${row.id}: tool-call check of ${model}: ${outcome.result}`);
-    this.commitToolCheck(row.id, model, started, { at, ...outcome });
+    this.commitToolCheck(
+      row.id,
+      model,
+      started,
+      { at, result: outcome.result, message: outcome.message },
+      outcome.authRefused === true,
+    );
   }
 
   /** Keep a check's result, if the connection is still what it ran with. */
-  private commitToolCheck(id: string, model: string, started: string, check: ModelToolCheck) {
+  private commitToolCheck(
+    id: string,
+    model: string,
+    started: string,
+    check: ModelToolCheck,
+    authRefused = false,
+  ) {
     const current = this.deps.db.select().from(connections).where(eq(connections.id, id)).get();
     if (!current || this.fingerprint(current) !== started || !this.stillGranted(current)) return;
     if (!models(current).some((m) => m.id === model)) return;
-    const checks = modelChecks(current);
-    checks.set(model, check);
-    const values: Partial<Row> = { modelChecks: JSON.stringify(Object.fromEntries(checks)) };
-    if (check.result === "passed" && current.level !== "verified") {
-      Object.assign(values, {
-        level: "verified",
-        verifiedAt: check.at,
-        verifiedBy: "tool-check",
-        lastCheckAt: check.at,
-        lastCheckOk: true,
-        lastCheckMessage: `Verified: ${model} passed the tool-call check`,
-      });
-    }
-    this.save(id, values);
+    this.save(id, toolCheckValues(current, model, check, authRefused));
     this.settleToolVerified(id);
   }
 
@@ -586,25 +597,20 @@ export class ConnectionService {
     const provider = row.provider as ApiProvider;
     const at = this.now();
     const started = this.fingerprint(row);
-    const commit = (values: Partial<Row> | ((current: Row) => Partial<Row>)) => {
+    const commit = (values: Partial<Row> | ((current: Row) => Partial<Row> | null)) => {
       const current = this.deps.db.select().from(connections).where(eq(connections.id, id)).get();
       if (current && this.fingerprint(current) === started) {
         const next = typeof values === "function" ? values(current) : values;
-        // A pass that finished after the connection's own grant went verifies nothing.
-        const passing = next.level === "verified";
-        if (!passing || this.stillGranted(current)) this.save(id, { lastCheckAt: at, ...next });
+        if (next !== null) {
+          // A pass that finished after the connection's own grant went verifies nothing.
+          const passing = next.level === "verified";
+          if (!passing || this.stillGranted(current)) this.save(id, { lastCheckAt: at, ...next });
+        }
       }
       return this.get(id);
     };
-    const failed = (level: ConnectionLevel, message: string): Partial<Row> => ({
-      level,
-      verifiedAt: null,
-      verifiedBy: null,
-      lastCheckOk: false,
-      lastCheckMessage: message,
-    });
     const fail = (level: ConnectionLevel, message: string) =>
-      quiet ? this.get(id) : commit(failed(level, message));
+      quiet ? this.get(id) : commit(failedCheckValues(level, message));
     let key: string | null = null;
     let grantId: string | null = null;
     try {
@@ -626,47 +632,37 @@ export class ConnectionService {
         stillAllowed: () => !itemId || this.ownGrant(id, itemId, SETTINGS_USE) === grantId,
       });
       if (quiet && listed.length === 0) return this.get(id);
-      return commit({
-        level: "verified",
-        verifiedAt: at,
-        verifiedBy: "list",
-        lastCheckOk: true,
-        lastCheckMessage: `Listed ${listed.length} ${listed.length === 1 ? "model" : "models"}`,
-        models: JSON.stringify(listed),
-      });
+      const listedMsg = `Listed ${listed.length} ${listed.length === 1 ? "model" : "models"}`;
+      const modelsJson = JSON.stringify(listed);
+      const needsKey = key
+        ? await modelListNeedsKey({ provider, baseUrl: base, fetch: this.deps.fetch })
+        : "required";
+      if (needsKey === "required") {
+        return commit({
+          level: "verified",
+          verifiedAt: at,
+          verifiedBy: "list",
+          lastCheckOk: true,
+          lastCheckMessage: listedMsg,
+          models: modelsJson,
+        });
+      }
+      return commit((current) =>
+        unprovedListValues(current, {
+          modelsJson,
+          listedMsg,
+          needsKey,
+          keyLevel,
+          quiet,
+        }),
+      );
     } catch (error) {
       if (!(error instanceof ModelListError)) throw error;
       this.deps.log?.(`connection ${id}: ${error.message}`);
       if (error.reason === "unsupported" && !quiet) {
-        // Nothing to list: hand-entered models stay, and one that passes the tool-call check
-        // verifies the connection (and keeps it verified), as decided when this commits.
-        return commit((current) => {
-          // Judged by the models it has once this commits: the list is emptied, so a model
-          // that was only listed no longer counts.
-          const after = { ...current, models: "[]" };
-          const kept = current.level === "verified" && current.verifiedBy === "tool-check";
-          const passing = passingCheck(after) ?? (kept ? passingCheck(after, true) : null);
-          if (!passing) {
-            return {
-              ...failed(
-                keyLevel,
-                `${error.message}. Add its model IDs by hand, then check one with the tool-call check.`,
-              ),
-              models: "[]",
-            };
-          }
-          return {
-            level: "verified",
-            verifiedAt: passing.check.at,
-            verifiedBy: "tool-check",
-            lastCheckOk: true,
-            lastCheckMessage:
-              passing.check.result === "passed"
-                ? `${error.message}; verified: ${passing.model} passed the tool-call check`
-                : `${error.message}; verified: the server answered ${passing.model}'s tool-call check`,
-            models: "[]",
-          };
-        });
+        return commit((current) =>
+          unsupportedListValues(current, { errorMessage: error.message, keyLevel }),
+        );
       }
       return fail(keyLevel, error.message);
     }
