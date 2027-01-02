@@ -64,6 +64,93 @@ function stripTomlComment(line: string): string {
 }
 
 /**
+ * Advance past a TOML string starting at `start` (`"` or `'`). Respects backslash escapes in
+ * double-quoted strings, literal single-quoted strings, and triple-quoted strings.
+ */
+function skipTomlString(text: string, start: number): { end: number; value: string } {
+  const ch = text[start] as '"' | "'";
+  const delim = text.slice(start, start + 3) === ch.repeat(3) ? ch.repeat(3) : ch;
+  const escaped = ch === '"';
+  let i = start + delim.length;
+  let value = "";
+  while (i < text.length) {
+    if (escaped && text[i] === "\\") {
+      const next = text[i + 1];
+      if (next === undefined) break;
+      if (next === '"') value += '"';
+      else if (next === "\\") value += "\\";
+      else if (next === "n") value += "\n";
+      else if (next === "r") value += "\r";
+      else if (next === "t") value += "\t";
+      else value += `\\${next}`;
+      i += 2;
+      continue;
+    }
+    if (text.startsWith(delim, i)) return { end: i + delim.length, value };
+    value += text[i];
+    i++;
+  }
+  return { end: text.length, value };
+}
+
+/** Extract top-level `{...}` inline tables from TOML text, ignoring braces inside quoted strings. */
+function extractInlineTables(text: string): string[] {
+  const tables: string[] = [];
+  let depth = 0;
+  let start = -1;
+  for (let i = 0; i < text.length; ) {
+    const ch = text[i];
+    if (ch === '"' || ch === "'") {
+      i = skipTomlString(text, i).end;
+      continue;
+    }
+    if (ch === "{") {
+      if (depth === 0) start = i;
+      depth++;
+    } else if (ch === "}" && depth > 0) {
+      depth--;
+      if (depth === 0 && start !== -1) {
+        tables.push(text.slice(start, i + 1));
+        start = -1;
+      }
+    }
+    i++;
+  }
+  return tables;
+}
+
+/**
+ * Read a quoted string field (`key = "..."` or `key = '...'`) from a TOML inline table or block,
+ * skipping quoted values so embedded `key = ...` text is never mistaken for a field.
+ */
+function tomlStringField(entry: string, key: string): string | undefined {
+  const target = key.toLowerCase();
+  const isKeyChar = (ch: string | undefined) => ch !== undefined && /[A-Za-z0-9_.-]/.test(ch);
+  for (let i = 0; i < entry.length; ) {
+    const ch = entry[i];
+    if (ch === '"' || ch === "'") {
+      i = skipTomlString(entry, i).end;
+      continue;
+    }
+    if (
+      !isKeyChar(entry[i - 1]) &&
+      !isKeyChar(entry[i + target.length]) &&
+      entry.slice(i, i + target.length).toLowerCase() === target
+    ) {
+      let j = i + target.length;
+      while (j < entry.length && /\s/.test(entry[j] ?? "")) j++;
+      if (entry[j] === "=") {
+        j++;
+        while (j < entry.length && /\s/.test(entry[j] ?? "")) j++;
+        if (entry[j] === '"' || entry[j] === "'") return skipTomlString(entry, j).value;
+      }
+    }
+    i++;
+  }
+  return undefined;
+}
+
+/**
  * Extract `[permission]` allow rules from `.grok/config.toml`. Returns `undefined` when none are
  * present, or a short summary string describing the rules found.
  */
@@ -95,12 +182,12 @@ function grokPermissionAllows(text: string): string[] {
     }
   }
   const addInlineAllow = (entry: string) => {
-    if (!/\baction\s*=\s*["']allow["']/i.test(entry)) return;
-    const tool = /\btool\s*=\s*["']([^"']+)["']/i.exec(entry)?.[1];
-    const pattern = /\bpattern\s*=\s*["']([^"']+)["']/i.exec(entry)?.[1];
+    if (tomlStringField(entry, "action")?.toLowerCase() !== "allow") return;
+    const tool = tomlStringField(entry, "tool");
+    const pattern = tomlStringField(entry, "pattern");
     rules.push(tool && pattern ? `${tool}(${pattern})` : tool || "allow");
   };
-  for (const match of body.matchAll(/\{[^}]*\}/g)) addInlineAllow(match[0]);
+  for (const entry of extractInlineTables(body)) addInlineAllow(entry);
   for (const block of tableBlocks) addInlineAllow(block);
   // Plain allow lists (e.g. `allow = [...]`), if present under `[permission]`.
   if (rules.length === 0 && /\ballow\s*=/i.test(body)) {

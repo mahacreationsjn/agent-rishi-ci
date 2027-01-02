@@ -377,6 +377,92 @@ describe("Grok Build models, modes, MCP identity, isolation and deny rules", () 
     const tableNotice = cursorAllowListNotice(cwd);
     expect(tableNotice).toContain("bash(echo #ok)");
   });
+
+  it("warns on inline .grok/config.toml allow rules whose pattern contains `}`", () => {
+    const cwd = makeTempDir("ar-grok-allow-braces-");
+    mkdirSync(join(cwd, ".grok"), { recursive: true });
+
+    // Pattern before action/tool: `}` inside the quoted string must not split the entry.
+    const patternFirstCases = [
+      {
+        rule: '{ pattern = "awk \'{print}\'", action = "allow", tool = "bash" }',
+        expected: "bash(awk '{print}')",
+      },
+      {
+        rule: '{ pattern = \'find . -exec {} \\;\', action = "allow", tool = "bash" }',
+        expected: "bash(find . -exec {} \\;)",
+      },
+      {
+        rule: '{ pattern = "find . -exec {} \\\\;", action = "allow", tool = "bash" }',
+        expected: "bash(find . -exec {} \\;)",
+      },
+      {
+        rule: '{ pattern = "xargs -I{}", action = "allow", tool = "bash" }',
+        expected: "bash(xargs -I{})",
+      },
+      {
+        // biome-ignore lint/suspicious/noTemplateCurlyInString: literal shell variable syntax
+        rule: '{ pattern = "echo ${VAR}", action = "allow", tool = "bash" }',
+        // biome-ignore lint/suspicious/noTemplateCurlyInString: literal shell variable syntax
+        expected: "bash(echo ${VAR})",
+      },
+      {
+        rule: '{ pattern = "echo \\"a}b\\"", action = "allow", tool = "bash" }',
+        expected: 'bash(echo "a}b")',
+      },
+    ];
+    for (const { rule, expected } of patternFirstCases) {
+      writeFileSync(join(cwd, ".grok", "config.toml"), `[permission]\nrules = [\n  ${rule}\n]\n`);
+      const notice = cursorAllowListNotice(cwd);
+      expect(notice, `missing warning for ${rule}`).toBeDefined();
+      expect(notice, `missing rule text for ${rule}`).toContain(expected);
+    }
+
+    // Action/tool before pattern: full pattern text including `}` and inner quotes is preserved.
+    const actionFirstCases = [
+      {
+        rule: '{ action = "allow", tool = "bash", pattern = "awk \'{print}\'" }',
+        expected: "bash(awk '{print}')",
+      },
+      {
+        rule: '{ action = "allow", tool = "bash", pattern = \'find . -exec {} \\;\' }',
+        expected: "bash(find . -exec {} \\;)",
+      },
+      {
+        rule: '{ action = "allow", tool = "bash", pattern = "xargs -I{}" }',
+        expected: "bash(xargs -I{})",
+      },
+      {
+        // biome-ignore lint/suspicious/noTemplateCurlyInString: literal shell variable syntax
+        rule: '{ action = "allow", tool = "bash", pattern = "echo ${VAR}" }',
+        // biome-ignore lint/suspicious/noTemplateCurlyInString: literal shell variable syntax
+        expected: "bash(echo ${VAR})",
+      },
+    ];
+    for (const { rule, expected } of actionFirstCases) {
+      writeFileSync(join(cwd, ".grok", "config.toml"), `[permission]\nrules = [\n  ${rule}\n]\n`);
+      const notice = cursorAllowListNotice(cwd);
+      expect(notice, `missing warning for ${rule}`).toBeDefined();
+      expect(notice, `missing rule text for ${rule}`).toContain(expected);
+    }
+
+    // Deny rules (including ones with `}` or embedded `action = "allow"`) and empty files stay silent.
+    writeFileSync(
+      join(cwd, ".grok", "config.toml"),
+      [
+        "[permission]",
+        "rules = [",
+        '  { pattern = "awk \'{print}\'", action = "deny", tool = "bash" },',
+        '  { pattern = \'echo action = "allow"\', action = "deny", tool = "bash" }',
+        "]",
+        "",
+      ].join("\n"),
+    );
+    expect(cursorAllowListNotice(cwd)).toBeUndefined();
+
+    writeFileSync(join(cwd, ".grok", "config.toml"), "[permission]\nrules = []\n");
+    expect(cursorAllowListNotice(cwd)).toBeUndefined();
+  });
 });
 
 describe("Grok Build refusal continuation and CLI updates", () => {
