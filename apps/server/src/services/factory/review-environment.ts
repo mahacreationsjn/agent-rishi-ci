@@ -14,7 +14,7 @@ import { REINSTALL } from "./prompts";
  * instead of the author's.
  */
 
-/** Nudges counting the reviewer's environment-only verdicts (`review_env_1`, ...). */
+/** Nudges counting the reviewer's verdicts that weren't recorded (`review_env_1`, ...). */
 const STRIKE = "review_env_";
 
 /** Nudge: the item's reviews run in a clean worktree on the PR's head, not the author's. */
@@ -35,6 +35,16 @@ export function environmentStrikes(item: FactoryItem): number {
 /** The nudges without the environment-only count: a recorded verdict starts it again. */
 export function withoutStrikes(nudges: FactoryItem["nudges"]): FactoryItem["nudges"] {
   return Object.fromEntries(Object.entries(nudges).filter(([k]) => !k.startsWith(STRIKE)));
+}
+
+/** Count a verdict that isn't recorded; the next one replaces the reviewer. */
+export function strike(ctx: FactoryContext, item: FactoryItem, note: string): void {
+  const at = ctx.now().toISOString();
+  ctx.store.updateItem(item.id, (i) => ({
+    ...i,
+    note,
+    nudges: { ...i.nudges, [`${STRIKE}1`]: at },
+  }));
 }
 
 /** What CI on the PR's head says, from the item's last merge checks. */
@@ -79,19 +89,18 @@ export function environmentBlocked(
         "Not recorded. Your local environment couldn't verify the change again, so a fresh reviewer reviews it in a clean worktree. Your review ends here: don't submit another verdict.",
     };
   }
-  const at = ctx.now().toISOString();
-  ctx.store.updateItem(item.id, (i) => ({
-    ...i,
-    note: "The reviewer's local environment couldn't verify the change: it reviews again with the CI result",
-    nudges: { ...i.nudges, [`${STRIKE}1`]: at },
-  }));
+  strike(
+    ctx,
+    item,
+    "The reviewer's local environment couldn't verify the change: it reviews again with the CI result",
+  );
   return {
     recorded: false,
     message: [
       `Not recorded, and not sent to the author: ${NOT_A_CAUSE}`,
       `${ciResult(item)}. CI runs the full suite on a clean machine and is the authority for it.`,
       `If your install is broken, reinstall the dependencies cleanly and non-interactively (for pnpm: ${REINSTALL}) and run what you can.`,
-      "Then submit a fresh verdict judged on the code: `approve` when it is right (the merge checks still wait for CI to pass), saying which local checks couldn't run and why; or `request_changes` naming a defect in the pull request. If your environment stops you again, a fresh reviewer takes over in a clean worktree.",
+      "Then submit a fresh verdict judged on the code: `approve` when you read it and it is right (the merge checks still wait for CI to pass), saying which local checks couldn't run and why; or `request_changes` naming a defect in the pull request. If your environment stops you again, a fresh reviewer takes over in a clean worktree.",
     ].join("\n"),
   };
 }
