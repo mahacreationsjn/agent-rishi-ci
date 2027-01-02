@@ -54,6 +54,11 @@ export const ANTIGRAVITY_PROVIDER_ID = "antigravity";
  * another `session/prompt` during the running one, which Antigravity CLI refuses while it
  * waits for an approval or an answer (`waitRefusal`).
  */
+/** On Windows Antigravity CLI runs every command in Windows PowerShell, whatever shell started it. */
+function antigravityShell(): "posix" | "powershell" | undefined {
+  return process.platform === "win32" ? "powershell" : knownShell();
+}
+
 export const ANTIGRAVITY_AGENT: AcpAgentSpec = {
   label: "Antigravity CLI",
   args: AGY_ACP_ARGS,
@@ -65,8 +70,7 @@ export const ANTIGRAVITY_AGENT: AcpAgentSpec = {
   inlineSubagents: AGY_SUBAGENTS,
   // Checked on 1.5.31: a refused call ends the prompt (`end_turn`) without a word.
   endsOnRefusal: true,
-  // On Windows it runs every command in Windows PowerShell, whatever shell started it.
-  shell: () => (process.platform === "win32" ? "powershell" : knownShell()),
+  shell: antigravityShell,
   // Antigravity CLI writes a quota-reached notice as an ordinary message ending in end_turn.
   endOutcome: agyQuotaOutcome,
 };
@@ -155,8 +159,10 @@ export class AntigravityAdapter implements ProviderAdapter {
   /** What the CLI reported in `initialize` refines resume, images and MCP. */
   capabilities(): ProviderCapabilities {
     const caps = this.info?.agentCapabilities;
+    const shell = antigravityShell();
     return {
       ...BASE_CAPABILITIES,
+      ...(shell ? { shell } : {}),
       ...(caps
         ? {
             resume: caps.loadSession === true,

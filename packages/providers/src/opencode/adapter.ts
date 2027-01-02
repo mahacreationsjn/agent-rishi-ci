@@ -7,6 +7,7 @@ import type {
 import type { ProviderAdapter, ProviderSession, RefreshModelsOptions } from "../adapter";
 import { executableFingerprint, ModelFreshness } from "../freshness";
 import { ModelCatalog } from "../models";
+import { knownShell } from "../policy/known-shell";
 import { withSandbox } from "../sandbox/session";
 import type { ResolvedCommand } from "../util/exec";
 import { ensureLocated } from "../util/locate";
@@ -110,7 +111,8 @@ export class OpenCodeAdapter implements ProviderAdapter {
   }
 
   capabilities(): ProviderCapabilities {
-    return { ...capabilities };
+    const shell = knownShell();
+    return { ...capabilities, ...(shell ? { shell } : {}) };
   }
 
   models(): ModelInfo[] {

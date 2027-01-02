@@ -55,6 +55,7 @@ export async function startIntegrator(
       { number: pr.ref.number, url: pr.ref.url, body: pr.body, headBranch: pr.headBranch },
       base,
       task,
+      ctx.sessions.commandEnv?.(agent.provider),
     ),
     agent,
     (session) => {

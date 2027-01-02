@@ -58,6 +58,8 @@ const capabilities: ProviderCapabilities = {
   // Built-in `WebSearch` and `WebFetch` stay allowed under `ownToolsOnly` (`strictMcpConfig`).
   webSearch: true,
   webFetch: true,
+  // Its primary command tool is Bash (POSIX; Git Bash on Windows, `tools.ts`).
+  shell: "posix",
 };
 
 const EFFORTS: ReasoningEffort[] = ["low", "medium", "high", "xhigh", "max"];

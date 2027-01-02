@@ -13,6 +13,7 @@ import { AcpSession } from "../acp/session";
 import type { ProviderAdapter, ProviderSession, RefreshModelsOptions } from "../adapter";
 import { executableFingerprint, ModelFreshness } from "../freshness";
 import { ModelCatalog } from "../models";
+import { knownShell } from "../policy/known-shell";
 import { withSandbox } from "../sandbox/session";
 import type { ResolvedCommand } from "../util/exec";
 import type { LocateOptions } from "../util/locate";
@@ -144,8 +145,10 @@ export class CursorAdapter implements ProviderAdapter {
   capabilities(): ProviderCapabilities {
     const info = this.info;
     const caps = info?.agentCapabilities;
+    const shell = knownShell();
     return {
       ...BASE_CAPABILITIES,
+      ...(shell ? { shell } : {}),
       ...(info && caps
         ? {
             resume: caps.loadSession === true,

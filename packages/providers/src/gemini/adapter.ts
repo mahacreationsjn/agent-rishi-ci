@@ -152,6 +152,7 @@ export class GeminiAdapter implements ProviderAdapter {
     const caps = this.info?.agentCapabilities;
     return {
       ...BASE_CAPABILITIES,
+      shell: geminiShell(),
       ...(caps
         ? {
             resume: caps.loadSession === true,

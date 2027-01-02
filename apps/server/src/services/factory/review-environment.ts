@@ -1,7 +1,7 @@
 import type { FactoryItem, FactoryLoop, ReviewVerdict } from "@agent-rishi/contracts";
 import type { FactoryContext } from "./context";
 import { failItem } from "./outcomes";
-import { REINSTALL } from "./prompts";
+import { reinstallCommand, sandboxNetworkNote } from "./prompts";
 
 /**
  * A reviewer whose own checkout can't verify the change (§10.1, #206): a half-finished install,
@@ -94,12 +94,18 @@ export function environmentBlocked(
     item,
     "The reviewer's local environment couldn't verify the change: it reviews again with the CI result",
   );
+  const provider =
+    (item.reviewerSessionId
+      ? ctx.repo.find(item.reviewerSessionId)?.session.provider
+      : undefined) ?? item.reviewerProvider;
+  const commandEnv = provider ? ctx.sessions.commandEnv?.(provider) : null;
+  const network = sandboxNetworkNote(commandEnv);
   return {
     recorded: false,
     message: [
       `Not recorded, and not sent to the author: ${NOT_A_CAUSE}`,
       `${ciResult(item)}. CI runs the full suite on a clean machine and is the authority for it.`,
-      `If your install is broken, reinstall the dependencies cleanly and non-interactively (for pnpm: ${REINSTALL}) and run what you can.`,
+      `If your install is broken, reinstall the dependencies cleanly and non-interactively (for pnpm: ${reinstallCommand(commandEnv)}) and run what you can.${network ? ` ${network}` : ""}`,
       "Then submit a fresh verdict judged on the code: `approve` when you read it and it is right (the merge checks still wait for CI to pass), saying which local checks couldn't run and why; or `request_changes` naming a defect in the pull request. If your environment stops you again, a fresh reviewer takes over in a clean worktree.",
     ].join("\n"),
   };

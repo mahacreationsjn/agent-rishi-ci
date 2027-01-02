@@ -15,6 +15,7 @@ import {
 } from "../adapter";
 import { executableFingerprint, ModelFreshness } from "../freshness";
 import { ModelCatalog } from "../models";
+import { knownShell } from "../policy/known-shell";
 import { withSandbox } from "../sandbox/session";
 import type { ResolvedCommand } from "../util/exec";
 import { ensureLocated, type LocateOptions, quickLocate } from "../util/locate";
@@ -65,7 +66,17 @@ const capabilities: ProviderCapabilities = {
   // and `auto` keeps shell `networkAccess: false`.
   webSearch: true,
   webFetch: false,
+  // `codexPolicy("auto")` uses `approvalPolicy: "on-request"` with `networkAccess: false`.
+  sandboxNoNetwork: true,
 };
+
+/** Codex runs commands in PowerShell on Windows and the user's shell elsewhere. */
+export function codexShell(
+  platform: NodeJS.Platform = process.platform,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): "posix" | "powershell" | undefined {
+  return platform === "win32" ? "powershell" : knownShell(env, platform);
+}
 
 const CONFIGURED_MODEL = "The model configured in ~/.codex/config.toml";
 
@@ -139,7 +150,8 @@ export class CodexAdapter implements ProviderAdapter {
   }
 
   capabilities(): ProviderCapabilities {
-    return { ...capabilities };
+    const shell = codexShell();
+    return { ...capabilities, ...(shell ? { shell } : {}) };
   }
 
   models(): ModelInfo[] {
