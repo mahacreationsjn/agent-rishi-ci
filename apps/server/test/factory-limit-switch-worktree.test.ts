@@ -66,6 +66,8 @@ describe("factory builder switch with a real git worktree and real runner (#163)
         fromSessionId: oldId,
         fromProvider: old.provider,
         toProvider: "fake",
+        toModel: null,
+        toModelFree: false,
         worktreePath: wt,
         branch,
         baseBranch: old.baseBranch,

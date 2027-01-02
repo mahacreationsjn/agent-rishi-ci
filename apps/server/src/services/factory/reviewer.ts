@@ -10,7 +10,10 @@ import { stoppedSinceNudge } from "./idle";
 import { awaitingStart, awaitingStartNote } from "./late-start";
 import { briefLessons } from "./lessons";
 import { skippedBySwitch } from "./limit-switch";
-import { handleReviewerProviderFailure } from "./limit-switch-reviewer";
+import {
+  handleReviewerProviderFailure,
+  resolvePendingReviewerChoice,
+} from "./limit-switch-reviewer";
 import { failItem } from "./outcomes";
 import { REVIEW_PROOF, REVIEWER_NUDGE, untrustedCommentsLine } from "./prompts";
 import { recheckPrompt } from "./prompts-integration";
@@ -111,7 +114,9 @@ async function startReviewer(
   | { status: string }
   | { waiting: string }
 > {
-  const choice = chooseReviewer(ctx, loop, item);
+  const choice = item.pendingReviewerSwitch
+    ? await resolvePendingReviewerChoice(ctx, project, loop, item)
+    : chooseReviewer(ctx, loop, item);
   if (choice.wait) return { waiting: choice.note };
   const head = await reviewHead(ctx, project, item, pr, loop.tuning.cleanReview);
   if (head === undefined)
@@ -156,6 +161,7 @@ function withReviewer(
     reviewerSessionId: res.sessionId,
     reviewerProvider: res.provider,
     reviewerNote: res.note,
+    pendingReviewerSwitch: null,
     nudges,
   };
 }

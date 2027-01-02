@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { FactoryItem, FactoryPendingSwitch, FactoryTuning, FactoryTuningPatch } from "../src";
+import {
+  FactoryItem,
+  FactoryPendingReviewerSwitch,
+  FactoryPendingSwitch,
+  FactoryTuning,
+  FactoryTuningPatch,
+} from "../src";
 import { ts } from "./fixtures";
 
 const baseItem = {
@@ -70,7 +76,40 @@ describe("factory provider switch contracts", () => {
       pendingSwitch: pending,
     });
     expect(parsed.pendingSwitch).toEqual(pending);
+    expect(parsed.pendingSwitch?.toModel).toBeNull();
+    expect(parsed.pendingSwitch?.toModelFree).toBe(false);
     expect(parsed.nudges.verifying).toBe(ts);
+  });
+
+  it("round-trips free-model fields on pendingSwitch and pendingReviewerSwitch", () => {
+    const pending = FactoryPendingSwitch.parse({
+      fromSessionId: "s-old",
+      fromProvider: "antigravity",
+      toProvider: "opencode",
+      toModel: "gw/free-coder",
+      toModelFree: true,
+      worktreePath: "/tmp/wt/app/s-old",
+      branch: "agent-rishi/issue-218",
+      baseBranch: "main",
+      switchNumber: 1,
+      reason: "antigravity is at its usage limit",
+      startedAt: ts,
+    });
+    const reviewer = FactoryPendingReviewerSwitch.parse({
+      fromProvider: "codex",
+      provider: "opencode",
+      model: "gw/free-reviewer",
+      free: true,
+    });
+    const parsed = FactoryItem.parse({
+      ...baseItem,
+      nudges: {},
+      pendingSwitch: pending,
+      pendingReviewerSwitch: reviewer,
+    });
+    expect(parsed.pendingSwitch?.toModel).toBe("gw/free-coder");
+    expect(parsed.pendingSwitch?.toModelFree).toBe(true);
+    expect(parsed.pendingReviewerSwitch).toEqual(reviewer);
   });
 
   it("parses FactoryItem after a switch with ISO timestamps in nudges and rejects non-ISO values", () => {
@@ -95,8 +134,9 @@ describe("factory provider switch contracts", () => {
     ).toThrow();
   });
 
-  it("defaults pendingSwitch to null on older items without the field", () => {
+  it("defaults pendingSwitch and pendingReviewerSwitch to null on older items without the fields", () => {
     const parsed = FactoryItem.parse({ ...baseItem, nudges: {} });
     expect(parsed.pendingSwitch).toBeNull();
+    expect(parsed.pendingReviewerSwitch).toBeNull();
   });
 });
