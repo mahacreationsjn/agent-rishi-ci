@@ -62,9 +62,17 @@ describe("replacing a file another program has open for a moment", () => {
   it("gives up after about a second, keeping the old file", () => {
     on("win32");
     heldFor(Number.POSITIVE_INFINITY);
-    const started = Date.now();
-    expect(() => writeFileDurably(file, "new")).toThrow("EPERM");
-    expect(Date.now() - started).toBeLessThan(5_000);
+    // The pauses it asks for, not the clock: a busy machine makes the same wait much longer.
+    const wait = vi.spyOn(Atomics, "wait").mockReturnValue("timed-out");
+    try {
+      expect(() => writeFileDurably(file, "new")).toThrow("EPERM");
+      const paused = wait.mock.calls.reduce((sum, call) => sum + Number(call[3]), 0);
+      expect(paused).toBeGreaterThanOrEqual(500);
+      expect(paused).toBeLessThanOrEqual(1_500);
+      expect(fs.renameSync).toHaveBeenCalledTimes(wait.mock.calls.length + 1);
+    } finally {
+      wait.mockRestore();
+    }
     expect(readFileSync(file, "utf8")).toBe("old");
     expect(readdirSync(dir)).toEqual(["notes.md"]);
   });
