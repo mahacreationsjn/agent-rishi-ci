@@ -15,7 +15,6 @@ import { notAt, withSessionCheckLock } from "./audit";
 import { docsOnly } from "./checks";
 import type { FactoryContext } from "./context";
 import type { FactoryPr } from "./github-port";
-import { failsOnlyWhatMainFails } from "./inherited-ci";
 import { changedPaths } from "./policy";
 import { trackedHead, UPDATE, worktreeSettled } from "./rebase";
 import {
@@ -170,18 +169,21 @@ export function startRelatedTests(
   const save = (entry: StoredRelatedResult) => results.set(key, entry);
   void withSessionCheckLock(builder.id, async () => {
     const stale = () => ctx.repo.turnCount(builder.id) !== turns;
+    const hasCi = await repoHasCi(ctx, project, pr, tuning);
+    // What says nothing about the change is left to CI, where there is one, not to a revise round.
+    const unjudged = (detail: string): RelatedTestsCheck =>
+      hasCi ? { state: "skipped", detail: `${detail}: left to CI` } : { state: "fail", detail };
     const before = await notAt(ctx, builder, headSha, LABEL);
     if (before) {
       if (!stale())
         save({
           runner: "unknown",
-          check: { state: "fail", detail: before.detail },
+          check: unjudged(before.detail),
           testFiles: [],
           failingTests: [],
         });
       return;
     }
-    const hasCi = await repoHasCi(ctx, project, pr, tuning);
     let d: Awaited<ReturnType<typeof port.discover>>;
     try {
       d = await port.discover(builder, changed, RELATED_TESTS_DISCOVER_TIMEOUT_MS);
@@ -246,7 +248,7 @@ export function startRelatedTests(
         save({
           runner,
           check: after
-            ? { state: "fail", detail: after.detail }
+            ? unjudged(after.detail)
             : { state: "pass", detail: "No related test files" },
           testFiles: [],
           failingTests: [],
@@ -267,7 +269,7 @@ export function startRelatedTests(
       if (!stale())
         save({
           runner,
-          check: { state: "fail", detail: preRun.detail },
+          check: unjudged(preRun.detail),
           testFiles: d.files,
           failingTests: [],
         });
@@ -279,7 +281,7 @@ export function startRelatedTests(
     if (after) {
       save({
         runner,
-        check: { state: "fail", detail: after.detail },
+        check: unjudged(after.detail),
         testFiles: d.files,
         failingTests: [],
       });
@@ -288,7 +290,7 @@ export function startRelatedTests(
     if (run.timedOut) {
       save({
         runner,
-        check: { state: "fail", detail: `${fileWord(d.files.length)} timed out` },
+        check: unjudged(`${fileWord(d.files.length)} timed out`),
         testFiles: d.files,
         failingTests: [],
       });
@@ -304,7 +306,9 @@ export function startRelatedTests(
       return;
     }
     const output = (run.output ?? "").replace(ANSI, "").trim();
-    const envError = isRelatedEnvFailure(output);
+    const failingTests = parseFailingTests(runner, output);
+    // Tests that ran and failed are the answer, whatever else their output mentions.
+    const envError = failingTests.length === 0 && isRelatedEnvFailure(output);
     const tail = output.slice(-OUTPUT_TAIL);
     if (envError && hasCi) {
       save({
@@ -319,16 +323,14 @@ export function startRelatedTests(
       });
       return;
     }
-    const failingTests = parseFailingTests(runner, output);
-    if (pr.checks === "failure") {
+    if (hasCi) {
       const main = await ctx.mainCi.view(ctx.github, project.id).catch(() => null);
-      if (main?.state === "red" && failsOnlyWhatMainFails(pr.failedChecks, main.head.failed)) {
+      // Maybe the default branch's failure. CI judges the head made once that is repaired: a
+      // result that waits here would be carried over to it and never end.
+      if (main?.state === "red") {
         save({
           runner,
-          check: {
-            state: "pending",
-            detail: "Default branch CI is red; waiting for it before judging related test failures",
-          },
+          check: unjudged("Related tests failed while the default branch's CI is red"),
           testFiles: d.files,
           failingTests,
         });

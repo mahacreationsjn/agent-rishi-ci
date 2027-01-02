@@ -2,7 +2,7 @@ import type { FactoryItem } from "@agent-rishi/contracts";
 import { agentEventToNewEvent, ReviewVerdict } from "@agent-rishi/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { RELATED_TESTS_NOTE } from "../src/services/factory/prompts";
-import { clearRelatedTestsCache } from "../src/services/factory/related-tests";
+import { clearRelatedTestsCache, parseFailingTests } from "../src/services/factory/related-tests";
 import type { RelatedTestsPort } from "../src/services/sessions/run-related-tests";
 import { createFactoryEnv, type FactoryEnv } from "./support/factory-env";
 
@@ -356,7 +356,7 @@ describe("factory related tests (#221)", () => {
     expect(seen).toEqual(["src/new-name.ts", "src/deleted.ts", "src/old-name.ts"]);
   });
 
-  it("fails when the builder worktree is at another commit or has uncommitted changes", async () => {
+  it("leaves it to CI when the worktree is at another commit or has uncommitted changes", async () => {
     env = createFactoryEnv();
     let ran = false;
     await configure({
@@ -371,7 +371,8 @@ describe("factory related tests (#221)", () => {
     await flush();
     await tick();
     expect(ran).toBe(false);
-    expect(related(id)?.state).toBe("fail");
+    expect(related(id)?.state).toBe("skipped");
+    expect(item(id).attempts).toBe(0);
     expect(related(id)?.detail).toContain("deadbee");
     expect(related(id)?.detail).toContain((pr.headSha ?? "").slice(0, 7));
     env.close();
@@ -390,8 +391,68 @@ describe("factory related tests (#221)", () => {
     await flush();
     await tick();
     expect(ran).toBe(false);
-    expect(related(dirty.id)?.state).toBe("fail");
+    expect(related(dirty.id)?.state).toBe("skipped");
     expect(related(dirty.id)?.detail).toContain("src/uncommitted.ts");
+  });
+
+  it("fails on uncommitted changes when no CI can judge the commit", async () => {
+    env = createFactoryEnv();
+    await configure(
+      { discover: async () => okDiscover(["test/helper.test.ts"]), run: async () => okRun(0) },
+      { requireCi: false },
+    );
+    env.worktree = { changed: ["src/uncommitted.ts"] };
+    const { id } = await verifying({ checks: "none" });
+    await flush();
+    await tick();
+    expect(related(id)?.state).toBe("fail");
+    expect(related(id)?.detail).toContain("src/uncommitted.ts");
+  });
+
+  it("leaves a run that takes too long to CI", async () => {
+    env = createFactoryEnv();
+    await configure({
+      discover: async () => okDiscover(["test/helper.test.ts"]),
+      run: async () => okRun(1, "", true),
+    });
+    const { id } = await verifying();
+    await flush();
+    await tick();
+    expect(related(id)).toMatchObject({
+      state: "skipped",
+      detail: "1 related test file timed out: left to CI",
+    });
+    expect(item(id).attempts).toBe(0);
+  });
+
+  it("counts a failing test as one, whatever else the output mentions", async () => {
+    env = createFactoryEnv();
+    await configure({
+      discover: async () => okDiscover(["test/helper.test.ts"]),
+      run: async () =>
+        okRun(
+          1,
+          "warn: no config file (ENOENT), using defaults\n FAIL  test/helper.test.ts > works\nAssertionError: expected 1 to be 2",
+        ),
+    });
+    const { id } = await verifying();
+    await flush();
+    await tick();
+    expect(related(id)?.state).toBe("fail");
+    expect(item(id)).toMatchObject({ stage: "building", attempts: 1 });
+  });
+
+  it("names failing files behind the project names Vitest prints in a workspace", () => {
+    const output = [
+      " FAIL   @agent-rishi/server  test/waiting-view.test.ts > Why is this waiting?",
+      " FAIL  [unit] test/a.test.ts > works",
+      " FAIL  test/b.test.ts > works",
+    ].join("\n");
+    expect(parseFailingTests("vitest", output)).toEqual([
+      "test/waiting-view.test.ts",
+      "test/a.test.ts",
+      "test/b.test.ts",
+    ]);
   });
 
   it("discards stale results when the builder runs another turn mid-run", async () => {
@@ -459,13 +520,21 @@ describe("factory related tests (#221)", () => {
       discover: async () => okDiscover(["test/helper.test.ts"]),
       run: async () => okRun(1, "FAIL test/helper.test.ts\n× fails on main too"),
     });
-    const { id } = await verifying({ checks: "failure", failedChecks: ["test"] });
+    const { id, pr } = await verifying({ checks: "failure", failedChecks: ["test"] });
     await flush();
     approve(id);
     await tick();
-    expect(related(id)?.state).toBe("pending");
+    expect(related(id)?.state).toBe("skipped");
     expect(item(id).stage).toBe("verifying");
     expect(item(id).attempts).toBe(0);
+
+    // The default branch is repaired and merged in: nothing of the old result holds the PR up.
+    Object.assign(env.gh.main, { sha: "mainfix0001", checks: "success", failed: [] });
+    await tick();
+    expect(env.gh.updates.map((u) => u.number)).toEqual([pr.ref.number]);
+    Object.assign(pr, { checks: "success", failedChecks: [] });
+    await tick();
+    expect(env.gh.merges.map((m) => m.number)).toEqual([pr.ref.number]);
   });
 
   it("skips discovery and omits the brief note when relatedTests is off", async () => {

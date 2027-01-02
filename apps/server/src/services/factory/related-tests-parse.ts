@@ -17,7 +17,7 @@ export function isRelatedEnvFailure(text: string): boolean {
 export function parseFailingTests(runner: RelatedTestRunnerId, output: string, max = 10): string[] {
   const clean = output.replace(ANSI, "");
   const found = new Set<string>();
-  const failFile = /^\s*FAIL\s+(?:\[[^\]]+\]\s+)?([^\s]+\.(?:test|spec)\.[cm]?[jt]sx?)/gm;
+  const failFile = /^[ \t]*FAIL[ \t]+(?:\S+[ \t]+)?([^\s]+\.(?:test|spec)\.[cm]?[jt]sx?)/gm;
   for (const m of clean.matchAll(failFile)) if (m[1]) found.add(m[1].replaceAll("\\", "/"));
   if (found.size === 0) {
     const lineRe = runner === "vitest" ? /^\s*[×✗]\s+(.+?)\s*$/gm : /^\s*●\s+(.+?)\s*$/gm;
