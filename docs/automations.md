@@ -90,6 +90,7 @@ The Agent Rishi server downloads the link **once**, when you press **Preview**, 
 | **Continuous hygiene sweep** | Mondays 05:00 | Read-only: checks what the last week's changes added (TODOs, suppressed checks, repeated code, long files), then files at most three issues for what is worth fixing | | |
 | **Stale PR follow-up** | Weekdays 08:00 | Finds PRs idle for 5+ days; rebases and fixes Agent Rishi's own PRs, nudges people politely on theirs, never merges | yes | yes |
 | **Issue triage** | When an issue opens | The PM classifies the issue, labels and comments per policy, then starts a session or asks you | yes | yes |
+| **CI speed check** | 3rd of each month, 05:00 | Measures the last 10 successful PR workflow runs and opens at most one small speedup PR on public repos when the median exceeds 10 minutes (with proof no test files are lost). Does nothing at 10 minutes or less, reports only on private repos with extra CI minutes, and never skips checks, changes triggers/permissions/secrets, or merges | | yes |
 
 The templates are ordinary Markdown files (shipped in the package under `templates/automations/`); open one with **Use template**, or export it, to see how a good prompt is structured.
 

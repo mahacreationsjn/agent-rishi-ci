@@ -242,6 +242,7 @@ describe("templates and automation files", () => {
     const { files, errors } = readAutomationDir(dir ?? "");
     expect(errors).toEqual([]);
     expect(files.map((f) => f.parsed.id).sort()).toEqual([
+      "ci-speed-check",
       "dependency-updates",
       "hygiene-sweep",
       "issue-triage",
@@ -270,6 +271,44 @@ describe("templates and automation files", () => {
       "utf8",
     );
     expect(copy).toContain("../server/templates");
+  });
+
+  it("ships ci-speed-check with its monthly schedule and guardrails", () => {
+    const dir = findTemplatesDir();
+    expect(dir).not.toBeNull();
+    const { files, errors } = readAutomationDir(dir ?? "");
+    expect(errors).toEqual([]);
+    const template = files.find((f) => f.parsed.id === "ci-speed-check")?.parsed;
+    expect(template).toBeDefined();
+    if (!template) return;
+
+    expect(template.unknownFields).toEqual([]);
+    expect(template.frontmatter.name).toBe("CI speed check");
+    expect(template.workKey).toBe("automation:ci-speed-check");
+    expect(template.frontmatter.trigger).toEqual({ type: "cron", expression: "0 5 3 * *" });
+    expect(template.frontmatter.requiresGithub).toBe(true);
+    expect(template.frontmatter.starter).toBe(false);
+    expect(template.action.type).toBe("start_session");
+    expect(template.action).toMatchObject({ autonomy: "auto" });
+    expect(template.guards).toMatchObject({
+      overlapPolicy: "skip-if-running",
+      maxPerDay: 1,
+    });
+
+    const runs = nextOccurrences("0 5 3 * *", "UTC", 3, new Date("2027-01-02T12:00:00Z"));
+    expect(runs.map((d) => d.toISOString())).toEqual([
+      "2027-01-03T05:00:00.000Z",
+      "2027-02-03T05:00:00.000Z",
+      "2027-03-03T05:00:00.000Z",
+    ]);
+
+    const prompt = template.action.type === "start_session" ? template.action.prompt : "";
+    expect(prompt).toMatch(/median run takes \*\*10 minutes or less\*\*/i);
+    expect(prompt).toMatch(/exact same files, none missing and none run twice/i);
+    expect(prompt).toMatch(/private repository[\s\S]*open no pull request/i);
+    expect(prompt).toMatch(/extra CI minutes/i);
+    expect(prompt).toMatch(/never merge/i);
+    expect(prompt).toMatch(/at most one (?:small )?pull request/i);
   });
 
   it("renders placeholders and work keys", () => {
